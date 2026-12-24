@@ -53,7 +53,20 @@ from lucille.core.lines import split_source_lines
 from lucille.core.paths import is_within_directory
 from lucille.mock._lines import read_utf8_source, strip_inline_comment
 from lucille.mock.dsl.parser import CutParseError, parse_cut
-from lucille.mock.model import MockDirective, MockTestCase, MockTestSuite
+from lucille.mock.model import MockTestSuite
+from lucille.mock.mutation._improve_safety import (
+    check_case_ast_safety as _check_case_ast_safety,
+)
+from lucille.mock.mutation._improve_safety import (
+    check_cut_block_preparse,
+    sanitize_candidate_text,
+)
+from lucille.mock.mutation._improve_safety import (
+    check_mock_directive_safety as _check_mock_directive_safety,
+)
+from lucille.mock.mutation._improve_safety import (
+    strip_literals_and_comments as _strip_literals_and_comments,
+)
 from lucille.mock.mutation.operators import Mutant
 from lucille.mock.mutation.report import MutantResult, MutationOutcome
 from lucille.mock.mutation.runner import (
@@ -82,6 +95,8 @@ _MUTANT_CONTEXT_RADIUS = 6
 _MAX_DATA_LINES = 80
 #: Maximum characters of the existing ``.cut`` suite included as style context.
 _MAX_CUT_EXCERPT_CHARS = 3_500
+#: Minimum upper bound on AI proposals evaluated per batch (DoS protection).
+_MIN_BATCH_PROPOSAL_CAP = 20
 
 RejectionStage = Literal[
     "unknown_mutant",
@@ -135,35 +150,18 @@ _IMPROVE_INSTRUCTIONS = (
     "program."
 )
 
-
-def _cobol_word(alternatives: str) -> str:
-    return rf"(?<![A-Z0-9-])(?:{alternatives})(?![A-Z0-9-])"
-
-
-# Suite-level or host-I/O directives an LLM candidate must never inject
-# (evaluated after stripping quoted literals and inline `*>` comments).
-_FORBIDDEN_DIRECTIVE_RE = re.compile(
-    r"^\s*(?:TESTSUITE|PROGRAM|BEFORE-ALL|BEFORE-EACH|AFTER-EACH|AFTER-ALL"
-    r"|USE\s+REAL|USE\s+PROFILE|EXPECT\s+FILE|SAVE\s+FILE|PROVIDER)\b"
-    r"|\bFROM\s+CSV\b",
-    re.IGNORECASE,
+# Re-export safety helpers used by tests/callers.
+__safety_exports__ = (
+    _check_case_ast_safety,
+    _check_mock_directive_safety,
+    _strip_literals_and_comments,
 )
 
-# Dangerous COBOL verbs that must never appear in AI-synthesized MOCK bodies
-# (checked outside quoted literals and `*>` comments on COBOL word boundaries).
-_DANGEROUS_VERBS = (
-    "CALL|CANCEL|EXEC|OPEN|CLOSE|READ|WRITE|REWRITE|DELETE|START|UNLOCK"
-    "|SORT|MERGE|ACCEPT|DISPLAY|COPY|REPLACE|ENTRY|STOP|GOBACK|EXIT|GO"
-    "|INVOKE|SYSTEM"
-)
-_DANGEROUS_COBOL_VERBS_RE = re.compile(_cobol_word(_DANGEROUS_VERBS), re.IGNORECASE)
 
-# Dangerous COBOL verbs/control-flow keywords forbidden in verbatim value
-# slots (MOVE values, EXPECT values, ROWS/TERMINAL values).
-_DANGEROUS_VALUE_TOKENS_RE = re.compile(
-    _cobol_word(f"{_DANGEROUS_VERBS}|PERFORM|MOVE|IF|THEN|ELSE|END-IF|EVALUATE|WHEN"),
-    re.IGNORECASE,
-)
+def _max_proposals_per_batch(batch_size: int) -> int:
+    """Cap proposals evaluated per AI batch to bound GnuCOBOL compile/run work."""
+    return max(batch_size * 2, _MIN_BATCH_PROPOSAL_CAP)
+
 
 # Lightweight PROCEDURE DIVISION paragraph/section header recognition (fixed format).
 _PROC_DIV_RE = re.compile(r"\bPROCEDURE\s+DIVISION\b", re.IGNORECASE)
@@ -477,10 +475,19 @@ def _toolchain_override(toolchain: str | None) -> Iterator[None]:
 # -- Source context & mutant filtering ----------------------------------------
 
 
-def _is_cobol_comment(code: str) -> bool:
-    return (
-        len(code) >= 7 and code[6] in ("*", "/", "D", "d")
-    ) or code.lstrip().startswith("*>")
+def _is_cobol_comment(code: str, *, fixed: bool = True) -> bool:
+    if fixed and len(code) >= 7 and code[6] in ("*", "/", "D", "d"):
+        return True
+    return code.lstrip().startswith("*>")
+
+
+def _source_code_area(raw: str, *, fixed: bool) -> str | None:
+    """Return the code area of *raw* (without inline ``*>`` comments), or None if comment."""
+    code = raw[:72] if fixed else raw
+    if _is_cobol_comment(code, fixed=fixed):
+        return None
+    area = code[7:] if (fixed and len(code) > 7) else code
+    return strip_inline_comment(area, rstrip=True)
 
 
 def _is_paragraph_header(stripped: str) -> str | None:
@@ -495,14 +502,16 @@ def _is_paragraph_header(stripped: str) -> str | None:
 
 def _paragraph_by_line(lines: Sequence[str]) -> dict[int, str]:
     """Map 1-based PROCEDURE DIVISION line numbers to enclosing paragraph/section."""
+    from lucille.cobol.api import detect_fixed_format
+
+    fixed = detect_fixed_format("\n".join(lines))
     mapping: dict[int, str] = {}
     in_proc = False
     current = ""
     for line_no, raw in enumerate(lines, start=1):
-        code = raw[:72]
-        if _is_cobol_comment(code):
+        area = _source_code_area(raw, fixed=fixed)
+        if area is None:
             continue
-        area = code[7:] if len(code) > 7 else code
         stripped = area.strip()
         if not stripped:
             continue
@@ -511,7 +520,7 @@ def _paragraph_by_line(lines: Sequence[str]) -> dict[int, str]:
                 in_proc = True
             continue
         indent = len(area) - len(area.lstrip())
-        if indent < 4 and (header := _is_paragraph_header(stripped)):
+        if (not fixed or indent < 4) and (header := _is_paragraph_header(stripped)):
             current = header
         if current:
             mapping[line_no] = current
@@ -546,16 +555,19 @@ def _extract_data_division_lines(
     lines: Sequence[str], targets: Sequence[TargetedMutant]
 ) -> list[str]:
     """Extract compact DATA DIVISION declarations, prioritizing referenced names."""
+    from lucille.cobol.api import detect_fixed_format
+
+    fixed = detect_fixed_format("\n".join(lines))
     in_data = False
     data_lines: list[tuple[int, str]] = []
     for line_no, raw in enumerate(lines, start=1):
-        code = raw[:72]
-        if _is_cobol_comment(code) or not code.strip():
+        code = raw[:72] if fixed else raw
+        if _is_cobol_comment(code, fixed=fixed) or not code.strip():
             continue
-        if _PROC_DIV_RE.search(code):
+        if _PROC_DIV_RE.search(strip_inline_comment(code, rstrip=True)):
             break
         if not in_data:
-            if _DATA_DIV_RE.search(code):
+            if _DATA_DIV_RE.search(strip_inline_comment(code, rstrip=True)):
                 in_data = True
             continue
         data_lines.append((line_no, code.rstrip()))
@@ -730,9 +742,9 @@ def _parse_proposals(data: dict[str, Any]) -> list[CandidateProposal]:
     for entry in raw_cases:
         if not isinstance(entry, dict):
             continue
-        mutant_id = str(entry.get("mutant_id") or "").strip()
-        name = str(entry.get("name") or "").strip()
-        reason = str(entry.get("reason") or "").strip()
+        mutant_id = sanitize_candidate_text(str(entry.get("mutant_id") or ""))
+        name = sanitize_candidate_text(str(entry.get("name") or ""))
+        reason = sanitize_candidate_text(str(entry.get("reason") or ""))
         cut_block = _clean_cut_block(str(entry.get("cut_block") or ""))
         proposals.append(
             CandidateProposal(
@@ -753,155 +765,73 @@ def _append_cut_block(base_cut_text: str, cut_block: str, newline: str = "\n") -
     return f"{base}{newline}{newline}{block}{newline}"
 
 
-def _strip_literals_and_comments(text: str) -> str:
-    """Strip ``*>`` inline comments and mask quoted literals with spaces."""
-    code = strip_inline_comment(text, rstrip=True)
-    out: list[str] = []
-    quote: str | None = None
-    for ch in code:
-        if quote is not None:
-            out.append(" ")
-            if ch == quote:
-                quote = None
-        elif ch in ("'", '"'):
-            quote = ch
-            out.append(" ")
-        else:
-            out.append(ch)
-    return "".join(out)
-
-
-def _check_value_expr_safety(value: str, where: str) -> str | None:
-    """Reject dangerous COBOL verbs/control-flow keywords in verbatim value slots."""
-    cleaned = _strip_literals_and_comments(value)
-    match = _DANGEROUS_VALUE_TOKENS_RE.search(cleaned)
-    if match is not None:
-        return f"disallowed COBOL keyword {match.group(0).upper()!r} in {where}"
-    return None
-
-
-def _check_mock_directive_safety(mock: MockDirective) -> str | None:
-    """Validate one candidate-owned MOCK directive against host I/O & injection."""
-    if mock.is_real or mock.real_file or mock.real_sql or mock.real_cics:
-        return f"disallowed real-execution mock directive {mock.describe()!r}"
-    if mock.csv_rows:
-        return f"disallowed FROM CSV in mock directive {mock.describe()!r}"
-    for line in mock.body_lines:
-        cleaned = _strip_literals_and_comments(line)
-        match = _DANGEROUS_COBOL_VERBS_RE.search(cleaned)
-        if match is not None:
-            return (
-                f"disallowed COBOL verb {match.group(0).upper()!r} in "
-                f"MOCK {mock.describe()} body"
-            )
-    rows_to_check = [
-        *(mock.rows or ()),
-        *((mock.terminal_row,) if mock.terminal_row else ()),
-    ]
-    for row in rows_to_check:
-        for _col, val in row:
-            if (
-                err := _check_value_expr_safety(val, f"MOCK {mock.describe()} ROWS")
-            ) is not None:
-                return err
-    return None
-
-
-def _check_case_ast_safety(
-    suite: MockTestSuite,
-    new_case: MockTestCase,
-    baseline_profiles: tuple[str, ...],
-) -> str | None:
-    """Post-parse AST safety gate blocking host I/O and verbatim COBOL injection."""
-    if tuple(suite.profiles) != baseline_profiles:
-        return "candidate must not add USE PROFILE directives"
-    if (
-        new_case.file_checks
-        or new_case.real_files
-        or new_case.real_sql is not None
-        or new_case.real_cics
-        or new_case.real_ims
-    ):
-        return "candidate must not declare USE REAL or EXPECT/SAVE FILE directives"
-    inherited = {id(m) for m in suite.before_each_mocks} | {
-        id(m) for m in suite.before_all_mocks
-    }
-    for mock in new_case.mocks:
-        if id(mock) in inherited:
-            continue
-        if (err := _check_mock_directive_safety(mock)) is not None:
-            return err
-    for val, _target in new_case.setup_moves:
-        if (err := _check_value_expr_safety(val, "MOVE setup")) is not None:
-            return err
-    for step in new_case.steps:
-        if (
-            step.kind == "MOVE"
-            and (err := _check_value_expr_safety(step.value, "MOVE step")) is not None
-        ):
-            return err
-    for exp in new_case.expectations:
-        if (err := _check_value_expr_safety(exp.expected_value, "EXPECT")) is not None:
-            return err
-    return None
-
-
 def _validate_candidate_syntax(
     proposal: CandidateProposal,
     current_cut_text: str,
     existing_names: set[str],
     expected_case_count: int,
     baseline_profiles: tuple[str, ...] = (),
-) -> tuple[str | None, RejectedCandidate | None]:
+    current_suite: MockTestSuite | None = None,
+) -> tuple[str | None, MockTestSuite | None, RejectedCandidate | None]:
     """Validate candidate DSL syntax, AST/COBOL safety, case count, and uniqueness.
 
-    Returns ``(parsed_case_name, None)`` on success or ``(None, RejectedCandidate)``.
+    Returns ``(parsed_case_name, parsed_suite, None)`` on success or
+    ``(None, None, RejectedCandidate)``.
     """
-    if not proposal.cut_block or "\x00" in proposal.cut_block:
-        return None, RejectedCandidate(
-            proposal.mutant_id,
-            proposal.name,
-            "syntax",
-            "empty or NUL-containing cut_block",
+    if (pre_err := check_cut_block_preparse(proposal.cut_block)) is not None:
+        return (
+            None,
+            None,
+            RejectedCandidate(proposal.mutant_id, proposal.name, "syntax", pre_err),
         )
-    for line in split_source_lines(proposal.cut_block):
-        if _FORBIDDEN_DIRECTIVE_RE.search(_strip_literals_and_comments(line)):
-            return None, RejectedCandidate(
-                proposal.mutant_id,
-                proposal.name,
-                "syntax",
-                f"forbidden suite-level or host-I/O directive: {line.strip()!r}",
-            )
     combined = _append_cut_block(current_cut_text, proposal.cut_block)
     try:
         suite = parse_cut(combined)
     except CutParseError as exc:
-        return None, RejectedCandidate(
-            proposal.mutant_id, proposal.name, "syntax", str(exc)
+        return (
+            None,
+            None,
+            RejectedCandidate(proposal.mutant_id, proposal.name, "syntax", str(exc)),
         )
     if len(suite.test_cases) != expected_case_count + 1:
         added = len(suite.test_cases) - expected_case_count
-        return None, RejectedCandidate(
-            proposal.mutant_id,
-            proposal.name,
-            "syntax",
-            f"candidate must add exactly 1 TESTCASE (got {added})",
+        return (
+            None,
+            None,
+            RejectedCandidate(
+                proposal.mutant_id,
+                proposal.name,
+                "syntax",
+                f"candidate must add exactly 1 TESTCASE (got {added})",
+            ),
         )
     new_case = suite.test_cases[-1]
+    safe_name = sanitize_candidate_text(new_case.name)
     if (
-        ast_err := _check_case_ast_safety(suite, new_case, baseline_profiles)
+        ast_err := _check_case_ast_safety(
+            suite,
+            new_case,
+            baseline_profiles,
+            baseline_suite=current_suite,
+        )
     ) is not None:
-        return None, RejectedCandidate(
-            proposal.mutant_id, new_case.name, "syntax", ast_err
+        return (
+            None,
+            None,
+            RejectedCandidate(proposal.mutant_id, safe_name, "syntax", ast_err),
         )
     if new_case.name in existing_names:
-        return None, RejectedCandidate(
-            proposal.mutant_id,
-            new_case.name,
-            "duplicate_name",
-            f"TESTCASE {new_case.name!r} already exists in suite",
+        return (
+            None,
+            None,
+            RejectedCandidate(
+                proposal.mutant_id,
+                safe_name,
+                "duplicate_name",
+                f"TESTCASE {safe_name!r} already exists in suite",
+            ),
         )
-    return new_case.name, None
+    return new_case.name, suite, None
 
 
 def _run_mutant_check_with_text(
@@ -988,62 +918,84 @@ def _verify_candidate_execution(
 # -- Symlink-safe atomic output -----------------------------------------------
 
 
-def _common_lexical_root(left: Path, right: Path) -> Path | None:
-    """Return lexical common ancestor of *left* and *right*, or None on cross-drive."""
-    try:
-        return Path(os.path.commonpath([str(left), str(right)]))
-    except ValueError:
-        return None
+def _os_ancestor_symlinks() -> frozenset[Path]:
+    """OS-level root/temp symlinks (e.g. macOS ``/tmp``, ``/var``, ``/etc``)."""
+    prefixes: set[Path] = set()
+    for base in (Path("/tmp"), Path("/var"), Path("/etc"), Path(tempfile.gettempdir())):
+        if not base.is_absolute():
+            continue
+        cur = Path(base.anchor)
+        for part in base.parts[1:]:
+            cur = cur / part
+            if cur.is_symlink():
+                prefixes.add(cur)
+    return frozenset(prefixes)
 
 
-def _check_symlink_chain(base: Path, target: Path) -> None:
-    """Refuse any symlink component from *base* down to *target* (inclusive)."""
-    rel = target.relative_to(base)
+def _walk_uncollapsed(
+    base: Path,
+    parts: Sequence[str],
+    *,
+    label: str,
+    skip_symlinks: frozenset[Path] = frozenset(),
+) -> Path:
+    """Walk raw uncollapsed *parts* from *base*, refusing symlinks before ``..``."""
     cur = base
-    for part in rel.parts:
+    last = len(parts) - 1
+    for idx, part in enumerate(parts):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            cur = cur.parent
+            continue
         cur = cur / part
         if cur.is_symlink():
-            raise ImproveError(f"refusing to follow symlink under {base}: {rel}")
-    if not is_within_directory(target, base):
-        raise ImproveError(f"output path escapes {base}: {target}")
+            if idx < last and cur in skip_symlinks:
+                cur = cur.resolve()
+                continue
+            raise ImproveError(f"refusing to follow symlink in {label}: {cur}")
+    if cur.is_symlink():
+        raise ImproveError(f"refusing to follow symlink in {label}: {cur}")
+    return cur
 
 
-def _check_safe_write_path(target: Path, anchor: Path) -> None:
-    """Refuse symlinks anywhere in *target*'s ancestor chain or path escapes."""
-    abs_target = Path(os.path.abspath(target))
-    abs_anchor = Path(os.path.abspath(anchor))
-    if abs_target.is_symlink():
+def _check_safe_write_path(
+    target: Path, anchor: Path, *, require_within_anchor: bool = False
+) -> None:
+    """Refuse symlinks along raw uncollapsed path segments or anchor escapes."""
+    if target.is_symlink():
         raise ImproveError(f"refusing to write through symlink: {target}")
-
-    checked_bases: list[Path] = []
-    for ref in (abs_anchor, Path(os.path.abspath(Path.cwd()))):
-        common = _common_lexical_root(abs_target, ref)
-        if common is not None and common not in checked_bases:
-            checked_bases.append(common)
-            _check_symlink_chain(common, abs_target)
-
-    existing_parent = abs_target.parent
-    while not existing_parent.exists() and existing_parent != existing_parent.parent:
-        if existing_parent.is_symlink():
-            raise ImproveError(
-                f"refusing to write through symlink directory: {existing_parent}"
-            )
-        existing_parent = existing_parent.parent
-    if existing_parent.is_symlink():
-        raise ImproveError(
-            f"refusing to write through symlink directory: {existing_parent}"
+    if target.is_absolute():
+        _walk_uncollapsed(
+            Path(target.anchor),
+            target.parts[1:],
+            label=f"output path {target}",
+            skip_symlinks=_os_ancestor_symlinks(),
         )
-    if not is_within_directory(abs_target, existing_parent):
-        raise ImproveError(
-            f"refusing to write path escaping {existing_parent}: {target}"
-        )
+    else:
+        resolved_cwd = Path.cwd().resolve()
+        _walk_uncollapsed(resolved_cwd, target.parts, label=f"output path {target}")
+        abs_cwd = Path(os.path.abspath(Path.cwd()))
+        abs_target = Path(os.path.abspath(target))
+        if abs_target.is_relative_to(abs_cwd) and not is_within_directory(
+            abs_target, abs_cwd
+        ):
+            raise ImproveError(f"output path escapes {abs_cwd}: {target}")
+    if require_within_anchor and not is_within_directory(target, anchor):
+        raise ImproveError(f"output path escapes {anchor}: {target}")
 
 
-def _write_updated_suite(dest: Path, anchor: Path, updated_text: str) -> None:
+def _write_updated_suite(
+    dest: Path,
+    anchor: Path,
+    updated_text: str,
+    *,
+    require_within_anchor: bool = False,
+) -> None:
     """Validate *dest* against symlink escapes and write *updated_text* atomically."""
-    _check_safe_write_path(dest, anchor)
+    _check_safe_write_path(dest, anchor, require_within_anchor=require_within_anchor)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    _check_safe_write_path(dest, anchor)
+    _check_safe_write_path(dest, anchor, require_within_anchor=require_within_anchor)
     atomic_write.write_text(dest, updated_text, encoding="utf-8", newline="")
 
 
@@ -1100,6 +1052,7 @@ class _LoopState:
     baseline_cut_text: str
     baseline_profiles: tuple[str, ...]
     current_cut_text: str
+    current_suite: MockTestSuite
     newline: str
     existing_names: set[str]
     case_count: int
@@ -1148,14 +1101,15 @@ def _evaluate_proposal(state: _LoopState, proposal: CandidateProposal) -> None:
             f"earlier kept case(s); skipped redundant candidate {proposal.name!r}"
         )
         return
-    case_name, syntax_err = _validate_candidate_syntax(
+    case_name, parsed_suite, syntax_err = _validate_candidate_syntax(
         proposal,
         state.current_cut_text,
         state.existing_names,
         state.case_count,
         state.baseline_profiles,
+        current_suite=state.current_suite,
     )
-    if syntax_err is not None or case_name is None:
+    if syntax_err is not None or case_name is None or parsed_suite is None:
         assert syntax_err is not None
         state.report.rejected.append(syntax_err)
         state.prior_feedback.setdefault(proposal.mutant_id, []).append(
@@ -1188,6 +1142,7 @@ def _evaluate_proposal(state: _LoopState, proposal: CandidateProposal) -> None:
         )
         return
     state.current_cut_text = cumulative_cut_text
+    state.current_suite = parsed_suite
     state.existing_names.add(case_name)
     state.case_count += 1
     state.remaining.pop(proposal.mutant_id, None)
@@ -1199,6 +1154,54 @@ def _evaluate_proposal(state: _LoopState, proposal: CandidateProposal) -> None:
             killed_mutant_ids=(proposal.mutant_id,),
         )
     )
+
+
+def _run_one_batch(
+    state: _LoopState,
+    batch: Sequence[TargetedMutant],
+    effective_budget: int,
+    engine: str,
+    command: list[str],
+    ai_config: AIConfig,
+) -> None:
+    """Invoke the AI CLI for one batch in an isolated temp dir and verify proposals."""
+    prompt = _build_prompt(
+        state.source_path.name,
+        state.original_lines,
+        state.current_cut_text,
+        sorted(state.existing_names),
+        batch,
+        state.prior_feedback,
+        effective_budget,
+    )
+    request = StructuredRequest(
+        prompt=prompt,
+        instructions=_IMPROVE_INSTRUCTIONS,
+        schema=IMPROVE_SCHEMA,
+        allow_read=False,
+    )
+    with tempfile.TemporaryDirectory(prefix="lucille-ai-") as ai_cwd:
+        result = run_structured(
+            request,
+            engine=engine,
+            command=command,
+            cwd=Path(ai_cwd),
+            model=ai_config.model,
+            timeout=ai_config.timeout,
+            max_turns=ai_config.max_turns,
+        )
+    state.report.batches_run += 1
+    proposals = _parse_proposals(result.data)
+    cap = _max_proposals_per_batch(state.options.batch_size)
+    if len(proposals) > cap:
+        state.report.notes.append(
+            f"capped AI batch output from {len(proposals)} to {cap} proposals"
+        )
+        proposals = proposals[:cap]
+    for proposal in proposals:
+        if len(state.report.kept) >= state.options.max_cases:
+            break
+        _evaluate_proposal(state, proposal)
 
 
 def _run_synthesis_rounds(
@@ -1220,6 +1223,7 @@ def _run_synthesis_rounds(
         state.report.rounds_run += 1
         before_kept = len(state.report.kept)
         before_rejected = len(state.report.rejected)
+        before_remaining = len(state.remaining)
         targets = list(state.remaining.values())
 
         def _estimate(batch: Sequence[TargetedMutant]) -> int:
@@ -1242,38 +1246,11 @@ def _run_synthesis_rounds(
         for batch in batches:
             if len(state.report.kept) >= state.options.max_cases:
                 break
-            prompt = _build_prompt(
-                state.source_path.name,
-                state.original_lines,
-                state.current_cut_text,
-                sorted(state.existing_names),
-                batch,
-                state.prior_feedback,
-                effective_budget,
-            )
-            request = StructuredRequest(
-                prompt=prompt,
-                instructions=_IMPROVE_INSTRUCTIONS,
-                schema=IMPROVE_SCHEMA,
-                allow_read=False,
-            )
-            result = run_structured(
-                request,
-                engine=engine,
-                command=command,
-                cwd=state.source_path.parent,
-                model=ai_config.model,
-                timeout=ai_config.timeout,
-                max_turns=ai_config.max_turns,
-            )
-            state.report.batches_run += 1
-            for proposal in _parse_proposals(result.data):
-                if len(state.report.kept) >= state.options.max_cases:
-                    break
-                _evaluate_proposal(state, proposal)
+            _run_one_batch(state, batch, effective_budget, engine, command, ai_config)
         if (
             len(state.report.kept) == before_kept
             and len(state.report.rejected) == before_rejected
+            and len(state.remaining) == before_remaining
         ):
             break
 
@@ -1297,9 +1274,12 @@ def improve_suite(
     judge: MutationJudge | None = None,
 ) -> ImproveReport:
     """Run closed-loop AI test synthesis for ``(source_path, cut_path)``."""
+    in_place = options.out_path is None
     dest_path = options.out_path if options.out_path is not None else cut_path
     if not options.dry_run:
-        _check_safe_write_path(dest_path, cut_path.parent)
+        _check_safe_write_path(
+            dest_path, cut_path.parent, require_within_anchor=in_place
+        )
 
     raw_cut = read_utf8_source(cut_path, keep_newlines=True)
     newline = "\r\n" if "\r\n" in raw_cut else "\n"
@@ -1351,6 +1331,7 @@ def improve_suite(
             baseline_cut_text=raw_cut,
             baseline_profiles=tuple(parsed_suite.profiles),
             current_cut_text=raw_cut,
+            current_suite=parsed_suite,
             newline=newline,
             existing_names={case.name for case in parsed_suite.test_cases},
             case_count=len(parsed_suite.test_cases),
@@ -1366,7 +1347,12 @@ def improve_suite(
     if report.kept:
         report.updated_cut_text = state.current_cut_text
         if not options.dry_run:
-            _write_updated_suite(dest_path, cut_path.parent, state.current_cut_text)
+            _write_updated_suite(
+                dest_path,
+                cut_path.parent,
+                state.current_cut_text,
+                require_within_anchor=in_place,
+            )
             report.wrote_suite = True
     return report
 

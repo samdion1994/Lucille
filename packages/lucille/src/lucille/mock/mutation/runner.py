@@ -656,10 +656,11 @@ def _preclassify_mutants(
 def _select_mutants(
     original_lines: list[str],
     mutant_filter: Callable[[list[Mutant]], list[Mutant]] | None,
-) -> list[Mutant]:
+) -> tuple[list[Mutant], int]:
     """Generate mutants and apply *mutant_filter* when given."""
     mutants = generate_mutants(original_lines)
-    return mutant_filter(mutants) if mutant_filter is not None else mutants
+    selected = mutant_filter(mutants) if mutant_filter is not None else mutants
+    return selected, len(mutants)
 
 
 def run_mutation(
@@ -727,16 +728,19 @@ def run_mutation(
         return problems, None, all_notes
 
     original_lines = split_source_lines(original_text)
-    mutants = _select_mutants(original_lines, mutant_filter)
+    mutants, total_generated = _select_mutants(original_lines, mutant_filter)
     if not mutants:
-        return (
-            [
+        if mutant_filter is not None and total_generated > 0:
+            msg = (
+                f"no mutants matched the active filter "
+                f"({total_generated} generated before filtering)"
+            )
+        else:
+            msg = (
                 "no mutable statements found (every PROCEDURE DIVISION line is "
                 "a boundary/terminator statement or matched no operator)"
-            ],
-            None,
-            all_notes,
-        )
+            )
+        return [msg], None, all_notes
 
     decided = _preclassify_mutants(
         mutants,

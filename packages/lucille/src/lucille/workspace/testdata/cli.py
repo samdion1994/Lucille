@@ -359,7 +359,7 @@ def _ebcdic_intro(rep: dict[str, Any]) -> list[str]:
 
 
 def _safe_md(text: str) -> str:
-    clean = " ".join(text.split())
+    clean = " ".join(ai_values_module._strip_unsafe_chars(text).split())
     return (
         clean.replace("\\", "\\\\")
         .replace("<", "&lt;")
@@ -378,6 +378,14 @@ def _ai_label(ai: dict[str, Any]) -> str:
     return " ".join(raw.replace("`", "").split())
 
 
+def _ai_dataset_summary(enriched: int, cached: int) -> str:
+    if enriched > 0 and cached > 0:
+        return f"{enriched} dataset(s) generated, {cached} cached"
+    if cached > 0:
+        return f"{cached} dataset(s) from cache"
+    return f"{enriched} dataset(s) generated"
+
+
 def _ai_section(
     rep: dict[str, Any],
     ai_report: ai_values_module.AIValuesReport | None = None,
@@ -386,11 +394,14 @@ def _ai_section(
     if not isinstance(ai, dict):
         return []
     label = _ai_label(ai)
+    ds_summary = _ai_dataset_summary(
+        int(ai.get("datasets_enriched", 0)), int(ai.get("cached", 0))
+    )
     lines = [
         "## AI-synthesized rule scenarios",
         "",
         f"Rule-targeted non-key field values were proposed via `{label}` "
-        f"({ai['datasets_enriched']} dataset(s) enriched, {ai['cached']} cached, "
+        f"({ds_summary}, "
         f"{ai['scenarios_applied']} scenario(s) applied, "
         f"{ai['values_accepted']} accepted, {ai['values_rejected']} rejected) "
         "and verified against Lucille's copybook layouts. Keys, cross-file "
@@ -600,10 +611,12 @@ def _ai_text_lines(rep: dict[str, Any]) -> list[str]:
     if not isinstance(ai, dict):
         return []
     model = f" ({ai['model']})" if ai.get("model") else ""
+    ds_summary = _ai_dataset_summary(
+        int(ai.get("datasets_enriched", 0)), int(ai.get("cached", 0))
+    )
     return [
         f"AI values ({ai['engine']}{model}): "
-        f"{ai['datasets_enriched']} dataset(s) enriched "
-        f"({ai['cached']} cached), {ai['scenarios_applied']} scenario(s) applied "
+        f"{ds_summary}, {ai['scenarios_applied']} scenario(s) applied "
         f"({ai['values_accepted']} accepted, {ai['values_rejected']} rejected)"
     ]
 
@@ -710,8 +723,30 @@ def _synthesize_ai(
         seed=args.seed,
         use_cache=not args.no_cache,
         batch_size=args.batch_size,
+        mask_pii=bool(args.mask),
     )
     return ai_plan.row_overrides, ai_plan.report
+
+
+def _sync_applied_scenarios(
+    ai_report: ai_values_module.AIValuesReport | None,
+    result: build_module.Result,
+) -> None:
+    """Trim AI scenario provenance and counts to actual rows emitted by ``build()``."""
+    if ai_report is None or not ai_report.scenarios_by_dataset:
+        return
+    row_counts = {t.layout.dataset: len(t.data.rows) for t in result.tables}
+    trimmed: dict[str, list[ai_values_module.AppliedScenario]] = {}
+    for dataset, scenarios in ai_report.scenarios_by_dataset.items():
+        actual_rows = row_counts.get(dataset, 0)
+        kept = scenarios[:actual_rows]
+        if kept:
+            trimmed[dataset] = kept
+    ai_report.scenarios_by_dataset = trimmed
+    ai_report.scenarios_applied = sum(len(s) for s in trimmed.values())
+    ai_report.values_accepted = sum(
+        len(sc.overrides) for scenarios in trimmed.values() for sc in scenarios
+    )
 
 
 def _redact_masked_scenarios(
@@ -785,6 +820,7 @@ def _run(
         charset=build_module.ASCII if args.encoding == ASCII else build_module.EBCDIC,
         row_overrides=row_overrides,
     )
+    _sync_applied_scenarios(ai_report, result)
     if args.mask:
         _redact_masked_scenarios(ai_report, result)
     rep = report(out, plan, result, args, ai_report=ai_report)

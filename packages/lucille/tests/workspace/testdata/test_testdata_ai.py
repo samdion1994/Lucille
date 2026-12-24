@@ -442,10 +442,37 @@ def test_ai_synthesizes_rule_values_preserves_keys_and_caches(
     assert rc3 == 0
     text_out = capsys.readouterr().out
     assert (
-        "AI values (claude (sonnet)): 2 dataset(s) enriched (0 cached), "
+        "AI values (claude (sonnet)): 2 dataset(s) generated, "
         "4 scenario(s) applied (15 accepted, 5 rejected)"
     ) in text_out
     assert call_log.read_text(encoding="utf-8").count("call") == 3
+
+    # Warm-cache text output uses clear 'from cache' phrasing
+    rc4 = testdata_main(
+        [
+            "--db",
+            str(db),
+            "--repo",
+            str(repo),
+            "--out",
+            str(out),
+            "--rows",
+            "10",
+            "--ai",
+            "--engine",
+            "claude",
+            "--claude",
+            str(fake),
+            "--model",
+            "sonnet",
+        ]
+    )
+    assert rc4 == 0
+    warm_text = capsys.readouterr().out
+    assert (
+        "AI values (claude (sonnet)): 2 dataset(s) from cache, "
+        "4 scenario(s) applied (15 accepted, 0 rejected)"
+    ) in warm_text
 
 
 def test_ai_copilot_toml_precedence_and_ascii_encoding(
@@ -497,11 +524,16 @@ def test_ai_copilot_toml_precedence_and_ascii_encoding(
 def test_ai_with_mask_keeps_pii_masked_and_rule_values_and_keys_intact(
     sample_repo: tuple[Path, Path],
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    from lucille.workspace.testdata import cli as cli_module
+
     repo, db = sample_repo
     fake = tmp_path / "fake_claude.py"
     fake.write_text(FAKE_CLAUDE_VALUES, encoding="utf-8")
+    prompt_dump = tmp_path / "masked_prompt.txt"
+    monkeypatch.setenv("TEST_PROMPT_DUMP", str(prompt_dump))
     out = tmp_path / "out_masked"
 
     rc = testdata_main(
@@ -526,7 +558,7 @@ def test_ai_with_mask_keeps_pii_masked_and_rule_values_and_keys_intact(
     _ = capsys.readouterr()
     acct_rows = _csv_rows(out / "readable" / "APP.ACCT.PS.csv")
     tran_rows = _csv_rows(out / "readable" / "APP.TRAN.DAILY.csv")
-    # PII CUST-NAME proposed as "ALICE SMITH" by AI MUST be masked by --mask!
+    # PII CUST-NAME is locked out of AI synthesis and masked deterministically!
     assert acct_rows[0]["CUST-NAME"] != "ALICE SMITH"
     # Non-PII rule-targeted values survive --mask!
     assert acct_rows[0]["ACCT-STATUS"] == "C"
@@ -535,11 +567,46 @@ def test_ai_with_mask_keeps_pii_masked_and_rule_values_and_keys_intact(
     # Cross-file key links stay intact under --ai --mask!
     acct_keys = {r["ACCT-ID"] for r in acct_rows}
     assert {r["TRAN-ACCT-ID"] for r in tran_rows} <= acct_keys
-    # README.md MUST NOT leak unmasked pre-mask AI PII values!
+    # Prompt locks CUST-NAME out of Editable fields when --mask is active
+    prompt_text = prompt_dump.read_text(encoding="utf-8")
+    assert "  - CUST-NAME |" not in prompt_text
+    assert "CUST-NAME" in prompt_text  # listed in locked fields
+    # Neither README.md nor .cache/ai-values.json leaks unmasked AI PII values!
     readme_text = (out / "README.md").read_text(encoding="utf-8")
     assert "ALICE SMITH" not in readme_text
-    assert "CUST-NAME=(masked)" in readme_text
     assert "ACCT-STATUS=C" in readme_text
+    cache_text = (out / ai_values_module.CACHE_FILE).read_text(encoding="utf-8")
+    assert "ALICE SMITH" not in cache_text
+
+    # Cache key isolates mask_pii=True from mask_pii=False
+    k_plain = ai_values_module._cache_key(
+        "DS", "l", "r", "claude", None, mask_pii=False
+    )
+    k_mask = ai_values_module._cache_key("DS", "l", "r", "claude", None, mask_pii=True)
+    assert k_plain != k_mask
+
+    # Defense-in-depth: _redact_masked_scenarios still redacts PII values if present
+    with closing(sqlite3.connect(db)) as con:
+        plan = plan_module.load(con, repo)
+    res = build_module.build(plan, 2, 1, mask_pii=True)
+    rep_def = ai_values_module.AIValuesReport(
+        engine="claude",
+        scenarios_by_dataset={
+            "APP.ACCT.KSDS": [
+                ai_values_module.AppliedScenario(
+                    rule_ref="R1",
+                    description="desc",
+                    fields={"CUST-NAME": "SECRET", "ACCT-STATUS": "C"},
+                    overrides={1: "C"},
+                )
+            ]
+        },
+    )
+    cli_module._redact_masked_scenarios(rep_def, res)
+    assert rep_def.scenarios_by_dataset["APP.ACCT.KSDS"][0].fields == {
+        "CUST-NAME": "(masked)",
+        "ACCT-STATUS": "C",
+    }
 
 
 def test_cache_invalidation_on_rules_change_and_mid_batch_persistence(
@@ -1386,3 +1453,390 @@ def test_review_hardening_symlinks_and_rows_cache_isolation(
     assert rep_r10["ai"]["datasets_enriched"] == 2
     assert rep_r10["ai"]["scenarios_applied"] == 4
     assert call_log.read_text(encoding="utf-8").count("call") == 2
+
+
+def test_hardening_trailing_p_overflow_and_binary_bounds() -> None:
+    copybook = """\
+       01  SCALE-REC.
+           05  F-PPP-DISP          PIC 9(2)PPP.
+           05  F-PPP-COMP          PIC 9(2)PPP COMP.
+           05  F-PP-COMP           PIC 9(2)PP COMP.
+           05  F-LEAD-PPP          PIC PPP99.
+    """
+    rec = cobol_api.parse_copybook_records(copybook)[0]
+    specs = cobol_api.flatten_record(rec)
+    by_name = {s.name: s for s in specs}
+
+    def ef(name: str) -> ai_values_module.EditableField:
+        return ai_values_module.EditableField(
+            index=0, spec=by_name[name], column=name, digits_only=False, span=(0, 2)
+        )
+
+    # PIC 9(2)PPP: stored_digits=2 -> max 99000, must reject 100000 and 99999000
+    assert ai_values_module.validate_field_value(ef("F-PPP-DISP"), "99000") == "99000"
+    assert ai_values_module.validate_field_value(ef("F-PPP-DISP"), "0") == "0"
+    assert ai_values_module.validate_field_value(ef("F-PPP-DISP"), "99500") is None
+    assert ai_values_module.validate_field_value(ef("F-PPP-DISP"), "100000") is None
+    assert ai_values_module.validate_field_value(ef("F-PPP-DISP"), "99999000") is None
+
+    # PIC 9(2)PPP COMP: stored_digits=2 (2-byte binary), reject 65000000 and 100000
+    assert ai_values_module.validate_field_value(ef("F-PPP-COMP"), "99000") == "99000"
+    assert ai_values_module.validate_field_value(ef("F-PPP-COMP"), "100000") is None
+    assert ai_values_module.validate_field_value(ef("F-PPP-COMP"), "65000000") is None
+    # _fits_binary uses stored_digits (2 -> 2-byte unsigned max 65535), not int+dec (5 -> 4-byte)
+    assert ai_values_module._fits_binary(65_535, by_name["F-PPP-COMP"]) is True
+    assert ai_values_module._fits_binary(70_000, by_name["F-PPP-COMP"]) is False
+
+    # PIC 9(2)PP COMP: max 9900, reject 10000
+    assert ai_values_module.validate_field_value(ef("F-PP-COMP"), "9900") == "9900"
+    assert ai_values_module.validate_field_value(ef("F-PP-COMP"), "10000") is None
+
+    # Leading P (PIC PPP99) still enforces 2 stored digits
+    assert (
+        ai_values_module.validate_field_value(ef("F-LEAD-PPP"), "0.00099") == "0.00099"
+    )
+    assert ai_values_module.validate_field_value(ef("F-LEAD-PPP"), "0.00100") is None
+
+
+def test_hardening_guarded_read_used_in_load_db_context(
+    sample_repo: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from contextlib import contextmanager
+
+    repo, db = sample_repo
+    calls: list[str] = []
+    real_guarded = scan_api.guarded_read
+
+    @contextmanager
+    def tracking_guarded(con: Any, name: str = "guarded_read") -> Any:
+        calls.append(name)
+        with real_guarded(con, name):
+            yield
+
+    monkeypatch.setattr(scan_api, "guarded_read", tracking_guarded)
+
+    # Also drop business_rules to confirm guarded_read wraps optional query failures
+    copy_db = tmp_path / "pg_guard.db"
+    copy_db.write_bytes(db.read_bytes())
+    with closing(sqlite3.connect(copy_db)) as con:
+        con.execute("DROP TABLE business_rules")
+        plan = plan_module.load(con, repo)
+        ctx = ai_values_module.load_db_context(con, plan)
+    assert calls == ["testdata_ai_read", "testdata_ai_read"]
+    assert ctx.rules_by_dataset["APP.ACCT.KSDS"] == []
+
+
+def test_hardening_uncollapsed_and_ancestor_symlink_refusals(
+    sample_repo: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo, db = sample_repo
+    fake = tmp_path / "fake_claude.py"
+    fake.write_text(FAKE_CLAUDE_VALUES, encoding="utf-8")
+
+    outside = tmp_path / "outside"
+    nested = outside / "nested"
+    nested.mkdir(parents=True)
+
+    # 1. Relative link/../escaped_out bypass refused BEFORE .. collapse
+    work = tmp_path / "work"
+    work.mkdir()
+    os.symlink(nested, work / "link")
+    monkeypatch.chdir(work)
+    with pytest.raises(OSError, match="symlink"):
+        ai_values_module.check_safe_dir(Path("link/../escaped_out"))
+    rc1 = testdata_main(
+        [
+            "--db",
+            str(db),
+            "--repo",
+            str(repo),
+            "--out",
+            "link/../escaped_out",
+            "--ai",
+            "--claude",
+            str(fake),
+        ]
+    )
+    assert rc1 == 2
+    assert "symlink" in capsys.readouterr().err
+    assert not (outside / "escaped_out").exists()
+
+    # 2. Absolute --out with intermediate symlink ancestor (and link/../) refused
+    os.symlink(nested, repo / "abs_link")
+    with pytest.raises(OSError, match="symlink"):
+        ai_values_module.check_safe_dir(repo / "abs_link" / "sub_out")
+    with pytest.raises(OSError, match="symlink"):
+        ai_values_module.check_safe_dir(repo / "abs_link" / ".." / "escaped_out")
+    rc2 = testdata_main(
+        [
+            "--db",
+            str(db),
+            "--repo",
+            str(repo),
+            "--out",
+            str(repo / "abs_link" / "sub_out"),
+            "--ai",
+            "--claude",
+            str(fake),
+        ]
+    )
+    assert rc2 == 2
+    assert "symlink" in capsys.readouterr().err
+    assert not (nested / "sub_out").exists()
+
+    # 3. Out-of-cwd relative --out ../symlink_dir/sub refused
+    sub_work = work / "inner"
+    sub_work.mkdir()
+    monkeypatch.chdir(sub_work)
+    with pytest.raises(OSError, match="symlink"):
+        ai_values_module.check_safe_dir(Path("../link/sub_out"))
+
+    # 4. Cache path with uncollapsed symlink/../ refused
+    clean_out = tmp_path / "clean_out"
+    (clean_out / ".cache").mkdir(parents=True)
+    os.symlink(nested, clean_out / ".cache" / "hop")
+    with pytest.raises(OSError, match="symlink"):
+        ai_values_module._check_safe_cache_path(
+            clean_out / ".cache" / "hop" / ".." / "ai-values.json", clean_out
+        )
+
+    # 5. OS-level ancestor symlink prefix is skipped while child symlinks still fail
+    os_root = tmp_path / "os_real"
+    (os_root / "proj").mkdir(parents=True)
+    os_link = tmp_path / "os_link"
+    os.symlink(os_root, os_link)
+    resolved = ai_values_module._walk_uncollapsed(
+        tmp_path,
+        ("os_link", "proj", "out"),
+        label="os test",
+        skip_symlinks=frozenset({os_link}),
+    )
+    assert resolved == os_root / "proj" / "out"
+    os.symlink(nested, os_root / "proj" / "bad")
+    with pytest.raises(OSError, match="symlink"):
+        ai_values_module._walk_uncollapsed(
+            tmp_path,
+            ("os_link", "proj", "bad", "out"),
+            label="os test",
+            skip_symlinks=frozenset({os_link}),
+        )
+
+
+def test_hardening_isolated_cwd_control_chars_and_csv_formula_injection(
+    sample_repo: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lucille.workspace.testdata import cli as cli_module
+
+    repo, db = sample_repo
+    # Place a dotfile inside repo to verify allow_read=False CLI cwd cannot see it
+    (repo / ".secret_dotfile").write_text("top-secret", encoding="utf-8")
+
+    observed_cwds: list[Path] = []
+    real_run = ai_values_module.run_structured
+
+    def spy_run(*args: Any, **kwargs: Any) -> Any:
+        cwd = Path(kwargs["cwd"])
+        observed_cwds.append(cwd)
+        assert cwd != repo
+        assert list(cwd.iterdir()) == []
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(ai_values_module, "run_structured", spy_run)
+
+    # Fake CLI returning ANSI escapes, control chars, bidi overrides, and CSV formulas
+    tricky_cli = tmp_path / "tricky_claude.py"
+    tricky_cli.write_text(
+        """\
+import json, sys
+_ = sys.stdin.read()
+out = [
+    {
+        "dataset": "APP.ACCT.KSDS",
+        "scenarios": [{
+            "rule_ref": "POSTPGM\\x1b[31m:L1\\x1b[0m\\u202e",
+            "description": "Alert\\x00\\x07 \\x1b]0;title\\x07\\u2066overdrawn\\x7f",
+            "fields": [
+                {"name": "ACCT-STATUS", "value": "C"},
+                {"name": "CUST-NAME", "value": "=CMD|' /C calc'!A0"},
+                {"name": "ACCT-BALANCE", "value": "-125.50"},
+            ],
+        }],
+    },
+    {
+        "dataset": "GHOST\\x1b[31m.DS\\u202e\\x07",
+        "scenarios": [],
+    },
+]
+print(json.dumps({"type": "result", "is_error": False, "structured_output": {"datasets": out}}))
+""",
+        encoding="utf-8",
+    )
+
+    with closing(sqlite3.connect(db)) as con:
+        plan = plan_module.load(con, repo)
+        ctx = ai_values_module.load_db_context(con, plan)
+    out = tmp_path / "iso_out"
+    ai_plan = ai_values_module.synthesize_values(
+        plan,
+        ctx,
+        out,
+        repo,
+        ai.AIConfig(engine="claude", claude=str(tricky_cli)),
+        rows=3,
+        seed=1,
+    )
+    assert len(observed_cwds) == 1
+    assert not observed_cwds[0].exists()  # TemporaryDirectory cleaned up
+
+    sc = ai_plan.report.scenarios_by_dataset["APP.ACCT.KSDS"][0]
+    assert sc.rule_ref == "POSTPGM:L1"
+    assert sc.description == "Alert overdrawn"
+    assert ai_plan.report.rejected_datasets == ["GHOST.DS"]
+    # Formula value on alphanumeric CUST-NAME rejected, negative number on numeric kept
+    assert "CUST-NAME" not in sc.fields
+    assert sc.fields["ACCT-BALANCE"] == "-125.50"
+    assert sc.fields["ACCT-STATUS"] == "C"
+    assert ai_plan.report.values_rejected == 1
+
+    # Direct _validate_text CSV formula prefix checks & _safe_md control stripping
+    copybook = "       01  CSV-REC.\n           05  F-TXT PIC X(20).\n"
+    spec = cobol_api.flatten_record(cobol_api.parse_copybook_records(copybook)[0])[0]
+    ef = ai_values_module.EditableField(0, spec, "F-TXT", False, (0, 20))
+    for bad in ("=SUM(A1)", "+1+1", "@SUM(1)", "  =CMD()", "\t1", "\r1"):
+        assert ai_values_module.validate_field_value(ef, bad) is None
+    for good in ("user@example.com", "A+B", "TOTAL=100", "NORMAL"):
+        assert ai_values_module.validate_field_value(ef, good) == good
+
+    assert cli_module._safe_md("ok\x1b[31mred\x1b[0m\u202e\x07") == "okred"
+
+
+def test_hardening_overlay_discriminator_occurs_qname_and_char_positions() -> None:
+    # 1. _numeric_overlay discriminator is locked so AI cannot set rival type
+    overlay_copy = """\
+       01  MULTI-REC.
+           05  REC-TYPE            PIC X.
+               88  TYPE-AMT        VALUE 'A'.
+               88  TYPE-CNT        VALUE 'C'.
+           05  BODY                PIC X(6).
+           05  BODY-A REDEFINES BODY.
+               10  AMT             PIC S9(5) COMP-3.
+               10  AMT-PAD         PIC X(3).
+           05  BODY-C REDEFINES BODY.
+               10  CNT             PIC S9(5) COMP-3.
+               10  CNT-PAD         PIC X(3).
+    """
+    rec = cobol_api.parse_copybook_records(overlay_copy)[0]
+    data = cobol_api.CopybookDataGenerator(
+        cobol_api.DataGeneratorOptions(rows=2, seed=1).for_record_image()
+    ).generate_from_record(rec)
+    assert any("every record is REC-TYPE" in c for c in data.caveats)
+    spans = [(i * 4, 4) for i in range(len(data.fields))]
+    layout = plan_module.Layout(
+        dataset="APP.OVERLAY.DS",
+        program="OV",
+        path="cbl/OV.cbl",
+        fd="F",
+        record="MULTI-REC",
+        length=16,
+        dirs=[],
+    )
+    editable, locked, by_name = ai_values_module._classify_fields(
+        build_module.Table(layout, data, spans), plan_module.Plan()
+    )
+    assert "REC-TYPE" in locked
+    assert "REC-TYPE" not in by_name
+    assert all(ef.column != "REC-TYPE" for ef in editable)
+
+    # 2. OCCURS fields do not register ambiguous qualified_name alias
+    occurs_copy = """\
+       01  ARR-REC.
+           05  F-ARR               PIC X(4) OCCURS 3 TIMES.
+           05  F-SINGLE            PIC X(4).
+    """
+    arr_rec = cobol_api.parse_copybook_records(occurs_copy)[0]
+    arr_data = cobol_api.CopybookDataGenerator(
+        cobol_api.DataGeneratorOptions(rows=1, seed=1).for_record_image()
+    ).generate_from_record(arr_rec)
+    arr_spans = [(i * 4, 4) for i in range(len(arr_data.fields))]
+    arr_layout = plan_module.Layout(
+        dataset="APP.ARR.DS",
+        program="AR",
+        path="cbl/AR.cbl",
+        fd="F",
+        record="ARR-REC",
+        length=16,
+        dirs=[],
+    )
+    _, _, arr_by_name = ai_values_module._classify_fields(
+        build_module.Table(arr_layout, arr_data, arr_spans), plan_module.Plan()
+    )
+    assert "ARR-REC.F-ARR" not in arr_by_name
+    assert "F-ARR" not in arr_by_name
+    assert "ARR-REC.F-SINGLE" in arr_by_name
+    assert any("F-ARR" in k for k in arr_by_name)
+
+    # 3. _validate_text and _field_line honor spec.character_positions (PIC N(4))
+    nat_copy = """\
+       01  NAT-REC.
+           05  F-NAT               PIC N(4) USAGE NATIONAL.
+    """
+    nat_spec = cobol_api.flatten_record(cobol_api.parse_copybook_records(nat_copy)[0])[
+        0
+    ]
+    assert nat_spec.size == 8 and nat_spec.character_positions == 4
+    nat_ef = ai_values_module.EditableField(0, nat_spec, "F-NAT", False, (0, 8))
+    assert "max_len=4" in ai_values_module._field_line(nat_ef)
+    assert (
+        ai_values_module._validate_text(
+            nat_spec, "ABCD", cat="national", digits_only=False
+        )
+        == "ABCD"
+    )
+    assert (
+        ai_values_module._validate_text(
+            nat_spec, "ABCDE", cat="national", digits_only=False
+        )
+        is None
+    )
+
+
+def test_hardening_sync_applied_scenarios_and_summary_phrasing(
+    sample_repo: tuple[Path, Path],
+) -> None:
+    from lucille.workspace.testdata import cli as cli_module
+
+    repo, db = sample_repo
+    with closing(sqlite3.connect(db)) as con:
+        plan = plan_module.load(con, repo)
+    # Build only 1 row per dataset, while AI report initially claims 3 scenarios
+    result = build_module.build(plan, 1, 1)
+    s1 = ai_values_module.AppliedScenario("R1", "d1", {"ACCT-STATUS": "C"}, {1: "C"})
+    s2 = ai_values_module.AppliedScenario("R2", "d2", {"ACCT-STATUS": "A"}, {1: "A"})
+    s3 = ai_values_module.AppliedScenario("R3", "d3", {"ACCT-STATUS": "C"}, {1: "C"})
+    ai_rep = ai_values_module.AIValuesReport(
+        engine="claude",
+        datasets_enriched=1,
+        scenarios_applied=4,
+        values_accepted=4,
+        scenarios_by_dataset={
+            "APP.ACCT.KSDS": [s1, s2, s3],
+            "APP.DROPPED.DS": [s1],
+        },
+    )
+    cli_module._sync_applied_scenarios(ai_rep, result)
+    assert list(ai_rep.scenarios_by_dataset) == ["APP.ACCT.KSDS"]
+    assert len(ai_rep.scenarios_by_dataset["APP.ACCT.KSDS"]) == 1
+    assert ai_rep.scenarios_applied == 1
+    assert ai_rep.values_accepted == 1
+
+    # Summary phrasing covers cold, warm-cache, and mixed cases cleanly
+    assert cli_module._ai_dataset_summary(2, 0) == "2 dataset(s) generated"
+    assert cli_module._ai_dataset_summary(0, 2) == "2 dataset(s) from cache"
+    assert cli_module._ai_dataset_summary(1, 1) == "1 dataset(s) generated, 1 cached"

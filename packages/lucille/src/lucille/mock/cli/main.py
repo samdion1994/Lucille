@@ -191,10 +191,13 @@ def _emit_config_error(args: argparse.Namespace, message: str) -> None:
         from lucille.core.output import emit
 
         emit({"version": 1, "error": message})
-    elif args.command == "improve" and getattr(args, "json", False):
-        from lucille.core.output import emit
+    elif args.command == "improve":
+        if getattr(args, "json", False):
+            from lucille.core.output import emit
 
-        emit({"ok": False, "error": message, "code": "config_error"})
+            emit({"ok": False, "error": message, "code": "config_error"})
+        else:
+            print(f"lu mock improve: {message}", file=sys.stderr)
     elif _wants_json_output(args):
         from lucille.core.output import emit
         from lucille.mock.cli.json_output import config_error_document
@@ -227,7 +230,7 @@ def _run_parsed(args: argparse.Namespace) -> int:
         ) and args.func is not _cmd_doctor
         if consumes_config:
             _emit_config_error(args, str(exc))
-            return FINDINGS
+            return USAGE if args.command == "improve" else FINDINGS
 
     if _wants_json_output(args):
         from lucille.mock.cli.json_output import run_with_json_output

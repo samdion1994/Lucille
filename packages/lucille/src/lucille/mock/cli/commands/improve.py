@@ -25,16 +25,13 @@ def _positive_int(value: str) -> int:
 
 
 def _emit_improve_error(
-    args: argparse.Namespace, message: str, *, code: str | None = None
+    args: argparse.Namespace, message: str, *, code: str = "error"
 ) -> None:
     """Emit an error cleanly in either JSON or text mode."""
     if getattr(args, "json", False):
         from lucille.core.output import emit
 
-        payload: dict[str, Any] = {"ok": False, "error": message}
-        if code:
-            payload["code"] = code
-        emit(payload)
+        emit({"ok": False, "error": message, "code": code})
     else:
         print(f"lu mock improve: {message}", file=sys.stderr)
 
@@ -99,10 +96,10 @@ def _resolve_improve_inputs(args: argparse.Namespace) -> tuple[Path, Path] | int
     from lucille.mock.cli._common import _apply_config_to_args, _resolve_program_and_cut
 
     if (arg_err := _normalize_target_args(args)) is not None:
-        _emit_improve_error(args, arg_err)
+        _emit_improve_error(args, arg_err, code="usage_error")
         return USAGE
     if (op_err := _validate_operators(args.operators)) is not None:
-        _emit_improve_error(args, op_err)
+        _emit_improve_error(args, op_err, code="usage_error")
         return USAGE
     if getattr(args, "json", False):
         buf = io.StringIO()
@@ -123,12 +120,24 @@ def _resolve_improve_inputs(args: argparse.Namespace) -> tuple[Path, Path] | int
     return source_path, cut_path
 
 
+def _check_bounded_int(value: Any, label: str, max_value: int) -> int:
+    from lucille.core.config import ConfigError
+
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ConfigError(f"{label} must be a positive integer")
+    if value > max_value:
+        raise ConfigError(f"{label} must be at most {max_value}")
+    return int(value)
+
+
 def _parse_ai_table(path: Path) -> Any:
     """Load ``[ai]`` from an explicit ``--config`` file with strict key checks."""
     from lucille.core.ai import (
         DEFAULT_MAX_TURNS,
         DEFAULT_TIMEOUT,
         ENGINE_CHOICES,
+        MAX_MAX_TURNS,
+        MAX_TIMEOUT,
         AIConfig,
     )
     from lucille.core.config import ConfigError, read_config
@@ -147,12 +156,12 @@ def _parse_ai_table(path: Path) -> Any:
     model = table.get("model")
     if model is not None and (not isinstance(model, str) or not model.strip()):
         raise ConfigError(f"{where}: model must be a non-empty string")
-    timeout = table.get("timeout", DEFAULT_TIMEOUT)
-    max_turns = table.get("max_turns", DEFAULT_MAX_TURNS)
-    if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
-        raise ConfigError(f"{where}: timeout must be a positive integer")
-    if isinstance(max_turns, bool) or not isinstance(max_turns, int) or max_turns <= 0:
-        raise ConfigError(f"{where}: max_turns must be a positive integer")
+    timeout = _check_bounded_int(
+        table.get("timeout", DEFAULT_TIMEOUT), f"{where}: timeout", MAX_TIMEOUT
+    )
+    max_turns = _check_bounded_int(
+        table.get("max_turns", DEFAULT_MAX_TURNS), f"{where}: max_turns", MAX_MAX_TURNS
+    )
     return AIConfig(
         engine=engine,
         model=model.strip() if isinstance(model, str) else None,
@@ -168,7 +177,7 @@ def _env_opt(name: str) -> str | None:
     return raw.strip() if raw and raw.strip() else None
 
 
-def _env_pos_int(name: str) -> int | None:
+def _env_pos_int(name: str, *, max_value: int | None = None) -> int | None:
     from lucille.core.config import ConfigError
 
     raw = _env_opt(name)
@@ -180,6 +189,8 @@ def _env_pos_int(name: str) -> int | None:
         raise ConfigError(f"${name} must be a positive integer") from exc
     if value <= 0:
         raise ConfigError(f"${name} must be a positive integer")
+    if max_value is not None and value > max_value:
+        raise ConfigError(f"${name} must be at most {max_value}")
     return value
 
 
@@ -187,7 +198,12 @@ def _merge_ai_overrides(base: Any, args: argparse.Namespace) -> Any:
     """Apply CLI > env > *base* precedence without touching disk config files."""
     import re
 
-    from lucille.core.ai import ENGINE_CHOICES, AIConfig
+    from lucille.core.ai import (
+        ENGINE_CHOICES,
+        MAX_MAX_TURNS,
+        MAX_TIMEOUT,
+        AIConfig,
+    )
     from lucille.core.config import ConfigError
 
     engine = (args.engine or "").strip() or _env_opt("LUCILLE_AI_ENGINE") or base.engine
@@ -200,14 +216,16 @@ def _merge_ai_overrides(base: Any, args: argparse.Namespace) -> Any:
         r"[A-Za-z0-9_][A-Za-z0-9._:/@+\[\]-]{0,127}", model
     ):
         raise ConfigError(f"AI model: invalid model name {model!r}")
-    timeout = (
+    raw_timeout = (
         args.ai_timeout
         if args.ai_timeout is not None
-        else (_env_pos_int("LUCILLE_AI_TIMEOUT") or base.timeout)
+        else (_env_pos_int("LUCILLE_AI_TIMEOUT", max_value=MAX_TIMEOUT) or base.timeout)
     )
-    if timeout <= 0:
-        raise ConfigError("AI timeout must be a positive integer")
-    max_turns = _env_pos_int("LUCILLE_AI_MAX_TURNS") or base.max_turns
+    timeout = _check_bounded_int(raw_timeout, "AI timeout", MAX_TIMEOUT)
+    raw_max_turns = (
+        _env_pos_int("LUCILLE_AI_MAX_TURNS", max_value=MAX_MAX_TURNS) or base.max_turns
+    )
+    max_turns = _check_bounded_int(raw_max_turns, "AI max_turns", MAX_MAX_TURNS)
     return AIConfig(
         engine=engine,
         model=model,
@@ -280,7 +298,7 @@ def _cmd_improve(args: argparse.Namespace) -> int:
         _emit_improve_error(args, exc.message, code=exc.code)
         return FINDINGS
     except ImproveError as exc:
-        _emit_improve_error(args, exc.message)
+        _emit_improve_error(args, exc.message, code="improve_error")
         return exc.exit_code
     except SourceEncodingError as exc:
         _emit_improve_error(args, str(exc), code="encoding_error")
@@ -289,7 +307,7 @@ def _cmd_improve(args: argparse.Namespace) -> int:
         _emit_improve_error(args, str(exc), code="toolchain_error")
         return FINDINGS
     except OSError as exc:
-        _emit_improve_error(args, str(exc))
+        _emit_improve_error(args, str(exc), code="io_error")
         return FINDINGS
 
     if getattr(args, "json", False):

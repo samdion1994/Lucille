@@ -22,7 +22,9 @@ import json
 import logging
 import math
 import os
+import re
 import struct
+import tempfile
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -62,6 +64,19 @@ MAX_DESC_CHARS = 200
 
 _EXACT = Context(prec=1000)
 _MAX_SCALED_DIGITS = 1000
+
+_OVERLAY_SELECTOR_RE = re.compile(
+    r";\s*every record is\s+([A-Z0-9][A-Z0-9_-]*)\b.*,\s*the type\s+",
+    re.IGNORECASE,
+)
+_ANSI_ESCAPE_RE = re.compile(
+    r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-_]"
+)
+_UNSAFE_CTRL_RE = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f"
+    r"\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]"
+)
+_CSV_FORMULA_PREFIXES: tuple[str, ...] = ("=", "+", "@", "\t", "\r")
 
 _UNEDITABLE_USAGES: frozenset[str] = frozenset(
     {
@@ -243,7 +258,8 @@ def _query_rows(
     con: scan_api.DbConnection, sql: str, params: Iterable[Any] = ()
 ) -> list[Any]:
     try:
-        return list(con.execute(sql, tuple(params)).fetchall())
+        with scan_api.guarded_read(con, "testdata_ai_read"):
+            return list(con.execute(sql, tuple(params)).fetchall())
     except scan_api.DB_ERRORS as exc:
         logger.debug(
             "ignoring missing optional scan table/query: %s", exc, exc_info=True
@@ -350,15 +366,47 @@ def _overlaps(span: tuple[int, int], protected: Sequence[tuple[int, int]]) -> bo
     )
 
 
+def _overlay_selectors(caveats: Sequence[str]) -> set[str]:
+    """Record-type discriminator field names pinned by ``CopybookDataGenerator._numeric_overlay``."""
+    names: set[str] = set()
+    for caveat in caveats:
+        match = _OVERLAY_SELECTOR_RE.search(caveat)
+        if match:
+            names.add(match.group(1).upper())
+    return names
+
+
+def _build_field_index(
+    editable: Sequence[EditableField], name_counts: Counter[str]
+) -> dict[str, EditableField]:
+    by_name: dict[str, EditableField] = {}
+    for ef in editable:
+        by_name[ef.column.upper()] = ef
+        if not getattr(ef.spec, "subscripts", ()):
+            qname = str(getattr(ef.spec, "qualified_name", "") or "").upper()
+            if qname:
+                by_name.setdefault(qname, ef)
+        short = str(ef.spec.name).upper()
+        if name_counts[short] == 1:
+            by_name.setdefault(short, ef)
+    return by_name
+
+
 def _classify_fields(
     table: build_module.Table,
     plan: plan_module.Plan,
+    *,
+    mask_pii: bool = False,
 ) -> tuple[list[EditableField], list[str], dict[str, EditableField]]:
     dataset = table.layout.dataset
     protected = _protected_spans(table.layout, plan)
     digit_spans = {
         (col.offset, col.length) for col in plan.digits if col.dataset == dataset
     }
+    pii_indices = (
+        set(cobol_api.classify_fields(table.data.fields)) if mask_pii else set()
+    )
+    selectors = _overlay_selectors(getattr(table.data, "caveats", ()))
     editable: list[EditableField] = []
     locked: list[str] = []
     name_counts: Counter[str] = Counter()
@@ -372,10 +420,13 @@ def _classify_fields(
     ):
         if getattr(spec, "is_filler", False) or span[1] <= 0:
             continue
-        if _normalized_usage(spec) in _UNEDITABLE_USAGES:
-            locked.append(str(spec.column))
-            continue
-        if _overlaps(span, protected):
+        is_locked = (
+            _normalized_usage(spec) in _UNEDITABLE_USAGES
+            or _overlaps(span, protected)
+            or idx in pii_indices
+            or str(spec.name).upper() in selectors
+        )
+        if is_locked:
             locked.append(str(spec.column))
             continue
         editable.append(
@@ -388,16 +439,7 @@ def _classify_fields(
             )
         )
 
-    by_name: dict[str, EditableField] = {}
-    for ef in editable:
-        by_name[ef.column.upper()] = ef
-        qname = str(getattr(ef.spec, "qualified_name", "") or "").upper()
-        if qname:
-            by_name.setdefault(qname, ef)
-        short = str(ef.spec.name).upper()
-        if name_counts[short] == 1:
-            by_name.setdefault(short, ef)
-    return editable, locked, by_name
+    return editable, locked, _build_field_index(editable, name_counts)
 
 
 def _layout_hash(
@@ -451,6 +493,11 @@ def _rules_hash(rules: Sequence[RuleRecord]) -> str:
     return hashlib.sha256(blob).hexdigest()[:24]
 
 
+def _text_max_chars(spec: Any) -> int:
+    char_pos = int(getattr(spec, "character_positions", 0) or 0)
+    return char_pos if char_pos > 0 else int(spec.size)
+
+
 def _field_line(ef: EditableField) -> str:
     spec = ef.spec
     pic = spec.picture or "NONE"
@@ -461,7 +508,7 @@ def _field_line(ef: EditableField) -> str:
         sign = "signed" if spec.is_signed else "unsigned"
         parts.append(f"{sign}, {spec.integer_digits} int, {spec.decimal_digits} dec")
     else:
-        parts.append(f"max_len={spec.size}")
+        parts.append(f"max_len={_text_max_chars(spec)}")
     if ef.digits_only:
         parts.append("digits-only")
     cond = list(spec.condition_values or ())
@@ -514,6 +561,8 @@ def _build_targets(
     context: DBContext,
     seed: int,
     max_scenarios: int,
+    *,
+    mask_pii: bool = False,
 ) -> list[DatasetTarget]:
     targets: list[DatasetTarget] = []
     for number, layout in enumerate(plan.layouts):
@@ -526,7 +575,7 @@ def _build_targets(
             continue
         if _has_key_misfit(layout, table):
             continue
-        editable, locked, by_name = _classify_fields(table, plan)
+        editable, locked, by_name = _classify_fields(table, plan, mask_pii=mask_pii)
         if not editable:
             continue
         rules = list(context.rules_by_dataset.get(layout.dataset, ()))
@@ -568,12 +617,15 @@ def _coerce_raw(raw: Any) -> str | None:
     return text
 
 
-def _fits_binary(scaled: int, spec: Any) -> bool:
-    digits = max(
-        1,
-        int(getattr(spec, "integer_digits", 0) or 0)
-        + int(getattr(spec, "decimal_digits", 0) or 0),
-    )
+def _stored_digits(spec: Any) -> int:
+    int_digits = int(getattr(spec, "integer_digits", 0) or 0)
+    dec_digits = int(getattr(spec, "decimal_digits", 0) or 0)
+    scaling = int(getattr(spec, "scaling_positions", 0) or 0)
+    return int_digits + dec_digits - abs(scaling)
+
+
+def _fits_binary(scaled: int, spec: Any, stored: int | None = None) -> bool:
+    digits = max(1, _stored_digits(spec) if stored is None else stored)
     width = 2 if digits <= 4 else (4 if digits <= 9 else 8)
     bits = width * 8
     if spec.is_signed:
@@ -625,11 +677,11 @@ def _validate_numeric(spec: Any, text: str, usage: str) -> str | None:
     scaled_int = int(scaled_dec)
     if scaling > 0 and scaled_int % (10**scaling) != 0:
         return None
-    stored_digits = int_digits + dec_digits + scaling
-    if stored_digits <= 0 or abs(scaled_int) >= 10**stored_digits:
+    stored = int_digits + dec_digits - abs(scaling)
+    unit_val = scaled_int // (10**scaling) if scaling > 0 else scaled_int
+    if stored <= 0 or abs(unit_val) >= 10**stored:
         return None
-    binary_val = scaled_int // (10**scaling) if scaling > 0 else scaled_int
-    if usage in _BINARY_USAGES and not _fits_binary(binary_val, spec):
+    if usage in _BINARY_USAGES and not _fits_binary(unit_val, spec, stored):
         return None
     return _format_numeric(value, dec_digits)
 
@@ -653,12 +705,16 @@ def _validate_float(text: str, usage: str) -> str | None:
 
 
 def _validate_text(spec: Any, text: str, *, cat: str, digits_only: bool) -> str | None:
-    if len(text) > int(spec.size):
+    max_len = _text_max_chars(spec)
+    if len(text) > max_len:
         return None
     if digits_only:
         if not text or not text.isascii() or not text.isdigit():
             return None
-        return text.zfill(int(spec.size))
+        return text.zfill(max_len)
+    stripped = text.lstrip(" ")
+    if stripped and stripped[0] in _CSV_FORMULA_PREFIXES:
+        return None
     if cat == "alphabetic" and any(
         ch != " " and not ("A" <= ch <= "Z" or "a" <= ch <= "z") for ch in text
     ):
@@ -699,21 +755,61 @@ def validate_field_value(ef: EditableField, raw: Any) -> str | None:
 # -- Cache hygiene & persistence ----------------------------------------------
 
 
+def _os_ancestor_symlinks() -> frozenset[Path]:
+    """OS-level root/temp symlinks (e.g. macOS ``/tmp``, ``/var``, ``/etc``)."""
+    prefixes: set[Path] = set()
+    for base in (Path("/tmp"), Path("/var"), Path("/etc"), Path(tempfile.gettempdir())):
+        if not base.is_absolute():
+            continue
+        cur = Path(base.anchor)
+        for part in base.parts[1:]:
+            cur = cur / part
+            if cur.is_symlink():
+                prefixes.add(cur)
+    return frozenset(prefixes)
+
+
+def _walk_uncollapsed(
+    base: Path,
+    parts: Sequence[str],
+    *,
+    label: str,
+    skip_symlinks: frozenset[Path] = frozenset(),
+) -> Path:
+    """Walk raw uncollapsed *parts* from *base*, refusing symlinks before ``..``."""
+    cur = base
+    last = len(parts) - 1
+    for idx, part in enumerate(parts):
+        if part == "..":
+            cur = cur.parent
+            continue
+        cur = cur / part
+        if cur.is_symlink():
+            if idx < last and cur in skip_symlinks:
+                cur = cur.resolve()
+                continue
+            raise OSError(f"refusing to follow symlink in {label}: {cur}")
+    return cur
+
+
 def check_safe_dir(out: Path) -> None:
-    """Refuse a symlink at *out* or any intermediate segment below cwd."""
+    """Refuse a symlink at *out* or any uncollapsed intermediate segment."""
     if out.is_symlink():
         raise OSError(f"refusing to follow symlink output directory: {out}")
-    if not out.is_absolute():
-        abs_cwd = Path(os.path.abspath(Path.cwd()))
-        abs_out = Path(os.path.abspath(out))
-        if abs_out.is_relative_to(abs_cwd):
-            cur = abs_cwd
-            for part in abs_out.relative_to(abs_cwd).parts:
-                cur = cur / part
-                if cur.is_symlink():
-                    raise OSError(f"refusing to follow symlink under {abs_cwd}: {out}")
-            if not is_within_directory(abs_out, abs_cwd):
-                raise OSError(f"output path escapes {abs_cwd}: {out}")
+    if out.is_absolute():
+        _walk_uncollapsed(
+            Path(out.anchor),
+            out.parts[1:],
+            label=f"output path {out}",
+            skip_symlinks=_os_ancestor_symlinks(),
+        )
+        return
+    resolved_cwd = Path.cwd().resolve()
+    _walk_uncollapsed(resolved_cwd, out.parts, label=f"output path {out}")
+    abs_cwd = Path(os.path.abspath(Path.cwd()))
+    abs_out = Path(os.path.abspath(out))
+    if abs_out.is_relative_to(abs_cwd) and not is_within_directory(abs_out, abs_cwd):
+        raise OSError(f"output path escapes {abs_cwd}: {out}")
 
 
 def _check_safe_cache_path(path: Path, out: Path) -> None:
@@ -723,11 +819,7 @@ def _check_safe_cache_path(path: Path, out: Path) -> None:
         rel = path.relative_to(out)
     except ValueError as exc:
         raise OSError(f"cache path escapes {out}: {path}") from exc
-    cur = out
-    for part in rel.parts:
-        cur = cur / part
-        if cur.is_symlink():
-            raise OSError(f"refusing to follow symlink under {out}: {rel}")
+    _walk_uncollapsed(out.resolve(), rel.parts, label=f"cache path under {out}")
     if not is_within_directory(path, out):
         raise OSError(f"cache path escapes {out}: {rel}")
 
@@ -739,6 +831,8 @@ def _cache_key(
     engine: str,
     model: str | None,
     max_scenarios: int = MAX_SCENARIOS_PER_DATASET,
+    *,
+    mask_pii: bool = False,
 ) -> str:
     blob = json.dumps(
         {
@@ -749,6 +843,7 @@ def _cache_key(
             "engine": engine,
             "model": model or "",
             "max_scenarios": max_scenarios,
+            "mask_pii": mask_pii,
         },
         sort_keys=True,
         separators=(",", ":"),
@@ -788,10 +883,16 @@ def _save_cache(path: Path, entries: dict[str, dict[str, Any]], out: Path) -> No
 # -- Response validation, batching, and orchestration -------------------------
 
 
+def _strip_unsafe_chars(text: str) -> str:
+    """Strip ANSI escape sequences, C0/DEL/C1 controls, and Unicode bidi overrides."""
+    return _UNSAFE_CTRL_RE.sub("", _ANSI_ESCAPE_RE.sub("", text))
+
+
 def _clean_text(value: Any, limit: int) -> str:
     if not isinstance(value, str):
         return ""
-    return " ".join(value.split())[:limit].rstrip()
+    cleaned = _strip_unsafe_chars(value)
+    return " ".join(cleaned.split())[:limit].rstrip()
 
 
 def _validate_scenario_fields(
@@ -937,7 +1038,8 @@ def _apply_batch(
     for row in raw_datasets:
         if not isinstance(row, dict):
             continue
-        ds_raw = str(row.get("dataset") or "").strip()
+        raw_ds = row.get("dataset")
+        ds_raw = _clean_text(str(raw_ds) if raw_ds is not None else "", MAX_REF_CHARS)
         target = by_dataset.get(ds_raw.upper())
         if target is None:
             report.rejected_datasets.append(ds_raw)
@@ -969,6 +1071,60 @@ def _effective_budget(engine: str) -> int:
     return raw
 
 
+def _run_ai_batches(
+    pending: list[DatasetTarget],
+    *,
+    engine: str,
+    command: list[str],
+    config: AIConfig,
+    keys: Mapping[str, str],
+    rows: int,
+    batch_size: int,
+    cache: dict[str, dict[str, Any]],
+    cache_path: Path,
+    out: Path,
+    report: AIValuesReport,
+    row_overrides: dict[str, list[dict[int, str]]],
+) -> None:
+    budget = _effective_budget(engine)
+    batches = _chunk_by_budget(pending, batch_size, budget)
+    if not batches:
+        return
+    # Run allow_read=False CLI calls from an empty temporary directory so
+    # coding-agent CLIs cannot auto-discover repository dotfiles or configs.
+    with tempfile.TemporaryDirectory(prefix="lucille-ai-td-") as isolated_dir:
+        isolated_cwd = Path(isolated_dir)
+        for batch in batches:
+            prompt = "\n\n".join(_truncate_digest(t.digest, budget) for t in batch)
+            result = run_structured(
+                StructuredRequest(
+                    prompt=prompt,
+                    instructions=_AI_INSTRUCTIONS,
+                    schema=AI_VALUES_SCHEMA,
+                    allow_read=False,
+                ),
+                engine=engine,
+                command=command,
+                cwd=isolated_cwd,
+                model=config.model,
+                timeout=config.timeout,
+                max_turns=config.max_turns,
+            )
+            report.batches += 1
+            if _apply_batch(
+                result.data,
+                batch,
+                keys,
+                rows=rows,
+                engine=engine,
+                model=config.model,
+                cache=cache,
+                report=report,
+                row_overrides=row_overrides,
+            ):
+                _save_cache(cache_path, cache, out)
+
+
 def synthesize_values(
     plan: plan_module.Plan,
     context: DBContext,
@@ -980,12 +1136,13 @@ def synthesize_values(
     seed: int,
     use_cache: bool = True,
     batch_size: int = DEFAULT_BATCH_SIZE,
+    mask_pii: bool = False,
 ) -> AIValuesPlan:
     """Synthesize and validate rule-targeted row overrides for *plan*."""
     cache_path = out / CACHE_FILE
     _check_safe_cache_path(cache_path, out)
     max_scenarios = min(max(1, rows), MAX_SCENARIOS_PER_DATASET)
-    targets = _build_targets(plan, context, seed, max_scenarios)
+    targets = _build_targets(plan, context, seed, max_scenarios, mask_pii=mask_pii)
     if not targets:
         return AIValuesPlan(
             row_overrides={},
@@ -1007,6 +1164,7 @@ def synthesize_values(
             engine,
             config.model,
             max_scenarios,
+            mask_pii=mask_pii,
         )
         keys[dataset] = key
         hit, bad = _cached_scenarios(cache.get(dataset), key, target)
@@ -1017,36 +1175,20 @@ def synthesize_values(
         else:
             pending.append(target)
 
-    budget = _effective_budget(engine)
-    for batch in _chunk_by_budget(pending, batch_size, budget):
-        prompt = "\n\n".join(_truncate_digest(t.digest, budget) for t in batch)
-        result = run_structured(
-            StructuredRequest(
-                prompt=prompt,
-                instructions=_AI_INSTRUCTIONS,
-                schema=AI_VALUES_SCHEMA,
-                allow_read=False,
-            ),
-            engine=engine,
-            command=command,
-            cwd=repo,
-            model=config.model,
-            timeout=config.timeout,
-            max_turns=config.max_turns,
-        )
-        report.batches += 1
-        if _apply_batch(
-            result.data,
-            batch,
-            keys,
-            rows=rows,
-            engine=engine,
-            model=config.model,
-            cache=cache,
-            report=report,
-            row_overrides=row_overrides,
-        ):
-            _save_cache(cache_path, cache, out)
+    _run_ai_batches(
+        pending,
+        engine=engine,
+        command=command,
+        config=config,
+        keys=keys,
+        rows=rows,
+        batch_size=batch_size,
+        cache=cache,
+        cache_path=cache_path,
+        out=out,
+        report=report,
+        row_overrides=row_overrides,
+    )
 
     if pending:
         live = {t.layout.dataset for t in targets}

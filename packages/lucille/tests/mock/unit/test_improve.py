@@ -1481,13 +1481,18 @@ def test_p2_json_errors_for_encoding_toolchain_and_malformed_config(
     assert tc_doc["ok"] is False
     assert tc_doc["code"] == "toolchain_error"
 
-    # Malformed lucille.toml caught in cli/main.py:_run_parsed -> pure JSON stdout
+    # Malformed lucille.toml caught in cli/main.py:_run_parsed -> exit 2 (USAGE)
+    # with consistent JSON code and text-mode stderr.
     monkeypatch.chdir(tmp_path)
     (tmp_path / "lucille.toml").write_text("[mock\nbroken", encoding="utf-8")
-    assert main(["improve", str(cut), "--json"]) == 1
+    assert main(["improve", str(cut), "--json"]) == 2
     cfg_doc = json.loads(capsys.readouterr().out)
     assert cfg_doc["ok"] is False
     assert cfg_doc["code"] == "config_error"
+    assert main(["improve", str(cut)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "lu mock improve:" in captured.err
 
 
 def test_nits_comment_and_paragraph_filtering_and_no_config_flag(
@@ -1711,3 +1716,1033 @@ def test_ast_safety_helper_direct_edge_cases() -> None:
         perform_target="MAIN",
     )
     assert _check_case_ast_safety(suite, bad_case, ("p1",)) is not None
+
+
+# -- Hardening regression tests (audit #51 / #52) -----------------------------
+
+
+@pytest.mark.parametrize(
+    ("label", "cut_block"),
+    [
+        # P0 #1: Directive grafting onto suite.test_cases[-2]
+        (
+            "graft EXPECT onto previous case",
+            'EXPECT WS-DISCOUNT TO BE 999 CALL "EXT" USING WS-AMOUNT\n'
+            'TESTCASE "grafted-expect"\n'
+            "    MOVE 100 TO WS-AMOUNT\n"
+            "    PERFORM CALC-DISCOUNT\n"
+            "    EXPECT WS-DISCOUNT TO BE 15",
+        ),
+        (
+            "graft MOCK onto previous case",
+            "MOCK PARAGRAPH CALC-DISCOUNT\n"
+            '    CALL "EXT" USING WS-AMOUNT\n'
+            "    MOVE 1 TO WS-DISCOUNT\n"
+            "END-MOCK\n"
+            'TESTCASE "grafted-mock"\n'
+            "    MOVE 100 TO WS-AMOUNT\n"
+            "    PERFORM CALC-DISCOUNT\n"
+            "    EXPECT WS-DISCOUNT TO BE 15",
+        ),
+        # P0 #2: Subscripted target/data-name/column/capture COPY/REPLACE injection
+        (
+            "MOVE target subscript REPLACE injection",
+            'TESTCASE "sub-move-replace"\n'
+            '    MOVE "2" TO WS-AMOUNT(1:1 REPLACE ==RETURN-CODE== BY ==RETURN-CODE CALL "EXT"==.)\n'
+            "    PERFORM CALC-DISCOUNT\n"
+            "    EXPECT WS-DISCOUNT TO BE 15",
+        ),
+        (
+            "EXPECT data-name subscript COPY injection",
+            'TESTCASE "sub-expect-copy"\n'
+            "    MOVE 100 TO WS-AMOUNT\n"
+            "    PERFORM CALC-DISCOUNT\n"
+            '    EXPECT WS-AMOUNT(1:1 COPY "OTHER".) TO BE "2"',
+        ),
+        (
+            "MOVE target subscript keyword COPY",
+            'TESTCASE "sub-move-kw"\n'
+            "    MOVE 1 TO WS-AMOUNT(COPY)\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "multi-call step target subscript injection",
+            'TESTCASE "sub-step-copy"\n'
+            '    MOVE 1 TO WS-AMOUNT(1:1 COPY "OTHER".)\n'
+            "    PERFORM CALC-DISCOUNT\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "ROWS column subscript COPY injection",
+            'TESTCASE "sub-rows-copy"\n'
+            '    MOCK SQL "SELECT"\n'
+            '        ROWS ( WS-DISCOUNT(1:1 COPY "OTHER".) = 1 )\n'
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "TERMINAL column subscript REPLACE injection",
+            'TESTCASE "sub-term-replace"\n'
+            '    MOCK CALL "SUB" ROWS\n'
+            "        ( WS-DISCOUNT = 1 )\n"
+            "        TERMINAL ( WS-DISCOUNT(1:1 REPLACE ==A== BY ==B==.) = 0 )\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "CAPTURE target subscript COPY injection",
+            'TESTCASE "sub-capture-copy"\n'
+            '    MOCK CALL "SUB"\n'
+            '        CAPTURE ARG 1 INTO WS-AMOUNT(1:1 COPY "OTHER".)\n'
+            "        MOVE 1 TO WS-DISCOUNT\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        # P0 #3: Multi-statement smuggling, >> directives, dangerous verbs, UT-* tampering, unterminated quotes
+        (
+            "MOVE multi-statement SET ENVIRONMENT smuggling",
+            'TESTCASE "move-smuggle-env"\n'
+            '    MOVE "2" TO WS-AMOUNT SET ENVIRONMENT "FOO" TO "BAR" ADD 0 TO WS-DISCOUNT\n'
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "EXPECT multi-statement CALL smuggling",
+            'TESTCASE "expect-smuggle-call"\n'
+            "    MOVE 100 TO WS-AMOUNT\n"
+            "    PERFORM CALC-DISCOUNT\n"
+            '    EXPECT WS-DISCOUNT TO BE 999 CALL "EXT" USING WS-AMOUNT',
+        ),
+        (
+            "MOCK body >>SOURCE compiler directive",
+            'TESTCASE "mock-dir-source"\n'
+            '    MOCK CALL "SUB"\n'
+            "        >>SOURCE FORMAT IS FIXED\n"
+            "        MOVE 1 TO WS-DISCOUNT\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "MOCK body >>SET compiler directive",
+            'TESTCASE "mock-dir-set"\n'
+            '    MOCK CALL "SUB"\n'
+            "        >>SET CONSTANT FOO 1\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "MOCK body XML PARSE control-flow hijack",
+            'TESTCASE "mock-xml-parse"\n'
+            '    MOCK CALL "SUB"\n'
+            "        XML PARSE WS-TIER PROCESSING PROCEDURE CALC-DISCOUNT\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "MOCK body ALTER control-flow hijack",
+            'TESTCASE "mock-alter"\n'
+            '    MOCK CALL "SUB"\n'
+            "        ALTER MAIN-PARA TO PROCEED TO CALC-DISCOUNT\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "MOCK body SET ENVIRONMENT",
+            'TESTCASE "mock-set-env"\n'
+            '    MOCK CALL "SUB"\n'
+            '        SET ENVIRONMENT "FOO" TO "BAR"\n'
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "MOCK body SET ADDRESS OF",
+            'TESTCASE "mock-set-addr"\n'
+            '    MOCK CALL "SUB"\n'
+            "        SET ADDRESS OF WS-TIER TO NULL\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "MOCK body ALLOCATE",
+            'TESTCASE "mock-allocate"\n'
+            '    MOCK CALL "SUB"\n'
+            "        ALLOCATE 10 CHARACTERS RETURNING WS-TIER\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "MOCK body FREE",
+            'TESTCASE "mock-free"\n'
+            '    MOCK CALL "SUB"\n'
+            "        FREE WS-TIER\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "MOCK body CHAIN",
+            'TESTCASE "mock-chain"\n'
+            '    MOCK CALL "SUB"\n'
+            '        CHAIN "EVIL"\n'
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "MOCK body UT-FAIL-COUNT tampering via MOVE",
+            'TESTCASE "mock-ut-fail-move"\n'
+            '    MOCK CALL "SUB"\n'
+            "        MOVE 0 TO UT-FAIL-COUNT\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "MOCK body UT-CURRENT-CASE tampering",
+            'TESTCASE "mock-ut-current"\n'
+            '    MOCK CALL "SUB"\n'
+            '        MOVE "002" TO UT-CURRENT-CASE\n'
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "MOCK body UT-EARLY-EXIT tampering",
+            'TESTCASE "mock-ut-early"\n'
+            '    MOCK CALL "SUB"\n'
+            '        MOVE "Y" TO UT-EARLY-EXIT\n'
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "MOCK body UT-FAIL-COUNT tampering via ADD",
+            'TESTCASE "mock-ut-fail-add"\n'
+            '    MOCK CALL "SUB"\n'
+            "        ADD 1 TO UT-FAIL-COUNT\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "MOCK body UT-FAIL-COUNT tampering via COMPUTE",
+            'TESTCASE "mock-ut-fail-compute"\n'
+            '    MOCK CALL "SUB"\n'
+            "        COMPUTE UT-FAIL-COUNT = 0\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "MOCK body UT-FAIL-COUNT tampering via INITIALIZE",
+            'TESTCASE "mock-ut-fail-init"\n'
+            '    MOCK CALL "SUB"\n'
+            "        INITIALIZE UT-FAIL-COUNT\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "top-level setup MOVE UT-FAIL-COUNT tampering",
+            'TESTCASE "setup-ut-fail"\n'
+            "    MOVE 0 TO UT-FAIL-COUNT\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "CAPTURE into UT-FAIL-COUNT tampering",
+            'TESTCASE "capture-ut-fail"\n'
+            '    MOCK CALL "SUB"\n'
+            "        CAPTURE ARG 1 INTO UT-FAIL-COUNT\n"
+            "        MOVE 1 TO WS-DISCOUNT\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "MOCK body unterminated quote",
+            'TESTCASE "mock-unterminated-quote"\n'
+            '    MOCK CALL "SUB"\n'
+            '        MOVE "unterminated TO WS-TIER\n'
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "MOCK body cross-line quote smuggling",
+            'TESTCASE "mock-cross-line-quote"\n'
+            '    MOCK CALL "SUB"\n'
+            '        MOVE "open\n'
+            '        CALL "EXT" USING WS-AMOUNT "\n'
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "ANSI escape in TESTCASE name",
+            'TESTCASE "evil\x1b[31mred"\n'
+            "    MOVE 100 TO WS-AMOUNT\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "Unicode bidi override in TESTCASE name",
+            'TESTCASE "evil\u202ename"\n'
+            "    MOVE 100 TO WS-AMOUNT\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        # P1 #2 (#63): IF/WHEN/COMPUTE smuggling, EXHIBIT marker spoofing, Report Writer I/O, unmatched nesting
+        (
+            "IF smuggling EXHIBIT harness marker spoofing",
+            'TESTCASE "if-exhibit-spoof"\n'
+            '    MOCK CALL "SUB"\n'
+            '        IF WS-TIER = "1" EXHIBIT "__LUCILLE__ CASE 002 END"\n'
+            "        END-IF\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "IF smuggling INITIATE report writer I/O",
+            'TESTCASE "if-initiate"\n'
+            '    MOCK CALL "SUB"\n'
+            '        IF WS-TIER = "1" INITIATE RPT-1\n'
+            "        END-IF\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "IF smuggling GENERATE report writer I/O",
+            'TESTCASE "if-generate"\n'
+            '    MOCK CALL "SUB"\n'
+            '        IF WS-TIER = "1" GENERATE RPT-1\n'
+            "        END-IF\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "IF smuggling TERMINATE report writer I/O",
+            'TESTCASE "if-terminate"\n'
+            '    MOCK CALL "SUB"\n'
+            '        IF WS-TIER = "1" TERMINATE RPT-1\n'
+            "        END-IF\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "COMPUTE smuggling ON SIZE ERROR EXHIBIT",
+            'TESTCASE "compute-on-size-error"\n'
+            '    MOCK CALL "SUB"\n'
+            "        COMPUTE WS-DISCOUNT = 1 ON SIZE ERROR EXHIBIT WS-AMOUNT\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "IF smuggling READY TRACE",
+            'TESTCASE "if-ready-trace"\n'
+            '    MOCK CALL "SUB"\n'
+            '        IF WS-TIER = "1" READY TRACE\n'
+            "        END-IF\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "IF smuggling RAISE EXCEPTION",
+            'TESTCASE "if-raise-exc"\n'
+            '    MOCK CALL "SUB"\n'
+            '        IF WS-TIER = "1" RAISE EXCEPTION EC-ALL\n'
+            "        END-IF\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "IF smuggling COMMIT",
+            'TESTCASE "if-commit"\n'
+            '    MOCK CALL "SUB"\n'
+            '        IF WS-TIER = "1" COMMIT\n'
+            "        END-IF\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "IF smuggling adjacent unknown verb token",
+            'TESTCASE "if-adjacent-operands"\n'
+            '    MOCK CALL "SUB"\n'
+            '        IF WS-TIER = "1" FOOBAR "X"\n'
+            "        END-IF\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "COMPUTE smuggling adjacent operands without operator",
+            'TESTCASE "compute-adjacent-operands"\n'
+            '    MOCK CALL "SUB"\n'
+            "        COMPUTE WS-DISCOUNT = 1 WS-AMOUNT\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "unmatched END-EVALUATE breaking out of harness EVALUATE",
+            'TESTCASE "unmatched-end-evaluate"\n'
+            '    MOCK CALL "SUB"\n'
+            "        MOVE 1 TO WS-DISCOUNT\n"
+            "        END-EVALUATE\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "unmatched ELSE in MOCK body",
+            'TESTCASE "unmatched-else"\n'
+            '    MOCK CALL "SUB"\n'
+            "        ELSE\n"
+            "        MOVE 1 TO WS-DISCOUNT\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "unmatched END-IF in MOCK body",
+            'TESTCASE "unmatched-end-if"\n'
+            '    MOCK CALL "SUB"\n'
+            "        END-IF\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "unmatched WHEN OTHER outside EVALUATE",
+            'TESTCASE "unmatched-when"\n'
+            '    MOCK CALL "SUB"\n'
+            "        WHEN OTHER\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+        (
+            "unclosed IF block in MOCK body",
+            'TESTCASE "unclosed-if"\n'
+            '    MOCK CALL "SUB"\n'
+            '        IF WS-TIER = "1"\n'
+            "            MOVE 1 TO WS-DISCOUNT\n"
+            "    END-MOCK\n"
+            "    PERFORM CALC-DISCOUNT",
+        ),
+    ],
+)
+def test_p0_hardening_rejects_all_verified_exploits(
+    tmp_path: Path, label: str, cut_block: str
+) -> None:
+    src, cut = _write_sample_pair(tmp_path)
+    outcome = _base_outcome(
+        src, cut, [MutantResult(mutant=MUTANT_REL, status="survived")]
+    )
+    fake_claude = _make_fake_claude(
+        tmp_path,
+        [
+            {
+                "cases": [
+                    {
+                        "mutant_id": "M001",
+                        "name": f"raw\x1b[31m-{label}\u202e",
+                        "reason": "exploit\x1b[0m\u202eattempt",
+                        "cut_block": cut_block,
+                    }
+                ]
+            }
+        ],
+    )
+    judge = FakeJudge(outcome=outcome)
+    report = improve_suite(
+        src,
+        cut,
+        ai_config=AIConfig(engine="claude", claude=str(fake_claude)),
+        options=ImproveOptions(dry_run=True),
+        judge=judge,
+    )
+    assert report.kept == [], f"{label} MUST be rejected"
+    assert report.rejection_counts() == {"syntax": 1}
+    assert judge.baseline_calls == []
+    assert judge.mutant_calls == []
+    # Control/ANSI/bidi chars must be stripped from reported RejectedCandidate fields.
+    rej = report.rejected[0]
+    assert "\x1b" not in rej.name
+    assert "\u202e" not in rej.name
+
+
+def test_p0_hardening_allows_safe_allowlisted_mock_bodies_and_expressions(
+    tmp_path: Path,
+) -> None:
+    """Allowlisted MOCK setup verbs, UT-MOCK-STATUS, subscripts, and safe EXPECT forms pass."""
+    src, cut = _write_sample_pair(tmp_path)
+    outcome = _base_outcome(
+        src, cut, [MutantResult(mutant=MUTANT_REL, status="survived")]
+    )
+    safe_block = (
+        "*> leading comment before TESTCASE is allowed\n"
+        'TESTCASE "safe allowlisted expressions"\n'
+        '    MOCK CALL "SUB"\n'
+        "        CAPTURE ARG 1 INTO UT-CAP-IN\n"
+        '        MOVE "00" TO UT-MOCK-STATUS\n'
+        '        MOVE X"00" TO WS-TIER(1:1)\n'
+        "        SET WS-FLAG-OK TO TRUE\n"
+        "        ADD 1 TO WS-AMOUNT\n"
+        "        SUBTRACT 1 FROM WS-AMOUNT\n"
+        "        MULTIPLY 2 BY WS-AMOUNT GIVING WS-DISCOUNT ROUNDED\n"
+        "        DIVIDE 2 INTO WS-DISCOUNT\n"
+        "        COMPUTE WS-DISCOUNT = (WS-AMOUNT + 5) * 2\n"
+        "        INITIALIZE WS-TIER\n"
+        '        IF WS-TIER = "HIGH" AND WS-AMOUNT >= 100\n'
+        "            CONTINUE\n"
+        "        ELSE\n"
+        '            MOVE ALL "0" TO WS-TIER\n'
+        "        END-IF\n"
+        "        EVALUATE SITE-TALLY\n"
+        "            WHEN 1\n"
+        "                MOVE 15 TO WS-DISCOUNT\n"
+        "            WHEN OTHER\n"
+        "                MOVE 0 TO WS-DISCOUNT\n"
+        "        END-EVALUATE\n"
+        "    END-MOCK\n"
+        "    MOVE 100 TO WS-AMOUNT\n"
+        "    PERFORM CALC-DISCOUNT\n"
+        "    EXPECT WS-DISCOUNT TO BE GREATER THAN 0 AND < 100\n"
+        '    EXPECT WS-TIER TO BE "HIGH" OR "BASE"\n'
+        "    EXPECT WS-DISCOUNT TO BE NUMERIC"
+    )
+    fake_claude = _make_fake_claude(
+        tmp_path,
+        [
+            {
+                "cases": [
+                    {
+                        "mutant_id": "M001",
+                        "name": "safe allowlisted expressions",
+                        "reason": "kills rel-swap",
+                        "cut_block": safe_block,
+                    }
+                ]
+            }
+        ],
+    )
+    judge = FakeJudge(outcome=outcome)
+    report = improve_suite(
+        src,
+        cut,
+        ai_config=AIConfig(engine="claude", claude=str(fake_claude)),
+        options=ImproveOptions(dry_run=True),
+        judge=judge,
+    )
+    assert len(report.kept) == 1
+    assert report.rejected == []
+
+
+def test_p0_baseline_suite_immutability_direct_check() -> None:
+    """Direct AST check rejects any modification to suite.test_cases[:-1]."""
+    from lucille.mock.model import ExpectDirective, MockTestCase, MockTestSuite
+    from lucille.mock.mutation.improve import _check_case_ast_safety
+
+    orig_case = MockTestCase(name="orig", perform_target="CALC-DISCOUNT")
+    tampered_orig = MockTestCase(
+        name="orig",
+        perform_target="CALC-DISCOUNT",
+        expectations=[ExpectDirective("WS-DISCOUNT", "15")],
+    )
+    new_case = MockTestCase(name="new", perform_target="CALC-DISCOUNT")
+    baseline_suite = MockTestSuite(name="s", test_cases=[orig_case])
+    tampered_suite = MockTestSuite(name="s", test_cases=[tampered_orig, new_case])
+
+    err = _check_case_ast_safety(
+        tampered_suite, new_case, (), baseline_suite=baseline_suite
+    )
+    assert err is not None
+    assert "earlier TESTCASE" in err
+
+
+def test_p1_symlink_dotdot_collapse_bypass_and_macos_root_mount(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Raw-segment check blocks link/../escaped.cut & absolute --out symlinks while allowing OS temp mounts."""
+    import tempfile as _tempfile
+
+    outside_nested = tmp_path / "outside" / "nested"
+    outside_sub = outside_nested / "sub"
+    outside_sub.mkdir(parents=True)
+    work = tmp_path / "work"
+    work.mkdir()
+    link = work / "link"
+    link.symlink_to(outside_nested)
+
+    # Relative path link/../escaped.cut MUST be caught BEFORE '..' collapses it!
+    monkeypatch.chdir(work)
+    with pytest.raises(ImproveError, match="symlink"):
+        _check_safe_write_path(Path("link/../escaped.cut"), work)
+
+    # Absolute path work/link/../escaped.cut MUST also be caught!
+    with pytest.raises(ImproveError, match="symlink"):
+        _check_safe_write_path(work / "link" / ".." / "escaped.cut", work)
+
+    # P1 #1 (#63): Absolute --out under a completely different tree (unrelated to
+    # anchor and cwd) with an intermediate symlink and existing non-symlink subdir
+    # and NO '..' MUST be refused!
+    unrelated_anchor = Path.home() / "repo" / "tests"
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ImproveError, match="symlink"):
+        _check_safe_write_path(work / "link" / "sub" / "out.cut", unrelated_anchor)
+
+    # Sibling subdir cwd=/repo/sub, --out /repo/link/sub/out.cut MUST be refused!
+    repo_root = tmp_path / "repo_tree"
+    repo_sub = repo_root / "sub"
+    repo_sub.mkdir(parents=True)
+    (repo_root / "link").symlink_to(outside_nested)
+    monkeypatch.chdir(repo_sub)
+    with pytest.raises(ImproveError, match="symlink"):
+        _check_safe_write_path(
+            repo_root / "link" / "sub" / "out.cut", repo_root / "other_anchor"
+        )
+
+    # Simulated macOS /tmp -> /private/tmp OS temp symlink via TMPDIR:
+    # cwd sits under a different tree (/repo), cut_path sits under /fake_tmp/proj.
+    private_tmp = tmp_path / "private_tmp"
+    proj_real = private_tmp / "proj"
+    proj_real.mkdir(parents=True)
+    fake_tmp = tmp_path / "fake_tmp"
+    fake_tmp.symlink_to(private_tmp)
+    repo_cwd = tmp_path / "repo"
+    repo_cwd.mkdir()
+    monkeypatch.chdir(repo_cwd)
+    monkeypatch.setenv("TMPDIR", str(fake_tmp))
+    monkeypatch.setattr(_tempfile, "tempdir", None)
+
+    mounted_anchor = fake_tmp / "proj"
+    mounted_cut = mounted_anchor / "PROG.cut"
+    mounted_cut.write_text('TESTSUITE "ok"\n', encoding="utf-8")
+
+    # Normal in-place write under an OS temp symlink mount MUST succeed!
+    _check_safe_write_path(mounted_cut, mounted_anchor, require_within_anchor=True)
+
+    # Leaf symlink at fake_tmp itself is NEVER exempted!
+    with pytest.raises(ImproveError, match="symlink"):
+        _check_safe_write_path(fake_tmp, mounted_anchor)
+
+    # A symlink INSIDE the mounted project followed by '..' MUST still be refused!
+    inner_link = mounted_anchor / "bad_link"
+    inner_link.symlink_to(outside_nested)
+    with pytest.raises(ImproveError, match="symlink"):
+        _check_safe_write_path(
+            mounted_anchor / "bad_link" / ".." / "escaped.cut",
+            mounted_anchor,
+            require_within_anchor=True,
+        )
+
+
+def test_p1_collateral_only_round_continues_to_remaining_rounds(
+    tmp_path: Path,
+) -> None:
+    """A round that only eliminates mutants via collateral kills must NOT exit early."""
+    src, cut = _write_sample_pair(tmp_path)
+    mutant_3 = Mutant(
+        line=15,
+        operator="stmt-delete",
+        original='               MOVE "HIGH" TO WS-TIER',
+        mutated="               CONTINUE",
+        description="delete MOVE HIGH",
+    )
+    outcome = _base_outcome(
+        src,
+        cut,
+        [
+            MutantResult(mutant=MUTANT_REL, status="survived"),
+            MutantResult(mutant=MUTANT_MOVE, status="survived"),
+            MutantResult(mutant=mutant_3, status="survived"),
+        ],
+    )
+    # Round 1: proposes M001 (kills M001 AND collaterally kills M002).
+    # Round 2: proposes ONLY M002 (eliminated via collateral kill -> 0 kept, 0 rejected,
+    #          but remaining shrinks from {M002, M003} to {M003}!).
+    # Round 3: MUST still run and kill M003!
+    fake_claude = _make_fake_claude(
+        tmp_path,
+        [
+            {
+                "cases": [
+                    {
+                        "mutant_id": "M001",
+                        "name": "kills m1 and m2",
+                        "reason": "round 1",
+                        "cut_block": (
+                            'TESTCASE "kills m1 and m2"\n'
+                            "    MOVE 100 TO WS-AMOUNT\n"
+                            "    PERFORM CALC-DISCOUNT\n"
+                            "    EXPECT WS-DISCOUNT TO BE 15"
+                        ),
+                    }
+                ]
+            },
+            {
+                "cases": [
+                    {
+                        "mutant_id": "M002",
+                        "name": "redundant m2",
+                        "reason": "round 2 collateral-only",
+                        "cut_block": (
+                            'TESTCASE "redundant m2"\n'
+                            "    MOVE 50 TO WS-AMOUNT\n"
+                            "    PERFORM CALC-DISCOUNT\n"
+                            "    EXPECT WS-DISCOUNT TO BE 0"
+                        ),
+                    }
+                ]
+            },
+            {
+                "cases": [
+                    {
+                        "mutant_id": "M003",
+                        "name": "kills m3",
+                        "reason": "round 3",
+                        "cut_block": (
+                            'TESTCASE "kills m3"\n'
+                            "    MOVE 150 TO WS-AMOUNT\n"
+                            "    PERFORM CALC-DISCOUNT\n"
+                            '    EXPECT WS-TIER TO BE "HIGH"'
+                        ),
+                    }
+                ]
+            },
+        ],
+    )
+
+    def _mutant_check(m: Mutant, cut_text: str) -> MutantResult:
+        if m in (MUTANT_REL, MUTANT_MOVE) and "kills m1 and m2" in cut_text:
+            return MutantResult(mutant=m, status="killed", detail="killed by r1")
+        if m == mutant_3 and "kills m3" in cut_text:
+            return MutantResult(mutant=m, status="killed", detail="killed by r3")
+        return MutantResult(mutant=m, status="survived")
+
+    judge = FakeJudge(outcome=outcome, mutant_fn=_mutant_check)
+    report = improve_suite(
+        src,
+        cut,
+        ai_config=AIConfig(engine="claude", claude=str(fake_claude)),
+        options=ImproveOptions(max_rounds=3, batch_size=5, dry_run=True),
+        judge=judge,
+    )
+    assert report.rounds_run == 3
+    assert report.collateral_killed == ["M002"]
+    assert [c.name for c in report.kept] == ["kills m1 and m2", "kills m3"]
+    assert report.updated_score == pytest.approx(1.0)
+
+
+def test_p2_batch_proposal_cap_and_isolated_ai_cwd(tmp_path: Path) -> None:
+    """AI batch proposals are capped and allow_read=False CLI runs in an empty temp dir."""
+    src, cut = _write_sample_pair(tmp_path)
+    (tmp_path / ".secret-dotfile").write_text("do not discover", encoding="utf-8")
+    outcome = _base_outcome(
+        src, cut, [MutantResult(mutant=MUTANT_REL, status="survived")]
+    )
+    # Record cwd inside the fake CLI script.
+    cwd_file = tmp_path / "recorded_cwd.txt"
+    script = tmp_path / "fake_claude_cwd.py"
+    many_cases = [
+        {
+            "mutant_id": "M999",
+            "name": f"flood-{i}",
+            "reason": "flood",
+            "cut_block": f'TESTCASE "flood-{i}"\n    PERFORM CALC-DISCOUNT',
+        }
+        for i in range(35)
+    ]
+    payload = {
+        "type": "result",
+        "structured_output": {"cases": many_cases},
+        "session_id": "s1",
+    }
+    script.write_text(
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        "sys.stdin.read()\n"
+        f"Path({str(cwd_file)!r}).write_text(os.getcwd(), encoding='utf-8')\n"
+        f"print(json.dumps({payload!r}))\n",
+        encoding="utf-8",
+    )
+
+    judge = FakeJudge(outcome=outcome)
+    report = improve_suite(
+        src,
+        cut,
+        ai_config=AIConfig(engine="claude", claude=str(script)),
+        options=ImproveOptions(batch_size=5, dry_run=True),
+        judge=judge,
+    )
+    # Cap is max(batch_size * 2, 20) == 20.
+    assert report.candidates_proposed == 20
+    assert any("capped AI batch output from 35 to 20" in n for n in report.notes)
+    recorded_cwd = Path(cwd_file.read_text(encoding="utf-8"))
+    assert recorded_cwd != src.parent.resolve()
+    assert not recorded_cwd.exists()  # temp dir cleaned up after call
+
+
+def test_p2_json_error_codes_and_ai_config_upper_bounds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Every --json error includes 'code' and --config/--no-config enforce AI upper bounds."""
+    import lucille.mock.mutation.improve as improve_mod
+
+    src, cut = _write_sample_pair(tmp_path)
+
+    # Usage errors emit code='usage_error'
+    assert main(["improve", str(cut), "--cut", str(cut), "--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["code"] == "usage_error"
+    assert main(["improve", str(cut), "--operators", "bogus", "--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["code"] == "usage_error"
+
+    # ImproveError -> code='improve_error'
+    def raise_imp(*_a: Any, **_kw: Any) -> ImproveReport:
+        raise ImproveError("bad suite")
+
+    monkeypatch.setattr(improve_mod, "improve_suite", raise_imp)
+    assert main(["improve", str(cut), "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["code"] == "improve_error"
+
+    # OSError -> code='io_error'
+    def raise_io(*_a: Any, **_kw: Any) -> ImproveReport:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(improve_mod, "improve_suite", raise_io)
+    assert main(["improve", str(cut), "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["code"] == "io_error"
+
+    # Upper bounds on [ai] timeout and max_turns via --config and env
+    over_timeout = tmp_path / "over_timeout.toml"
+    over_timeout.write_text("[ai]\ntimeout = 99999\n", encoding="utf-8")
+    assert main(["improve", str(cut), "--config", str(over_timeout), "--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["code"] == "config_error"
+
+    over_turns = tmp_path / "over_turns.toml"
+    over_turns.write_text("[ai]\nmax_turns = 500\n", encoding="utf-8")
+    assert main(["improve", str(cut), "--config", str(over_turns), "--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["code"] == "config_error"
+
+    monkeypatch.setenv("LUCILLE_AI_MAX_TURNS", "500")
+    assert main(["improve", str(cut), "--no-config", "--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["code"] == "config_error"
+    monkeypatch.delenv("LUCILLE_AI_MAX_TURNS")
+
+
+def test_p2_paragraph_by_line_free_format_and_inline_comments() -> None:
+    """_paragraph_by_line handles free-format COBOL and strips inline *> comments."""
+    free_lines = [
+        ">>SOURCE FORMAT FREE",
+        "IDENTIFICATION DIVISION.",
+        "PROGRAM-ID. FREECALC.",
+        "DATA DIVISION.",
+        "WORKING-STORAGE SECTION.",
+        "01 WS-AMOUNT PIC 9(4).",
+        "PROCEDURE DIVISION.",
+        "MAIN-PARA. *> entry point",
+        "    PERFORM CALC-DISCOUNT.",
+        "    STOP RUN.",
+        "CALC-DISCOUNT. *> computes discount",
+        "    IF WS-AMOUNT >= 100",
+        "        MOVE 15 TO WS-AMOUNT",
+        "    END-IF.",
+    ]
+    para_map = _paragraph_by_line(free_lines)
+    assert para_map[8] == "MAIN-PARA"
+    assert para_map[9] == "MAIN-PARA"
+    assert para_map[11] == "CALC-DISCOUNT"
+    assert para_map[12] == "CALC-DISCOUNT"
+
+    fixed_with_inline = [
+        "       IDENTIFICATION DIVISION.",
+        "       PROGRAM-ID. FIXCALC.",
+        "       PROCEDURE DIVISION.",
+        "       CALC-DISCOUNT. *> inline comment on header",
+        "           MOVE 1 TO WS-X.",
+    ]
+    fixed_map = _paragraph_by_line(fixed_with_inline)
+    assert fixed_map[4] == "CALC-DISCOUNT"
+    assert fixed_map[5] == "CALC-DISCOUNT"
+
+
+def test_nit_runner_reports_filter_when_mutant_filter_eliminates_all(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """run_mutation distinguishes filter-eliminated mutants from zero mutable lines."""
+    import lucille.mock.mutation.runner as runner_mod
+
+    src, cut = _write_sample_pair(tmp_path)
+
+    class _FakeToolchain:
+        ToolchainNotAvailableError = RuntimeError
+
+        def ensure_toolchain(self) -> None:
+            return None
+
+    monkeypatch.setattr(
+        "lucille.mock.runtime.toolchain.active", lambda: _FakeToolchain()
+    )
+    monkeypatch.setattr(
+        runner_mod,
+        "_run_baseline",
+        lambda *_a, **_kw: SuiteRun(status="passed", detail="", case_names=("t1",)),
+    )
+    problems, outcome, _notes = runner_mod.run_mutation(
+        src, cut, None, mutant_filter=lambda _mutants: []
+    )
+    assert outcome is None
+    assert len(problems) == 1
+    assert "active filter" in problems[0]
+    assert "generated before filtering" in problems[0]
+
+
+def test_improve_safety_statement_and_expression_branches() -> None:
+    """Direct branch coverage for _improve_safety allowlist validators."""
+    from lucille.mock.model import (
+        HookStep,
+        MockCategory,
+        MockDirective,
+        MockTestCase,
+        MockTestSuite,
+    )
+    from lucille.mock.mutation import _improve_safety as safety
+
+    # Doubled-quote literals, pseudo-text, empty cut_block, and comment-only cut_block
+    cleaned, balanced = safety.strip_literals_and_comments_checked(
+        'MOVE "A""B" TO X *> c'
+    )
+    assert balanced and "MOVE" in cleaned
+    assert safety.check_cut_block_preparse("") is not None
+    assert safety.check_cut_block_preparse("*> only comment\n") is not None
+    assert (
+        safety.check_cut_block_preparse('TESTCASE "x"\n    MOVE ==A== TO X') is not None
+    )
+
+    # Identifier, paragraph, value, and EXPECT edge cases
+    assert safety.check_data_name_safety("", "t") is not None
+    assert safety.check_data_name_safety("MOVE", "t") is not None
+    assert safety.check_paragraph_name_safety("", "p") is not None
+    assert safety.check_paragraph_name_safety("BAD.NAME", "p") is not None
+    assert safety.check_paragraph_name_safety("UT-RUN-CASE", "p") is not None
+    assert safety.is_safe_single_value("") is False
+    assert safety.is_safe_single_value("LENGTH OF WS-REC") is True
+    assert safety.is_safe_single_value("ALL ZERO") is True
+    assert safety.check_value_expr_safety('"unclosed', "v") is not None
+    assert safety.check_value_expr_safety("==A==", "v") is not None
+    assert safety.check_expect_value_safety("", "e") is not None
+    assert safety.check_expect_value_safety('"unclosed', "e") is not None
+    assert safety.check_expect_value_safety("==A==", "e") is not None
+    assert safety.check_expect_value_safety('0 AND "A""B"', "e") is None
+    assert safety.check_expect_value_safety("AND 5", "e") is not None
+
+    # Valid MOCK body statements (every allowlisted form)
+    valid_body = [
+        "*> comment-only line",
+        "CONTINUE.",
+        'MOVE "A""B" TO WS-A WS-B.',
+        "SET WS-FLG TO FALSE",
+        "INITIALIZE WS-A, WS-B",
+        "ADD 1 2 TO WS-A ROUNDED",
+        "ADD 1 TO 2 GIVING WS-A ROUNDED",
+        "ADD 1 2 GIVING WS-A",
+        "SUBTRACT 1 FROM 2 GIVING WS-A",
+        "MULTIPLY 2 BY WS-A",
+        "DIVIDE 2 BY 4 GIVING WS-A REMAINDER WS-B",
+        "DIVIDE 2 INTO 4 GIVING WS-A",
+        'IF WS-A = ALL "9" OR NOT (WS-B < 1)',
+        "    CONTINUE",
+        "END-IF",
+        "EVALUATE WS-A ALSO TRUE",
+        "    WHEN 1 THRU 5 ALSO ANY",
+        "        CONTINUE",
+        "    WHEN WS-B > 0 ALSO WS-A = 1",
+        "        CONTINUE",
+        "END-EVALUATE",
+    ]
+    good_mock = MockDirective(MockCategory.CALL, "SUB", body_lines=valid_body)
+    assert safety.check_mock_directive_safety(good_mock) is None
+
+    # Invalid MOCK body statements (one per validator rejection branch)
+    invalid_lines = [
+        "CONTINUE EXTRA",
+        "MOVE 1",
+        "MOVE 1 TO 123",
+        "SET WS-A TO 1",
+        "INITIALIZE",
+        "ADD 1",
+        "ADD BAD() TO WS-A",
+        "ADD 1 TO BAD() GIVING WS-A",
+        "SUBTRACT 1",
+        "SUBTRACT BAD() FROM WS-A",
+        "SUBTRACT 1 FROM BAD() GIVING WS-A",
+        "MULTIPLY 1",
+        "MULTIPLY BAD() BY WS-A",
+        "MULTIPLY 1 BY BAD() GIVING WS-A",
+        "DIVIDE 1",
+        "DIVIDE BAD() INTO WS-A",
+        "DIVIDE 2 BY WS-A",
+        "DIVIDE 2 INTO BAD() GIVING WS-A",
+        "DIVIDE 2 INTO WS-A REMAINDER UT-FAIL-COUNT",
+        "COMPUTE WS-A",
+        "COMPUTE WS-A = ",
+        'COMPUTE WS-A = "NOPE"',
+        "IF",
+        "IF ALL BAD()",
+        "IF BAD()",
+        "EVALUATE",
+        "EVALUATE BAD()",
+        "WHEN",
+        "WHEN BAD()",
+        "MOVE 1 TO WS-A. MOVE 2 TO WS-B",
+        "MOVE 1\x07 TO WS-A",
+    ]
+    for bad_line in invalid_lines:
+        bad_mock = MockDirective(MockCategory.CALL, "SUB", body_lines=[bad_line])
+        assert safety.check_mock_directive_safety(bad_mock) is not None, bad_line
+
+    # Bad MOCK keys and AST slots (perform_target, perform_thru, steps, control-char name)
+    assert (
+        safety.check_mock_directive_safety(
+            MockDirective(MockCategory.CALL, "BAD\x1bKEY")
+        )
+        is not None
+    )
+    assert (
+        safety.check_mock_directive_safety(MockDirective(MockCategory.READ, "COPY"))
+        is not None
+    )
+
+    suite = MockTestSuite(name="s")
+    for bad_case in (
+        MockTestCase(name="bad\x1bname", perform_target="MAIN"),
+        MockTestCase(name="ok", perform_target="UT-RUN-CASE"),
+        MockTestCase(name="ok", perform_target="MAIN", perform_thru="UT-END"),
+        MockTestCase(
+            name="ok",
+            perform_target="MAIN",
+            steps=[HookStep(kind="PERFORM", target="UT-RUN-CASE")],
+        ),
+        MockTestCase(
+            name="ok",
+            perform_target="MAIN",
+            steps=[HookStep(kind="PERFORM", target="MAIN", thru="UT-END")],
+        ),
+    ):
+        assert safety.check_case_ast_safety(suite, bad_case, ()) is not None
+
+
+def test_safe_write_path_additional_edge_cases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exercise remaining absolute-cwd, '..' outside anchor, and dangling-symlink branches."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    work = tmp_path / "work"
+    work.mkdir()
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.chdir(other)
+
+    # Absolute path under cwd with symlink
+    cwd_link = other / "link"
+    cwd_link.symlink_to(outside)
+    with pytest.raises(ImproveError, match="symlink"):
+        _check_safe_write_path(cwd_link / "out.cut", work)
+
+    # Relative path with '.' and '..' without symlinks succeeds
+    sub = other / "sub"
+    sub.mkdir()
+    _check_safe_write_path(Path("./sub/../out.cut"), work)
+
+    # Dangling symlink parent directory being created
+    dangling = other / "dangling_dir"
+    dangling.symlink_to(tmp_path / "nonexistent_target")
+    with pytest.raises(ImproveError, match="symlink"):
+        _check_safe_write_path(dangling / "nested" / "out.cut", work)
+
+    # require_within_anchor refuses path outside anchor
+    with pytest.raises(ImproveError, match="escapes"):
+        _check_safe_write_path(other / "out.cut", work, require_within_anchor=True)

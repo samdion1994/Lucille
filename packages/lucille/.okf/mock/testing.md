@@ -23,7 +23,7 @@ only the sub-page the table below names.
 
 | Tier | Path | What it exercises | Compiler / Docker? |
 |---|---|---|---|
-| Unit | `tests/mock/unit/` | DSL parser/generator, splicer, orchestrator, naming, refusal rules, SQLCA, sandbox, source maps, emulators, reporting, jobstream, mutation & AI `improve` (`test_improve.py`), MCP — all in-process | No |
+| Unit | `tests/mock/unit/` | DSL parser/generator, splicer, orchestrator, naming, refusal rules, SQLCA, sandbox, source maps, emulators, reporting, jobstream, mutation & AI `improve` (`test_improve.py`, including `_improve_safety.py` allowlist & symlink hardening), MCP — all in-process | No |
 | E2E (compiler-free) | `tests/mock/e2e_improvements/` | 4-tier opaque-box E2E across F01–F53 (POSIX subprocesses, SQLite/VSAM/CICS/IMS/broker, HTTP server, CLI, MCP JSON-RPC stdio) | No |
 | Integration | `tests/mock/integration/` | Full pipeline: parse -> splice -> compile with real GnuCOBOL -> run -> assert exit code | Yes (`@requires_docker`; skipped otherwise unless `LUCILLE_REQUIRE_TOOLCHAIN=1`) |
 

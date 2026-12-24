@@ -542,3 +542,60 @@ def test_parse_claude_output_zero_exit_plain_non_json() -> None:
     with pytest.raises(ai.AIError, match="non-JSON output") as exc_info:
         ai._parse_claude_output("plain non-json text\n", "", 0)
     assert exc_info.value.code == "invalid_output"
+
+
+def test_ai_config_upper_bounds_and_control_char_sanitization(
+    clean_ai_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = clean_ai_env / "bounds_repo"
+    repo.mkdir()
+
+    # Exact upper bounds are accepted in lucille.toml
+    (repo / "lucille.toml").write_text(
+        f"[ai]\ntimeout = {ai.MAX_TIMEOUT}\nmax_turns = {ai.MAX_MAX_TURNS}\n",
+        encoding="utf-8",
+    )
+    loaded = ai.load_ai_config(repo)
+    assert loaded.timeout == ai.MAX_TIMEOUT
+    assert loaded.max_turns == ai.MAX_MAX_TURNS
+
+    # Exceeding MAX_TIMEOUT or MAX_MAX_TURNS in lucille.toml is rejected
+    (repo / "lucille.toml").write_text(
+        f"[ai]\ntimeout = {ai.MAX_TIMEOUT + 1}\n", encoding="utf-8"
+    )
+    with pytest.raises(ConfigError, match=f"at most {ai.MAX_TIMEOUT}"):
+        ai.load_ai_config(repo)
+
+    (repo / "lucille.toml").write_text(
+        f"[ai]\nmax_turns = {ai.MAX_MAX_TURNS + 1}\n", encoding="utf-8"
+    )
+    with pytest.raises(ConfigError, match=f"at most {ai.MAX_MAX_TURNS}"):
+        ai.load_ai_config(repo)
+
+    # Exceeding upper bounds via env vars or CLI overrides is also rejected
+    (repo / "lucille.toml").write_text('[ai]\nengine = "auto"\n', encoding="utf-8")
+    monkeypatch.setenv("LUCILLE_AI_TIMEOUT", str(ai.MAX_TIMEOUT + 1))
+    with pytest.raises(ConfigError, match=f"at most {ai.MAX_TIMEOUT}"):
+        ai.resolve_ai_config(start_dir=repo)
+    monkeypatch.delenv("LUCILLE_AI_TIMEOUT")
+
+    monkeypatch.setenv("LUCILLE_AI_MAX_TURNS", str(ai.MAX_MAX_TURNS + 1))
+    with pytest.raises(ConfigError, match=f"at most {ai.MAX_MAX_TURNS}"):
+        ai.resolve_ai_config(start_dir=repo)
+    monkeypatch.delenv("LUCILLE_AI_MAX_TURNS")
+
+    with pytest.raises(ConfigError, match=f"at most {ai.MAX_TIMEOUT}"):
+        ai.resolve_ai_config(start_dir=repo, timeout=ai.MAX_TIMEOUT + 1)
+    with pytest.raises(ConfigError, match=f"at most {ai.MAX_MAX_TURNS}"):
+        ai.resolve_ai_config(start_dir=repo, max_turns=ai.MAX_MAX_TURNS + 1)
+
+    # Control characters stripped cleanly from StructuredRequest while keeping whitespace
+    sanitized = ai._sanitize_request(
+        ai.StructuredRequest(
+            prompt="line1\x00\x07\x1b[31m\n\tline2\x7f",
+            instructions="sys\x01\x1f\nprompt",
+            schema={"type": "object"},
+        )
+    )
+    assert sanitized.prompt == "line1[31m\n\tline2"
+    assert sanitized.instructions == "sys\nprompt"
