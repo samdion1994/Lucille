@@ -6,7 +6,7 @@ Check the setup, keep a journal, clean up, install AI skills and run the worker.
 
 ## `lu mock setup`
 
-Checks the GnuCOBOL that the other commands compile with and, when there is none, says what to install ([Install GnuCOBOL](install-gnucobol.md)). With Docker selected (`LUCILLE_MOCK_TOOLCHAIN=docker`, or when Docker is on PATH and no usable GnuCOBOL 3.2+ is installed) it builds the container. Safe to run again. Pass `--check` for a read-only readiness report (exits 0 when ready, 1 otherwise; accepts `--json` / `--format json`).
+Checks the GnuCOBOL that the other commands compile with and, when none is installed, downloads a pinned GnuCOBOL 3.2 tree on Linux (x64/arm64, with `gcc` on PATH) and Windows or says what to install on macOS ([Install GnuCOBOL](install-gnucobol.md)). With Docker selected (`LUCILLE_MOCK_TOOLCHAIN=docker`, or under `auto` when Docker is on PATH and no usable GnuCOBOL can be found or downloaded) it builds the container. Pass `--rebuild` to re-download a pinned native tree or rebuild the Docker image. Safe to run again. Pass `--check` for a read-only readiness report (exits 0 when ready, 1 otherwise; accepts `--json` / `--format json`).
 
 ```bash
 lu mock setup

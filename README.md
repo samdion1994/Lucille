@@ -58,13 +58,13 @@ lu --help
 
 Standalone single-file binaries for Linux, macOS, and Windows (no Python required) are also attached to [GitHub Releases](https://github.com/samdion1994/Lucille/releases). They hold every command except the MCP server (`lu mcp`): for that, install with the `[mcp]` extra as above.
 
-Running COBOL unit tests (`lu mock run` and the other commands that compile) also needs GnuCOBOL 3.2 or later, which Lucille does not download:
+Running COBOL unit tests (`lu mock run` and the other commands that compile) also needs GnuCOBOL 3.2 or later:
 
-- Windows: install the [GnuCOBOL 4.0 All-in-One for Windows](https://superbol.eu/en/resources/windows-aio-40/) (one `.msi`, C compiler included).
-- macOS: `brew install gnucobol`.
-- Linux: `sudo apt install gnucobol3 gcc` (Debian 13 or later) or `sudo dnf install gnucobol gcc` (Fedora). Ubuntu 24.04's package is too old; [build 3.2 from source](packages/lucille/docs/mock/install-gnucobol.md#linux).
+- Linux (x64, arm64) and Windows: run `lu mock setup` to download a pinned, SHA-256-verified GnuCOBOL 3.2 tree automatically (Linux needs `gcc` on PATH; Windows carries its own C compiler and `gcov`). Any GnuCOBOL 3.2+ already on PATH always wins.
+- macOS: `brew install gnucobol` (plus `xcode-select --install`).
+- Docker (any platform): set `LUCILLE_MOCK_TOOLCHAIN=docker` and run `lu mock setup`.
 
-`lu mock setup --check` says whether it was found. More in [Install GnuCOBOL](packages/lucille/docs/mock/install-gnucobol.md).
+`lu mock setup --check` says what was found. More in [Install GnuCOBOL](packages/lucille/docs/mock/install-gnucobol.md).
 
 ## Getting started
 

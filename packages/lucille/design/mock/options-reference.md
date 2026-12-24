@@ -46,14 +46,16 @@ source.
 
 ### `lu mock setup`
 
-Checks the GnuCOBOL the other commands compile with and says what to
-install when there is none; with Docker selected it builds the container.
+Checks the GnuCOBOL the other commands compile with and, when none is
+installed, downloads a pinned GnuCOBOL 3.2 tree on Linux (x64/arm64,
+with `gcc` on `PATH`) and Windows or says what to install on macOS;
+with Docker selected it builds the container.
 
 | Flag | Effect |
 |---|---|
 | `--check` | Report readiness only (toolchain, config file); changes nothing. Replaces `lu mock doctor` |
 | `--json` | With `--check`: one JSON document |
-| `--rebuild` | Docker only: build the image again |
+| `--rebuild` | Re-download a pinned native tree (when no system `cobc` is used) or rebuild the Docker image |
 
 ### `lu mock init PROGRAM`
 
@@ -652,6 +654,6 @@ program actually produced.
 | Variable | Effect |
 |---|---|
 | `LUCILLE_MOCK_GNUCOBOL_HOME` | A GnuCOBOL install to compile with, before any `cobc` on `PATH` |
-| `LUCILLE_MOCK_TOOLCHAIN` | `auto` (default): native GnuCOBOL when one is found, else Docker; `native` or `docker` forces one (`docker`: the `lucille-cobc` container) |
+| `LUCILLE_MOCK_TOOLCHAIN` | `auto` (default): native GnuCOBOL when one is found or can be downloaded (with a C compiler on `PATH` for non-Windows trees), else Docker; `native` or `docker` forces one (`docker`: the `lucille-cobc` container) |
 
 `lu mock --help` states the full search order.

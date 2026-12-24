@@ -91,17 +91,22 @@ def register_setup(
     """Add `lu mock setup` to the top-level parser."""
     setup_parser = subparsers.add_parser(
         "setup",
-        help="Check that GnuCOBOL is installed and say what to install when it is not (or, with Docker selected, build its container); --check only reports",
+        help=(
+            "Ensure GnuCOBOL is ready (uses an existing 3.2+ install, downloads "
+            "a pinned GnuCOBOL 3.2 tree on Linux x64/arm64 and Windows, or says "
+            "what to install on macOS/other platforms; with Docker selected, "
+            "builds its container); --check only reports"
+        ),
         description=(
             "Make sure the GnuCOBOL every other command compiles and runs "
             "with is ready. By default that is GnuCOBOL on this machine: the "
             "tree in LUCILLE_MOCK_GNUCOBOL_HOME if set, else a GnuCOBOL 3.2 or "
-            "later cobc already on PATH. Nothing is downloaded: when there is "
-            "none, setup says what to install (Windows: the GnuCOBOL 4.0 "
-            "All-in-One installer from "
-            "https://superbol.eu/en/resources/windows-aio-40/, which carries "
-            "its own C compiler; macOS: brew install gnucobol; Linux: your "
-            "distribution's GnuCOBOL 3.2 package or a build from source). With "
+            "later cobc already on PATH, else a pinned GnuCOBOL 3.2 tree "
+            "downloaded from this lucille release on Linux x64/arm64 (needs "
+            "gcc on PATH) and Windows (carries its own C compiler). On macOS "
+            "and other platforms without a pinned tree, setup says what to "
+            "install (macOS: brew install gnucobol; otherwise a GnuCOBOL 3.2 "
+            "package or build from source). With "
             "LUCILLE_MOCK_TOOLCHAIN=docker it builds the GnuCOBOL image instead "
             "and starts the long-lived lucille-cobc-<tag> container (one per "
             "lucille version), naming any other versions' containers it finds. "
@@ -116,8 +121,10 @@ def register_setup(
         "--rebuild",
         action="store_true",
         help=(
-            "Docker: force a fresh image build even if a current one is in "
-            "place; a GnuCOBOL on this machine is used as it is"
+            "Force re-downloading the pinned native GnuCOBOL tree (an "
+            "existing LUCILLE_MOCK_GNUCOBOL_HOME or 3.2+ cobc on PATH is "
+            "left as it is), or with Docker force a fresh image build even "
+            "if a current one is in place"
         ),
     )
     setup_parser.add_argument(

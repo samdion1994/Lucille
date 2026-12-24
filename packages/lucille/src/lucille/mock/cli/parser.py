@@ -113,10 +113,11 @@ Quick start:
 
 Toolchain: commands that compile use GnuCOBOL on this machine: the tree in
 LUCILLE_MOCK_GNUCOBOL_HOME, else a GnuCOBOL 3.2 or later cobc on PATH (an
-older or -dev/-rc one is ignored), else the one 'lu mock setup' downloads where
-this lucille pins one (none yet: install GnuCOBOL 3.2). LUCILLE_MOCK_TOOLCHAIN=docker uses the hardened lucille-cobc
-Docker container instead (auto, the default, is native when a GnuCOBOL is
-found or can be downloaded here, else Docker).
+older or -dev/-rc one is ignored), else the pinned GnuCOBOL 3.2 tree
+'lu mock setup' downloads on Linux x64/arm64 and Windows (other platforms
+install GnuCOBOL 3.2). LUCILLE_MOCK_TOOLCHAIN=docker uses the hardened
+lucille-cobc Docker container instead (auto, the default, is native when a
+GnuCOBOL is found or can be downloaded here, else Docker).
 
 Defaults: the nearest lucille.toml (or pyproject.toml [tool.lucille.mock]),
 searched from this folder up, supplies copybook paths, test_root and

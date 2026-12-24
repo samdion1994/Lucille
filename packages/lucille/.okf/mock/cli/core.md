@@ -3,7 +3,7 @@ type: Module
 title: CLI core, config, discovery, and utility subcommands
 description: Entry point architecture, help groups, lucille.toml project config, multi-suite discovery, copybook aliasing, JSON output mode, and setup/doctor/init/lint/suites/affected/collect/dependencies/explain/clean subcommands.
 tags: [cli, config, discovery, lint, affected, json]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-24T00:00:00Z
 ---
 
 # CLI core, config, discovery, and utility subcommands
@@ -169,14 +169,15 @@ both success and failure (full schema in `cli/json_output.py` and
 
 - `--check` delegates immediately to `_cmd_doctor` (read-only; `lu mock doctor` is its
   retired alias).
-- Without `--check`: under the native backend downloads the pinned GnuCOBOL tree
-  (`gnucobol_download`) when an asset exists and no GnuCOBOL 3.2+ is present (else checks
-  what is installed and prints `install_guide.install_hint()`); under
-  `LUCILLE_MOCK_TOOLCHAIN=docker`, calls `docker_toolchain.ensure_toolchain(force_rebuild=args.rebuild)`,
-  prints `cobc_version()`, and lists `other_containers()` with `docker rm -f` commands without
-  deleting them. `--rebuild` forces a fresh download/image build and recreates the container.
-  Missing daemon/toolchain prints a hint naming `lu mock setup` / `install_guide.install_hint()`
-  and exits `1`.
+- Without `--check`: under the native backend downloads the pinned `gnucobol-3.2-1` tree
+  (`gnucobol_download`, Linux x64/arm64 and Windows) when no GnuCOBOL 3.2+ is present
+  (else checks what is installed, or on macOS/other platforms prints
+  `install_guide.install_hint()`); under `LUCILLE_MOCK_TOOLCHAIN=docker`, calls
+  `docker_toolchain.ensure_toolchain(force_rebuild=args.rebuild)`, prints `cobc_version()`,
+  and lists `other_containers()` with `docker rm -f` commands without deleting them.
+  `--rebuild` forces a fresh native download or Docker image build and recreates the
+  container (`environment.py` and `parser.py` help document both). Missing daemon/toolchain
+  prints a hint via `gnucobol_download.setup_hint()` and exits `1`.
 - `doctor` (`gather_full_status()` -> `format_doctor_text()` / `format_doctor_json()`) runs
   `runtime.status.probe()` checks (`daemon`/`image`/`container`/`cobc` for Docker,
   `home`/`cc`/`cobc` for native, plus the `selection` "Toolchain" check displayed as `[ USE]`),

@@ -83,12 +83,10 @@ def test_an_old_cobc_is_named_before_the_instruction(monkeypatch, tmp_path):
     assert message.index("3.1.2") < message.index(install_guide.install_hint())
 
 
-def test_docker_not_running_message_carries_the_instruction(monkeypatch):
-    # `_DAEMON_HINT` is evaluated at import time using `setup_hint()`, before
-    # `_no_gnucobol` stubs `gnucobol_download.asset` to None.
-    monkeypatch.undo()
-    assert gnucobol_download.setup_hint() in docker_toolchain._DAEMON_HINT
-    assert "can download" not in docker_toolchain._DAEMON_HINT
+def test_docker_not_running_message_carries_the_instruction():
+    hint = docker_toolchain._daemon_hint()
+    assert install_guide.install_hint() in hint
+    assert "can download" not in hint
 
 
 def test_download_reason_ends_with_the_instruction(monkeypatch):
@@ -286,6 +284,14 @@ def test_a_downloadable_machine_is_told_to_run_setup(monkeypatch, key):
     message = native_toolchain._missing_message()
     assert hint in message
     assert "sudo apt" not in message
+    daemon_hint = docker_toolchain._daemon_hint()
+    assert hint in daemon_hint
+    assert "can download" not in daemon_hint
+    check = status.Check("daemon", "Docker daemon", status.DOWN, "not running")
+    fix = doctor._fix_for(check)
+    assert fix is not None
+    assert fix.startswith("Start Docker, or ")
+    assert hint in fix
 
 
 def test_a_named_platform_still_gets_its_own_instruction(monkeypatch):

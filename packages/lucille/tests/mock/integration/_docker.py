@@ -40,9 +40,20 @@ def docker_available() -> bool:
         return False
 
 
+def _unavailable_reason() -> str:
+    from lucille.mock.runtime.toolchain import selected
+
+    if selected() == "native":
+        return (
+            "no toolchain: native GnuCOBOL not installed "
+            "(run `lu mock setup` or set LUCILLE_MOCK_TOOLCHAIN=docker)"
+        )
+    return "no toolchain: Docker daemon not reachable"
+
+
 requires_docker = _guard(
     docker_available(),
-    "no toolchain: Docker daemon not reachable",
+    _unavailable_reason(),
     "missing_toolchain",
 )
 

@@ -3,7 +3,7 @@ type: Test Suite
 title: Testing -- Structure, Conventions & CI
 description: Test conventions, regression placement, engine stand-ins, Docker/native skip guard, CI workflow, cross-platform invariants, E2E improvements suite, and major unit-test clusters.
 tags: [testing, ci, conventions, docker-guard, e2e]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-24T00:00:00Z
 ---
 
 # Test Structure, Conventions & CI
@@ -75,10 +75,11 @@ def docker_available() -> bool:
     return subprocess.run(["docker", "info"], ...).returncode == 0
 ```
 
-- When native is selected (`auto` with a usable GnuCOBOL + C compiler),
-  integration tests run locally against `gnucobol_home()`. CI sets
-  `LUCILLE_MOCK_TOOLCHAIN=docker` (`.github/workflows/ci.yml`) so coverage
-  pins match the container's gcc.
+- When native is selected (`auto` with a usable or downloadable GnuCOBOL + C
+  compiler), integration tests run locally against `gnucobol_home()`
+  (`_unavailable_reason()` distinguishes a missing native install from an
+  unreachable Docker daemon). CI sets `LUCILLE_MOCK_TOOLCHAIN=docker`
+  (`.github/workflows/ci.yml`) so coverage pins match the container's gcc.
 - Without a toolchain, integration tests **skip** rather than fail — unless
   `LUCILLE_REQUIRE_TOOLCHAIN=1` (any truthy value; set in CI test jobs, not
   portability jobs), in which case `_require.py`'s `_guard` swaps the skip for
@@ -106,10 +107,12 @@ def docker_available() -> bool:
   so `auto` tests stay host-independent; verifies `COB_CC` quoting/splitting
   and `auto` fallback to Docker when no C compiler is present.
 - `tests/mock/unit/test_gnucobol_download.py` & `test_install_guide.py`:
-  Linux x64/arm64 and Windows `ASSETS` mappings, `MAX_DOWNLOAD_BYTES` cap in
-  `_fetch`, and `setup_hint` / `download_hint` / `install_hint` messages.
-  Downloaded trees are smoke-tested by `scripts/mock/gnucobol/smoke-test.sh` in
-  `gnucobol-trees.yml`.
+  pinned `gnucobol-3.2-1` Linux x64/arm64 and Windows `ASSETS` hashes
+  (`asset() == ASSETS[key]`), `MAX_DOWNLOAD_BYTES` cap in `_fetch`, lazy
+  `docker_toolchain._daemon_hint()`, and downloadable vs. fallback
+  `setup_hint` / `download_hint` / `install_hint` / `doctor._fix_for`
+  messages. Downloaded trees are smoke-tested by
+  `scripts/mock/gnucobol/smoke-test.sh` in `gnucobol-trees.yml`.
 
 ## E2E Improvements Suite (`tests/mock/e2e_improvements/`)
 
