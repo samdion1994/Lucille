@@ -37,7 +37,7 @@ timestamp: 2026-12-19T00:00:00Z
 * Workspace readers and commands (`floorplan`, `docs`, `testdata`, `cli/ask.py`, `cli/questions.py`) accept both SQLite files and PostgreSQL URLs (`postgresql://` / `postgres://` via `--db`, `--cache-dir`, `LUCILLE_DB_URL`, or `[scan] db`) through `lucille.scan.api.connect_database` and `DB_ERRORS`.
 * Read-only commands run inside `lucille.scan.api.read_snapshot` (using `guarded_read` for optional tables on PostgreSQL), set `LUCILLE_READ_ONLY`, and never migrate legacy databases or follow symlinks outside the checkout root.
 * `Workspace.program_files()` excludes suffix-less templated JCL members whose in-stream data mentions `PROGRAM-ID`, while keeping programs with leading `//0001* JOB ...` comments or `//0001 PROC.` paragraphs (`tests/workspace/test_issue_197_jcl_members.py`).
-* All workspace files written for users (`AGENTS.md`, `CLAUDE.md`, `lucille.toml`, `.claude/settings.json`) are written UTF-8 via `lucille.core.atomic_write`; source text is split via `lucille.core.lines.split_source_lines` (never `str.splitlines()`, preserving form feeds in comments; covered by `tests/workspace/test_bug_hunt_1223_workspace.py`).
+* All workspace files written for users (`AGENTS.md`, `CLAUDE.md`, `lucille.toml`, `.claude/settings.json`) are written UTF-8 via `lucille.core.atomic_write`; source text is split via `lucille.core.lines.split_source_lines` (never `str.splitlines()`, preserving form feeds in comments; covered by `tests/workspace/test_bug_hunt_1223_workspace.py` and `tests/workspace/test_wave2_workspace_fixes.py`).
 
 ## See also
 

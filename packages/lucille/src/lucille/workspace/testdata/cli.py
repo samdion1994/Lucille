@@ -36,6 +36,7 @@ from typing import Any
 
 from lucille.cobol import api as cobol_api
 from lucille.core import workdir
+from lucille.core.paths import is_within_directory
 from lucille.scan import api as scan_api
 from lucille.workspace.testdata import build as build_module
 from lucille.workspace.testdata import plan as plan_module
@@ -66,7 +67,7 @@ def _parser(prog: str) -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--out",
-        default=DEFAULT_OUT,
+        default=None,
         metavar="DIR",
         help=f"the folder to write (default: ./{DEFAULT_OUT})",
     )
@@ -514,6 +515,40 @@ def _text(rep: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def leading_out(out: Path, names: Sequence[str] = ()) -> list[str]:
+    """Paths ``lu testdata`` would write under *out* that a symlink leads
+    outside *out* (such as a symlinked ``readable`` directory or output file)."""
+    candidates = sorted(
+        {
+            "README.md",
+            MANIFEST,
+            "readable",
+            *names,
+            *(f"readable/{name}.csv" for name in names),
+        }
+    )
+    return [name for name in candidates if not is_within_directory(out / name, out)]
+
+
+def _check_output(
+    out: Path, names: Sequence[str], args: argparse.Namespace, prog: str
+) -> int | None:
+    leaving = leading_out(out, names)
+    if leaving:
+        hint = (
+            "pass --out"
+            if getattr(args, "default_out", False)
+            else "pass another --out"
+        )
+        print(
+            f"{prog}: symlink {', '.join(leaving[:5])} under {out} leads out of it: "
+            f"{hint}",
+            file=sys.stderr,
+        )
+        return 2
+    return None
+
+
 def _run(con: scan_api.DbConnection, args: argparse.Namespace, prog: str) -> int:
     out = Path(args.out)
     if args.out == DEFAULT_OUT:
@@ -524,6 +559,9 @@ def _run(con: scan_api.DbConnection, args: argparse.Namespace, prog: str) -> int
             f'; a .screens TESTDATA "{OLD_OUT}" line still reads the old '
             f'folder: change it to TESTDATA "{DEFAULT_OUT}"',
         )
+    bad = _check_output(out, (), args, prog)
+    if bad is not None:
+        return bad
     if _blocked(out):
         print(
             f"{prog}: {out} holds a README.md `lu testdata` did not write: "
@@ -560,6 +598,9 @@ def _run(con: scan_api.DbConnection, args: argparse.Namespace, prog: str) -> int
         for s in rep["not_generated"]:
             print(f"  {s['dataset']}: {s['why']}", file=sys.stderr)
         return 1
+    bad = _check_output(out, [file_name(t.layout) for t in result.tables], args, prog)
+    if bad is not None:
+        return bad
     write(out, result, rep)
     print(json.dumps(rep, indent=2) if args.format == "json" else _text(rep))
     return 0
@@ -597,6 +638,16 @@ def main(argv: Sequence[str], prog: str = "lu testdata") -> int:
     if not 1 <= args.rows <= MAX_ROWS:
         print(f"{prog}: --rows is 1 to {MAX_ROWS}", file=sys.stderr)
         return 2
+    if args.out is None:
+        base = Path(".")
+        args.out = DEFAULT_OUT
+        args.default_out = True
+        if not is_within_directory(Path(args.out), base):
+            print(
+                f"{prog}: {args.out} leads out of {base.resolve()}: pass --out",
+                file=sys.stderr,
+            )
+            return 2
     con = scan_api.open_metrics_database(args.db, args.repo or ".")
     if isinstance(con, str):
         print(f"{prog}: {con}", file=sys.stderr)

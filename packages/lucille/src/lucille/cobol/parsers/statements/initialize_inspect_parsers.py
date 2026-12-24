@@ -36,6 +36,7 @@ _REPLACING_CATEGORIES = frozenset(
         "NUMERIC-EDITED",
         "DBCS",
         "EGCS",
+        "UTF-8",
     }
 )
 #: Words that end INITIALIZE's target list and start one of its phrases.

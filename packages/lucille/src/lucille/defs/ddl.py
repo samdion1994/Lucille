@@ -525,6 +525,8 @@ def _column(
         elif word == "UNIQUE":
             unique = True
         elif word == "DEFAULT":
+            if offset >= 2 and words[offset - 2 : offset] == ["GENERATED", "BY"]:
+                continue
             column.default, column.default_is_string = _default_value(
                 rest[offset + 1 :]
             )
@@ -688,11 +690,12 @@ class _DdlBuilder:
         self.result = DdlDefinitions()
 
     def ignore(self, words: list[str]) -> None:
-        key = (
-            " ".join(words[:2])
-            if words[:1] in (["CREATE"], ["DROP"], ["ALTER"])
-            else words[0]
-        )
+        if words[:3] == ["CREATE", "OR", "REPLACE"] and len(words) >= 4:
+            key = f"CREATE {words[3]}"
+        elif words[:1] in (["CREATE"], ["DROP"], ["ALTER"]):
+            key = " ".join(words[:2])
+        else:
+            key = words[0]
         self.result.ignored_statements[key] = (
             self.result.ignored_statements.get(key, 0) + 1
         )
@@ -1113,6 +1116,9 @@ def _common_table_names(tokens: list[_Tok]) -> list[str]:
     return names
 
 
+_FROM_LIST_STOP = _FROM_STOP - {"ON"}
+
+
 def _in_from_list(tokens: list[_Tok], index: int) -> bool:
     """True when the comma at *index* separates FROM-list entries (same depth as a FROM)."""
     depth = 0
@@ -1126,7 +1132,7 @@ def _in_from_list(tokens: list[_Tok], index: int) -> bool:
             depth -= 1
         elif depth == 0 and text == "FROM":
             return True
-        elif depth == 0 and (text in _FROM_STOP or text == "SELECT"):
+        elif depth == 0 and (text in _FROM_LIST_STOP or text == "SELECT"):
             return False
     return False
 

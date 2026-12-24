@@ -74,6 +74,10 @@ sort by `SEVERITIES` from `lucille.core.severity` (`error`, `warning`, `info`):
     `T.A(2)`) propagate checks (#759), without treating the subscripted start
     as its own hit. Numeric-edited items are signed only with `+`/`-`/`CR`/
     `DB` (`ZZ,ZZ9` drops sign, #757).
+  * `capacity_of()` and `_byte_size()` accept `decimal_point_is_comma=`
+    (read from `FieldFlowReport` / item dicts via `_decimal_point_is_comma`) so
+    programs declaring `SPECIAL-NAMES. DECIMAL-POINT IS COMMA` count `.` and
+    `,` accurately in both `truncation` lint and widening/narrowing checks.
   * When narrowing (`old.losses(new)`), a backward trace flags the nearest
     feeders holding more than the new capacity.
 * **`layout`**: `_layout` emits findings only when byte length changes

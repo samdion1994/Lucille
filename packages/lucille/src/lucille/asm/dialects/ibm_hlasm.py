@@ -83,6 +83,7 @@ HLASM_ASSEMBLER_DIRECTIVES: frozenset[str] = frozenset(
         "DSECT",
         "RSECT",
         "COM",
+        "LOCTR",
         "DXD",
         "USING",
         "DROP",

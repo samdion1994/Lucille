@@ -1234,6 +1234,7 @@ def test_records_idcams_stores_are_compared_by_bytes(tmp_path: Path):
         _dataset_path=lambda key: tmp_path / key,
         deleted=set(),
         field_specs={"APP.D": ("spec",)},
+        variable_datasets={"APP.D": True},
         layouts={},
         lrecls={},
         written={},
@@ -1241,6 +1242,7 @@ def test_records_idcams_stores_are_compared_by_bytes(tmp_path: Path):
     catalog = _StepCatalog(run, "S1", {})  # type: ignore[arg-type]
     catalog.store("APP.D", [b"AB"], SimpleNamespace(lrecl=2))  # type: ignore[arg-type]
     assert "APP.D" not in run.field_specs
+    assert "APP.D" not in run.variable_datasets
     assert (tmp_path / "APP.D").read_bytes() == b"AB"
 
 

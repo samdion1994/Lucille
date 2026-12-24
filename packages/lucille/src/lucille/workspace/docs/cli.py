@@ -149,7 +149,7 @@ def write(out: Path, pages: dict[str, str]) -> dict[str, int]:
             if f"{folder}/{path.name}" not in pages
         ]
     for path in gone:
-        if path.is_file() and _is_ours(path):
+        if not path.is_symlink() and path.is_file() and _is_ours(path):
             path.unlink()
             counts["removed"] += 1
     return counts
@@ -203,17 +203,21 @@ def _text(report: dict[str, Any]) -> str:
 def _check_output(
     out: Path, pages: dict[str, str], args: argparse.Namespace, prog: str
 ) -> int | None:
-    if getattr(args, "default_out", False):
-        leaving = leading_out(out, pages)
-        if args.enrich and not _stays_in(out / enrich_module.CACHE_FILE, out):
-            leaving.append(str(enrich_module.CACHE_FILE))
-        if leaving:
-            print(
-                f"{prog}: {', '.join(leaving[:5])} under {out} leads out of it: "
-                "pass --out",
-                file=sys.stderr,
-            )
-            return 2
+    leaving = leading_out(out, pages)
+    if args.enrich and not _stays_in(out / enrich_module.CACHE_FILE, out):
+        leaving.append(str(enrich_module.CACHE_FILE))
+    if leaving:
+        hint = (
+            "pass --out"
+            if getattr(args, "default_out", False)
+            else "pass another --out"
+        )
+        print(
+            f"{prog}: symlink {', '.join(leaving[:5])} under {out} leads out of it: "
+            f"{hint}",
+            file=sys.stderr,
+        )
+        return 2
     blocked = in_the_way(out, pages)
     if blocked:
         shown = ", ".join(blocked[:5]) + (" ..." if len(blocked) > 5 else "")

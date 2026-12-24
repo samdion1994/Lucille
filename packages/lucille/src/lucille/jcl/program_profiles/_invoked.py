@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 from ..sql_detector import detect_sql_in_step
 from ..utils import control_card_text
+from .base import _concatenated_inline_data
 
 if TYPE_CHECKING:
     from ..model import Step
@@ -240,9 +241,9 @@ def collect_control_text(step: Step, *, include_sysin: bool = False) -> str:
         texts.append(parm)
     dd_names = ("SYSTSIN", "SYSIN") if include_sysin else ("SYSTSIN",)
     for dd_name in dd_names:
-        dd = step.get_dd(dd_name)
-        if dd and dd.inline_data:
-            texts.append(control_card_text(dd.inline_data))
+        data = _concatenated_inline_data(step, dd_name)
+        if data:
+            texts.append(control_card_text(data))
     return "\n".join(texts)
 
 

@@ -231,6 +231,10 @@ def _uses(con: DbConnection) -> dict[int, _Uses]:
             if json.loads(detail).get("cics_command") == "XCTL" and row[4] != SYSTEM:
                 found[file_id].transfers.add(row[2])
                 continue
+        if row[1] == USES_VIEW and '"writes_table"' in detail:
+            if json.loads(detail).get("table_type") == WRITES_TABLE:
+                found[file_id].writes.add(row[2])
+                continue
         step = str(json.loads(detail).get("step", "")) if row[1] == EXECUTES else ""
         found[file_id].add((*row, step))
     for file_id, step, dataset, mode, dd in con.execute(

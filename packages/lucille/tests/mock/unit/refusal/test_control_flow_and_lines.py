@@ -528,3 +528,72 @@ def test_cp1252_copybook_refuses_only_when_the_decode_is_lossy(tmp_path):
         # the published wheel, so both branches are exercised.
         assert "\ufffd" in expansion.expanded_source
         assert refusals
+
+
+def test_real_file_top_level_passthrough_on_shared_line_not_refused(tmp_path):
+    """Wave 2 bug fix: top-level USE REAL FILE pass-through statements sharing
+    a line are never spliced, so UNSUPPORTED_MOCK_TARGET_LAYOUT must not fire
+    (while non-pass-through MOCK WRITE on the same line still refuses)."""
+    from lucille.mock.engine.checks import run_static_checks
+
+    source = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. RFLAY.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT OUT-F ASSIGN TO "OUTF"
+               ORGANIZATION IS SEQUENTIAL
+               FILE STATUS IS WS-FS.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  OUT-F.
+       01  OUT-REC PIC X(4).
+       WORKING-STORAGE SECTION.
+       01  WS-FS PIC XX VALUE "00".
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           OPEN OUTPUT OUT-F
+           MOVE "ABCD" TO OUT-REC WRITE OUT-REC
+           CLOSE OUT-F
+           GOBACK.
+       OTHER-PARA.
+           MOVE "EFGH" TO OUT-REC WRITE OUT-REC
+           GOBACK.
+"""
+    cbl = tmp_path / "RFLAY.cbl"
+    cbl.write_text(source, encoding="utf-8")
+
+    cut_real = tmp_path / "real.cut"
+    cut_real.write_text(
+        'TESTSUITE "RFLAY"\n'
+        'TESTCASE "pass-through shared line"\n'
+        "    USE REAL FILE OUT-F\n"
+        "    PERFORM MAIN-PARA\n"
+        '    EXPECT WS-FS TO BE "00"\n',
+        encoding="utf-8",
+    )
+    checked_real = run_static_checks(cbl, cut_real, None)
+    assert checked_real.problems == []
+
+    cut_mock = tmp_path / "mock.cut"
+    cut_mock.write_text(
+        'TESTSUITE "RFLAY"\n'
+        'TESTCASE "mocked shared line refused"\n'
+        "    MOCK OPEN OUT-F\n"
+        '        MOVE "00" TO WS-FS\n'
+        "    END-MOCK\n"
+        "    MOCK WRITE OUT-REC\n"
+        '        MOVE "00" TO WS-FS\n'
+        "    END-MOCK\n"
+        "    MOCK CLOSE OUT-F\n"
+        '        MOVE "00" TO WS-FS\n'
+        "    END-MOCK\n"
+        "    PERFORM MAIN-PARA\n"
+        '    EXPECT WS-FS TO BE "00"\n',
+        encoding="utf-8",
+    )
+    checked_mock = run_static_checks(cbl, cut_mock, None)
+    assert any("UNSUPPORTED_MOCK_TARGET_LAYOUT" in p for p in checked_mock.problems), (
+        checked_mock.problems
+    )

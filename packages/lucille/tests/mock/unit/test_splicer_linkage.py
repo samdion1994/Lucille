@@ -480,3 +480,50 @@ def test_set_address_of_to_a_program_address_is_a_real_rebind(tmp_path):
     assert checked.snapshot is not None
     assert checked.snapshot.save_lines[0] == "SET UT-SNAP-001 TO ADDRESS OF LK-VIEW"
     assert checked.snapshot.restore_lines[0] == "SET ADDRESS OF LK-VIEW TO UT-SNAP-001"
+
+
+def test_extra_reset_lines_localizes_decimal_point_is_comma(tmp_path):
+    """Wave 2 bug fix: folded LINKAGE VALUE resets must localize decimal points
+    to commas when DECIMAL-POINT IS COMMA is active."""
+    from lucille.mock.engine.build import BuildOptions, build_instrumented
+    from lucille.mock.engine.checks import run_static_checks
+
+    source = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. LKCOMMA.
+       ENVIRONMENT DIVISION.
+       CONFIGURATION SECTION.
+       SPECIAL-NAMES.
+           DECIMAL-POINT IS COMMA.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-OUT  PIC 9(3)V99 VALUE 0.
+       LINKAGE SECTION.
+       01  LK-RATE PIC 9(3)V99 VALUE 1,25.
+       PROCEDURE DIVISION USING LK-RATE.
+       MAIN-PARA.
+           COMPUTE WS-OUT = LK-RATE * 2
+           GOBACK.
+"""
+    cut_text = """\
+TESTSUITE "LKCOMMA"
+TESTCASE "folded LINKAGE VALUE localized under DECIMAL-POINT IS COMMA"
+    MOVE 2,50 TO LK-RATE
+    PERFORM MAIN-PARA
+    EXPECT WS-OUT TO BE 5,00
+"""
+    ast = parse(source, recovery=FAIL_FAST).ast
+    plan = linkage_plan(ast)
+    assert plan is not None
+    assert "MOVE 1.25 TO LK-RATE" in extra_reset_lines(plan, decimal_comma=False)
+    assert "MOVE 1,25 TO LK-RATE" in extra_reset_lines(plan, decimal_comma=True)
+
+    cbl = tmp_path / "LKCOMMA.cbl"
+    cut = tmp_path / "LKCOMMA.cut"
+    cbl.write_text(source, encoding="utf-8")
+    cut.write_text(cut_text, encoding="utf-8")
+    checked = run_static_checks(cbl, cut, None)
+    assert checked.problems == []
+    instrumented = "\n".join(build_instrumented(checked, BuildOptions()).source())
+    assert "MOVE 1,25 TO LK-RATE" in instrumented
+    assert "MOVE 1.25 TO LK-RATE" not in instrumented

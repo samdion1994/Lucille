@@ -91,8 +91,9 @@ SAVE FILE <file> TO "<path>"
   with full `FROM` / `EXPECT FILE` / `SAVE FILE` support; **RELATIVE** only with no `FROM`
   and no `EXPECT`/`SAVE FILE` (`SELF_BUILT_ORGANIZATIONS`).
 - **Pass-through splicing**: a site matched only by pass-through directives is not spliced
-  (splicer pass 1 and the nesting gate skip it), so nested statements like `WRITE` without
-  `END-WRITE` run verbatim.
+  (splicer pass 1 and both the nested and top-level layout refusal gates skip it), so
+  nested statements like `WRITE` without `END-WRITE` and shared-line top-level file ops
+  run verbatim.
 - **Files owned by `USE REAL CALL` subprograms**: `expand_real_files` runs at step 5 with
   `defer` on the entry program; undeclared files wait in `real_file_deferred` and are
   expanded over prepared real programs at step 7a (`_check_real_programs`, recording
@@ -116,7 +117,9 @@ Rewrites generated suites to exercise real files and sibling subprograms:
 - `plan_real_files` selects eligible files (mapping record keys to files via
   `analysis.dependencies.file_of_key`, creating plans with `_create_real_file_plan` and
   recording sites via `_record_site_on_plan` / `_record_open_on_plan`) and tracks
-  `RealFilePlan.round_trip` and `RealFilePlan.partners` (files co-occurring in one
+  `RealFilePlan.round_trip`, `RealFilePlan.variable` (via `_is_variable_fd` for
+  variable-length `REAL_ORGANIZATIONS` sequential FDs only, excluding `LINE`, `INDEXED`,
+  and `RELATIVE`), and `RealFilePlan.partners` (files co-occurring in one
   statement such as `OPEN OUTPUT A B`, which must be real together or not at all).
 - `make_real_file_suite` (backed by `_RealFileSuiteRewriter.process_line` and `flush_case`)
   powers `generate --real-files` (all eligible files) and `generate --real-file <F>` (named

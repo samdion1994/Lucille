@@ -125,7 +125,7 @@ class _Index:
         store shares that card (several tables one DDL member defines);
         -1 when several stores have that name (a dataset and a table)."""
         wanted = item.strip()
-        if wanted.startswith("s:") and wanted[2:].isdigit():
+        if wanted.startswith("s:") and wanted[2:].isascii() and wanted[2:].isdigit():
             n = int(wanted[2:])
             return n if n < len(self.stores) else None
         named = [

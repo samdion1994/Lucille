@@ -719,3 +719,44 @@ def test_metrics_says_what_each_program_does_to_a_table_or_view(
     assert "APP.ORDER_V  (view)\nprograms   3 read it, 1 write it" in out
     assert "APP.HOLDS  (table)\nprograms   0 read it, 1 write it" in out
     assert "  ORDTWO   drop " in out
+
+
+def test_write_cleanup_skips_stale_symlinks_without_reading_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #233 review fix: stale *.md cleanup under programs/ and jobs/ must
+    not follow symlinks into _is_ours() or unlink them."""
+    from lucille.workspace.docs import cli as docs_cli
+
+    out = tmp_path / "docs"
+    (out / "programs").mkdir(parents=True)
+    (out / "jobs").mkdir(parents=True)
+    outside = tmp_path / "outside.md"
+    outside.write_text(f"{pages_module.MARKER}\n# external\n", encoding="utf-8")
+    stale_link = out / "programs" / "STALE.md"
+    stale_link.symlink_to(outside)
+
+    stale_real = out / "programs" / "OLD.md"
+    stale_real.write_text(f"{pages_module.MARKER}\n# old\n", encoding="utf-8")
+
+    checked: list[Path] = []
+    real_is_ours = docs_cli._is_ours
+
+    def _spy_is_ours(path: Path) -> bool:
+        checked.append(path)
+        return real_is_ours(path)
+
+    monkeypatch.setattr(docs_cli, "_is_ours", _spy_is_ours)
+
+    counts = docs_cli.write(
+        out,
+        {
+            "index.md": f"{pages_module.MARKER}\n# index\n",
+            "programs/KEEP.md": f"{pages_module.MARKER}\n# keep\n",
+        },
+    )
+    assert counts["removed"] == 1
+    assert stale_link.is_symlink()
+    assert stale_link not in checked
+    assert not stale_real.exists()
+    assert outside.is_file()
