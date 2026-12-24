@@ -62,7 +62,7 @@ RELEASE_URL = f"https://github.com/samdion1994/Lucille/releases/download/{RELEAS
 #: from then on tests/mock/unit/test_gnucobol_download.py fails if any entry
 #: in `ASSETS` has no hash. While False, entries may still be unpinned (and
 #: are then not downloadable: `asset()` is None).
-RELEASE_PUBLISHED = False
+RELEASE_PUBLISHED = True
 
 _EXE = ".exe" if sys.platform == "win32" else ""
 _CHUNK = 1 << 20
@@ -114,17 +114,17 @@ ASSETS: dict[str, Asset] = {
     "linux-x64": Asset(
         "linux-x64",
         f"gnucobol-{GNUCOBOL_VERSION}-linux-x64.tar.gz",
-        sha256="",
+        sha256="ec04ae3b221f912ce07345d29ba5400de5a660b9d7b57894e0d747697894f0fe",
     ),
     "linux-arm64": Asset(
         "linux-arm64",
         f"gnucobol-{GNUCOBOL_VERSION}-linux-arm64.tar.gz",
-        sha256="",
+        sha256="baa0994f1ed358ec9cd1f048578b0a9ecd72ec1136ab8ccce78debefdc278b2e",
     ),
     "win32-x64": Asset(
         "win32-x64",
         f"gnucobol-{GNUCOBOL_VERSION}-win32-x64.tar.gz",
-        sha256="",
+        sha256="5d1f376eb8d20cf910f2398ac9f8c44bafbcd3324e83fb5926327e40aa08d5d3",
     ),
 }
 

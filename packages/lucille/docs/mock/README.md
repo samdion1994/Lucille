@@ -21,7 +21,7 @@ Run every example from `packages/lucille/` (the `mock` examples change into a sa
 | Command | What it does |
 | --- | --- |
 | [`lu mock`](author-tests.md#lu-mock) | Shows the six main verbs of `lu mock` and names the others. Every verb has its own `--help`. |
-| [`lu mock setup`](project.md#lu-mock-setup) | Checks the GnuCOBOL that the other commands compile with and, when there is none, says what to install. With Docker selected it builds the container. `--check` only reports. Safe to run again. |
+| [`lu mock setup`](project.md#lu-mock-setup) | Checks the GnuCOBOL that the other commands compile with and, when none is installed, downloads a pinned GnuCOBOL 3.2 tree on Linux (x64/arm64) and Windows or says what to install on macOS. With Docker selected it builds the container. `--check` only reports. Safe to run again. |
 | [`lu mock init`](author-tests.md#lu-mock-init) | Writes a starter test file (`.cut`) for a program with generated data and recorded expected values (default `--scenarios happy`; `--scenarios branches` for one case per reachable branch). |
 | [`lu mock run`](run-and-debug.md#lu-mock-run) | Compiles a program with its mocks and runs every test case. Needs GnuCOBOL ([Install GnuCOBOL](install-gnucobol.md)). |
 | [`lu mock report`](run-and-debug.md#lu-mock-report) | Builds an HTML report (results, coverage, mutation score) for a suite. |

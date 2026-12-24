@@ -46,15 +46,15 @@ uv tool install "lucille @ git+https://github.com/samdion1994/Lucille#subdirecto
 
 ```bash
 uv tool install "lucille[mcp] @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
-lu mock setup     # download GnuCOBOL (Linux x64, Windows)
-lu mock doctor    # is GnuCOBOL ready?
+lu mock setup         # check or download GnuCOBOL 3.2 (Linux x64/arm64, Windows)
+lu mock setup --check # is GnuCOBOL ready?
 ```
 
 One install gives `lu cobol`, `lu jcl`, `lu mock` and `lu mcp`;
 `--editable` from a clone works too.
 
 lu mock compiles and runs COBOL with GnuCOBOL on your machine: the
-pinned GnuCOBOL 3.2 `lu mock setup` downloads (Linux x64, Windows), or a
+pinned GnuCOBOL 3.2 `lu mock setup` downloads (Linux x64/arm64, Windows), or a
 `cobc` on PATH (macOS: `brew install gnucobol`). `LUCILLE_MOCK_TOOLCHAIN=docker`
 runs it in a hardened container instead. lu cobol and lu jcl need
 neither.

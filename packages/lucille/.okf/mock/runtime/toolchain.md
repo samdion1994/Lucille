@@ -3,7 +3,7 @@ type: Module
 title: Runtime toolchains, compilation, execution, and caching
 description: Backend dispatch (toolchain.py), native discovery/version gate/safe downloads (native_toolchain.py, gnucobol_download.py, install_guide.py), Docker lifecycle & --rebuild (docker_toolchain.py, runtime/docker/Dockerfile), compile/exec contracts (compiler.py, executor.py, dialect.py, reserved_words.py, binary_cache.py, _proc.py, _trace_fifo.py), and read-only probing (status.py).
 tags: [runtime, toolchain, native, docker, gnucobol, compiler, executor, dialect, cache, tracing, proc, status]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-24T00:00:00Z
 ---
 
 # Runtime toolchains, compilation, execution, and caching
@@ -67,8 +67,8 @@ from `scripts/mock/gnucobol/` (`build-linux.sh` patches `$ORIGIN` RUNPATH via
 `patchelf`; `smoke-test.sh` tests packed-decimal, indexed I/O, and `--coverage`;
 `SHA256SUMS` uploads last and fails on duplicate release runs).
 
-- **Trust anchor:** `ASSETS` maps `platform_key()` (`linux-x64`, `linux-arm64`, `win32-x64`) to pinned SHA-256 hashes; an empty hash means not downloadable (`asset()` returns `None`). `RELEASE_PUBLISHED` gates `tests/mock/unit/test_gnucobol_download.py` against empty hashes once `True` (currently `False` with unpinned `ASSETS`, so `setup_hint()` falls back to `install_guide.install_hint()` until pinned).
-- **Install guide (`install_guide.py`):** pure per-platform module (never imports `gnucobol_download`): Windows -> SuperBOL GnuCOBOL 4.0 All-in-One (`WINDOWS_AIO_URL`, bundles MinGW gcc/gdb, no gcov); macOS -> `brew install gnucobol`; Linux -> distro 3.2 package or source build (`docs/mock/install-gnucobol.md`). Used by `_missing_message()`, `unsupported_reason()`, `setup_hint()`, `docker_toolchain._DAEMON_HINT`, and `doctor`.
+- **Trust anchor:** `ASSETS` maps `platform_key()` (`linux-x64`, `linux-arm64`, `win32-x64`) to pinned SHA-256 hashes from `gnucobol-3.2-1`; an empty hash means not downloadable (`asset()` returns `None`). `RELEASE_PUBLISHED` is `True` with all three `ASSETS` hashes pinned, so `tests/mock/unit/test_gnucobol_download.py` fails if any entry is unpinned and `setup_hint()` recommends `lu mock setup` on those platforms (falling back to `install_guide.install_hint()` on macOS/other platforms).
+- **Install guide (`install_guide.py`):** pure per-platform module (never imports `gnucobol_download`): Windows -> SuperBOL GnuCOBOL 4.0 All-in-One (`WINDOWS_AIO_URL`, bundles MinGW gcc/gdb, no gcov); macOS -> `brew install gnucobol`; Linux -> distro 3.2 package or source build (`docs/mock/install-gnucobol.md`). Used by `_missing_message()`, `unsupported_reason()`, and `setup_hint()` (which `docker_toolchain._daemon_hint()` and `doctor` call lazily, recommending `lu mock setup` on Linux/Windows and delegating to `install_guide` on macOS/other platforms).
 - **Safe concurrent `install()` protocol:**
   1. **OS lock:** exclusive lock on `<install_root>/.install.lock` (`msvcrt.locking` on Windows, `fcntl.flock` on POSIX; kernel releases on death). Only `_BUSY_ERRNOS` (`EACCES`, `EAGAIN`, `EWOULDBLOCK`, `EDEADLOCK`) wait; non-locking filesystems (`ENOLCK`, `EOPNOTSUPP`) fail immediately with `DownloadError` pointing at `LUCILLE_MOCK_GNUCOBOL_HOME`. Holder writes PID to `.install.owner`; waiters log immediately (noting same-process thread waits) and every 30 s up to `LOCK_TIMEOUT` (900 s). Unlock never raises.
   2. **Crash recovery (`_restore_aside`):** if `gnucobol/` lacks `MARKER` (`gnucobol.complete`) but has `.lucille-verified` matching the pinned SHA-256, writes `MARKER` and removes the sentinel. Otherwise, if `gnucobol/` is unusable and a `.old-*` has `bin/cobc`, moves the broken tree to `.stale-*`, writes `MARKER` *before* moving the newest `.old-*` back, and best-effort deletes `.stale-*`. Re-checks `installed_home()` so race losers reuse the winner's tree (and `force` skips re-download if another process just rebuilt, but not if recovery touched the marker).
@@ -94,13 +94,13 @@ exec` (vs ~1 s per `docker run`). CI pins exact `gcov` counts against it.
   - `IMAGE`: `lucille-gnucobol:<8-char sha256>` computed by `_image_tag()` from `Dockerfile` content + `_HARDENING_FLAGS` + `WORK_ROOT`. Editing any of those rotates `IMAGE` and `CONTAINER` automatically.
   - `CONTAINER`: `lucille-cobc-<tag>` (one container per tag so multiple checkouts/versions never `docker rm -f` each other's in-flight containers, which exited binaries 137). `other_containers()` reports other `lucille-cobc*` containers during `lu mock setup` without deleting them.
   - `WORK_ROOT`: `toolchains_dir() / "work"` (`lucille.mock._state`).
-- **`_docker(*args, timeout=600)`** wraps all CLI calls; `OSError`/`TimeoutExpired` become `DockerNotAvailableError` with `_DAEMON_HINT`.
+- **`_docker(*args, timeout=600)`** wraps all CLI calls; `OSError`/`TimeoutExpired` become `DockerNotAvailableError` with `_daemon_hint()`.
 
 ### Container lifecycle (`ensure_toolchain(force_rebuild=False)`)
 
 | Step | Check | Action |
 |---|---|---|
-| 1. Daemon | `docker info` (30 s timeout) | Non-zero -> `DockerNotAvailableError` with `_DAEMON_HINT` |
+| 1. Daemon | `docker info` (30 s timeout) | Non-zero -> `DockerNotAvailableError` with `_daemon_hint()` |
 | 2. Image | `docker image inspect <IMAGE>` | Missing or `force_rebuild=True` -> `docker build -t <IMAGE> <pkg>/runtime/docker/` |
 | 3. Forced remove | `force_rebuild=True` only | `docker rm -f <CONTAINER>` before step 4 (same content-hash tag on a new image ID would otherwise fool step 4's tag check); errors other than "no such container" raise `DockerNotAvailableError` |
 | 4. Container | `docker inspect -f "{{.State.Running}} {{.Config.Image}}" <CONTAINER>` | Absent -> `_create_container()`; different image tag -> `docker rm -f` then recreate; stopped -> `docker start <CONTAINER>` |

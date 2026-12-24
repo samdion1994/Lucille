@@ -32,7 +32,6 @@ from lucille.mock.runtime.executor import (
     _coerce_output,
     binary_run_env,
 )
-from lucille.mock.runtime.gnucobol_download import setup_hint
 from lucille.mock.runtime.reserved_words import not_reserved_flags, prepare_free_source
 
 # Bundled under the package itself (not the repo-root docker/) so it ships
@@ -183,14 +182,19 @@ def to_container_path(host_path: Path, work_root: Path = WORK_ROOT) -> str:
     return "/work/" + rel.as_posix()
 
 
-_DAEMON_HINT = (
-    "Docker is required: lu mock compiles and runs COBOL inside a "
-    "GnuCOBOL container. Start Docker Desktop (or the docker service) "
-    "and re-run. No Docker? Compile with GnuCOBOL on this machine instead: "
-    f"{setup_hint()}, and leave LUCILLE_MOCK_TOOLCHAIN unset (or point "
-    "LUCILLE_MOCK_GNUCOBOL_HOME at a GnuCOBOL you unpacked yourself). "
-    "'lu mock setup --check' checks either setup."
-)
+def _daemon_hint() -> str:
+    """Guidance appended to Docker-unavailable errors; evaluated lazily so
+    importing this module does not probe the platform or freeze the hint."""
+    from lucille.mock.runtime.gnucobol_download import setup_hint
+
+    return (
+        "Docker is required: lu mock compiles and runs COBOL inside a "
+        "GnuCOBOL container. Start Docker Desktop (or the docker service) "
+        "and re-run. No Docker? Compile with GnuCOBOL on this machine instead: "
+        f"{setup_hint()}, and leave LUCILLE_MOCK_TOOLCHAIN unset (or point "
+        "LUCILLE_MOCK_GNUCOBOL_HOME at a GnuCOBOL you unpacked yourself). "
+        "'lu mock setup --check' checks either setup."
+    )
 
 
 def _docker_program() -> str:
@@ -200,7 +204,7 @@ def _docker_program() -> str:
     docker.exe in the project lu mock runs from would run."""
     docker = find_executable("docker")
     if docker is None:
-        raise DockerNotAvailableError(f"{_DAEMON_HINT} (docker is not on PATH)")
+        raise DockerNotAvailableError(f"{_daemon_hint()} (docker is not on PATH)")
     return docker
 
 
@@ -218,7 +222,7 @@ def _docker(*args: str, timeout: int = 600) -> subprocess.CompletedProcess[Any]:
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise DockerNotAvailableError(f"{_DAEMON_HINT} ({exc})") from exc
+        raise DockerNotAvailableError(f"{_daemon_hint()} ({exc})") from exc
 
 
 # One docker inspect yields both facts ensure_toolchain needs about the
@@ -349,7 +353,7 @@ def ensure_toolchain(force_rebuild: bool = False) -> None:
     too."""
     info = _docker("info", timeout=30)
     if info.returncode != 0:
-        raise DockerNotAvailableError(f"{_DAEMON_HINT}\n{info.stderr.strip()}")
+        raise DockerNotAvailableError(f"{_daemon_hint()}\n{info.stderr.strip()}")
 
     image = _docker("image", "inspect", IMAGE, timeout=30)
     if image.returncode != 0 or force_rebuild:

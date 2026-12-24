@@ -11,8 +11,9 @@ these six, but every one still runs and is documented below. Running
 `lu mock` with no subcommand prints help and exits 2.
 
 Only `setup`, `run`, `init`, `debug`, `mutate`, and `improve` need a GnuCOBOL
-toolchain: GnuCOBOL 3.2 or later on this machine by default (nothing is
-downloaded; `lu mock setup` says what to install when there is none), or
+toolchain: GnuCOBOL 3.2 or later on this machine by default (`lu mock setup`
+downloads a pinned 3.2 tree on Linux x64/arm64 and Windows when none is
+installed, or says what to install on macOS), or
 the `lucille-cobc-<tag>` Docker container with `LUCILLE_MOCK_TOOLCHAIN=docker`.
 Everything else is pure parse-and-analyze -- which is what makes `lint`
 the fast inner loop while writing a `.cut` file.
@@ -75,17 +76,17 @@ lu mock setup [--rebuild] [--check] [--json]
 
 Makes sure GnuCOBOL is ready, then prints where it is and its version.
 By default that is GnuCOBOL on this machine: `LUCILLE_MOCK_GNUCOBOL_HOME`
-if set, else a GnuCOBOL 3.2 or later `cobc` on PATH (an older or
-pre-release (`-dev`, `-rc`) `cobc` is ignored). Nothing is downloaded: with
-no GnuCOBOL it says what to install (Windows: the GnuCOBOL 4.0 All-in-One
-installer, https://superbol.eu/en/resources/windows-aio-40/; macOS: `brew
-install gnucobol`; Linux: the distribution's 3.2 package or a build from
-source). With `LUCILLE_MOCK_TOOLCHAIN=docker` it builds the GnuCOBOL
-image (if needed) and starts the `lucille-cobc-<tag>` container instead.
-`--rebuild` forces a fresh Docker image build; a GnuCOBOL on this machine
-is used as it is. Optional in normal use -- `lu mock run` does this
-automatically -- but useful as an up-front check or CI warm-up so the
-first real `run` isn't the one paying for the build.
+if set, else a GnuCOBOL 3.2 or later `cobc` on PATH (or Windows installer
+folder; an older or pre-release (`-dev`, `-rc`) `cobc` is ignored), else
+a pinned, SHA-256-verified GnuCOBOL 3.2 tree downloaded on Linux x64/arm64
+(needs `gcc` on PATH) and Windows (bundles `gcc` and `gcov`). On macOS
+(no download), it says what to install (`brew install gnucobol`). With
+`LUCILLE_MOCK_TOOLCHAIN=docker` it builds the GnuCOBOL image (if needed)
+and starts the `lucille-cobc-<tag>` container instead. `--rebuild` forces
+a fresh download of a pinned native tree (when no system `cobc` is used)
+or a fresh Docker image build. Optional in normal use -- `lu mock run`
+does this automatically -- but useful as an up-front check or CI warm-up
+so the first real `run` isn't the one paying for the download or build.
 
 ## `lu mock init`
 

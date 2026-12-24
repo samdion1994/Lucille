@@ -3,7 +3,7 @@ type: Module
 title: GnuCOBOL Runtime
 description: Routing page for the lu mock runtime layer — native and Docker GnuCOBOL toolchains, compile/run/cache/process contracts, sandbox and threat model, LegacyLens oracle runner, LE/EBCDIC helpers, IPC broker, and SQLite DB2 / CICS / VSAM / IMS emulators.
 tags: [runtime, docker, gnucobol, native, broker, db2, cics, ims, vsam, runner]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-24T00:00:00Z
 ---
 
 # GnuCOBOL Runtime
@@ -50,7 +50,7 @@ picking GnuCOBOL in order:
 
 1. `LUCILLE_MOCK_GNUCOBOL_HOME` (explicit tree, e.g. bundled by the VS Code extension; not version-gated).
 2. A GnuCOBOL 3.2+ non-prerelease `cobc` on `PATH` (or on Windows, the SuperBOL installer folder under `%LOCALAPPDATA%\Programs\GnuCOBOL*` / Program Files).
-3. A pinned relocatable tree downloaded by `src/lucille/mock/runtime/gnucobol_download.py` into `<toolchains>/gnucobol/<RELEASE_TAG>/gnucobol` (when `ASSETS` carries a pinned SHA-256 for the platform and a C compiler is on `PATH`).
+3. A pinned relocatable tree downloaded by `src/lucille/mock/runtime/gnucobol_download.py` into `<toolchains>/gnucobol/<RELEASE_TAG>/gnucobol` (when `ASSETS` carries a pinned SHA-256 for the platform, plus a C compiler on `PATH` for non-Windows trees).
 
 If no usable native GnuCOBOL is found or downloadable, `auto` falls back to the
 hardened Docker backend (`lucille-cobc-<tag>`) when `docker` is on `PATH`, or

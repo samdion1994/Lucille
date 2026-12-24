@@ -1133,3 +1133,4 @@ def test_linux_and_windows_machines_each_have_a_tree(monkeypatch, system, machin
     monkeypatch.setattr(dl.platform, "machine", lambda: machine)
     assert dl.platform_key() == key
     assert key in dl.ASSETS
+    assert dl.asset() == dl.ASSETS[key]

@@ -45,17 +45,16 @@ Upgrade by running the same command with `--force`; remove with
 macOS, and Windows are also attached to
 [GitHub Releases](https://github.com/samdion1994/Lucille/releases).
 
-`lu mock run` compiles with GnuCOBOL on your machine. Install
-GnuCOBOL 3.2 or later yourself so `cobc` is on PATH (on macOS
-`brew install gnucobol` plus Xcode's command line tools; on Linux your
-distribution's package if it is 3.2, plus `gcc`), then run
-`lu mock setup` once to check it. The download is not available yet:
-`lu mock setup` is built to fetch a pinned GnuCOBOL 3.2 on Linux x64/arm64
-and Windows into the lucille toolchains folder (`lu cache info` shows
-where), but this lucille pins no build yet, so it tells you to install one
-instead. Ubuntu 24.04's `gnucobol` package is 3.1 and is refused. The
-VS Code extension points the CLI at the GnuCOBOL it bundles with
-`LUCILLE_MOCK_GNUCOBOL_HOME`, which wins over a `cobc` on PATH.
+`lu mock run` compiles with GnuCOBOL on your machine. On Linux x64/arm64
+(with `gcc` on PATH) and Windows (C compiler and `gcov` included),
+`lu mock setup` downloads a pinned, SHA-256-verified GnuCOBOL 3.2 tree into
+the lucille toolchains folder (`lu cache info` shows where) when no
+GnuCOBOL 3.2+ is already on PATH. On macOS, install GnuCOBOL yourself
+(`brew install gnucobol` plus Xcode's command line tools); a qualifying
+`cobc` 3.2+ on PATH always wins over any downloaded tree (Ubuntu 24.04's
+`gnucobol` package is 3.1 and is ignored). The VS Code extension points the
+CLI at the GnuCOBOL it bundles with `LUCILLE_MOCK_GNUCOBOL_HOME`, which
+wins over a `cobc` on PATH.
 
 `LUCILLE_MOCK_TOOLCHAIN=docker` compiles and runs inside a hardened
 GnuCOBOL container instead (needs a running Docker daemon; `lu mock
@@ -67,7 +66,7 @@ did not write. See [runtime](../../../.okf/mock/runtime.md#native-toolchain).
 ```bash
 uv sync --all-packages     # at the repository root: the workspace venv
 cd packages/lucille
-lu mock setup              # checks native GnuCOBOL (or builds the Docker container with LUCILLE_MOCK_TOOLCHAIN=docker)
+lu mock setup              # checks/downloads native GnuCOBOL 3.2 (or builds the Docker container with LUCILLE_MOCK_TOOLCHAIN=docker)
 python -m pytest tests/mock/unit -n auto --no-cov
 ```
 
