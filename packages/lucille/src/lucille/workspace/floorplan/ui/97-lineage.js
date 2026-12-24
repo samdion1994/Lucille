@@ -14,12 +14,12 @@
   const edges = Array.isArray(data.edges) ? data.edges : [];
 
   const KIND_META = {
-    dataset: { label: 'Dataset', short: 'DS', group: 'dataset', color: '#8caaee', bg: 'rgba(140, 170, 238, .16)' },
+    dataset: { label: 'Dataset', short: 'DS', group: 'dataset', color: '#a0bdf8', bg: 'rgba(140, 170, 238, .14)' },
     vsam: { label: 'VSAM', short: 'VSAM', group: 'vsam', color: '#babbf1', bg: 'rgba(186, 187, 241, .18)' },
     db2_table: { label: 'DB2', short: 'DB2', group: 'db2', color: '#e5c890', bg: 'rgba(229, 200, 144, .18)' },
     ims_segment: { label: 'IMS', short: 'IMS', group: 'ims', color: '#a6d189', bg: 'rgba(166, 209, 137, .16)' },
     ims_db: { label: 'IMS DB', short: 'IMS', group: 'ims', color: '#a6d189', bg: 'rgba(166, 209, 137, .16)' },
-    cics_file: { label: 'CICS', short: 'CICS', group: 'cics', color: '#81c8be', bg: 'rgba(129, 200, 190, .18)' },
+    cics_file: { label: 'CICS', short: 'CICS', group: 'cics', color: '#8cd3c9', bg: 'rgba(129, 200, 190, .14)' },
   };
   const VIA_LABELS = {
     batch_program: 'Batch program',
@@ -45,71 +45,95 @@
   const style = document.createElement('style');
   style.textContent = `
 .zl-lin-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
-.zl-lin-pick { position: relative; flex: 1 1 320px; min-width: 240px; }
-.zl-lin-pick input { width: 100%; height: 38px; border-radius: 10px; border: 1px solid rgba(var(--ink), .14); background: var(--surface, rgba(var(--ink), .05)); color: var(--text); padding: 0 34px 0 12px; font-family: var(--mono); font-size: 13px; outline: none; }
-.zl-lin-pick input:focus { border-color: var(--accent, #8caaee); }
+.zl-lin-pick { position: relative; flex: 1 1 280px; min-width: 0; }
+.zl-lin-pick-ico { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 15px; height: 15px; color: var(--text-3); pointer-events: none; }
+.zl-lin-pick input { width: 100%; box-sizing: border-box; height: 36px; border-radius: 8px; border: 1px solid var(--hair-2, rgba(var(--ink), .16)); background: var(--surface, rgba(var(--ink), .05)); color: var(--text); padding: 0 34px 0 36px; font-family: var(--mono); font-size: 13px; outline: none; transition: border-color 150ms ease; }
+.zl-lin-pick input::placeholder { color: var(--text-3); }
+.zl-lin-pick input:focus { border-color: var(--accent, #babbf1); }
 .zl-lin-pick .zl-lin-clear { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); border: 0; background: none; color: var(--text-3); cursor: pointer; font-size: 16px; line-height: 1; padding: 4px; }
-.zl-lin-seg { display: inline-flex; background: rgba(var(--ink), .06); border-radius: 9px; padding: 2px; gap: 2px; }
-.zl-lin-seg button { border: 0; background: none; color: var(--text-2); font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 7px; cursor: pointer; }
-.zl-lin-seg button.active { background: var(--accent, #8caaee); color: var(--on-text, #232634); font-weight: 600; }
-.zl-lin-select { height: 34px; border-radius: 9px; border: 1px solid rgba(var(--ink), .12); background: var(--surface, rgba(var(--ink), .05)); color: var(--text); font: inherit; font-size: 12px; padding: 0 10px; cursor: pointer; }
+.zl-lin-pick .zl-lin-clear:hover { color: var(--text); }
+.zl-lin-seg { display: inline-flex; max-width: 100%; background: rgba(var(--ink), .06); border-radius: 9px; padding: 2px; gap: 2px; }
+.zl-lin-seg button { border: 0; background: none; color: var(--text-2); font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
+.zl-lin-seg button.active { background: var(--accent, #babbf1); color: var(--on-text, #232634); font-weight: 600; }
+.zl-lin-select { height: 34px; border-radius: 8px; border: 1px solid var(--hair-2, rgba(var(--ink), .14)); background: var(--surface, rgba(var(--ink), .05)); color: var(--text); font: inherit; font-size: 12px; padding: 0 10px; cursor: pointer; }
 .zl-lin-tag { display: inline-flex; align-items: center; font-size: 10.5px; font-weight: 600; letter-spacing: .03em; padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
 .zl-lin-trail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; font-size: 12px; color: var(--text-3); }
 .zl-lin-trail button { border: 0; background: rgba(var(--ink), .07); color: var(--text-2); border-radius: 6px; padding: 3px 8px; font-family: var(--mono); font-size: 11.5px; cursor: pointer; }
 .zl-lin-trail button:hover { background: rgba(var(--ink), .14); color: var(--text); }
-.zl-lin-hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-radius: 12px; background: var(--surface, rgba(var(--ink), .05)); border: 1px solid rgba(var(--ink), .1); margin-bottom: 14px; }
-.zl-lin-hero-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.zl-lin-hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-radius: 12px; background: var(--surface, rgba(var(--ink), .05)); border: 1px solid var(--hair, rgba(var(--ink), .1)); margin-bottom: 12px; }
+.zl-lin-hero-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
 .zl-lin-hero-title h2 { margin: 0; font-family: var(--mono); font-size: 16px; word-break: break-all; }
 .zl-lin-stats { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .zl-lin-stat { font-size: 12px; padding: 4px 10px; border-radius: 8px; background: rgba(var(--ink), .06); color: var(--text-2); }
 .zl-lin-stat b { color: var(--text); }
 .zl-lin-cycle { font-size: 11.5px; padding: 4px 10px; border-radius: 8px; background: rgba(229, 200, 144, .18); color: #e5c890; }
-.zl-lin-canvas-card { border-radius: 12px; border: 1px solid rgba(var(--ink), .1); background: var(--surface, rgba(var(--ink), .04)); margin-bottom: 16px; overflow: hidden; }
-.zl-lin-canvas-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 14px; border-bottom: 1px solid rgba(var(--ink), .08); font-size: 12px; color: var(--text-3); }
+.zl-lin-canvas-card { border-radius: 12px; border: 1px solid var(--hair, rgba(var(--ink), .1)); background: var(--surface, rgba(var(--ink), .04)); margin-bottom: 16px; overflow: hidden; }
+.zl-lin-canvas-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 14px; border-bottom: 1px solid var(--hair, rgba(var(--ink), .08)); font-size: 12px; color: var(--text-3); }
+.zl-lin-canvas-hint { min-width: 0; flex: 1 1 260px; line-height: 1.45; }
 .zl-lin-zoom { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; white-space: nowrap; }
 .zl-lin-zoom button { border: 1px solid rgba(var(--ink), .14); background: rgba(var(--ink), .04); color: var(--text-2); border-radius: 6px; padding: 2px 8px; font: inherit; font-size: 11.5px; cursor: pointer; }
 .zl-lin-zoom button:hover { background: rgba(var(--ink), .1); color: var(--text); }
+.zl-lin-zoom button.zl-lin-zpct { min-width: 48px; font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: center; }
 .zl-lin-scroll { overflow: auto; max-height: 560px; padding: 14px; }
 .zl-lin-svg { display: block; margin: 0 auto; user-select: none; }
 .zl-lin-node { cursor: pointer; }
 .zl-lin-node rect.zl-lin-card { transition: stroke .15s, fill .15s; }
-.zl-lin-node:hover rect.zl-lin-card { stroke: var(--accent, #8caaee); stroke-width: 2; }
+.zl-lin-node:hover rect.zl-lin-card { stroke: var(--accent, #babbf1); stroke-width: 2; }
 .zl-lin-edge-g { cursor: pointer; }
 .zl-lin-edge-g path.wire { fill: none; stroke: rgba(140, 170, 238, .48); stroke-width: 1.8; transition: stroke .15s, stroke-width .15s; }
 .zl-lin-edge-g.up path.wire { stroke: rgba(166, 209, 137, .55); }
 .zl-lin-edge-g.down path.wire { stroke: rgba(140, 170, 238, .55); }
 .zl-lin-edge-g.selected path.wire, .zl-lin-edge-g:hover path.wire { stroke: #ef9f76; stroke-width: 2.8; }
-.zl-lin-edge-g rect.pill { fill: var(--bg, #303446); stroke: rgba(var(--ink), .16); stroke-width: 1; }
+.zl-lin-edge-g rect.pill { fill: var(--bg, #303446); stroke: rgba(var(--ink), .18); stroke-width: 1; }
 .zl-lin-edge-g.selected rect.pill, .zl-lin-edge-g:hover rect.pill { stroke: #ef9f76; }
 .zl-lin-proc rect.box { fill: rgba(239, 159, 118, .07); stroke: rgba(239, 159, 118, .45); stroke-width: 1.2; stroke-dasharray: 0; transition: stroke .15s, fill .15s; }
 .zl-lin-edge-g:hover .zl-lin-proc rect.box, .zl-lin-edge-g.selected .zl-lin-proc rect.box { fill: rgba(239, 159, 118, .16); stroke: #ef9f76; stroke-width: 2; }
-.zl-lin-legend { display: inline-flex; align-items: center; gap: 12px; margin-left: 4px; }
+.zl-lin-legend { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-left: 2px; }
 .zl-lin-legend i { display: inline-block; width: 14px; height: 10px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; }
 .zl-lin-canvas-card.full { position: fixed; inset: 0; z-index: 1000; margin: 0; border-radius: 0; display: flex; flex-direction: column; background: var(--bg, #303446); }
 .zl-lin-canvas-card.full .zl-lin-scroll { flex: 1 1 auto; max-height: none; }
 .zl-lin-canvas-card.full .zl-lin-edge-detail { max-height: 38vh; overflow: auto; flex: 0 0 auto; }
 .zl-lin-scroll.panning { cursor: grabbing; }
 .zl-lin-scroll { cursor: grab; }
-.zl-lin-edge-detail { padding: 12px 16px; border-top: 1px solid rgba(var(--ink), .08); background: rgba(var(--ink), .03); font-size: 12.5px; }
-.zl-lin-edge-detail h4 { margin: 0 0 8px; font-size: 12.5px; font-family: var(--mono); color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.zl-lin-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; align-items: center; }
-.zl-lin-chip { border: 1px solid rgba(var(--ink), .12); background: rgba(var(--ink), .05); color: var(--text-2); border-radius: 8px; padding: 4px 9px; font-family: var(--mono); font-size: 11.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
-.zl-lin-chip:hover { border-color: var(--accent, #8caaee); color: var(--text); }
+.zl-lin-edge-detail { padding: 12px 16px; border-top: 1px solid var(--hair, rgba(var(--ink), .08)); background: rgba(var(--ink), .03); font-size: 12.5px; }
+.zl-lin-edge-detail h4 { margin: 0 0 8px; font-size: 12.5px; font-family: var(--mono); color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.zl-lin-chips { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.zl-lin-chip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; }
+.zl-lin-chip-lbl { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-3); min-width: 92px; flex: 0 0 auto; }
+.zl-lin-chip-row:not(.expanded) .zl-lin-chip-extra { display: none; }
+.zl-lin-chip { border: 1px solid rgba(var(--ink), .12); background: rgba(var(--ink), .05); color: var(--text-2); border-radius: 7px; padding: 3px 8px; font-family: var(--mono); font-size: 11.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
+.zl-lin-chip:hover { border-color: var(--accent, #babbf1); color: var(--text); }
 .zl-lin-chip.inert { cursor: default; opacity: .82; }
 .zl-lin-chip.inert:hover { border-color: rgba(var(--ink), .12); color: var(--text-2); }
+.zl-lin-chip-toggle { border: 1px dashed rgba(var(--ink), .22); background: transparent; color: var(--accent, #babbf1); border-radius: 7px; padding: 3px 8px; font-family: var(--mono); font-size: 11px; font-weight: 600; cursor: pointer; }
+.zl-lin-chip-toggle:hover { background: rgba(var(--ink), .07); border-color: var(--accent, #babbf1); }
 .zl-lin-sec { margin-bottom: 20px; }
-.zl-lin-sec h3 { margin: 0 0 8px; font-size: 13.5px; color: var(--text); display: flex; align-items: center; gap: 8px; }
-.zl-lin-tbl-wrap { overflow: auto; border-radius: 10px; border: 1px solid rgba(var(--ink), .09); background: var(--surface, rgba(var(--ink), .03)); }
-.zl-lin-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
-.zl-lin-tbl th { text-align: left; font-weight: 600; color: var(--text-3); padding: 8px 10px; border-bottom: 1px solid rgba(var(--ink), .1); white-space: nowrap; }
-.zl-lin-tbl td { padding: 7px 10px; border-bottom: 1px solid rgba(var(--ink), .06); color: var(--text-2); vertical-align: top; }
+.zl-lin-sec h3 { margin: 0 0 8px; font-size: 13.5px; color: var(--text); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.zl-lin-tbl-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; border-radius: 10px; border: 1px solid var(--hair, rgba(var(--ink), .1)); background: var(--surface, rgba(var(--ink), .03)); }
+.zl-lin-tbl { width: 100%; min-width: 540px; border-collapse: collapse; font-size: 12.5px; }
+.zl-lin-tbl th { text-align: left; font-family: var(--mono); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); padding: 10px 12px; border-bottom: 1px solid var(--hair, rgba(var(--ink), .1)); white-space: nowrap; }
+.zl-lin-tbl td { padding: 9px 12px; border-bottom: 1px solid var(--hair, rgba(var(--ink), .06)); color: var(--text-2); vertical-align: top; }
 .zl-lin-tbl tr:last-child td { border-bottom: 0; }
 .zl-lin-tbl tr:hover td { background: rgba(var(--ink), .03); }
-.zl-lin-link { border: 0; background: none; padding: 0; color: var(--accent, #8caaee); font-family: var(--mono); font-size: 12px; cursor: pointer; text-align: left; }
+.zl-lin-link { border: 0; background: none; padding: 0; color: var(--accent, #babbf1); font-family: var(--mono); font-size: 12px; cursor: pointer; text-align: left; white-space: nowrap; }
 .zl-lin-link:hover { text-decoration: underline; }
 .zl-lin-hop { display: inline-block; min-width: 24px; text-align: center; font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius: 6px; background: rgba(var(--ink), .08); color: var(--text-2); }
 .zl-lin-ev { font-size: 11px; color: var(--text-3); margin-top: 2px; font-family: var(--mono); }
 .zl-lin-note { color: var(--text-3); font-size: 12.5px; padding: 14px 2px; }
+@media (max-width: 600px) {
+  .zl-lin-controls { gap: 8px; }
+  .zl-lin-pick { flex: 1 1 100%; }
+  .zl-lin-pick input { font-size: 12px; padding-right: 28px; }
+  .zl-lin-seg { flex: 1 1 auto; }
+  .zl-lin-seg button { flex: 1 1 auto; padding: 5px 7px; font-size: 11.5px; text-align: center; }
+  .zl-lin-hero { padding: 12px; gap: 10px; }
+  .zl-lin-hero-title h2 { font-size: 14px; }
+  .zl-lin-canvas-bar { padding: 8px 10px; }
+  .zl-lin-zoom { flex-wrap: wrap; }
+  .zl-lin-scroll { padding: 10px; max-height: 440px; }
+  .zl-lin-chip-lbl { min-width: 0; margin-right: 4px; }
+  .zl-lin-tbl th, .zl-lin-tbl td { padding: 8px 9px; }
+}
 `;
   document.head.appendChild(style);
 
@@ -222,8 +246,11 @@
   // a page of a table, and the most stores one column of the diagram draws
   const ROWS_PER_PAGE = 50;
   const MAX_PER_COLUMN = 30;
-  // the most programs or jobs listed as chips above the diagram
+  // the most programs or jobs listed as chips above the diagram (and shown before "+N more")
   const MAX_CHIPS = 40;
+  const PREVIEW_CHIPS = 8;
+  // auto-fit moderately wide diagrams while keeping text readable
+  const AUTO_FIT_MIN = 0.72;
   // the most stores the picker offers at once (the ones the text matches)
   const MAX_PICKER_OPTIONS = 100;
 
@@ -240,6 +267,8 @@
     direction: 'both', // 'both' | 'upstream' | 'downstream'
     maxDepth: 3,
     zoom: 1,
+    userZoomed: false,
+    chipsExpanded: { prog: false, job: false },
     full: false, // the diagram fills the window
     history: [], // previous store indices visited
     selectedPair: null, // "s->t" key for edge detail panel
@@ -352,28 +381,29 @@
     const STEP_GAP = 12;
     const PAD_X = 28;
     const PAD_Y = 34;
-    const TOP = PAD_Y + 18; // below the column headers
+    const HEADER_Y = 20;
+    const BACK_LANE_H = 26;
     const PITCH = NODE_W + WIRE + STEP_W + WIRE;
 
-    // stores: top-aligned columns, so a short column is seen without scrolling
-    const pos = new Map();
+    // column grid coordinates first (y depends on how many back-edge lanes sit above row 0)
+    const colOf = new Map(); // storeIdx -> { col, ci, ri }
     const colX = new Map();
     colKeys.forEach((col, ci) => {
-      const x = PAD_X + ci * PITCH;
-      colX.set(col, x);
+      colX.set(col, PAD_X + ci * PITCH);
       cols.get(col).forEach((idx, ri) => {
-        pos.set(idx, { x, y: TOP + ri * (NODE_H + ROW_GAP), col, ci });
+        colOf.set(idx, { col, ci, ri });
       });
     });
 
     // forward relations become step boxes in the lane before the target's
-    // column; backward ones (cycles) are grouped by store pair
+    // column; backward ones (cycles) are grouped by store pair and routed
+    // through dedicated top lanes clear of the column headers
     const steps = new Map(); // key -> { lane, key, first, list, ins:Set, outs:Set, side }
     const backs = new Map(); // "s->t" -> { s, t, side, list }
     const addAll = (items, side) => {
       for (const { edge } of items) {
-        const a = pos.get(edge.s);
-        const b = pos.get(edge.t);
+        const a = colOf.get(edge.s);
+        const b = colOf.get(edge.t);
         if (!a || !b) continue;
         if (a.ci >= b.ci) {
           const key = `${edge.s}->${edge.t}`;
@@ -392,6 +422,70 @@
     };
     addAll(up.edges, 'up');
     addAll(down.edges, 'down');
+
+    // pack back-edges into non-overlapping horizontal lanes above row 0
+    const backOutOf = new Map();
+    const backInOf = new Map();
+    for (const g of backs.values()) {
+      if (!backOutOf.has(g.s)) backOutOf.set(g.s, []);
+      backOutOf.get(g.s).push(g);
+      if (!backInOf.has(g.t)) backInOf.set(g.t, []);
+      backInOf.get(g.t).push(g);
+    }
+    const anchorX = (nodeIdx, g, isOut) => {
+      const base = colX.get(colOf.get(nodeIdx).col) + NODE_W / 2;
+      const sameCol = colOf.get(g.s).ci === colOf.get(g.t).ci;
+      const outs = backOutOf.get(nodeIdx) || [];
+      const ins = backInOf.get(nodeIdx) || [];
+      const list = isOut ? outs : ins;
+      const i = list.indexOf(g);
+      const hasBoth = outs.length > 0 && ins.length > 0;
+      const shift = (sameCol || hasBoth) ? (isOut ? 22 : -22) : 0;
+      const step = list.length > 1 ? Math.min(16, 64 / (list.length - 1)) : 0;
+      const spread = (i - (list.length - 1) / 2) * step;
+      return Math.round(base + shift + spread);
+    };
+    const backItems = [...backs.entries()].map(([key, g]) => {
+      const x1 = anchorX(g.s, g, true);
+      const x2 = anchorX(g.t, g, false);
+      const lbl = trunc(pairLabel(g.list), 22);
+      const pillW = Math.max(54, lbl.length * 6.5 + 14);
+      const lx = (x1 + x2) / 2;
+      const lo = Math.min(x1, x2, lx - pillW / 2) - 10;
+      const hi = Math.max(x1, x2, lx + pillW / 2) + 10;
+      return { key, g, x1, x2, lbl, pillW, lx, lo, hi, span: Math.abs(x1 - x2) };
+    });
+    // shortest arches sit in lower (inner) lanes so longer arches span cleanly over them
+    backItems.sort((a, b) => a.span - b.span || a.lo - b.lo);
+    const backLaneSpans = [];
+    for (const item of backItems) {
+      let laneIdx = -1;
+      for (let l = 0; l < backLaneSpans.length; l += 1) {
+        if (backLaneSpans[l].every(([lo, hi]) => item.hi <= lo || item.lo >= hi)) {
+          laneIdx = l;
+          backLaneSpans[l].push([item.lo, item.hi]);
+          break;
+        }
+      }
+      if (laneIdx < 0) {
+        laneIdx = backLaneSpans.length;
+        backLaneSpans.push([[item.lo, item.hi]]);
+      }
+      item.innerLane = laneIdx;
+    }
+    const backLaneCount = backLaneSpans.length;
+    // keep column headers (y=20) strictly above the topmost cycle pill (y>=42.5)
+    // and keep row 0 cards strictly below the lowest cycle pill
+    const TOP = backLaneCount ? (36 + backLaneCount * BACK_LANE_H + 14) : (PAD_Y + 18);
+
+    // stores: top-aligned columns, so a short column is seen without scrolling
+    const pos = new Map();
+    colKeys.forEach((col, ci) => {
+      const x = colX.get(col);
+      cols.get(col).forEach((idx, ri) => {
+        pos.set(idx, { x, y: TOP + ri * (NODE_H + ROW_GAP), col, ci });
+      });
+    });
 
     // each lane: steps in the order of the stores they join, kept apart
     const lanes = new Map();
@@ -428,15 +522,15 @@
       return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
     };
 
-    // Column headers
+    // Column headers (dedicated top strip, always clear of cycle lanes below)
     const headersSvg = colKeys.map((col) => {
       const x = colX.get(col) + NODE_W / 2;
       const label = col === 0 ? 'SELECTED STORE' : (col < 0 ? `UPSTREAM (${Math.abs(col)} hop${Math.abs(col) > 1 ? 's' : ''})` : `DOWNSTREAM (${col} hop${col > 1 ? 's' : ''})`);
-      return `<text x="${x}" y="20" text-anchor="middle" fill="var(--text-4, #838ba7)" font-size="10" font-weight="600" letter-spacing="0.06em">${h(label)}</text>`;
+      return `<text x="${x}" y="${HEADER_Y}" text-anchor="middle" fill="var(--text-3, #a5adce)" font-size="10" font-weight="600" letter-spacing="0.06em">${h(label)}</text>`;
     }).join('');
     const laneHeadersSvg = [...lanes.keys()].map((lane) => {
       const x = PAD_X + (lane - 1) * PITCH + NODE_W + WIRE + STEP_W / 2;
-      return `<text x="${x}" y="20" text-anchor="middle" fill="var(--text-4, #838ba7)" font-size="10" font-weight="600" letter-spacing="0.06em">PROGRAM · JOB STEP</text>`;
+      return `<text x="${x}" y="${HEADER_Y}" text-anchor="middle" fill="var(--text-3, #a5adce)" font-size="10" font-weight="600" letter-spacing="0.06em">PROGRAM · JOB STEP</text>`;
     }).join('');
     const moreSvg = colKeys.filter((col) => more.has(col)).map((col) => {
       const list = cols.get(col);
@@ -483,26 +577,24 @@
       </g>`;
     }
 
-    // backward (cycle) relations: an arch above, with a label
-    const backSvg = [...backs.entries()].map(([key, g]) => {
+    // backward (cycle) relations: rounded arches in dedicated top lanes below column headers
+    const backSvg = backItems.map((item) => {
+      const { key, g, x1, x2, lbl, pillW, lx, innerLane } = item;
       const a = pos.get(g.s);
       const b = pos.get(g.t);
-      const x1 = a.x + NODE_W / 2;
       const y1 = a.y;
-      const x2 = b.x + NODE_W / 2;
       const y2 = b.y;
-      const arcY = Math.min(y1, y2) - 28;
-      const lbl = trunc(pairLabel(g.list), 22);
-      const pillW = Math.max(54, lbl.length * 6.5 + 14);
+      const apexY = TOP - 24 - innerLane * BACK_LANE_H;
+      const dir = x2 < x1 ? -1 : 1;
+      const r = Math.min(18, Math.abs(x1 - x2) / 2, Math.max(6, (Math.min(y1, y2) - apexY) / 2));
+      const d = `M ${x1} ${y1} L ${x1} ${apexY + r} Q ${x1} ${apexY} ${x1 + dir * r} ${apexY} L ${x2 - dir * r} ${apexY} Q ${x2} ${apexY} ${x2} ${apexY + r} L ${x2} ${y2 - 3}`;
       const isSel = sel === key;
-      const lx = (x1 + x2) / 2;
-      const ly = arcY + 6;
       const tip = g.list.map((e) => `${stores[e.s].name} → ${stores[e.t].name} via ${e.p || e.v}${e.j ? ` (${e.j}${e.st ? '.' + e.st : ''})` : ''}`).join('\n');
       return `<g class="zl-lin-edge-g back ${g.side}${isSel ? ' selected' : ''}" data-edge-pair="${hk(key)}">
         <title>${h(tip)}</title>
-        <path class="wire" d="M ${x1} ${y1} C ${x1} ${arcY}, ${x2} ${arcY}, ${x2} ${y2 - 3}" marker-end="url(#zl-lin-arrow${isSel ? '-sel' : ''})"/>
-        <rect class="pill" x="${lx - pillW / 2}" y="${ly - 10}" width="${pillW}" height="19" rx="9"/>
-        <text x="${lx}" y="${ly + 3}" text-anchor="middle" fill="var(--text-2, #b5bfe2)" font-family="var(--mono)" font-size="10">${h(lbl)}</text>
+        <path class="wire" d="${d}" marker-end="url(#zl-lin-arrow${isSel ? '-sel' : ''})"/>
+        <rect class="pill" x="${lx - pillW / 2}" y="${apexY - 9.5}" width="${pillW}" height="19" rx="9"/>
+        <text x="${lx}" y="${apexY + 3.5}" text-anchor="middle" fill="var(--text-2, #b5bfe2)" font-family="var(--mono)" font-size="10">${h(lbl)}</text>
       </g>`;
     }).join('');
 
@@ -524,13 +616,14 @@
         <rect x="0" y="0" width="5" height="${NODE_H}" rx="2.5" fill="${m.color}"/>
         <rect x="14" y="8" width="${tagW}" height="16" rx="8" fill="${m.bg}"/>
         <text x="${14 + tagW / 2}" y="19.5" text-anchor="middle" fill="${m.color}" font-size="9.5" font-weight="700">${h(m.short)}</text>
-        <text x="${NODE_W - 10}" y="19.5" text-anchor="end" fill="var(--text-4, #838ba7)" font-size="10">${h(trunc(sub, 22))}</text>
+        <text x="${NODE_W - 10}" y="19.5" text-anchor="end" fill="var(--text-3, #a5adce)" font-size="10">${h(trunc(sub, 22))}</text>
         ${nameSvg}
       </g>`;
     }).join('');
 
     const w = Math.round(totalW * state.zoom);
     const ht = Math.round(totalH * state.zoom);
+    const centerP = pos.get(centerIdx);
     // the detail panel reads a step box's relations like a store pair's
     const grouped = new Map([...backs]);
     for (const st of steps.values()) {
@@ -541,6 +634,7 @@
       grouped,
       width: totalW,
       height: totalH,
+      centerPos: centerP ? { x: centerP.x, y: centerP.y, w: NODE_W, h: NODE_H } : null,
       hidden: [...more.values()].reduce((a, b) => a + b, 0),
       svg: `<svg class="zl-lin-svg" width="${w}" height="${ht}" viewBox="0 0 ${totalW} ${totalH}" xmlns="http://www.w3.org/2000/svg">
         <defs>
@@ -615,6 +709,9 @@
     state.selected = idx;
     state.selectedPair = null;
     state.query = idx !== null ? pickerValue(idx) : '';
+    state.zoom = 1;
+    state.userZoomed = false;
+    state.chipsExpanded = { prog: false, job: false };
   }
 
   // Store lookup by name. With a kind (a Resources card, a dataset panel)
@@ -719,7 +816,8 @@
         </header>
         <div class="zl-lin-controls">
           <div class="zl-lin-pick">
-            <input id="zl-lin-input" type="text" list="zl-lin-datalist" placeholder="Choose or search a dataset, VSAM, DB2 table or IMS segment…" value="${hk(state.query)}" autocomplete="off" aria-label="Choose a data store">
+            <svg class="zl-lin-pick-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="zl-lin-input" type="text" list="zl-lin-datalist" placeholder="Search dataset, VSAM, DB2, IMS…" value="${hk(state.query)}" autocomplete="off" aria-label="Choose or search a data store">
             <datalist id="zl-lin-datalist">${datalistOpts}</datalist>
             ${state.query ? '<button type="button" class="zl-lin-clear" id="zl-lin-clear" title="Clear" aria-label="Clear">×</button>' : ''}
           </div>
@@ -805,12 +903,16 @@
     main.querySelectorAll('[data-lin-dir]').forEach((b) => {
       b.addEventListener('click', () => {
         state.direction = b.dataset.linDir;
+        state.zoom = 1;
+        state.userZoomed = false;
         redraw();
       });
     });
     main.querySelector('#zl-lin-depth').addEventListener('change', (ev) => {
       // "All hops" has no limit: the visited stores end the walk
       state.maxDepth = ev.target.value === 'all' ? Infinity : Math.max(1, parseInt(ev.target.value, 10) || 3);
+      state.zoom = 1;
+      state.userZoomed = false;
       redraw();
     });
   }
@@ -884,7 +986,7 @@
       state.downPage = 1;
     }
     const res = walked.res;
-    const { grouped, svg, hidden, width, height } = buildSvgDiagram(res);
+    const { grouped, svg, hidden, width, height, centerPos } = buildSvgDiagram(res);
     const allEdges = [...res.up.edges, ...res.down.edges].map((x) => x.edge);
 
     // Distinct mediating programs and jobs
@@ -926,31 +1028,40 @@
       </div>`;
     })();
 
-    const chipList = (map) => {
+    const chipRow = (label, map, groupKey) => {
+      if (!map.size) return '';
       const list = [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-      const chips = list.slice(0, MAX_CHIPS).map(([name, ref]) =>
-        ref && SC.exists(ref)
-          ? `<button type="button" class="zl-lin-chip" data-open-ref="${hk(ref)}" title="Open ${hk(name)} on map">${h(name)}</button>`
-          : `<span class="zl-lin-chip inert">${h(name)}</span>`
-      ).join('');
+      const expanded = !!state.chipsExpanded[groupKey];
+      const chips = list.slice(0, MAX_CHIPS).map(([name, ref], i) => {
+        const extra = i >= PREVIEW_CHIPS ? ' zl-lin-chip-extra' : '';
+        return ref && SC.exists(ref)
+          ? `<button type="button" class="zl-lin-chip${extra}" data-open-ref="${hk(ref)}" title="Open ${hk(name)} on map">${h(name)}</button>`
+          : `<span class="zl-lin-chip inert${extra}">${h(name)}</span>`;
+      }).join('');
       const rest = list.length - MAX_CHIPS;
-      return rest > 0 ? `${chips}<span class="zl-cell-muted" style="font-size:12px">+${rest.toLocaleString()} more in the tables below</span>` : chips;
+      const moreNote = rest > 0 ? `<span class="zl-cell-muted zl-lin-chip-extra" style="font-size:12px">+${rest.toLocaleString()} more in the tables below</span>` : '';
+      const hiddenCount = list.length - PREVIEW_CHIPS;
+      const toggleBtn = hiddenCount > 0
+        ? `<button type="button" class="zl-lin-chip-toggle" data-chip-toggle="${groupKey}" data-more-count="${hiddenCount}" aria-expanded="${expanded ? 'true' : 'false'}">${expanded ? 'Show less' : `+${hiddenCount.toLocaleString()} more`}</button>`
+        : '';
+      return `<div class="zl-lin-chip-row${expanded ? ' expanded' : ''}" data-chip-group="${groupKey}">
+        <span class="zl-lin-chip-lbl">${h(label)} (${list.length})</span>${chips}${moreNote}${toggleBtn}
+      </div>`;
     };
     const chipsHtml = (progMap.size || jobMap.size) ? `
       <div class="zl-lin-chips">
-        ${progMap.size ? `<span class="zl-cell-muted" style="font-size:12px">Programs:</span>${chipList(progMap)}` : ''}
-        ${jobMap.size ? `<span class="zl-cell-muted" style="font-size:12px;margin-left:8px">Jobs:</span>${chipList(jobMap)}` : ''}
+        ${chipRow('Programs', progMap, 'prog')}
+        ${chipRow('Jobs', jobMap, 'job')}
       </div>` : '';
 
     const canvasHtml = `
       <div class="zl-lin-canvas-card${state.full ? ' full' : ''}">
         <div class="zl-lin-canvas-bar">
-          <span><span class="zl-lin-legend"><span><i style="border:1px solid rgba(198,208,245,.4);background:var(--surface, #292c3c)"></i>File / table</span><span><i style="border:1px solid #ef9f76;background:rgba(239,159,118,.12)"></i>Program · job step</span></span> · Click a file or table to re-center, a program box for its evidence · Drag to move${hidden ? ` · ${hidden.toLocaleString()} ${hidden === 1 ? 'store' : 'stores'} left out of the diagram (at most ${MAX_PER_COLUMN} per column)` : ''}</span>
+          <span class="zl-lin-canvas-hint"><span class="zl-lin-legend"><span><i style="border:1px solid rgba(198,208,245,.4);background:var(--surface, #292c3c)"></i>File / table</span><span><i style="border:1px solid #ef9f76;background:rgba(239,159,118,.12)"></i>Program · job step</span></span> · Click a file or table to re-center, a program box for its evidence · Drag to move${hidden ? ` · ${hidden.toLocaleString()} ${hidden === 1 ? 'store' : 'stores'} left out of the diagram (at most ${MAX_PER_COLUMN} per column)` : ''}</span>
           <div class="zl-lin-zoom">
-            <button type="button" id="zl-lin-zout" title="Zoom out">−</button>
-            <span>${Math.round(state.zoom * 100)}%</span>
-            <button type="button" id="zl-lin-zin" title="Zoom in">+</button>
-            <button type="button" id="zl-lin-zfit" title="Reset zoom">100%</button>
+            <button type="button" id="zl-lin-zout" title="Zoom out" aria-label="Zoom out">−</button>
+            <button type="button" id="zl-lin-zfit" class="zl-lin-zpct" title="Reset zoom to 100%" aria-label="Reset zoom to 100%"><span>${Math.round(state.zoom * 100)}%</span></button>
+            <button type="button" id="zl-lin-zin" title="Zoom in" aria-label="Zoom in">+</button>
             <button type="button" id="zl-lin-zwhole" title="Zoom to show the whole diagram">Fit</button>
             <button type="button" id="zl-lin-full" title="${state.full ? 'Leave full screen (Esc)' : 'Show the diagram full screen'}">${state.full ? '✕ Exit full screen' : '⛶ Full screen'}</button>
           </div>
@@ -1023,6 +1134,19 @@
     });
     pageTo('zl-lin-up-pager', (n) => { state.upPage = n; });
     pageTo('zl-lin-down-pager', (n) => { state.downPage = n; });
+    // Bind collapsible Programs/Jobs chip rows
+    $$('[data-chip-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.chipToggle;
+        const next = !state.chipsExpanded[key];
+        state.chipsExpanded[key] = next;
+        const row = btn.closest?.('.zl-lin-chip-row');
+        if (row) row.classList.toggle('expanded', next);
+        btn.setAttribute?.('aria-expanded', next ? 'true' : 'false');
+        const more = Number(btn.dataset.moreCount || 0);
+        btn.textContent = next ? 'Show less' : `+${more.toLocaleString()} more`;
+      });
+    });
     // Bind SVG nodes (re-center)
     $$('[data-node-idx]').forEach((el) => {
       el.addEventListener('click', () => {
@@ -1075,12 +1199,13 @@
     });
     $('#zl-lin-open-map')?.addEventListener('click', () => openInMap(center.ref));
     // Bind zoom controls
-    $('#zl-lin-zout')?.addEventListener('click', () => { state.zoom = Math.max(MIN_ZOOM, +(state.zoom - 0.15).toFixed(2)); redraw(); });
-    $('#zl-lin-zin')?.addEventListener('click', () => { state.zoom = Math.min(MAX_ZOOM, +(state.zoom + 0.15).toFixed(2)); redraw(); });
-    $('#zl-lin-zfit')?.addEventListener('click', () => { state.zoom = 1; redraw(); });
+    $('#zl-lin-zout')?.addEventListener('click', () => { state.userZoomed = true; state.zoom = Math.max(MIN_ZOOM, +(state.zoom - 0.15).toFixed(2)); redraw(); });
+    $('#zl-lin-zin')?.addEventListener('click', () => { state.userZoomed = true; state.zoom = Math.min(MAX_ZOOM, +(state.zoom + 0.15).toFixed(2)); redraw(); });
+    $('#zl-lin-zfit')?.addEventListener('click', () => { state.userZoomed = true; state.zoom = 1; redraw(); });
     const scroll = $('.zl-lin-scroll');
     $('#zl-lin-zwhole')?.addEventListener('click', () => {
       // the padding of the scroll box (14px a side) is left out
+      state.userZoomed = true;
       const fit = Math.min((scroll.clientWidth - 30) / width, (scroll.clientHeight - 30) / height);
       state.zoom = Math.max(MIN_ZOOM, Math.min(1, +fit.toFixed(2)));
       redraw();
@@ -1099,7 +1224,44 @@
       state.scrollKey = '';
       redraw();
     }
+    const frameDiagram = () => {
+      if (!scroll || !scroll.clientWidth) return;
+      const availW = scroll.clientWidth - 28;
+      const svgEl = scroll.querySelector('svg');
+      const focusTop = () => {
+        if (!centerPos) return 0;
+        const focalY = centerPos.y * state.zoom + 14;
+        return focalY > 160 ? Math.max(0, Math.round(focalY - 120)) : 0;
+      };
+      // Auto-fit diagrams that are moderately wider than the scroll box while keeping text readable;
+      // for very wide multi-hop diagrams, stay readable and center on the selected store card.
+      if (availW > 0 && width > availW && state.zoom === 1 && !state.userZoomed && svgEl && typeof svgEl.setAttribute === 'function') {
+        const fitW = availW / width;
+        if (fitW >= AUTO_FIT_MIN) {
+          state.zoom = Math.max(AUTO_FIT_MIN, Math.min(1, +fitW.toFixed(2)));
+          svgEl.setAttribute('width', String(Math.round(width * state.zoom)));
+          svgEl.setAttribute('height', String(Math.round(height * state.zoom)));
+          const pctSpan = $('#zl-lin-zfit span');
+          if (pctSpan) pctSpan.textContent = `${Math.round(state.zoom * 100)}%`;
+          scroll.scrollLeft = 0;
+          scroll.scrollTop = focusTop();
+          return;
+        }
+      }
+      const scaledW = Math.round(width * state.zoom);
+      if (centerPos && availW > 0 && scaledW > availW) {
+        const focalX = (centerPos.x + centerPos.w / 2) * state.zoom + 14;
+        scroll.scrollLeft = Math.max(0, Math.round(focalX - scroll.clientWidth / 2));
+      } else {
+        scroll.scrollLeft = 0;
+      }
+      scroll.scrollTop = focusTop();
+    };
     if (keep) [scroll.scrollLeft, scroll.scrollTop] = keep;
+    else if (scroll) {
+      if (scroll.clientWidth > 0) frameDiagram();
+      else if (typeof requestAnimationFrame === 'function') requestAnimationFrame(frameDiagram);
+    }
     bindPan(scroll);
   }
 
