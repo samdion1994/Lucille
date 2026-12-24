@@ -14,7 +14,7 @@ Grammar (simplified)::
                |  integer op step_ref 'RC'
                |  integer op integer             (constants, e.g. after SET substitution)
                |  step_ref 'ABEND' [ ('=' | '¬=') ('TRUE' | 'FALSE') ]
-               |  step_ref 'ABENDCC' ('=' | '¬=') abend_code
+               |  step_ref 'ABENDCC' op abend_code
                |  step_ref 'RUN'   [ ('=' | '¬=') ('TRUE' | 'FALSE') ]
     step_ref   := IDENTIFIER '.'                  (optional — omitted means "all steps so far")
                |  IDENTIFIER '.' IDENTIFIER '.'   (qualified after PROC explosion)
@@ -117,12 +117,17 @@ class ReturnCodeCondition(ConditionNode):
                 return None
             if isinstance(result, _NotRun):
                 return False  # IBM: a test of a step that did not run is false
+            if result[1]:
+                return False  # IBM: an abended step has no return code
             rc = result[0]
         else:
             ran = _ran_results(step_results)
             if not ran:
                 return None
-            rc = max(r[0] for r in ran)
+            normal = [r for r in ran if not r[1]]
+            if not normal:
+                return False  # IBM: no normally completed step has a return code
+            rc = max(r[0] for r in normal)
 
         return _compare(rc, self.operator, self.value)
 
@@ -194,16 +199,18 @@ class AbendCondition(ConditionNode):
 
 @dataclass
 class AbendCodeCondition(AbendCondition):
-    """``[STEPNAME.]ABENDCC = Sxxx`` / ``Uxxxx`` (``¬=`` when *negated*):
-    whether the step abended with that code. The code an abend will have is
+    """``[STEPNAME.]ABENDCC op Sxxx`` / ``Uxxxx`` (``=``, ``¬=``, ``<``,
+    ``<=``, ``>``, ``>=``, etc.): whether the step abended with a code
+    satisfying *operator* against *code*. The code an abend will have is
     not known before the job runs, so for an abended step the answer is
     unknown (None), either way. A step that did not run makes the test
     false, ``=`` and ``¬=`` alike (relational tests on a step that did not
-    run are false); one that ran without abending is false for ``=`` and
-    unknown for ``¬=``."""
+    run are false); one that ran without abending is false for equality and
+    ordering tests and unknown for ``¬=``."""
 
     code: str = ""
     negated: bool = False
+    operator: str = "EQ"
 
     def evaluate(self, step_results: dict[str, StepResult]) -> bool | None:
         abended = super().evaluate(step_results)
@@ -213,7 +220,7 @@ class AbendCodeCondition(AbendCondition):
             step_results.get(self.step_name.upper()), _NotRun
         ):
             return False
-        return None if self.negated else False
+        return None if (self.negated or self.operator == "NE") else False
 
 
 @dataclass
@@ -578,17 +585,21 @@ class _Parser:
         )
 
     def _abend_code(self, step_name: str | None) -> ConditionNode:
-        """Parse ``= code`` / ``¬= code`` after ``[STEP.]ABENDCC``."""
+        """Parse ``op code`` after ``[STEP.]ABENDCC`` (equality or ordering)."""
         op_tok = self._peek()
         op = _OP_MAP.get(op_tok.upper()) if op_tok else None
-        if op not in ("EQ", "NE"):
-            raise ValueError(f"Expected = or ¬= after ABENDCC, got {op_tok!r}")
+        if op is None:
+            raise ValueError(
+                f"Expected a comparison operator after ABENDCC, got {op_tok!r}"
+            )
         self._consume()
         code = self._peek_upper()
         if not code or not _RE_ABEND_CODE.match(code):
             raise ValueError(f"Expected an abend code (Sxxx, Uxxxx), got {code!r}")
         self._consume()
-        return AbendCodeCondition(step_name=step_name, code=code, negated=op == "NE")
+        return AbendCodeCondition(
+            step_name=step_name, code=code, negated=op == "NE", operator=op
+        )
 
     def _boolean_test(self, node: ConditionNode) -> ConditionNode:
         """Consume an optional ``= TRUE`` / ``= FALSE`` after ABEND or RUN."""

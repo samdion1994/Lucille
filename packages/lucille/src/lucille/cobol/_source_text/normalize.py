@@ -57,7 +57,7 @@ from .columns import (
 #: The symbol may carry hyphens like any COBOL word (``>>DEFINE MAX-ROWS``);
 #: ``\w+`` alone rejected every such name as malformed.
 _DEFINE_RE = re.compile(
-    r">>DEFINE\s+([\w-]+)(?:\s+(?:AS\s+)?(?!OVERRIDE\s*$)(.+?))?(?:\s+OVERRIDE)?\s*$"
+    r">>DEFINE\s+([\w-]+)(?:\s+(?:AS\s+)?(?!OVERRIDE\s*$)(.+?))?(?:\s+(OVERRIDE))?\s*$"
 )
 #: A ``>>DEFINE ... AS`` operand that is one COBOL word (at least one letter,
 #: no quotes): a compilation-variable reference, never a literal.
@@ -2463,7 +2463,7 @@ class _ConditionalCompiler:
     # -- >>DEFINE --------------------------------------------------------
 
     def _define(self, line_no: int, line: str, stripped: str, rest: str) -> None:
-        # >>DEFINE symbol [AS value] — honored only in an active region.
+        # >>DEFINE symbol [AS value] [OVERRIDE] — honored only in an active region.
         match = _DEFINE_RE.match(stripped)
         if not match:
             self.warn(
@@ -2473,18 +2473,26 @@ class _ConditionalCompiler:
             return
         if not self.active():
             return
-        self._define_symbol(line_no, match.group(1), match.group(2))
+        self._define_symbol(
+            line_no, match.group(1), match.group(2), override=bool(match.group(3))
+        )
         if self.define_log is not None:
             self.define_log.append((line_no, dict(self.defined)))
 
-    def _define_symbol(self, line_no: int, symbol: str, raw_value: str | None) -> None:
+    def _define_symbol(
+        self,
+        line_no: int,
+        symbol: str,
+        raw_value: str | None,
+        *,
+        override: bool = False,
+    ) -> None:
         defined = self.defined
-        if raw_value is None:
-            defined[symbol] = "TRUE"
-        elif raw_value.upper() == "OFF":
+        if raw_value is not None and raw_value.upper() == "OFF":
             # IBM: ``>>DEFINE name [AS] OFF`` undefines it.
             defined.pop(symbol, None)
-        elif raw_value.upper() == "PARAMETER":
+            return
+        if raw_value is not None and raw_value.upper() == "PARAMETER":
             # IBM: the value comes from the DEFINE compiler
             # option -- here, the caller's defined_symbols.
             if symbol not in defined:
@@ -2494,31 +2502,48 @@ class _ConditionalCompiler:
                     "defined symbols, which do not define it — "
                     "left undefined"
                 )
-        elif _DEFINE_WORD_RE.fullmatch(
-            raw_value.strip()
-        ) and raw_value.strip().upper() not in ("TRUE", "FALSE"):
+            return
+        if symbol in defined and not override:
+            # IBM Enterprise COBOL 6.4: redefining an already-defined
+            # compilation variable without OVERRIDE is rejected; warn
+            # and keep the prior value.
+            self.warn(
+                f"Line {line_no}: >>DEFINE {symbol} without OVERRIDE "
+                f"ignored — '{symbol}' is already defined"
+            )
+            return
+        defined[symbol] = self._resolve_define_value(line_no, symbol, raw_value)
+
+    def _resolve_define_value(
+        self, line_no: int, symbol: str, raw_value: str | None
+    ) -> str:
+        if raw_value is None:
+            return "TRUE"
+        defined = self.defined
+        stripped = raw_value.strip()
+        if _DEFINE_WORD_RE.fullmatch(stripped) and stripped.upper() not in (
+            "TRUE",
+            "FALSE",
+        ):
             # ``AS A``: a lone compilation variable is an
             # arithmetic expression too, so B takes A's value --
             # storing the word "A" made every ``>>IF B = 3``
             # silently FALSE (#567).
-            word = raw_value.strip()
-            if word in defined:
-                defined[symbol] = defined[word]
-            else:
-                self.warn(
-                    f"Line {line_no}: >>DEFINE {symbol} AS {word}: "
-                    f"'{word}' is not a defined compilation "
-                    f"variable — {symbol} holds the text "
-                    f"'{word}'"
-                )
-                defined[symbol] = word
-        else:
-            arith_value = _eval_define_arithmetic(raw_value, defined)
-            defined[symbol] = (
-                str(arith_value)
-                if arith_value is not None
-                else _define_literal_value(raw_value)
+            if stripped in defined:
+                return defined[stripped]
+            self.warn(
+                f"Line {line_no}: >>DEFINE {symbol} AS {stripped}: "
+                f"'{stripped}' is not a defined compilation "
+                f"variable — {symbol} holds the text "
+                f"'{stripped}'"
             )
+            return stripped
+        arith_value = _eval_define_arithmetic(raw_value, defined)
+        return (
+            str(arith_value)
+            if arith_value is not None
+            else _define_literal_value(raw_value)
+        )
 
     # -- >>IF / >>ELSE / >>END-IF ----------------------------------------
 

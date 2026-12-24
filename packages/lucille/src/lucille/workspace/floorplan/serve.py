@@ -559,7 +559,7 @@ class MapServer:
         with self.lock:
             graph = self.graph
         g = json.loads(json.dumps(graph))
-        meta = {
+        meta: dict[str, Any] = {
             **g.get("meta", {}),
             "root": None,
             "exported": {"at": _now(), "include": on},
@@ -1048,7 +1048,7 @@ class Handler(BaseHTTPRequestHandler):
         """The request's JSON object ({} for anything else); None, with the
         answer sent, when its length is bad (400) or over *limit* (413)."""
         raw = self.headers.get("Content-Length") or "0"
-        if not raw.isdigit():
+        if not (raw.isascii() and raw.isdigit()):
             self._refuse(400)
             return None
         length = int(raw)
@@ -1317,7 +1317,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         direction = (params.get("direction") or ["both"])[0].strip().lower()
         raw_depth = (params.get("depth") or ["10"])[0].strip()
-        depth = int(raw_depth) if raw_depth.isdigit() else 10
+        depth = int(raw_depth) if (raw_depth.isascii() and raw_depth.isdigit()) else 10
         result = lineage_of(graph, store, direction=direction, max_depth=min(depth, 20))
         self._json(result, status=404 if "error" in result else 200)
 

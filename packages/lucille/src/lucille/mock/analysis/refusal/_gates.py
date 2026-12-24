@@ -1760,7 +1760,7 @@ def _reached_site_problem(
                 f"{site.unspliceable_reason or _UNANNOTATED}"
             ),
         )
-    if not site.nested and site.unspliceable_reason:
+    if not site.nested and site.unspliceable_reason and not _all_pass_through(matches):
         # Top-level splices comment out whole source lines: a boundary
         # statement that shares a line with sibling code (a one-line
         # paragraph `P1. CALL "X".`, code before it on the line, or a
@@ -1811,7 +1811,7 @@ def _unreached_site_problem(
                 f"spliced: {site.unspliceable_reason or _UNANNOTATED}"
             ),
         )
-    if not site.nested and site.unspliceable_reason:
+    if not site.nested and site.unspliceable_reason and not _all_pass_through(matches):
         return RefusalReason(
             code="UNSUPPORTED_MOCK_TARGET_LAYOUT",
             message=(

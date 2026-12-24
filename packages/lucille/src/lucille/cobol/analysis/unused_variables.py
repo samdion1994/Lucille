@@ -41,6 +41,7 @@ from ..models.statements.control import (
 from ..models.statements.data import (
     InitializeStatement,
     InspectStatement,
+    MoveStatement,
     StringStatement,
     UnstringStatement,
 )
@@ -366,6 +367,14 @@ def _procedure_operands(stmt: Any) -> set[str]:
     return names
 
 
+def _is_global_record(record: CobolDataItem) -> bool:
+    """Whether *record* carries GLOBAL directly or via ``FD ... IS GLOBAL``."""
+    if getattr(record, "is_global", False):
+        return True
+    fd_clauses = record.get_metadata("fd_clauses")
+    return isinstance(fd_clauses, dict) and bool(fd_clauses.get("global"))
+
+
 def inherited_data_records(
     ast: CobolProgram,
 ) -> list[tuple[CobolProgram, str, CobolDataItem]]:
@@ -386,9 +395,9 @@ def inherited_data_records(
     """
     hidden = {item.name.upper() for item in collect_declared_items(ast)}
     result: list[tuple[CobolProgram, str, CobolDataItem]] = []
-    owner = ast.parent
+    owner: CobolProgram | None = ast.enclosing_program
     while owner is not None:
-        if isinstance(owner, CobolProgram) and owner.data_division is not None:
+        if owner.data_division is not None:
             shares_all = getattr(owner, "unit_kind", "PROGRAM") in _OO_DATA_OWNERS
             for section in owner.data_division.sections:
                 if not isinstance(section, CobolSection):
@@ -402,10 +411,10 @@ def inherited_data_records(
                     name = (record.name or "").upper()
                     if name in hidden:
                         continue
-                    if shares_all or getattr(record, "is_global", False):
+                    if shares_all or _is_global_record(record):
                         result.append((owner, section_name, record))
                         hidden.add(name)
-        owner = owner.parent
+        owner = owner.enclosing_program
     return result
 
 
@@ -506,40 +515,179 @@ def _mark_whole_group_subtrees(
     return via_group
 
 
-def _descendant_names(item: CobolDataItem) -> set[str]:
-    out: set[str] = set()
-    for child in item.children:
-        if isinstance(child, CobolDataItem):
-            out.add(child.name.upper())
-            out |= _descendant_names(child)
+def _is_elementary_data_item(item: CobolDataItem) -> bool:
+    """Whether *item* has no subordinate data items (level-88/66 excluded)."""
+    return not any(
+        isinstance(child, CobolDataItem) and child.level not in (66, 88)
+        for child in item.children
+    )
+
+
+def _mark_ancestors_used(item: CobolDataItem, group_used: dict[int, bool]) -> None:
+    """Mark every enclosing group item of *item* used."""
+    node = getattr(item, "parent", None)
+    while isinstance(node, CobolDataItem):
+        group_used[id(node)] = True
+        node = getattr(node, "parent", None)
+
+
+def _corresponding_paths(
+    group: CobolDataItem, prefix: tuple[str, ...] = ()
+) -> dict[tuple[str, ...], list[CobolDataItem]]:
+    """Map relative qualification paths below *group* to eligible subordinate
+    items for CORRESPONDING (excluding FILLER, REDEFINES, OCCURS, 66/88, and
+    anything beneath them)."""
+    out: dict[tuple[str, ...], list[CobolDataItem]] = {}
+    for child in group.children:
+        if not isinstance(child, CobolDataItem) or child.level in (66, 88):
+            continue
+        if child.is_filler or child.redefines or child.occurs_clause is not None:
+            continue
+        path = (*prefix, child.name.upper())
+        out.setdefault(path, []).append(child)
+        for sub_path, sub_items in _corresponding_paths(child, path).items():
+            out.setdefault(sub_path, []).extend(sub_items)
     return out
 
 
-def _mark_matching_used(
-    item: CobolDataItem, shared: set[str], group_used: dict[int, bool]
-) -> None:
-    for child in item.children:
-        if not isinstance(child, CobolDataItem):
-            continue
-        if child.name.upper() in shared and not child.is_filler:
-            _mark_subtree_used(child, group_used)
-        else:
-            _mark_matching_used(child, shared, group_used)
+def _corresponding_pair_eligible(
+    source: CobolDataItem, target: CobolDataItem, require_both_elementary: bool
+) -> bool:
+    s_elem = _is_elementary_data_item(source)
+    t_elem = _is_elementary_data_item(target)
+    return (s_elem and t_elem) if require_both_elementary else (s_elem or t_elem)
 
 
 def _mark_corresponding_used(
-    source: CobolDataItem, target: CobolDataItem, group_used: dict[int, bool]
+    source: CobolDataItem,
+    target: CobolDataItem,
+    group_used: dict[int, bool],
+    *,
+    require_both_elementary: bool = False,
 ) -> None:
-    """Mark the same-named subordinates of a CORRESPONDING pair (and the two
-    groups themselves) used; every other subordinate keeps its own standing."""
+    """Mark matching subordinate pairs of a CORRESPONDING statement (same
+    relative qualification path; at least one side elementary for MOVE, both
+    sides elementary for ADD/SUBTRACT) and their enclosing groups used;
+    unmatched siblings keep their own standing."""
     group_used[id(source)] = True
     group_used[id(target)] = True
-    shared = _descendant_names(source) & _descendant_names(target)
-    shared.discard("FILLER")
-    if not shared:
+    src_paths = _corresponding_paths(source)
+    tgt_paths = _corresponding_paths(target)
+    for path in src_paths.keys() & tgt_paths.keys():
+        for s_item in src_paths[path]:
+            for t_item in tgt_paths[path]:
+                if not _corresponding_pair_eligible(
+                    s_item, t_item, require_both_elementary
+                ):
+                    continue
+                _mark_subtree_used(s_item, group_used)
+                _mark_ancestors_used(s_item, group_used)
+                _mark_subtree_used(t_item, group_used)
+                _mark_ancestors_used(t_item, group_used)
+
+
+def _renames_is_referenced(
+    renames: Any, record: CobolDataItem | None, refs: _NameMatcher
+) -> bool:
+    """Whether level-66 *renames* is referenced (bare or qualified by its
+    record or enclosing FD file name)."""
+    name = str(getattr(renames, "name", "") or "").upper()
+    if not name:
+        return False
+    if name in refs._bare:
+        return True
+    chains = refs._qualified.get(name)
+    if not chains:
+        return False
+    if record is None:
+        return True
+    allowed = {record.name.upper()}
+    fd_name = record.get_metadata("fd_file_name")
+    if fd_name:
+        allowed.add(str(fd_name).upper())
+    return any(allowed.issuperset(qualifiers) for qualifiers in chains)
+
+
+def _find_renames_endpoint(
+    ordered: list[CobolDataItem], name: str, qualifiers: list[str]
+) -> int | None:
+    """Locate a RENAMES FROM/THRU operand inside *ordered* subordinate items."""
+    wanted_name = name.upper()
+    wanted_quals = [q.upper() for q in qualifiers]
+    matches = [
+        idx
+        for idx, item in enumerate(ordered)
+        if item.name.upper() == wanted_name
+        and (not wanted_quals or _qualifiers_match(item, wanted_quals))
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _mark_renames_span(
+    renames: Any, record: CobolDataItem, group_used: dict[int, bool]
+) -> None:
+    """Mark all items spanned by *renames* (FROM through THRU, inclusive, plus
+    enclosing groups and the THRU endpoint's subtree) used."""
+    from_name = getattr(renames, "renames_from", None)
+    if not from_name:
         return
-    _mark_matching_used(source, shared, group_used)
-    _mark_matching_used(target, shared, group_used)
+    ordered = [c for c in record.get_all_children() if isinstance(c, CobolDataItem)]
+    start_idx = _find_renames_endpoint(
+        ordered, str(from_name), list(getattr(renames, "renames_from_qualifiers", ()))
+    )
+    if start_idx is None:
+        return
+    through_name = getattr(renames, "renames_through", None)
+    if through_name:
+        end_idx = _find_renames_endpoint(
+            ordered,
+            str(through_name),
+            list(getattr(renames, "renames_through_qualifiers", ())),
+        )
+        if end_idx is None:
+            end_idx = start_idx
+    else:
+        end_idx = start_idx
+    if end_idx < start_idx:
+        return
+    for item in ordered[start_idx : end_idx + 1]:
+        group_used[id(item)] = True
+    _mark_subtree_used(ordered[end_idx], group_used)
+    _mark_ancestors_used(ordered[start_idx], group_used)
+    _mark_ancestors_used(ordered[end_idx], group_used)
+
+
+def _propagate_renames(
+    ast: CobolProgram,
+    own_refs: _NameMatcher,
+    global_refs: _NameMatcher,
+    global_ids: set[int],
+    group_used: dict[int, bool],
+) -> None:
+    """Mark items spanned by a level-66 RENAMES used only when the 66-level
+    item itself is referenced."""
+    data_div = ast.data_division
+    if data_div is None:
+        return
+    for section in data_div.sections:
+        if not isinstance(section, CobolSection):
+            continue
+        if (section.section_name or "").upper() not in _DATA_SECTION_NAMES:
+            continue
+        last_record: CobolDataItem | None = None
+        for child in section.children:
+            if isinstance(child, CobolDataItem):
+                last_record = child
+            elif getattr(child, "node_type", None) == "RenamesItem":
+                refs = (
+                    global_refs
+                    if last_record is not None and id(last_record) in global_ids
+                    else own_refs
+                )
+                if last_record is not None and _renames_is_referenced(
+                    child, last_record, refs
+                ):
+                    _mark_renames_span(child, last_record, group_used)
 
 
 def _names_from_value(value: object) -> set[str]:
@@ -824,11 +972,10 @@ class UnusedVariableAnalyzer:
     - It has a level-88 condition-name child that is itself referenced
       (e.g. ``IF ORDER-VALID`` where ``ORDER-VALID`` is a condition name
       on this item).
-    - It is named by another item's REDEFINES, OCCURS ... DEPENDING ON, or
-      a level-66 RENAMES, *and* that referencing item is itself used (for
-      REDEFINES) or the reference is unconditional (OCCURS DEPENDING ON,
-      RENAMES) -- these are real structural dependencies even when the
-      name never appears in a procedural statement.
+    - It is named by another item's REDEFINES or spanned by a level-66
+      RENAMES (including intermediate items in ``RENAMES A THRU C``), *and*
+      that aliasing item is itself used, or it is named by OCCURS ...
+      DEPENDING ON (which is an unconditional structural dependency).
 
     FILLER items and level-88/level-66 items themselves are never reported
     (see module docstring and ``collect_declared_items``).
@@ -927,7 +1074,7 @@ class UnusedVariableAnalyzer:
         """Build the GLOBAL/OO-visible id set and upper-case name index."""
         global_ids: set[int] = set()
         for item in declared_items:
-            if shares_all_data or getattr(item, "is_global", False):
+            if shares_all_data or _is_global_record(item):
                 global_ids.add(id(item))
                 global_ids.update(id(child) for child in item.get_all_children())
 
@@ -991,7 +1138,7 @@ class UnusedVariableAnalyzer:
         if shares_all_data:
             statement_units += _all_contained_units(ast)
         for unit in statement_units:
-            for source_ref, target_ref in self._corresponding_pairs(unit):
+            for source_ref, target_ref, require_both in self._corresponding_pairs(unit):
                 sources = [
                     i
                     for i in own_refs.resolve(source_ref)
@@ -1004,7 +1151,12 @@ class UnusedVariableAnalyzer:
                 ]
                 for source in sources:
                     for target in targets:
-                        _mark_corresponding_used(source, target, group_used)
+                        _mark_corresponding_used(
+                            source,
+                            target,
+                            group_used,
+                            require_both_elementary=require_both,
+                        )
 
         # A group passed whole to another program is consumed field by field
         # by code this analyzer cannot see, so every item beneath it is used.
@@ -1144,6 +1296,11 @@ class UnusedVariableAnalyzer:
             ast, shares_all_data, own_refs, by_name, group_used
         )
 
+        # Level-66 RENAMES: mark the spanned range (FROM through THRU,
+        # including intermediate items and enclosing groups) used only when
+        # the level-66 item itself is referenced.
+        _propagate_renames(ast, own_refs, global_refs, global_ids, group_used)
+
         # REDEFINES: when the redefining item is used, its target shares
         # the same physical storage and counts as used too. Iterated to a
         # fixpoint for REDEFINES chains (A REDEFINES B REDEFINES C). The
@@ -1252,16 +1409,19 @@ class UnusedVariableAnalyzer:
         return names
 
     @staticmethod
-    def _corresponding_pairs(ast: CobolProgram) -> list[tuple[str, str]]:
-        """The ``(source, target)`` group references of every ``MOVE / ADD /
-        SUBTRACT CORRESPONDING`` statement, as raw operand text."""
-        pairs: list[tuple[str, str]] = []
+    def _corresponding_pairs(ast: CobolProgram) -> list[tuple[str, str, bool]]:
+        """``(source, target, require_both_elementary)`` group references of
+        every ``MOVE / ADD / SUBTRACT CORRESPONDING`` statement, as raw operand
+        text."""
+        pairs: list[tuple[str, str, bool]] = []
         for stmt in own_statements(ast):
             if not getattr(stmt, "is_corresponding", False):
                 continue
             operands = [op for op in stmt.operands if isinstance(op, str) and op]
             if len(operands) >= 2:
-                pairs.append((operands[0], operands[-1]))
+                pairs.append(
+                    (operands[0], operands[-1], not isinstance(stmt, MoveStatement))
+                )
         return pairs
 
     def _collect_referenced_names(self, ast: CobolProgram) -> set[str]:
@@ -1374,13 +1534,13 @@ class UnusedVariableAnalyzer:
 
     def _collect_data_division_references(self, ast: CobolProgram) -> set[str]:
         """Collect references that live outside the PROCEDURE DIVISION:
-        OCCURS ... DEPENDING ON variables, level-66 RENAMES targets, the
-        REPORT SECTION clauses that name a data item, the data items an FD
-        names (``RECORD VARYING ... DEPENDING ON``, ``LINAGE``), and the ones
-        a ``SELECT`` names (``FILE STATUS``, ``RECORD KEY``, ``ALTERNATE
-        RECORD KEY``, ``RELATIVE KEY``, ``PASSWORD``).  REDEFINES is handled
-        separately in ``analyze()`` since it needs item-level (not just
-        name-level) propagation.
+        OCCURS ... DEPENDING ON variables, the REPORT SECTION clauses that name
+        a data item, the data items an FD names (``RECORD VARYING ... DEPENDING
+        ON``, ``LINAGE``), and the ones a ``SELECT`` names (``FILE STATUS``,
+        ``RECORD KEY``, ``ALTERNATE RECORD KEY``, ``RELATIVE KEY``,
+        ``PASSWORD``).  REDEFINES and level-66 RENAMES are handled separately
+        in ``_analyze()`` since both propagate usage only when the aliasing
+        item itself is referenced.
         """
         names: set[str] = set()
         names |= self._file_control_references(ast)
@@ -1405,13 +1565,6 @@ class UnusedVariableAnalyzer:
                     occurs = descendant.occurs_clause
                     if occurs and occurs.depending_on:
                         names |= _extract_identifiers(occurs.depending_on)
-
-            for child in section.children:
-                if getattr(child, "node_type", None) == "RenamesItem":
-                    names |= _extract_identifiers(getattr(child, "renames_from", None))
-                    names |= _extract_identifiers(
-                        getattr(child, "renames_through", None)
-                    )
 
         return names
 

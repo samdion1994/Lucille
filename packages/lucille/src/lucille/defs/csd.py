@@ -107,6 +107,7 @@ _ATTRIBUTE_NAMES = (
     "PROFILE",
     "TWASIZE",
     "LANGUAGE",
+    "DB2ENTRY",
     "ENTRY",
     "PLAN",
     "PLANEXITNAME",
@@ -213,7 +214,7 @@ class CsdDefinitions:
                 }
         for tran in self.of_type("DB2TRAN"):
             transid = tran.attributes.get("TRANSID")
-            entry_name = tran.attributes.get("ENTRY")
+            entry_name = tran.attributes.get("DB2ENTRY") or tran.attributes.get("ENTRY")
             if transid and entry_name:
                 db2_entry = entries.get(entry_name)
                 plans[transid] = {
@@ -361,7 +362,9 @@ class _Words:
         self.word, self.value = [], None
 
 
-def _scan_record(record: str, line_no: int, words: _Words) -> None:
+def _scan_record(
+    record: str, line_no: int, words: _Words, *, continued: bool = False
+) -> None:
     """Scan one DFHCSDUP record into *words*."""
     position = 0
     while position < len(record):
@@ -384,9 +387,10 @@ def _scan_record(record: str, line_no: int, words: _Words) -> None:
         else:
             words.add(char, line_no)
     if words.value is not None:
-        # The value goes on in the next record; _clean_value collapses the gap.
-        words.value.chars.append(" ")
-    else:
+        if not continued:
+            # The value goes on in the next record; _clean_value collapses the gap.
+            words.value.chars.append(" ")
+    elif not continued:
         words.end_word()
 
 
@@ -401,9 +405,12 @@ def _tokens(source: str, warnings: list[dict[str, Any]] | None = None) -> list[_
         record, _ = strip_sequence_field(raw, deck)
         if words.value is None and record.lstrip().startswith("*"):
             continue
-        if len(record) == 72 and record[71] == "*":
+        continued = len(record) == 72 and record[71] == "*"
+        if continued:
             record = record[:71]
-        _scan_record(record, line_no, words)
+        _scan_record(record, line_no, words, continued=continued)
+    if words.value is None:
+        words.end_word()
     words.flush()
     if words.value is not None:
         name = "".join(words.word).upper()

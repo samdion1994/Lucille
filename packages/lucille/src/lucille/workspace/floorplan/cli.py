@@ -685,7 +685,7 @@ def _scan_name(graph: dict[str, Any], name: str, scan: ScanFacts) -> str:
     of route 0; any other name as given."""
     if name.startswith("f:"):
         return scan.name_of_path(name[2:]) or Path(name[2:]).stem.upper() or name
-    if name.startswith("r:") and name[2:].isdigit():
+    if name.startswith("r:") and name[2:].isascii() and name[2:].isdigit():
         routes = graph.get("routes") or []
         index = int(name[2:])
         if index < len(routes) and routes[index].get("p"):

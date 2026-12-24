@@ -12,6 +12,7 @@ from lucille.mock.analysis.source_map import (
 from lucille.mock.analysis.sql_whenever import (
     is_sql_declaration,
     parse_whenever,
+    whenever_actions,
     whenever_can_fire,
 )
 from lucille.mock.cli.main import main
@@ -416,3 +417,59 @@ def test_a_stale_declare_mock_says_why_it_goes_issue_267(tmp_path):
     assert len(problems) == 1
     assert "UNMATCHED_MOCK" in problems[0]
     assert "EXEC SQL declaration" in problems[0]
+
+
+def test_declare_global_temporary_table_is_executable_sql(tmp_path):
+    """Wave 2 bug fix: DECLARE GLOBAL TEMPORARY TABLE is executable SQL (not a
+    precompiler declaration), so it stays a SQL boundary, gets WHENEVER checks,
+    and is refused with UNTRANSLATABLE_SQL under USE REAL SQL."""
+    assert not is_sql_declaration(
+        "DECLARE GLOBAL TEMPORARY TABLE SESSION.T1 (ID INTEGER)"
+    )
+    assert not is_sql_declaration(
+        "  declare\n  global\n  temporary\n  table session.t1 (id int)"
+    )
+    assert is_sql_declaration("DECLARE ACCT TABLE (ID INTEGER)")
+
+    program_src = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. DGTT.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+           EXEC SQL INCLUDE SQLCA END-EXEC.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           EXEC SQL WHENEVER SQLERROR GO TO ERR-PARA END-EXEC.
+           EXEC SQL
+               DECLARE GLOBAL TEMPORARY TABLE SESSION.T1 (ID INTEGER)
+           END-EXEC.
+           GOBACK.
+       ERR-PARA.
+           GOBACK.
+"""
+    ast = parse(program_src, recovery=FAIL_FAST).ast
+    surface = analyze(ast)
+    sql_sites = [s for s in surface.boundary_sites if s.category is MockCategory.SQL]
+    assert len(sql_sites) == 1
+    assert sql_sites[0].match_text.startswith("DECLARE GLOBAL TEMPORARY TABLE")
+    assert [s.label for s in surface.whenever_sites] == ["SQL WHENEVER"]
+    assert whenever_actions(ast)[id(sql_sites[0].statement)] == (
+        ("SQLERROR", "ERR-PARA"),
+    )
+
+    (tmp_path / "schema.sql").write_text(
+        "CREATE TABLE ACCT (ID INTEGER PRIMARY KEY);\n", encoding="utf-8"
+    )
+    cbl = tmp_path / "DGTT.cbl"
+    cut = tmp_path / "DGTT.cut"
+    cbl.write_text(program_src, encoding="utf-8")
+    cut.write_text(
+        'TESTSUITE "DGTT"\n'
+        'TESTCASE "dgtt refused"\n'
+        '    USE REAL SQL FROM "schema.sql"\n'
+        "    PERFORM MAIN-PARA\n"
+        "    EXPECT SQLCODE TO BE 0\n",
+        encoding="utf-8",
+    )
+    checked = run_static_checks(cbl, cut, None)
+    assert any("UNTRANSLATABLE_SQL" in p for p in checked.problems), checked.problems

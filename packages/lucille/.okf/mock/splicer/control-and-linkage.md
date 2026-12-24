@@ -31,7 +31,7 @@ The test driver `PERFORM`s the program's paragraphs inside one compilation unit 
   - Comments out every `ENTRY` statement span (`statement_span`, unioned with each `ENTRY` line so consecutive `ENTRY`s do not swallow each other) and the `LINKAGE SECTION.` header line via `_source_edits.comment_and_replace(..., replacement=[])`.
   - Blanks any default-entry `PROCEDURE DIVISION USING ... [RETURNING ...]` clause across all wrapped lines up to its closing period via width-preserving `replace_columns`.
   - Because zero lines are inserted or removed, `neutralize` runs safely early (right after `normalize_fixed_format`) without shifting any AST line numbers. With the header gone, GnuCOBOL folds the LINKAGE items directly into WORKING-STORAGE.
-- **Reset & snapshot**: promoted items still sit in the AST's LINKAGE section, so `reset_move_lines` does not walk them. `linkage.extra_reset_lines(plan)` reuses `reset.reset_lines_for_items` to reset them before every case (and `splicer/snapshot.py` snapshots them after `BEFORE-ALL`).
+- **Reset & snapshot**: promoted items still sit in the AST's LINKAGE section, so `reset_move_lines` does not walk them. `linkage.extra_reset_lines(plan, decimal_comma=...)` reuses `reset.reset_lines_for_items` and localizes `MOVE` literals via `_decimal.localize_move_line` when `DECIMAL-POINT IS COMMA` is active to reset them before every case (and `splicer/snapshot.py` snapshots them after `BEFORE-ALL`).
 
 ## SET ADDRESS OF on folded items
 

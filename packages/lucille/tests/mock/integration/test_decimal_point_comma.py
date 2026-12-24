@@ -34,3 +34,49 @@ def test_comma_decimal_program_generates_records_and_reruns(
     capsys.readouterr()
     assert main(["run", str(source)]) == 0
     assert "1 run, 0 failed" in capsys.readouterr().out
+
+
+@requires_docker
+def test_folded_linkage_reset_localized_under_decimal_point_is_comma(
+    tmp_path: Path, capsys
+) -> None:
+    """Wave 2 bug fix: folded LINKAGE VALUE resets compile and restore localized
+    comma decimals between test cases under DECIMAL-POINT IS COMMA."""
+    source = tmp_path / "LKCOMMA.cbl"
+    source.write_text(
+        """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. LKCOMMA.
+       ENVIRONMENT DIVISION.
+       CONFIGURATION SECTION.
+       SPECIAL-NAMES.
+           DECIMAL-POINT IS COMMA.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-OUT  PIC 9(3)V99 VALUE 0.
+       LINKAGE SECTION.
+       01  LK-RATE PIC 9(3)V99 VALUE 1,25.
+       PROCEDURE DIVISION USING LK-RATE.
+       MAIN-PARA.
+           COMPUTE WS-OUT = LK-RATE * 2
+           GOBACK.
+""",
+        encoding="utf-8",
+    )
+    cut = tmp_path / "LKCOMMA.cut"
+    cut.write_text(
+        """\
+TESTSUITE "LKCOMMA"
+TESTCASE "override folded LINKAGE item"
+    MOVE 2,50 TO LK-RATE
+    PERFORM MAIN-PARA
+    EXPECT WS-OUT TO BE 5,00
+
+TESTCASE "between-case reset restores localized VALUE 1,25"
+    PERFORM MAIN-PARA
+    EXPECT WS-OUT TO BE 2,50
+""",
+        encoding="utf-8",
+    )
+    assert main(["run", str(source), "--cut", str(cut)]) == 0
+    assert "2 run, 0 failed" in capsys.readouterr().out

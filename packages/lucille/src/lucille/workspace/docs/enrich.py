@@ -238,9 +238,16 @@ def _cached_enrichment(
     return MemberEnrichment(summary=summary, rules=rules, engine=engine, model=model)
 
 
+def _member_key(member: Member) -> str:
+    """Unique identifier for *member* in prompts and cache entries:
+    ``member.path`` for normal files, ``path#NAME`` for synthetic secondary
+    jobs split out of a multi-job JCL file."""
+    return f"{member.path}#{member.name}" if member.synthetic else member.path
+
+
 def _member_digest(book: Book, member: Member) -> str:
     lines = [
-        f"### {member.path}",
+        f"### {_member_key(member)}",
         f"- Name: {member.name} ({member.language} {member.kind})",
     ]
     if book.root is not None:
@@ -335,6 +342,21 @@ def _extract_rule_enrichment(raw_rules: Any, count: int) -> dict[int, str]:
     return rules_map
 
 
+def _pick_member(
+    path: str,
+    by_key: dict[str, Member],
+    fallbacks: dict[str, list[Member]],
+    applied: set[int],
+) -> Member | None:
+    member = by_key.get(path)
+    if member is not None and member.id not in applied:
+        return member
+    for cand in fallbacks.get(path, ()):
+        if cand.id not in applied:
+            return cand
+    return member
+
+
 def _apply_batch(
     data: dict[str, Any],
     by_path: dict[str, Member],
@@ -344,16 +366,19 @@ def _apply_batch(
     cache: dict[str, dict[str, Any]],
     report: EnrichReport,
     keys: dict[int, str] | None = None,
+    fallbacks: dict[str, list[Member]] | None = None,
 ) -> int:
     rows = data.get("members")
     if not isinstance(rows, list):
         return 0
     added = 0
+    applied: set[int] = set()
+    by_raw = fallbacks or {}
     for row in rows:
         if not isinstance(row, dict):
             continue
         path = str(row.get("path") or "").strip()
-        member = by_path.get(path)
+        member = _pick_member(path, by_path, by_raw, applied)
         if member is None:
             report.rejected_paths.append(path)
             continue
@@ -362,6 +387,7 @@ def _apply_batch(
         rules_map = _extract_rule_enrichment(row.get("rules"), len(member_rules))
         if not summary and not rules_map:
             continue
+        applied.add(member.id)
         enrichment = MemberEnrichment(
             summary=summary, rules=rules_map, engine=engine, model=model
         )
@@ -373,7 +399,7 @@ def _apply_batch(
                 member, _member_digest(book, member), member_rules, engine, model
             )
         )
-        cache[member.path] = {
+        cache[_member_key(member)] = {
             "key": key,
             "summary": summary,
             "rules": {str(k): v for k, v in rules_map.items()},
@@ -383,6 +409,13 @@ def _apply_batch(
         report.enriched += 1
         added += 1
     return added
+
+
+def _batch_fallbacks(batch: list[Member]) -> dict[str, list[Member]]:
+    grouped: dict[str, list[Member]] = {}
+    for member in batch:
+        grouped.setdefault(member.path, []).append(member)
+    return grouped
 
 
 def enrich_book(
@@ -396,7 +429,8 @@ def enrich_book(
 ) -> EnrichReport:
     """Populate ``book.enrichments`` for paged programs and jobs via AI CLI."""
     targets = sorted(
-        [*book.paged("programs"), *book.paged("jobs")], key=lambda m: m.path
+        [*book.paged("programs"), *book.paged("jobs")],
+        key=lambda m: (m.path, m.synthetic, m.name),
     )
     if not targets:
         return EnrichReport(engine=config.engine, model=config.model)
@@ -412,7 +446,9 @@ def enrich_book(
         rules = book.rules.get(member.id, [])[:MAX_RULES_PER_MEMBER]
         key = _cache_key(member, digests[member.id], rules, engine, config.model)
         keys[member.id] = key
-        hit = _cached_enrichment(cache.get(member.path), key, engine, config.model)
+        hit = _cached_enrichment(
+            cache.get(_member_key(member)), key, engine, config.model
+        )
         if hit is not None:
             book.enrichments[member.id] = hit
             report.cached += 1
@@ -438,17 +474,18 @@ def enrich_book(
         report.batches += 1
         if _apply_batch(
             result.data,
-            {m.path: m for m in batch},
+            {_member_key(m): m for m in batch},
             book,
             engine,
             config.model,
             cache,
             report,
             keys=keys,
+            fallbacks=_batch_fallbacks(batch),
         ):
             _save_cache(cache_path, cache, out=out)
     if pending:
-        live_paths = {m.path for m in targets}
-        pruned = {p: v for p, v in cache.items() if p in live_paths}
+        live_keys = {_member_key(m) for m in targets}
+        pruned = {p: v for p, v in cache.items() if p in live_keys}
         _save_cache(cache_path, pruned, out=out)
     return report

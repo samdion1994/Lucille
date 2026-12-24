@@ -427,7 +427,13 @@ def _item_capacity(item: CobolDataItem) -> Capacity | None:
         return None
     if str(item.usage or "").upper() in _UNSAFE_USAGES:
         return None
-    return capacity_of(item.picture_clause.pattern, item.usage, None, False)
+    return capacity_of(
+        item.picture_clause.pattern,
+        item.usage,
+        None,
+        False,
+        decimal_point_is_comma=item.picture_clause.decimal_point_is_comma,
+    )
 
 
 #: Usages whose PICTURE does not bound the value: a COMP-5 item holds the

@@ -275,6 +275,9 @@ def _clone_step_for_explosion(step: Step) -> Step:
     active_sets = getattr(step, "_active_set_symbols", None)
     if active_sets is not None:
         setattr(cloned, "_active_set_symbols", dict(active_sets))  # noqa: B010
+    active_exported = getattr(step, "_active_exported_symbols", None)
+    if active_exported is not None:
+        setattr(cloned, "_active_exported_symbols", active_exported)  # noqa: B010
     return cloned
 
 
@@ -677,6 +680,11 @@ def expand_proc_invocation(
             else:
                 # Clone the step
                 new_step = _clone_step_for_explosion(proc_step)
+                caller_exported = getattr(step, "_active_exported_symbols", None)
+                if caller_exported is not None:
+                    setattr(  # noqa: B010
+                        new_step, "_active_exported_symbols", caller_exported
+                    )
                 step_scope = _proc_step_scope(expansion_scope, proc_step)
                 new_step.set_symbols = _active_proc_step_symbols(
                     scope,

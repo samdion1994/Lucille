@@ -268,6 +268,14 @@ def _scan_process_line(
     return False, inside, paren_depth
 
 
+def _strip_process_seq(record: str) -> str:
+    """Strip a fixed-80 sequence number or change tag in columns 73-80."""
+    body = record.rstrip()
+    if 72 < len(body) <= 80 and body[71] == " " and _TAG.fullmatch(body[72:]):
+        return body[:72]
+    return record
+
+
 def _process_options(lines: list[str], index: int, column: int) -> tuple[str, int]:
     """The options of the ``*PROCESS`` statement whose text starts at
     *column* of ``lines[index]``, comments and strings blanked, and the
@@ -281,7 +289,7 @@ def _process_options(lines: list[str], index: int, column: int) -> tuple[str, in
     inside = ""  # "/*", a quote, or "" for option text
     paren_depth = 0
     while index < len(lines):
-        record = lines[index].rstrip("\r")
+        record = _strip_process_seq(lines[index].rstrip("\r"))
         terminated, inside, paren_depth = _scan_process_line(
             record, column, inside, paren_depth, out
         )

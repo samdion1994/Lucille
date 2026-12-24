@@ -22,8 +22,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ..sql_detector import TSO_BATCH_PROGRAMS
-from ..utils import control_card_text
+from ..utils import control_card_text, split_source_lines
 from ._invoked import extract_invoked_programs
+from .base import _concatenated_inline_data
 
 if TYPE_CHECKING:
     from ..model import Step
@@ -198,16 +199,15 @@ def step_launched_programs(step: Step) -> list[LaunchedProgram]:
     program = (step.program or "").upper()
     parm = step.parameters.get("PARM")
     if program in TSO_LAUNCHERS:
-        dd = step.get_dd("SYSTSIN")
-        text = dd.inline_data if dd and dd.inline_data else None
+        text = _concatenated_inline_data(step, "SYSTSIN")
         return launched_programs(program, parm=parm, control_text=text)
     if program in USS_LAUNCHERS:
-        dd = step.get_dd("STDPARM")
-        if dd is None:
+        if step.get_dd("STDPARM") is None:
             return launched_programs(program, parm=parm)
-        if not dd.inline_data:
+        data = _concatenated_inline_data(step, "STDPARM")
+        if not data:
             return []
-        records = (line.rstrip() for line in dd.inline_data.splitlines())
+        records = (line.rstrip() for line in split_source_lines(data))
         stdparm = " ".join(r for r in records if r).strip()
         return launched_programs(program, parm=parm, control_text=stdparm)
     return launched_programs(program, parm=parm)

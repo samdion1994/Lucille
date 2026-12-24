@@ -264,6 +264,7 @@ class JobBuilder:
         #: snapshot the same way (against the procedure's own final SET table).
         self.procedure_steps: list[tuple[Procedure, Step | ConditionalBlock]] = []
         self.pending_exported: set[str] = set()
+        self.active_exported: set[str] = set()
         self.pending_jcllib: list[str] = []
         self.pending_includes: list[str] = []
         self.pending_outputs: list[OutputStatement] = []
@@ -526,11 +527,16 @@ class JobBuilder:
 
         self.current_step = _create_step_from_statement(stmt)
         if self.job is not None and self.current_procedure is None:
-            # SET values in effect at this step (see finish()).
+            # SET values and EXPORT SYMLIST in effect at this step (see finish()).
             self.current_step.set_symbols = {
                 **self.pending_sets,
                 **self.job.set_statements,
             }
+            setattr(  # noqa: B010
+                self.current_step,
+                "_active_exported_symbols",
+                frozenset(self.active_exported),
+            )
             self.job_level_steps.append(self.current_step)
         elif self.current_procedure is not None:
             # A SET inside the procedure is in effect from where it is coded,
@@ -838,6 +844,9 @@ class JobBuilder:
 
     def _on_export(self, stmt: Statement, line_num: int) -> None:
         # EXPORT SYMLIST=(A,B,...)  or  EXPORT SYMLIST=*
+        # Each EXPORT replaces the active export list for following steps.
+        # An EXPORT inside an in-stream PROC body must not mutate the
+        # enclosing job's active export list.
         symlist = stmt.parameters.get("SYMLIST")
         names: list[str] = []
         if isinstance(symlist, list):
@@ -846,6 +855,8 @@ class JobBuilder:
             names = [
                 n.strip().upper() for n in symlist.strip("()").split(",") if n.strip()
             ]
+        if self.current_procedure is None:
+            self.active_exported = set(names)
         sink = self.job.exported_symbols if self.job else self.pending_exported
         for n in names:
             sink.add(n)

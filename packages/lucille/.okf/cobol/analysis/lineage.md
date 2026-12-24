@@ -117,11 +117,21 @@ offsets when the FD record is elementary and `len(group) <= len(record)`.
   receivers (`_self_feeding`, #534/#535: ADD/SUBTRACT/MULTIPLY/DIVIDE without
   GIVING, INSPECT counters, STRING/UNSTRING POINTER/TALLYING) do not feed
   sibling receivers.
-* **In-place derivation (`in_place`, #748)**: self-edges (`source == target`)
-  record non-GIVING arithmetic receivers, value-changing read+writes (`COMPUTE
-  WS = WS * 2`, INSPECT/STRING-pointer), and plain `INITIALIZE` receivers
-  (`_reset_in_place` with kind `move`, skipping `FILLER` leaves via
-  `_is_filler` unless `WITH FILLER`). `_summarize` and
+* **In-place derivation (`in_place`, #748) & `INITIALIZE` (`_visit_initialize`)**:
+  self-edges (`source == target`) record non-GIVING arithmetic receivers,
+  value-changing read+writes (`COMPUTE WS = WS * 2`, INSPECT/STRING-pointer),
+  and plain/default/value `INITIALIZE` receivers (`_record_in_place` with kind
+  `move`). `_visit_initialize` / `_apply_initialize_piece` filter
+  `INITIALIZE ... REPLACING <category> DATA BY` edges by each leaf's IBM
+  category (`_initialize_category`, classifying `PIC 9(n) USAGE NATIONAL` as
+  `NUMERIC`, `PIC ZZZ9 USAGE NATIONAL` as `NUMERIC-EDITED`, and `PIC U` /
+  `USAGE UTF-8` as `UTF-8`), skip non-initializable usages (`POINTER`, `INDEX`,
+  etc.), skip `FILLER` leaves (`_is_filler`) unless `WITH FILLER`, skip
+  subordinate `REDEFINES` (`_has_subordinate_redefines`), and reset unmatched
+  categories only for plain `INITIALIZE`, `TO DEFAULT`, or matching `TO VALUE`
+  (`_initialize_resets_unmatched`). `FieldFlowReport` and `report.items` also
+  record `decimal_point_is_comma` when `SPECIAL-NAMES. DECIMAL-POINT IS COMMA`
+  is active for downstream `field_widening`. `_summarize` and
   `LineageGraph._with_in_place` insert hops so paths reflect derivation
   (`exact` if line lies between entry/exit hops, else `candidate`).
 * **No chained aliases (`overlay_class`)**: summary BFS and

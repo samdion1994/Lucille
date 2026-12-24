@@ -161,7 +161,9 @@ def _sql_letter(link: ScanLink) -> str:
     ... SELECT) is R; a ``writes_table`` takes the scan's ``write_verb`` (the
     verb that writes that table, nested ones included); for a scan without
     it, the statement's verb or the modifying verb in its text."""
-    if link.type == "reads_table":
+    if link.type == "reads_table" or (
+        link.type == "uses_view" and link.detail.get("table_type") != "writes_table"
+    ):
         return "R"
     stored = str(link.detail.get("write_verb") or "").upper()
     if stored in _SQL:
@@ -366,6 +368,12 @@ def _cobol_dataset_letters(
     return letters
 
 
+def _is_db2_link(link: ScanLink) -> bool:
+    return (
+        link.target_kind == "table" and link.type in ("reads_table", "writes_table")
+    ) or (link.target_kind == "view" and link.type == "uses_view")
+
+
 def _program_access(
     link: ScanLink,
     cics: dict[str, str],
@@ -374,7 +382,7 @@ def _program_access(
     """The store and letters one program row stands for; None for others."""
     if link.resolution == "system":  # the DB2 catalog, IBM's own files
         return None
-    if link.target_kind == "table" and link.type in ("reads_table", "writes_table"):
+    if _is_db2_link(link):
         return (link.target_name.upper(), "table"), _sql_letter(link)
     if link.target_kind == "ims_segment" and link.type == "uses_ims_segment":
         return (link.target_name.upper(), "ims_segment"), _dli_letter(link)
@@ -1305,7 +1313,7 @@ def _add_job(
     path: str,
     utility: set[tuple[int, str]],
 ) -> None:
-    if link.target_kind == "table" and link.type in ("reads_table", "writes_table"):
+    if _is_db2_link(link):
         # SQL a job step runs through a DB2 utility (DSNTEP4, DSNTIAUL SYSIN,
         # DSNUTILB LOAD/UNLOAD): the scan files it under the job
         if link.resolution != "system":

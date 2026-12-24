@@ -236,6 +236,42 @@ def _representative_rcs(
     )
 
 
+_ABEND_VALUES_NORMAL: tuple[bool, ...] = (False,)
+_ABEND_VALUES_BOTH: tuple[bool, ...] = (False, True)
+
+
+def _step_states(
+    name: str,
+    *,
+    rc_domain: tuple[int, ...],
+    abend_values: tuple[bool, ...],
+    constants: dict[str | None, set[int]],
+    abends: set[str | None],
+    optional_steps: frozenset[str],
+    never_run: frozenset[str],
+) -> list[StepResult]:
+    """Representative ``StepResult`` values for *name* over *rc_domain* and *abend_values*."""
+    if name in never_run:
+        return [NOT_RUN]
+    unqualified = constants.get(None)
+    rc_tested = name in constants or unqualified is not None
+    if rc_tested:
+        domain = _representative_rcs(
+            rc_domain, constants.get(name, set()) | (unqualified or set())
+        )
+    else:
+        domain = rc_domain[:1]
+    states: list[StepResult] = [(rc, False) for rc in domain]
+    if True in abend_values and (rc_tested or name in abends or None in abends):
+        states.append((0, True))
+    # A step that may not have run (inside an IF branch, or with COND=)
+    # is also explored as not run, which makes ``STEP.RUN`` and any
+    # ``STEP.RC`` / ``STEP.ABEND`` test of it false.
+    if _may_not_run(name, optional_steps):
+        states.append(NOT_RUN)
+    return states
+
+
 def _evaluate_over_domain(
     ast: ConditionNode,
     predecessors: list[str],
@@ -289,30 +325,22 @@ def _evaluate_over_domain(
     # (its RC, its ABEND flag) is pinned to a single value -- together these
     # keep the product small when a condition tests several steps.
     constants, abends = _collect_tested_attributes(ast)
-    unqualified = constants.get(None)
-
-    def _states(name: str) -> list[StepResult]:
-        if name in never_run:
-            return [NOT_RUN]
-        if name in constants or unqualified is not None:
-            domain = _representative_rcs(
-                rc_domain, constants.get(name, set()) | (unqualified or set())
-            )
-        else:
-            domain = rc_domain[:1]
-        flags = abend_values if name in abends or None in abends else (False,)
-        states: list[StepResult] = [(rc, ab) for rc in domain for ab in flags]
-        # A step that may not have run (inside an IF branch, or with COND=)
-        # is also explored as not run, which makes ``STEP.RUN`` and any
-        # ``STEP.RC`` / ``STEP.ABEND`` test of it false.
-        if _may_not_run(name, optional_steps):
-            states.append(NOT_RUN)
-        return states
 
     # Bound the search by its size, not by the number of steps: dropping a
     # named step made its tests unknown (issue #61), and a step count cap
     # still allowed (2k + 1) * 2 * ... states per step (issue #65).
-    per_step = [_states(name) for name in names]
+    per_step = [
+        _step_states(
+            name,
+            rc_domain=rc_domain,
+            abend_values=abend_values,
+            constants=constants,
+            abends=abends,
+            optional_steps=optional_steps,
+            never_run=never_run,
+        )
+        for name in names
+    ]
     combinations = math.prod(len(states) for states in per_step)
     if combinations > max_combinations:
         return combinations
@@ -346,6 +374,27 @@ def _tests_run_or_abend(ast: ConditionNode) -> bool:
         isinstance(child, ConditionNode) and _tests_run_or_abend(child)
         for child in (getattr(ast, attr, None) for attr in ("operand", "left", "right"))
     )
+
+
+def _tests_abend(ast: ConditionNode) -> bool:
+    """True when *ast* contains an ``ABEND`` or ``ABENDCC`` test."""
+    if isinstance(ast, AbendCondition):
+        return True
+    return any(
+        isinstance(child, ConditionNode) and _tests_abend(child)
+        for child in (getattr(ast, attr, None) for attr in ("operand", "left", "right"))
+    )
+
+
+def _step_has_even_or_only(step: Step) -> bool:
+    """True when *step*'s ``COND=`` parameter codes ``EVEN`` or ``ONLY``."""
+    cond = step.parameters.get("COND")
+    if cond is None:
+        return False
+    from ._semantic_checks import cond_tests
+
+    _, flags = cond_tests(cond)
+    return bool(flags)
 
 
 #: Why an IF testing ``RUN`` / ``ABEND`` is not judged without abends.
@@ -438,13 +487,19 @@ def _step_cond_tests(
     step: Step, job_cond_tests: tuple[tuple[int, str, str | None], ...]
 ) -> list[tuple[int, str, str | None]] | None:
     """Applicable RC tests for *step* (its own ``COND=`` plus the JOB's), or
-    ``None`` when unjudged (``EVEN``/``ONLY``/unreadable) or none apply."""
+    ``None`` when none apply.
+
+    Per IBM z/OS JCL, ``JOB COND=`` is still evaluated for steps that code
+    ``EXEC COND=EVEN`` or ``COND=ONLY`` (when a prior step completed normally
+    and satisfied ``JOB COND=``, the job terminates immediately), so an
+    unjudged step ``COND=`` drops only the step's own tests, never the JOB's.
+    """
     cond = step.parameters.get("COND")
     if cond is None:
         return list(job_cond_tests) if job_cond_tests else None
     tests, judged = _cond_rc_tests(cond)
     if not judged:
-        return None
+        return list(job_cond_tests) if job_cond_tests else None
     combined = [*tests, *job_cond_tests]
     return combined or None
 
@@ -556,33 +611,43 @@ class _FeasibilityWalker:
                 running_preds.append(item.name.upper())
         return running_preds
 
+    def _step_cond_combined(
+        self, step: Step, preds: list[str], guards: list[_Guard]
+    ) -> ConditionNode | None:
+        if not guards or not preds or not step.name:
+            return None
+        if step.name.upper() in self.never_run:
+            return None
+        tests = _step_cond_tests(step, self.job_cond_tests)
+        if tests is None:
+            return None
+        context = self._context(guards, preds)
+        if context is None:
+            return None
+        allow = _cond_allow_condition(tests, preds, context)
+        return None if allow is None else AndCondition(context, allow)
+
     def _judge_step_cond(
         self, step: Step, preds: list[str], guards: list[_Guard]
     ) -> None:
         """Mark *step* always-skipped when enclosing IF guards and its COND=
         cannot hold together (e.g. ``IF (S1.RC > 4)`` with ``COND=(4,LT,S1)``)."""
-        if not guards or not preds or not step.name:
+        combined = self._step_cond_combined(step, preds, guards)
+        if combined is None or not step.name:
             return
-        upper = step.name.upper()
-        if upper in self.never_run:
-            return
-        tests = _step_cond_tests(step, self.job_cond_tests)
-        if tests is None:
-            return
-        context = self._context(guards, preds)
-        if context is None:
-            return
-        allow = _cond_allow_condition(tests, preds, context)
-        if allow is None:
-            return
-        combined = AndCondition(context, allow)
-        if not self.include_abends and _tests_run_or_abend(combined):
+        has_even_only = _step_has_even_or_only(step)
+        step_abends = _ABEND_VALUES_BOTH if has_even_only else self.abend_values
+        if (
+            not has_even_only
+            and not self.include_abends
+            and _tests_run_or_abend(combined)
+        ):
             return
         outcome = _evaluate_over_domain(
             combined,
             predecessors=preds,
             rc_domain=self.rc_domain,
-            abend_values=self.abend_values,
+            abend_values=step_abends,
             optional_steps=self.optional_steps,
             never_run=frozenset(self.never_run),
         )
@@ -591,7 +656,7 @@ class _FeasibilityWalker:
         ever_true, ever_false, ever_unknown = outcome
         if not ever_true and not ever_unknown and ever_false:
             self.report.always_skipped.append(step.name)
-            self.never_run.add(upper)
+            self.never_run.add(step.name.upper())
 
     def _walk_branches(
         self,
@@ -635,7 +700,13 @@ class _FeasibilityWalker:
         return context
 
     def _outcome(
-        self, block: ConditionalBlock, ast: ConditionNode, preds: list[str]
+        self,
+        block: ConditionalBlock,
+        ast: ConditionNode,
+        preds: list[str],
+        *,
+        abend_values: tuple[bool, ...] | None = None,
+        record_unanalysed: bool = True,
     ) -> tuple[bool, bool, bool] | None:
         """``(ever_true, ever_false, ever_unknown)`` for *block*, or ``None``
         (recorded as unanalysed) when nothing may be claimed about it."""
@@ -643,31 +714,89 @@ class _FeasibilityWalker:
             # Whether a step ran, or abended, depends on predecessor abends,
             # which are not explored here: ``NOT S1.RUN`` is true when an
             # earlier step abends (issue #86), so judge nothing.
-            self.report.unanalysed_conditions.append(
-                (block.condition, _ABENDS_NOT_MODELLED)
-            )
+            if record_unanalysed:
+                self.report.unanalysed_conditions.append(
+                    (block.condition, _ABENDS_NOT_MODELLED)
+                )
             return None
+        effective_abends = self.abend_values if abend_values is None else abend_values
         outcome = _evaluate_over_domain(
             ast,
             predecessors=preds,
             rc_domain=self.rc_domain,
-            abend_values=self.abend_values,
+            abend_values=effective_abends,
             optional_steps=self.optional_steps,
             never_run=frozenset(self.never_run),
         )
         if isinstance(outcome, int):
             # Too many combinations to search: claim nothing.
-            self.report.unanalysed_conditions.append(
-                (
-                    block.condition,
+            if record_unanalysed:
+                self.report.unanalysed_conditions.append(
                     (
-                        f"not analysed: {outcome} outcome combinations "
-                        f"exceed the limit of {MAX_COMBINATIONS}"
-                    ),
+                        block.condition,
+                        (
+                            f"not analysed: {outcome} outcome combinations "
+                            f"exceed the limit of {MAX_COMBINATIONS}"
+                        ),
+                    )
                 )
-            )
             return None
         return outcome
+
+    def _branch_reachable_on_abend(
+        self,
+        block: ConditionalBlock,
+        ast: ConditionNode,
+        preds: list[str],
+        context: ConditionNode | None,
+        branch: str,
+    ) -> bool:
+        """Whether *branch* of *block* can be entered when a prior step abends."""
+        target = ast if branch == "then" else NotCondition(ast)
+        expr = target if context is None else AndCondition(context, target)
+        outcome = self._outcome(
+            block,
+            expr,
+            preds,
+            abend_values=_ABEND_VALUES_BOTH,
+            record_unanalysed=False,
+        )
+        if outcome is None:
+            return True
+        ever_true, _, ever_unknown = outcome
+        return ever_true or ever_unknown
+
+    def _mark_dead_branch(
+        self,
+        block: ConditionalBlock,
+        ast: ConditionNode,
+        preds: list[str],
+        context: ConditionNode | None,
+        *,
+        branch: str,
+        checked_abends: bool,
+    ) -> None:
+        raw_steps = block.then_steps if branch == "then" else block.else_steps
+        steps = [s for s in iter_execution_steps(raw_steps) if s.name]
+        keep_even_only = (
+            not checked_abends
+            and any(_step_has_even_or_only(s) for s in steps)
+            and self._branch_reachable_on_abend(block, ast, preds, context, branch)
+        )
+        dead = [
+            s.name
+            for s in steps
+            if s.name and not (keep_even_only and _step_has_even_or_only(s))
+        ]
+        if branch == "then":
+            self.report.unreachable_steps.extend(dead)
+            if not keep_even_only:
+                self.report.contradictory_conditions.append(
+                    (block.condition, "never true over RC domain")
+                )
+        else:
+            self.report.always_skipped.extend(dead)
+        self.never_run.update(name.upper() for name in dead)
 
     def _judge(
         self,
@@ -676,10 +805,16 @@ class _FeasibilityWalker:
         preds: list[str],
         context: ConditionNode | None = None,
     ) -> None:
+        # Per IBM z/OS JCL, steps in an IF whose condition does not test
+        # ABEND/ABENDCC are flushed on abend unless the step codes COND=EVEN/ONLY.
+        has_abend = _tests_abend(ast) or (context is not None and _tests_abend(context))
+        base_abends = self.abend_values if has_abend else _ABEND_VALUES_NORMAL
         outcome = (
-            self._outcome(block, ast, preds)
+            self._outcome(block, ast, preds, abend_values=base_abends)
             if context is None
-            else self._nested_outcome(block, ast, preds, context)
+            else self._nested_outcome(
+                block, ast, preds, context, abend_values=base_abends
+            )
         )
         if outcome is None:
             return
@@ -692,25 +827,15 @@ class _FeasibilityWalker:
         # reachable branches as dead (issue #61).
         if ever_unknown or not (ever_true or ever_false):
             return
+        checked_abends = True in base_abends
         if not ever_true:
-            unreachable = [
-                step.name
-                for step in iter_execution_steps(block.then_steps)
-                if step.name
-            ]
-            self.report.unreachable_steps.extend(unreachable)
-            self.never_run.update(name.upper() for name in unreachable)
-            self.report.contradictory_conditions.append(
-                (block.condition, "never true over RC domain")
+            self._mark_dead_branch(
+                block, ast, preds, context, branch="then", checked_abends=checked_abends
             )
         if not ever_false:
-            skipped = [
-                step.name
-                for step in iter_execution_steps(block.else_steps)
-                if step.name
-            ]
-            self.report.always_skipped.extend(skipped)
-            self.never_run.update(name.upper() for name in skipped)
+            self._mark_dead_branch(
+                block, ast, preds, context, branch="else", checked_abends=checked_abends
+            )
 
     def _nested_outcome(
         self,
@@ -718,6 +843,8 @@ class _FeasibilityWalker:
         ast: ConditionNode,
         preds: list[str],
         context: ConditionNode,
+        *,
+        abend_values: tuple[bool, ...] | None = None,
     ) -> tuple[bool, bool, bool] | None:
         """The outcome of nested IF *block* while the enclosing IFs hold.
 
@@ -726,11 +853,16 @@ class _FeasibilityWalker:
         ``IF S1.RC < 2`` never runs its THEN steps.  When *context* itself
         can never be true the enclosing IF has said so already: ``None``.
         """
-        then_outcome = self._outcome(block, AndCondition(context, ast), preds)
+        then_outcome = self._outcome(
+            block, AndCondition(context, ast), preds, abend_values=abend_values
+        )
         if then_outcome is None:
             return None
         else_outcome = self._outcome(
-            block, AndCondition(context, NotCondition(ast)), preds
+            block,
+            AndCondition(context, NotCondition(ast)),
+            preds,
+            abend_values=abend_values,
         )
         if else_outcome is None:
             return None
@@ -941,32 +1073,48 @@ __all__ = [
 # Steps that run only when the job fails
 # ---------------------------------------------------------------------------
 
+_NOT_PREFIX = r"(?:\u00ac|NOT\s+|!|\^|~)\s*"
+_RC_REF = r"(?:[\w#@$]+\.)*RC"
+_NE_OP = r"(?:\bNE\b|\u00ac=|\^=|~=|!=|<>)"
+_GE_OP = r"(?:>=|\bGE\b|\bNL\b|[\u00ac^~!]<)"
+_LE_OP = r"(?:<=|\bLE\b|\bNG\b|[\u00ac^~!]>)"
+_ABENDCC_POS_OP = (
+    r"(?:=|\bEQ\b|>|\bGT\b|>=|\bGE\b|\bNL\b|<|\bLT\b|<=|\bLE\b|\bNG\b|[\u00ac^~!][<>])"
+)
+
 #: One term of an IF condition that holds only after a failure: a return
 #: code above zero, an abend, a step that did not run.
 _FAILURE_TERM = re.compile(
-    r"^(?:(?:[\w#@$]+\.)*RC\s*(?:>|\bGT\b)\s*\d+"
-    r"|(?:[\w#@$]+\.)*RC\s*(?:>=|\bGE\b|\bNL\b|\u00ac<)\s*0*[1-9]\d*"
-    r"|(?:[\w#@$]+\.)*RC\s*(?:=|\bEQ\b)\s*0*[1-9]\d*"
-    r"|(?:[\w#@$]+\.)*RC\s*(?:\bNE\b|\u00ac=|\^=|~=|!=|<>)\s*0+"
-    r"|(?:[\w#@$]+\.)*ABEND(?:\s*=\s*TRUE)?"
-    r"|(?:[\w#@$]+\.)*ABENDCC\s*(?:=|\bEQ\b)\s*[SU]?\w+"
-    r"|(?:\u00ac|NOT\s+|!)\s*(?:[\w#@$]+\.)*RUN"
-    r"|(?:[\w#@$]+\.)*RUN\s*=\s*FALSE)$"
+    rf"^(?:{_RC_REF}\s*(?:>|\bGT\b)\s*\d+"
+    rf"|{_RC_REF}\s*{_GE_OP}\s*0*[1-9]\d*"
+    rf"|{_RC_REF}\s*(?:=|\bEQ\b)\s*0*[1-9]\d*"
+    rf"|{_RC_REF}\s*{_NE_OP}\s*0+"
+    rf"|\d+\s*(?:<|\bLT\b)\s*{_RC_REF}"
+    rf"|0*[1-9]\d*\s*{_LE_OP}\s*{_RC_REF}"
+    rf"|0*[1-9]\d*\s*(?:=|\bEQ\b)\s*{_RC_REF}"
+    rf"|0+\s*{_NE_OP}\s*{_RC_REF}"
+    r"|(?:[\w#@$]+\.)*ABEND(?:\s*(?:=|\bEQ\b)\s*TRUE)?"
+    rf"|(?:[\w#@$]+\.)*ABENDCC\s*{_ABENDCC_POS_OP}\s*[SU]?\w+"
+    rf"|{_NOT_PREFIX}(?:[\w#@$]+\.)*RUN"
+    r"|(?:[\w#@$]+\.)*RUN\s*(?:=|\bEQ\b)\s*FALSE)$"
 )
 #: One term that holds on a clean run: a return code of zero (or up to a
 #: limit), no abend, the step ran. The ELSE of such a test is failure-only.
 _SUCCESS_TERM = re.compile(
-    r"^(?:(?:[\w#@$]+\.)*RC\s*(?:=|\bEQ\b)\s*0+"
-    r"|(?:[\w#@$]+\.)*RC\s*(?:<=|\bLE\b|\bNG\b|\u00ac>)\s*\d+"
-    r"|(?:[\w#@$]+\.)*RC\s*(?:<|\bLT\b)\s*0*[1-9]\d*"
-    r"|(?:\u00ac|NOT\s+|!)\s*(?:[\w#@$]+\.)*ABEND"
-    r"|(?:[\w#@$]+\.)*ABEND\s*=\s*FALSE"
-    r"|(?:[\w#@$]+\.)*RUN(?:\s*=\s*TRUE)?)$"
+    rf"^(?:{_RC_REF}\s*(?:=|\bEQ\b)\s*0+"
+    rf"|{_RC_REF}\s*{_LE_OP}\s*\d+"
+    rf"|{_RC_REF}\s*(?:<|\bLT\b)\s*0*[1-9]\d*"
+    rf"|0+\s*(?:=|\bEQ\b)\s*{_RC_REF}"
+    rf"|\d+\s*{_GE_OP}\s*{_RC_REF}"
+    rf"|0*[1-9]\d*\s*(?:>|\bGT\b)\s*{_RC_REF}"
+    rf"|{_NOT_PREFIX}(?:[\w#@$]+\.)*ABEND"
+    r"|(?:[\w#@$]+\.)*ABEND\s*(?:=|\bEQ\b)\s*FALSE"
+    r"|(?:[\w#@$]+\.)*RUN(?:\s*(?:=|\bEQ\b)\s*TRUE)?)$"
 )
 _AND = re.compile(r"\s*(?:&|\bAND\b)\s*")
 #: A negation applied to a parenthesized group: removing the parentheses
 #: would change what it negates, so such a condition is not classified.
-_GROUP_NOT = re.compile(r"(?:\u00ac|\bNOT\b|!)\s*\(")
+_GROUP_NOT = re.compile(r"(?:\u00ac|\bNOT\b|!|\^|~)\s*\(")
 #: The step a ``RUN`` term names (``S1.RUN``, ``S1.P1.RUN``).
 _RUN_STEP = re.compile(r"([\w#@$]+(?:\.[\w#@$]+)?)\.RUN\b")
 _OR = re.compile(r"\s*(?:\||\bOR\b)\s*")
@@ -1099,12 +1247,12 @@ def failure_only_steps(job: Job) -> list[Step]:
 
 
 _ABEND_TERM = re.compile(
-    r"^(?:(?:[\w#@$]+\.){0,2}ABEND(?:\s*=\s*TRUE)?"
-    r"|(?:[\w#@$]+\.){0,2}ABENDCC\s*(?:=|EQ)\s*[SU]?\w+)$"
+    r"^(?:(?:[\w#@$]+\.){0,2}ABEND(?:\s*(?:=|\bEQ\b)\s*TRUE)?"
+    rf"|(?:[\w#@$]+\.){{0,2}}ABENDCC\s*{_ABENDCC_POS_OP}\s*[SU]?\w+)$"
 )
 _NO_ABEND_TERM = re.compile(
-    r"^(?:(?:\u00ac|NOT\s+|!)\s*(?:[\w#@$]+\.){0,2}ABEND"
-    r"|(?:[\w#@$]+\.){0,2}ABEND\s*=\s*FALSE)$"
+    rf"^(?:{_NOT_PREFIX}(?:[\w#@$]+\.){{0,2}}ABEND"
+    r"|(?:[\w#@$]+\.){0,2}ABEND\s*(?:=|\bEQ\b)\s*FALSE)$"
 )
 
 

@@ -35,7 +35,8 @@ against processed text are therefore true file locations:
   explicitly (`has_line`), not inferred from non-empty text (a full-width blank
   code area left by `remove_comment_lines` still produces its line).
 * `preprocess_conditional_compilation` blanks directive lines and skipped
-  blocks in place.
+  blocks in place (enforcing `>>DEFINE ... OVERRIDE`; see
+  [directives.md](directives.md#conditional-compilation)).
 * The COPY splice strips exactly one trailing newline from the expanded member
   before counting its lines.
 * Only width-fitting wraps and a COPY splice's trailing-text tail line may add

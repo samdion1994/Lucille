@@ -48,16 +48,21 @@ from lucille.asm.lexer import is_attribute_reference
 from lucille.asm.models.ast_base import ASTNode, SourceLocation
 from lucille.asm.models.dependencies import DependencyNode, DependencyType
 
-# Matches the first character constant of a DC operand: an optional
-# duplication factor, type C with an optional type extension (A = ASCII,
-# E = EBCDIC, U = Unicode), an optional length modifier (L8 or L(8)), then the
-# quoted value (a doubled apostrophe is one apostrophe), e.g. CL8'TARGETPG',
-# C'TARGETPG', CE'TARGETPG', CAL8'X', CL(8)'X'.
+# Matches one character constant operand of a DC statement: an optional
+# duplication factor (2 or (2)), type C with an optional type extension
+# (A = ASCII, E = EBCDIC, U = Unicode), an optional length modifier (L8 or
+# L(8)), then the quoted value (a doubled apostrophe is one apostrophe), e.g.
+# CL8'TARGETPG', (2)CL4'ABCD', C'TARGETPG', CE'TARGETPG', CAL8'X', CL(8)'X'.
 _DC_CHAR_CONST_RE = re.compile(
-    r"^(?P<dup>\d*)C(?P<ext>[AEU])?(?:L(?:(?P<len>\d+)|\((?P<plen>\d+)\)))?"
+    r"^(?:(?P<dup>\d+)|\((?P<pdup>\d+)\))?"
+    r"C(?P<ext>[AEU])?(?:L(?:(?P<len>\d+)|\((?P<plen>\d+)\)))?"
     r"'(?P<value>(?:[^']|'')*)'",
     re.IGNORECASE,
 )
+# Section directives that start/resume real data sections vs dummy/common
+# sections (where DC reserves layout only and assembles no constant bytes).
+_DATA_SECTION_DIRECTIVES = frozenset({"CSECT", "RSECT", "START"})
+_NON_DATA_SECTION_DIRECTIVES = frozenset({"DSECT", "COM"})
 # A keyword operand (NAME=...): carries no positional program name.
 _KEYWORD_OPERAND_RE = re.compile(r"^[A-Z@#$][A-Z0-9@#$_]*=", re.IGNORECASE)
 
@@ -184,11 +189,20 @@ class DependencyExtractor:
     ) -> dict[str, str]:
         """Map labels of ``DC`` character constants to their literal value.
 
-        Only ``DC`` directives carry an initial value; ``DS`` reserves storage
-        without one and is therefore not resolvable.
+        Only ``DC`` directives in real sections (outside ``DSECT`` / ``COM``
+        dummy/common sections) carry an assembled initial value; ``DS`` and
+        ``DSECT``/``COM`` ``DC`` statements reserve layout without assembling
+        constant bytes and are therefore not resolvable.
         """
         table: dict[str, str] = {}
+        in_dummy_section = False
+        loctr_dummy: dict[str, bool] = {}
         for node in program.traverse_depth_first():
+            in_dummy_section = _next_dummy_section_state(
+                node, in_dummy_section, loctr_dummy
+            )
+            if in_dummy_section:
+                continue
             try:
                 entry = self._dc_entry(node)
             except Exception as exc:
@@ -223,32 +237,27 @@ class DependencyExtractor:
 
         An explicit length shorter than the value truncates it, and a longer
         length pads with spaces, as the assembler does (``CL4'PAYROLL1'`` holds
-        ``PAYR``). A zero duplication factor (``0CL8'X'``) reserves no storage
-        and so holds no name; duplication factors > 1 repeat the padded/truncated
-        field up to the 8-byte program-name width (``2CL4'ABCD'`` -> ``ABCDABCD``,
-        ``2CL8'DUPPGM'`` -> ``DUPPGM``). When *ebcdic_only* is true, non-EBCDIC
-        type extensions (``CA`` ASCII and ``CU`` Unicode) are rejected because
-        their stored bytes do not represent an EBCDIC program name.
+        ``PAYR``). Consecutive character-constant operands are concatenated up
+        to the 8-byte program-name width (``CL4'PAYR',CL4'OLL1'`` ->
+        ``PAYROLL1``), and constants longer than 8 bytes are truncated to the
+        first 8 bytes (``CL16'SUB1    TRAILING'`` -> ``SUB1``). A zero
+        duplication factor (``0CL8'X'`` or ``(0)CL8'X'``) reserves no storage;
+        duplication factors > 1 (``2CL4'ABCD'`` or ``(2)CL4'ABCD'``) repeat the
+        padded/truncated field up to 8 bytes. When *ebcdic_only* is true,
+        non-EBCDIC type extensions (``CA`` ASCII and ``CU`` Unicode) are
+        rejected because their stored bytes do not represent an EBCDIC program
+        name.
         """
-        match = _DC_CHAR_CONST_RE.match(operands.strip())
-        if not match:
-            return None
-        if ebcdic_only and (match.group("ext") or "").upper() in ("A", "U"):
-            return None
-        dup = int(match.group("dup")) if match.group("dup") else 1
-        if dup == 0:
-            return None
-        value = match.group("value").replace("''", "'")
-        length = match.group("len") or match.group("plen")
-        if length is not None:
-            size = int(length)
-            value = value[:size].ljust(size)
-        if dup > 1:
-            if not value:
-                return None
-            copies = min(dup, (8 + len(value) - 1) // len(value))
-            value = (value * copies)[:8]
-        return value.strip().upper() or None
+        buf = ""
+        for part in _split_operands(operands):
+            remaining = 8 - len(buf)
+            if remaining <= 0:
+                break
+            unit = _extract_char_unit(part, ebcdic_only=ebcdic_only, limit=remaining)
+            if unit is None:
+                break
+            buf += unit
+        return buf[:8].strip().upper() or None
 
     def _extract_char_literal(self, operand: str) -> str | None:
         """Extract an inline EBCDIC character literal operand (the text after ``=``).
@@ -598,6 +607,61 @@ def _split_operands(operands: str) -> list[str]:
         i += 1
     parts.append("".join(current).strip())
     return parts
+
+
+def _next_dummy_section_state(
+    node: ASTNode,
+    in_dummy_section: bool,
+    loctr_dummy: dict[str, bool],
+) -> bool:
+    """Update whether we are currently inside a ``DSECT``/``COM`` section."""
+    if node.node_type != "ASSEMBLER_DIRECTIVE" or getattr(
+        node, "in_macro_definition", False
+    ):
+        return in_dummy_section
+    directive = getattr(node, "directive", getattr(node, "opcode", "")).upper()
+    label = (getattr(node, "label", None) or "").upper()
+    if directive in _NON_DATA_SECTION_DIRECTIVES:
+        if label:
+            loctr_dummy.setdefault(label, True)
+        return True
+    if directive in _DATA_SECTION_DIRECTIVES:
+        if label:
+            loctr_dummy.setdefault(label, False)
+        return False
+    if directive == "LOCTR" and label:
+        return loctr_dummy.setdefault(label, in_dummy_section)
+    return in_dummy_section
+
+
+def _extract_char_unit(
+    operand: str, *, ebcdic_only: bool = True, limit: int = 8
+) -> str | None:
+    """Decode one DC character constant operand, capped at *limit* bytes.
+
+    Returns ``""`` for a zero duplication factor (no bytes stored) and ``None``
+    when *operand* is not a matching EBCDIC character constant.
+    """
+    match = _DC_CHAR_CONST_RE.fullmatch(operand.strip())
+    if not match:
+        return None
+    if ebcdic_only and (match.group("ext") or "").upper() in ("A", "U"):
+        return None
+    dup_str = match.group("dup") or match.group("pdup")
+    dup = int(dup_str) if dup_str is not None else 1
+    if dup == 0:
+        return ""
+    value = match.group("value").replace("''", "'")
+    length = match.group("len") or match.group("plen")
+    if length is not None:
+        size = int(length)
+        value = value[:size].ljust(size)
+    if not value:
+        return ""
+    if dup > 1:
+        copies = min(dup, (limit + len(value) - 1) // len(value))
+        value = value * copies
+    return value[:limit]
 
 
 __all__ = ["DependencyExtractor"]
