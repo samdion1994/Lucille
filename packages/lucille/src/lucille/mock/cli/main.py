@@ -183,6 +183,33 @@ def run_command_line(
 _READS_CONFIG = frozenset({"suites", "clean", "journal"})
 
 
+def _emit_config_error(args: argparse.Namespace, message: str) -> None:
+    """Format a top-level ``ConfigError`` in each subcommand's stdout convention."""
+    if args.func is _cmd_collect and getattr(args, "json", False):
+        # `collect --json` promises machine-readable stdout on
+        # every failure (the VS Code extension parses it).
+        from lucille.core.output import emit
+
+        emit({"version": 1, "error": message})
+    elif args.command == "improve":
+        if getattr(args, "json", False):
+            from lucille.core.output import emit
+
+            emit({"ok": False, "error": message, "code": "config_error"})
+        else:
+            print(f"lu mock improve: {message}", file=sys.stderr)
+    elif _wants_json_output(args):
+        from lucille.core.output import emit
+        from lucille.mock.cli.json_output import config_error_document
+
+        emit(config_error_document(args.command, message))
+    elif args.func is _cmd_fixtures:
+        # `fixtures` keeps stdout JSON-only; errors go to stderr.
+        print(message, file=sys.stderr)
+    else:
+        print(message)
+
+
 def _run_parsed(args: argparse.Namespace) -> int:
     from lucille.mock.project.config import ConfigError, load_config
 
@@ -202,23 +229,8 @@ def _run_parsed(args: argparse.Namespace) -> int:
             or args.command in _READS_CONFIG
         ) and args.func is not _cmd_doctor
         if consumes_config:
-            if args.func is _cmd_collect and getattr(args, "json", False):
-                # `collect --json` promises machine-readable stdout on
-                # every failure (the VS Code extension parses it).
-                from lucille.core.output import emit
-
-                emit({"version": 1, "error": str(exc)})
-            elif _wants_json_output(args):
-                from lucille.core.output import emit
-                from lucille.mock.cli.json_output import config_error_document
-
-                emit(config_error_document(args.command, str(exc)))
-            elif args.func is _cmd_fixtures:
-                # `fixtures` keeps stdout JSON-only; errors go to stderr.
-                print(str(exc), file=sys.stderr)
-            else:
-                print(str(exc))
-            return FINDINGS
+            _emit_config_error(args, str(exc))
+            return USAGE if args.command == "improve" else FINDINGS
 
     if _wants_json_output(args):
         from lucille.mock.cli.json_output import run_with_json_output

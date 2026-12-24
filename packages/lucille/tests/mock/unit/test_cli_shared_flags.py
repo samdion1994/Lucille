@@ -23,6 +23,7 @@ JSON_COMMANDS = [
     ["generate", "P.cbl"],
     ["run"],
     ["lint"],
+    ["improve", "P.cut"],
     ["collect"],
     ["explain"],
     ["doctor"],

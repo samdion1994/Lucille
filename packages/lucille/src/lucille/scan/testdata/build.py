@@ -24,7 +24,7 @@ moved to a numeric item of its length) gets digits (:func:`use_digits`).
 from __future__ import annotations
 
 import random
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -1281,6 +1281,22 @@ def _layout_notes(dataset: str, table: Table) -> list[str]:
 _FLOAT_USAGES = frozenset({"COMP-1", "COMP-2", "FLOAT-SHORT", "FLOAT-LONG"})
 
 
+def _apply_row_overrides(
+    table: Table,
+    row_overrides: Mapping[str, Sequence[Mapping[int, str]]] | None,
+) -> None:
+    """Apply validated scenario field overrides onto *table*'s initial rows."""
+    if not row_overrides:
+        return
+    scenarios = row_overrides.get(table.layout.dataset)
+    if not scenarios:
+        return
+    for row, fields in zip(table.data.rows, scenarios, strict=False):
+        for index, value in fields.items():
+            if 0 <= index < len(row):
+                row[index] = value
+
+
 def build(
     plan: Plan,
     rows: int,
@@ -1288,6 +1304,7 @@ def build(
     *,
     mask_pii: bool = False,
     charset: cobol_api.Charset = cobol_api.Charset.EBCDIC,
+    row_overrides: Mapping[str, Sequence[Mapping[int, str]]] | None = None,
 ) -> Result:
     """Generate every dataset of *plan*: *rows* records each before one per
     key is kept; the same *seed* gives the same files."""
@@ -1315,6 +1332,7 @@ def build(
         # One record per key before values are shared, so a key column gives
         # as many values as it has records.
         finish(table, charset=charset)
+        _apply_row_overrides(table, row_overrides)
         tables[layout.dataset] = table
     # Unique alternate keys get fresh values before links share them, and
     # are checked again after (a link may fill one: its repeats go).

@@ -117,17 +117,35 @@ def _resolve_checked(
     cut_path: Path,
     copybook_paths: list[str] | None,
     source_origin: Path | None,
+    cut_origin: Path | None = None,
 ) -> Any:
     if checked is not None:
         return checked
     from lucille.mock.engine.checks import run_static_checks
 
+    extra: dict[str, Any] = {"cut_origin": cut_origin} if cut_origin is not None else {}
     return run_static_checks(
         source_path,
         cut_path,
         copybook_paths,
         source_origin=source_origin,
+        **extra,
     )
+
+
+def _compile_with_options(
+    toolchain: Any,
+    instrumented_path: Path,
+    *,
+    coverage: bool,
+    mainframe_signs: bool,
+) -> Any:
+    """Compile *instrumented_path*, passing ``mainframe_signs`` only when set."""
+    if mainframe_signs:
+        return toolchain.compile_source(
+            instrumented_path, coverage=coverage, mainframe_signs=True
+        )
+    return toolchain.compile_source(instrumented_path, coverage=coverage)
 
 
 def _run_suite_once(
@@ -141,7 +159,9 @@ def _run_suite_once(
     excluded_cases: tuple[str, ...] = (),
     expected_cases: tuple[str, ...] = (),
     source_origin: Path | None = None,
+    cut_origin: Path | None = None,
     checked: Any = None,
+    mainframe_signs: bool = False,
 ) -> SuiteRun:
     """Run one full splice/compile/run pass over `source_text` and reduce
     it to a `SuiteRun`.
@@ -170,7 +190,7 @@ def _run_suite_once(
         source_path.write_text(source_text, encoding="utf-8", newline="\n")
 
         checked = _resolve_checked(
-            checked, source_path, cut_path, copybook_paths, source_origin
+            checked, source_path, cut_path, copybook_paths, source_origin, cut_origin
         )
         if checked.problems:
             return SuiteRun(
@@ -212,8 +232,11 @@ def _run_suite_once(
             "\n".join(instrumented) + "\n", encoding="utf-8", newline="\n"
         )
         identity = toolchain.container_identity()
-        compiled = toolchain.compile_source(
-            instrumented_path, coverage=collect_coverage
+        compiled = _compile_with_options(
+            toolchain,
+            instrumented_path,
+            coverage=collect_coverage,
+            mainframe_signs=mainframe_signs,
         )
         if not compiled.success:
             fault = _toolchain_fault(compiled.stderr or "")
@@ -489,6 +512,8 @@ def _run_baseline(
     copybook_paths: list[str] | None,
     timeout_seconds: int,
     coverage_gate: bool,
+    *,
+    mainframe_signs: bool = False,
 ) -> SuiteRun:
     """Run the unmutated baseline, falling back to a plain build if --coverage fails."""
     baseline = _run_suite_once(
@@ -499,6 +524,7 @@ def _run_baseline(
         timeout_seconds,
         collect_coverage=coverage_gate,
         source_origin=source_path,
+        mainframe_signs=mainframe_signs,
     )
     if coverage_gate and _coverage_build_could_be_to_blame(baseline):
         # A `--coverage` build is a different compile, and a slower
@@ -513,6 +539,7 @@ def _run_baseline(
             timeout_seconds,
             source_origin=source_path,
             checked=baseline.checked,
+            mainframe_signs=mainframe_signs,
         )
         # A plain run that reaches its cases (green, or red in some of
         # them, which is scored without those) is the baseline: a cobc
@@ -626,6 +653,16 @@ def _preclassify_mutants(
     return decided
 
 
+def _select_mutants(
+    original_lines: list[str],
+    mutant_filter: Callable[[list[Mutant]], list[Mutant]] | None,
+) -> tuple[list[Mutant], int]:
+    """Generate mutants and apply *mutant_filter* when given."""
+    mutants = generate_mutants(original_lines)
+    selected = mutant_filter(mutants) if mutant_filter is not None else mutants
+    return selected, len(mutants)
+
+
 def run_mutation(
     source_path: Path,
     cut_path: Path,
@@ -634,6 +671,9 @@ def run_mutation(
     on_progress: Callable[[MutantResult], None] | None = None,
     jobs: int = 1,
     coverage_gate: bool = True,
+    *,
+    mainframe_signs: bool = False,
+    mutant_filter: Callable[[list[Mutant]], list[Mutant]] | None = None,
 ) -> tuple[list[str], MutationOutcome | None, list[str]]:
     """Baseline-check the suite, then run every generated mutant.
 
@@ -680,6 +720,7 @@ def run_mutation(
         copybook_paths,
         timeout_seconds,
         coverage_gate,
+        mainframe_signs=mainframe_signs,
     )
     _merge_notes(baseline.notes)
     problems, excluded = _validate_baseline(baseline, _merge_notes)
@@ -687,16 +728,19 @@ def run_mutation(
         return problems, None, all_notes
 
     original_lines = split_source_lines(original_text)
-    mutants = generate_mutants(original_lines)
+    mutants, total_generated = _select_mutants(original_lines, mutant_filter)
     if not mutants:
-        return (
-            [
+        if mutant_filter is not None and total_generated > 0:
+            msg = (
+                f"no mutants matched the active filter "
+                f"({total_generated} generated before filtering)"
+            )
+        else:
+            msg = (
                 "no mutable statements found (every PROCEDURE DIVISION line is "
                 "a boundary/terminator statement or matched no operator)"
-            ],
-            None,
-            all_notes,
-        )
+            )
+        return [msg], None, all_notes
 
     decided = _preclassify_mutants(
         mutants,
@@ -724,6 +768,7 @@ def run_mutation(
             jobs,
             excluded,
             baseline.case_names if excluded else (),
+            mainframe_signs=mainframe_signs,
         )
     except Exception as exc:  # noqa: BLE001 -- worker pool failure, surfaced as-is
         return (
@@ -880,6 +925,8 @@ def _run_mutants(
     jobs: int,
     excluded_cases: tuple[str, ...] = (),
     expected_cases: tuple[str, ...] = (),
+    *,
+    mainframe_signs: bool = False,
 ) -> list[tuple[MutantResult, list[str]]]:
     """Run every mutant and return its (result, notes) pair in the same
     order. Serial below two workers or two mutants; otherwise isolated
@@ -887,6 +934,7 @@ def _run_mutants(
     so the resulting report does not depend on which mutant happened to
     finish first."""
     if jobs <= 1 or len(mutants) <= 1:
+        extra: dict[str, Any] = {"mainframe_signs": True} if mainframe_signs else {}
         return [
             _run_one_mutant(
                 mutant,
@@ -897,6 +945,7 @@ def _run_mutants(
                 timeout_seconds,
                 excluded_cases,
                 expected_cases,
+                **extra,
             )
             for mutant in mutants
         ]
@@ -930,6 +979,7 @@ def _run_mutants(
             timeout_seconds,
             excluded_cases,
             expected_cases,
+            mainframe_signs,
         ),
     )
 
@@ -947,6 +997,7 @@ def _init_worker(
     timeout_seconds: int,
     excluded_cases: tuple[str, ...] = (),
     expected_cases: tuple[str, ...] = (),
+    mainframe_signs: bool = False,
 ) -> None:
     _WORKER_ARGS.update(
         excluded_cases=excluded_cases,
@@ -956,6 +1007,7 @@ def _init_worker(
         cut_path=cut_path,
         copybook_paths=copybook_paths,
         timeout_seconds=timeout_seconds,
+        mainframe_signs=mainframe_signs,
     )
 
 
@@ -969,6 +1021,7 @@ def _run_one_mutant_in_worker(mutant: Mutant) -> tuple[MutantResult, list[str]]:
         _WORKER_ARGS["timeout_seconds"],  # type: ignore[arg-type]
         _WORKER_ARGS["excluded_cases"],  # type: ignore[arg-type]
         _WORKER_ARGS["expected_cases"],  # type: ignore[arg-type]
+        mainframe_signs=bool(_WORKER_ARGS.get("mainframe_signs", False)),
     )
 
 
@@ -981,6 +1034,10 @@ def _run_one_mutant(
     timeout_seconds: int,
     excluded_cases: tuple[str, ...] = (),
     expected_cases: tuple[str, ...] = (),
+    *,
+    mainframe_signs: bool = False,
+    source_origin: Path | None = None,
+    cut_origin: Path | None = None,
 ) -> tuple[MutantResult, list[str]]:
     """Same (result, notes) shape as _run_suite_once, since a mutation can
     in principle change which paragraphs are reachable (a stmt-delete
@@ -998,6 +1055,9 @@ def _run_one_mutant(
         timeout_seconds,
         excluded_cases=excluded_cases,
         expected_cases=expected_cases,
+        source_origin=source_origin,
+        cut_origin=cut_origin,
+        mainframe_signs=mainframe_signs,
     )
     if run.status == "error" and _restart_toolchain():
         # One retry once the container is back: a container that died
@@ -1011,6 +1071,9 @@ def _run_one_mutant(
             timeout_seconds,
             excluded_cases=excluded_cases,
             expected_cases=expected_cases,
+            source_origin=source_origin,
+            cut_origin=cut_origin,
+            mainframe_signs=mainframe_signs,
         )
     if run.status == "error":
         # Never scored as anything: a mutant the toolchain failed under was

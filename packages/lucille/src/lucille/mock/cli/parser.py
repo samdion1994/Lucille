@@ -26,6 +26,7 @@ from lucille.mock.cli.commands import (
     export,
     fixtures,
     generate,
+    improve,
     init,
     job,
     journal,
@@ -59,6 +60,7 @@ MORE_COMMANDS: tuple[str, ...] = (
     "suites",
     "affected",
     "mutate",
+    "improve",
     "job",
     "datasets",
     "carve",
@@ -218,6 +220,12 @@ examples:
   lu mock generate PROG.cbl                PROG.cut, one case per scenario
   lu mock generate PROG.cbl --per-paragraph  one case per paragraph
 """,
+    "improve": """\
+examples:
+  lu mock improve PROG.cut
+  lu mock improve PROG.cut --dry-run --max-cases 3
+  lu mock improve PROG.cut --program src/PROG.cbl --out PROG.improved.cut
+""",
 }
 
 
@@ -283,6 +291,7 @@ def build_parser(prog: str = PROG) -> argparse.ArgumentParser:
     debug.register_debug(subparsers)
     lint.register_lint(subparsers)
     mutate.register_mutate(subparsers)
+    improve.register_improve(subparsers)
     collect.register_collect(subparsers)
     collect.register_explain(subparsers)
     dependencies.register_dependencies(subparsers)

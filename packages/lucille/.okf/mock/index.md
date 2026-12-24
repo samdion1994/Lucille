@@ -44,7 +44,9 @@ listed in `.importlinter`.
   `MockDirective`, `REAL_ORGANIZATIONS`, internal `real_cics` / `real_ims`).
 - Source/AST-only readers live in `analysis` (`source_map.py`, `io_copy.py`,
   `cics_resp.py` + `_cics_cvda.py`); `analysis` never imports `dsl` (refusal
-  gates receive `suggest_fix` from `engine/checks.py`).
+  gates receive `suggest_fix` from `engine/checks.py`, which also accepts
+  `source_origin` and `cut_origin` so temp copies resolve relative `FROM CSV` /
+  `USE PROFILE` paths against the original suite directory).
 - `.cut` readers live in `dsl` (`cut_names.py`, `stub_expectations.py`,
   `pictures.py`).
 - Zero-import leaf helpers sit at the bottom (`_source_edits.py`,

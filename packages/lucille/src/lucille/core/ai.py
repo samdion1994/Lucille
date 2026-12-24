@@ -46,6 +46,8 @@ __all__ = [
     "ENGINES",
     "ENGINE_CHOICES",
     "LABELS",
+    "MAX_MAX_TURNS",
+    "MAX_TIMEOUT",
     "SECRET_PATHS",
     "TITLES",
     "AIConfig",
@@ -79,6 +81,10 @@ TITLES: dict[str, str] = {
 
 DEFAULT_TIMEOUT = 300
 DEFAULT_MAX_TURNS = 12
+#: Upper bounds on ``[ai]`` timeout (seconds) and turn budget so untrusted
+#: repository config cannot set unbounded limits.
+MAX_TIMEOUT = 3600
+MAX_MAX_TURNS = 100
 #: Max prompt characters per batch for Copilot (argv limit on Windows/POSIX).
 COPILOT_PROMPT_BUDGET = 20_000
 #: Max prompt characters per batch for Claude Code (stdin).
@@ -121,6 +127,7 @@ _COPILOT_ERROR_CODES: dict[str, str] = {
 _COPILOT_MINOR_ERRORS: tuple[str, ...] = ("persistence",)
 _AI_CONFIG_KEYS: frozenset[str] = frozenset({"engine", "model", "timeout", "max_turns"})
 _MODEL_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._:/@+\[\]-]{0,127}$")
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
 class AIError(Exception):
@@ -308,12 +315,21 @@ def _check_str(table: Mapping[str, Any], key: str, where: str) -> str | None:
     return val.strip()
 
 
-def _check_pos_int(table: Mapping[str, Any], key: str, where: str, default: int) -> int:
+def _check_pos_int(
+    table: Mapping[str, Any],
+    key: str,
+    where: str,
+    default: int,
+    *,
+    max_value: int | None = None,
+) -> int:
     if key not in table:
         return default
     val = table[key]
     if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
         raise ConfigError(f"{where}: {key} must be a positive integer")
+    if max_value is not None and val > max_value:
+        raise ConfigError(f"{where}: {key} must be at most {max_value}")
     return int(val)
 
 
@@ -350,12 +366,16 @@ def load_ai_config(start_dir: Path | None = None) -> AIConfig:
     return AIConfig(
         engine=engine,
         model=model,
-        timeout=_check_pos_int(table, "timeout", where, DEFAULT_TIMEOUT),
-        max_turns=_check_pos_int(table, "max_turns", where, DEFAULT_MAX_TURNS),
+        timeout=_check_pos_int(
+            table, "timeout", where, DEFAULT_TIMEOUT, max_value=MAX_TIMEOUT
+        ),
+        max_turns=_check_pos_int(
+            table, "max_turns", where, DEFAULT_MAX_TURNS, max_value=MAX_MAX_TURNS
+        ),
     )
 
 
-def _env_pos_int(name: str) -> int | None:
+def _env_pos_int(name: str, *, max_value: int | None = None) -> int | None:
     raw = _env_str(name)
     if raw is None:
         return None
@@ -365,6 +385,16 @@ def _env_pos_int(name: str) -> int | None:
         raise ConfigError(f"${name} must be a positive integer") from exc
     if value <= 0:
         raise ConfigError(f"${name} must be a positive integer")
+    if max_value is not None and value > max_value:
+        raise ConfigError(f"${name} must be at most {max_value}")
+    return value
+
+
+def _check_resolved_int(value: int, label: str, max_value: int) -> int:
+    if isinstance(value, bool) or value <= 0:
+        raise ConfigError(f"{label} must be a positive integer")
+    if value > max_value:
+        raise ConfigError(f"{label} must be at most {max_value}")
     return value
 
 
@@ -387,20 +417,21 @@ def resolve_ai_config(
     chosen_model = _validate_model(
         _clean_opt(model) or _env_str("LUCILLE_AI_MODEL") or base.model, "AI model"
     )
-    chosen_timeout = (
+    raw_timeout = (
         timeout
         if timeout is not None
-        else (_env_pos_int("LUCILLE_AI_TIMEOUT") or base.timeout)
+        else (_env_pos_int("LUCILLE_AI_TIMEOUT", max_value=MAX_TIMEOUT) or base.timeout)
     )
-    if chosen_timeout <= 0:
-        raise ConfigError("AI timeout must be a positive integer")
-    chosen_turns = (
+    chosen_timeout = _check_resolved_int(raw_timeout, "AI timeout", MAX_TIMEOUT)
+    raw_turns = (
         max_turns
         if max_turns is not None
-        else (_env_pos_int("LUCILLE_AI_MAX_TURNS") or base.max_turns)
+        else (
+            _env_pos_int("LUCILLE_AI_MAX_TURNS", max_value=MAX_MAX_TURNS)
+            or base.max_turns
+        )
     )
-    if chosen_turns <= 0:
-        raise ConfigError("AI max_turns must be a positive integer")
+    chosen_turns = _check_resolved_int(raw_turns, "AI max_turns", MAX_MAX_TURNS)
     return AIConfig(
         engine=chosen_engine,
         model=chosen_model,
@@ -589,7 +620,7 @@ def _parse_claude_output(
         fallback = parse_json_object(stdout)
         if fallback is not None:
             return fallback, None
-    if events and returncode == 0:
+    if returncode == 0:
         raise AIError("Claude Code returned non-JSON output", code="invalid_output")
     msg = stderr.strip() or f"Claude Code exited with code {returncode}"
     raise AIError(msg, code=fail_code(msg))
@@ -647,8 +678,8 @@ def _parse_copilot_output(
 
 def _sanitize_request(request: StructuredRequest) -> StructuredRequest:
     return StructuredRequest(
-        prompt=request.prompt.replace("\x00", ""),
-        instructions=request.instructions.replace("\x00", ""),
+        prompt=_CTRL_CHARS_RE.sub("", request.prompt),
+        instructions=_CTRL_CHARS_RE.sub("", request.instructions),
         schema=request.schema,
         allow_read=request.allow_read,
         disallowed_reads=request.disallowed_reads,
