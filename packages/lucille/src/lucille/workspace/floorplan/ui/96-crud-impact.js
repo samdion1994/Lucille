@@ -320,6 +320,8 @@
     };
   });
 
+  const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
+
   // ---------- styles ----------
   const style = document.createElement('style');
   style.textContent = `
@@ -328,7 +330,8 @@
 .zl-crud-R { background: var(--frappe-blue, #8caaee); }
 .zl-crud-U { background: var(--frappe-yellow, #e5c890); }
 .zl-crud-D { background: var(--frappe-red, #e78284); }
-.zl-crud-sep { color: var(--frappe-subtext0, #a5adce); margin: 0 2px; font: 500 11px var(--mono, monospace); }
+.zl-crud-sep { color: var(--frappe-subtext1, #b5bfe2); margin: 0 2px; font: 500 11px var(--mono, monospace); }
+.zl-crud-risk-red .zl-crud-sep, .zl-crud-risk-yellow .zl-crud-sep { color: var(--frappe-text, #c6d0f5); font-weight: 600; }
 .zl-disp { display:inline-block; padding:0 4px; font: 600 11px/16px var(--mono, monospace); border-radius:4px; border:1px solid var(--frappe-overlay0, #737994); color: var(--frappe-text, #c6d0f5); background: var(--frappe-surface0, #414559); white-space:nowrap; }
 .zl-disp-default { border-style:dashed; color: var(--frappe-subtext0, #a5adce); }
 .zl-disp-cmd { border-style:dotted; color: var(--frappe-lavender, #babbf1); background: rgba(186, 187, 241, 0.12); border-color: rgba(186, 187, 241, 0.45); }
@@ -337,17 +340,33 @@
 .zl-crud-btn:focus-visible { outline: 2px solid var(--frappe-blue, #8caaee); outline-offset: 2px; border-radius: 3px; }
 .zl-crud-chips { margin-left:auto; white-space:nowrap; }
 .zl-crud-chips .zl-crud-l, .zl-crud-chips .zl-disp { margin-left:2px; }
-.zl-crud-wrap { overflow:auto; max-height: calc(100vh - 280px); border:1px solid var(--hair, #414559); border-radius:10px; }
+.zl-crud-page { max-width: 1400px; }
+.zl-crud-page .zl-page-hdr { padding-bottom: 18px; }
+.zl-crud-hdr-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.zl-crud-hdr-actions .zl-search-wrap { width: 300px; max-width: 100%; }
+.zl-crud-hdr-actions .zl-back-btn { height: 36px; box-sizing: border-box; }
+.zl-crud-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding: 12px 0 8px; }
+.zl-crud-fgroup { display:inline-flex; align-items:center; gap:6px; flex-wrap:nowrap; max-width:100%; }
+.zl-crud-flabel { font: 600 10.5px/1 var(--sans, sans-serif); text-transform:uppercase; letter-spacing:0.05em; color: var(--frappe-subtext0, #a5adce); white-space:nowrap; }
+.zl-crud-seg { display:inline-flex; align-items:center; flex-wrap:nowrap; gap:2px; padding:2px; border-radius:7px; background: var(--frappe-crust, #232634); border:1px solid var(--hair, #414559); max-width:100%; overflow-x:auto; }
+.zl-crud-seg-btn { padding:4px 9px; border-radius:5px; border:0; background:transparent; color: var(--frappe-subtext1, #b5bfe2); font-family:inherit; font-size:11.5px; font-weight:500; line-height:1.35; white-space:nowrap; cursor:pointer; transition: background-color 140ms ease, color 140ms ease; }
+.zl-crud-seg-btn:hover { color: var(--frappe-text, #c6d0f5); background: rgba(198, 208, 245, 0.06); }
+.zl-crud-seg-btn:focus-visible { outline: 2px solid var(--frappe-blue, #8caaee); outline-offset: 1px; }
+.zl-crud-seg-btn.active { background: var(--frappe-surface0, #414559); color: var(--frappe-text, #c6d0f5); font-weight:600; box-shadow: inset 0 0 0 1px var(--hair-2, rgba(198, 208, 245, 0.2)); }
+.zl-crud-seg-btn.active.is-filtered { background: rgba(186, 187, 241, 0.16); color: var(--frappe-lavender, #babbf1); box-shadow: inset 0 0 0 1px rgba(186, 187, 241, 0.42); }
+.zl-crud-seg-btn.active.is-warn { background: rgba(229, 200, 144, 0.20); color: var(--frappe-text, #c6d0f5); box-shadow: inset 0 0 0 1px rgba(229, 200, 144, 0.55); }
+.zl-crud-seg-btn.active.is-danger { background: rgba(231, 130, 132, 0.22); color: var(--frappe-text, #c6d0f5); box-shadow: inset 0 0 0 1px rgba(231, 130, 132, 0.55); }
+.zl-crud-wrap { overflow:auto; max-height: clamp(320px, calc(100vh - 230px), 780px); border:1px solid var(--hair, #414559); border-radius:10px; }
 .zl-crud-table { border-collapse:separate; border-spacing:0; font-size:12px; }
-.zl-crud-table th, .zl-crud-table td { border-bottom:1px solid var(--hair, #414559); border-right:1px solid var(--hair, #414559); padding:5px 8px; box-sizing:border-box; }
+.zl-crud-table th, .zl-crud-table td { border-bottom:1px solid var(--hair, #414559); border-right:1px solid var(--hair, #414559); padding:5px 7px; box-sizing:border-box; }
 .zl-crud-table thead { position:sticky; top:0; z-index:4; }
 .zl-crud-table thead th { background: var(--frappe-mantle, #292c3c); vertical-align:bottom; text-align:left; font-weight:600; color: var(--frappe-subtext1, #b5bfe2); }
 .zl-crud-table thead th.zl-crud-col { white-space:normal; word-break:break-word; overflow-wrap:anywhere; min-width:118px; max-width:200px; line-height:1.3; font: 600 11.5px/1.3 var(--mono, monospace); cursor:pointer; }
 .zl-crud-table thead th.zl-crud-col:hover { color: var(--frappe-text, #c6d0f5); }
 .zl-crud-table thead th.zl-crud-group-col { text-align:center; background: var(--frappe-crust, #232634); color: var(--frappe-text, #c6d0f5); font: 600 12px var(--mono, monospace); border-bottom:1px solid var(--frappe-surface1, #51576d); white-space:nowrap; }
 .zl-crud-table thead th.zl-crud-step-col { min-width:110px; max-width:160px; font-weight:500; vertical-align:top; }
-.zl-crud-table thead th.zl-crud-type-hdr { font: 500 10.5px/1.2 var(--sans, sans-serif); padding:3px 8px; background: var(--frappe-crust, #232634); color: var(--frappe-subtext0, #a5adce); vertical-align:middle; }
-.zl-crud-table thead th.zl-crud-subhdr { font: 500 11px var(--sans, sans-serif); background: var(--frappe-crust, #232634); color: var(--frappe-subtext0, #a5adce); padding:3px 8px; }
+.zl-crud-table thead th.zl-crud-type-hdr { font: 500 10.5px/1.2 var(--sans, sans-serif); padding:3px 7px; background: var(--frappe-crust, #232634); color: var(--frappe-subtext0, #a5adce); vertical-align:middle; }
+.zl-crud-table thead th.zl-crud-subhdr { font: 500 11px var(--sans, sans-serif); background: var(--frappe-crust, #232634); color: var(--frappe-subtext0, #a5adce); padding:3px 7px; }
 .zl-crud-table thead th.zl-crud-corner { z-index:6; background: var(--frappe-mantle, #292c3c); color: var(--frappe-text, #c6d0f5); }
 .zl-crud-table tbody th { background: var(--frappe-mantle, #292c3c); text-align:left; font: 500 12px var(--mono, monospace); z-index:1; }
 .zl-crud-table tbody th:hover { color: var(--frappe-blue, #8caaee); }
@@ -357,7 +376,7 @@
 .zl-crud-table tbody th.zl-crud-prog-cell { color: var(--frappe-text, #c6d0f5); font-weight:500; }
 .zl-crud-table tbody th.zl-crud-ds-cell { white-space:normal; word-break:break-word; overflow-wrap:anywhere; font-weight:600; }
 .zl-crud-table tbody td.zl-crud-type-cell { background: var(--frappe-mantle, #292c3c); text-align:left; white-space:nowrap; z-index:1; }
-.zl-crud-pin-job, .zl-crud-pin-proc, .zl-crud-pin-step, .zl-crud-pin-prog, .zl-crud-pin-dd { position:sticky; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.zl-crud-pin-job, .zl-crud-pin-proc, .zl-crud-pin-step, .zl-crud-pin-prog, .zl-crud-pin-dd { position:sticky; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding-left:6px; padding-right:6px; }
 .zl-crud-pin-ds, .zl-crud-pin-type { position:sticky; overflow:hidden; }
 .zl-crud-table thead .zl-crud-pin-job, .zl-crud-table thead .zl-crud-pin-proc, .zl-crud-table thead .zl-crud-pin-step, .zl-crud-table thead .zl-crud-pin-prog, .zl-crud-table thead .zl-crud-pin-dd, .zl-crud-table thead .zl-crud-pin-ds, .zl-crud-table thead .zl-crud-pin-type { z-index:6; }
 .zl-crud-table thead th:not([class*="zl-crud-pin-"]) { position:relative; }
@@ -381,18 +400,51 @@
 .zl-crud-step-tag { display:block; font: 500 10.5px var(--mono, monospace); color: var(--frappe-subtext0, #a5adce); }
 .zl-crud-prog-util { color: var(--frappe-subtext0, #a5adce); font-style:italic; }
 .zl-crud-kind-tag { font: 500 10px var(--sans, sans-serif); color: var(--frappe-subtext0, #a5adce); margin-left:4px; }
-.zl-crud-axis-group { display:inline-flex; align-items:center; gap:4px; padding:2px; border-radius:8px; background: var(--frappe-crust, #232634); border:1px solid var(--hair, #414559); }
-.zl-crud-legend { display:flex; gap:14px; align-items:center; font-size:12px; color: var(--frappe-subtext0, #a5adce); margin: 8px 0 12px; flex-wrap:wrap; }
+.zl-crud-legend { display:flex; gap:10px 14px; align-items:center; font-size:12px; color: var(--frappe-subtext0, #a5adce); margin: 4px 0 8px; flex-wrap:wrap; }
+.zl-crud-legend-key { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+.zl-crud-rules-btn { display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:999px; border:1px solid var(--hair-2, rgba(198, 208, 245, 0.18)); background: var(--frappe-mantle, #292c3c); color: var(--frappe-subtext1, #b5bfe2); font: 500 11.5px/1.4 var(--sans, sans-serif); cursor:pointer; white-space:nowrap; transition: border-color 140ms ease, color 140ms ease; }
+.zl-crud-rules-btn:hover { border-color: var(--frappe-lavender, #babbf1); color: var(--frappe-text, #c6d0f5); }
+.zl-crud-rules-btn:focus-visible { outline: 2px solid var(--frappe-blue, #8caaee); outline-offset: 2px; }
+.zl-crud-rules-btn .zl-crud-risk-dot { margin-right: 0; }
+.zl-crud-rules-panel { margin: 0 0 10px; padding: 10px 12px; border-radius: 8px; background: var(--frappe-mantle, #292c3c); border: 1px solid var(--hair, #414559); font-size: 12px; color: var(--frappe-subtext1, #b5bfe2); display: flex; flex-direction: column; gap: 6px; line-height: 1.45; }
+.zl-crud-rules-panel[hidden] { display: none !important; }
+.zl-crud-count { margin-left: auto; font-family: var(--mono, monospace); font-size: 11.5px; color: var(--frappe-subtext0, #a5adce); }
+@media (max-width: 768px) {
+  .zl-crud-hdr-actions { width: 100%; }
+  .zl-crud-hdr-actions .zl-search-wrap { flex: 1 1 200px; width: auto; }
+  .zl-crud-pin-job, .zl-crud-pin-proc, .zl-crud-pin-step, .zl-crud-pin-prog, .zl-crud-pin-dd,
+  .zl-crud-pin-ds, .zl-crud-pin-type { position: static !important; left: auto !important; }
+  .zl-crud-table thead .zl-crud-pin-job, .zl-crud-table thead .zl-crud-pin-proc,
+  .zl-crud-table thead .zl-crud-pin-step, .zl-crud-table thead .zl-crud-pin-prog,
+  .zl-crud-table thead .zl-crud-pin-dd, .zl-crud-table thead .zl-crud-pin-ds,
+  .zl-crud-table thead .zl-crud-pin-type { z-index: 4; }
+  .zl-crud-wrap { max-height: calc(100vh - 200px); }
+}
+@media (max-width: 600px) {
+  .zl-crud-fgroup { flex-wrap: wrap; gap: 4px 6px; min-width: 0; max-width: 100%; }
+  .zl-crud-seg { flex-wrap: wrap; overflow-x: visible; min-width: 0; max-width: 100%; box-sizing: border-box; }
+  .zl-crud-seg-btn { padding: 4px 7px; font-size: 11px; }
+}
 .zl-impact-groups { display:grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap:16px; margin-top:16px; }
 .zl-impact-group { background: rgba(41, 44, 60, 0.72); border:1px solid var(--hair, #414559); border-radius:10px; padding:16px; }
-.zl-impact-group h2 { font-size:14px; margin:0 0 4px; }
+.zl-impact-group h2 { font-size:14px; margin:0 0 4px; color: var(--frappe-text, #c6d0f5); }
 .zl-impact-group p { font-size:12px; margin:0 0 10px; color: var(--frappe-subtext0, #a5adce); }
-.zl-impact-item { display:flex; justify-content:space-between; gap:8px; padding:4px 6px; border-radius:6px; font: 12px var(--mono, monospace); cursor:pointer; }
+.zl-impact-item { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; padding:5px 8px; border:0; border-radius:6px; background:transparent; color: var(--frappe-text, #c6d0f5); font: 12px var(--mono, monospace); text-align:left; cursor:pointer; box-sizing:border-box; transition: background-color 140ms ease; }
 .zl-impact-item:hover { background: var(--frappe-surface0, #414559); }
-.zl-impact-item span:last-child { color: var(--frappe-subtext0, #a5adce); font-family: inherit; }
-.zl-impact-pick { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.zl-impact-item:focus-visible { outline: 2px solid var(--frappe-lavender, #babbf1); outline-offset: 1px; background: var(--frappe-surface0, #414559); }
+.zl-impact-item-static { cursor:default; }
+.zl-impact-item-static:hover { background:transparent; }
+.zl-impact-item span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.zl-impact-item span:last-child { flex-shrink:0; color: var(--frappe-subtext0, #a5adce); font-family: var(--sans, sans-serif); font-size:11px; }
+.zl-impact-count-pill { padding:1px 7px; border-radius:999px; background: var(--frappe-surface0, #414559); color: var(--frappe-subtext1, #b5bfe2) !important; font: 600 11px/1.4 var(--mono, monospace) !important; }
+.zl-impact-pick { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:20px; }
+.zl-impact-pick .zl-search-wrap { width: min(440px, 100%); flex: 0 1 440px; }
 .zl-impact-pick input { min-width: min(320px, 100%); }
+.zl-impact-pick .zl-back-btn { height: 36px; box-sizing: border-box; }
 .zl-impact-pick [hidden] { display:none !important; }
+.zl-impact-section-hdr { display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap; margin: 22px 0 4px; }
+.zl-impact-section-hdr h2 { font-size:15px; font-weight:600; color: var(--frappe-text, #c6d0f5); margin:0; }
+.zl-impact-section-hdr span { font-size:12px; color: var(--frappe-subtext0, #a5adce); }
 `;
   document.head.appendChild(style);
 
@@ -402,8 +454,8 @@
   // the pinned columns of each orientation, in order, with their default
   // widths; a dragged header's width replaces its default (crudState.widths)
   const PINS = {
-    job: [['job', 130], ['proc', 90], ['step', 96], ['prog', 112], ['dd', 84]],
-    dataset: [['ds', 260], ['type', 124]],
+    job: [['job', 108], ['proc', 74], ['step', 80], ['prog', 88], ['dd', 74]],
+    dataset: [['ds', 220], ['type', 104]],
   };
 
   function widthCss() {
@@ -984,31 +1036,67 @@
   function renderCrud(main, api) {
     const kinds = { all: crud.stores.length, dataset: 0, table: 0, ims_segment: 0 };
     for (const s of crud.stores) kinds[s.kind] = (kinds[s.kind] || 0) + 1;
-    const pill = (group, key, label) => `<button type="button" class="zl-filter-pill ${crudState[group] === key ? 'active' : ''}" data-${group}="${key}">${label}</button>`;
+    const segBtn = (group, key, label, title = '') => {
+      const active = crudState[group] === key;
+      let tone = '';
+      if (active) {
+        if (group === 'risk' && key === 'warn') tone = ' is-warn';
+        else if (group === 'risk' && key === 'red') tone = ' is-danger';
+        else if (((group === 'kind' || group === 'rows') && key !== 'all') || (group === 'procs' && key === 'show')) tone = ' is-filtered';
+      }
+      const tip = title ? ` title="${SC.hk(title)}"` : '';
+      return `<button type="button" class="zl-crud-seg-btn${active ? ' active' : ''}${tone}" data-${group}="${key}" aria-pressed="${active ? 'true' : 'false'}"${tip}>${label}</button>`;
+    };
+    const fgroup = (label, ariaLabel, body) => `<div class="zl-crud-fgroup"><span class="zl-crud-flabel">${label}</span><div class="zl-crud-seg" role="group" aria-label="${SC.hk(ariaLabel)}">${body}</div></div>`;
+    const rulesOpen = !!crudState.rulesOpen;
     main.innerHTML = `
-      <div class="zl-page">
+      <div class="zl-page zl-crud-page">
         <header class="zl-page-hdr">
           <div>
-            <h1>CRUD matrix</h1>
+            <h1>CRUD Matrix</h1>
             <p>Which job step, program or utility creates, reads, updates or deletes which dataset, table or IMS segment, alongside JCL DISP and hazard checks</p>
           </div>
-          ${api.searchBoxHtml('zl-crud-search', 'Filter by job, step, program, dataset or type...', crudState.query)}
-        </header>
-        <div class="zl-filter-bar">
-          <div class="zl-crud-axis-group" role="group" aria-label="Matrix orientation">
-            ${pill('axis', 'job', 'Job-focused')}${pill('axis', 'dataset', 'Dataset-focused')}
+          <div class="zl-crud-hdr-actions">
+            ${api.searchBoxHtml('zl-crud-search', 'Job, step, program, dataset...', crudState.query)}
+            <button type="button" class="zl-back-btn" id="zl-crud-csv">Download CSV</button>
           </div>
-          <span style="width:10px"></span>
-          ${pill('kind', 'all', `All stores (${kinds.all})`)}${pill('kind', 'dataset', `Datasets (${kinds.dataset})`)}${pill('kind', 'table', `DB2 tables (${kinds.table})`)}${pill('kind', 'ims_segment', `IMS segments (${kinds.ims_segment})`)}
-          <span style="width:10px"></span>
-          ${pill('rows', 'all', 'Jobs and programs')}${pill('rows', 'job', 'Jobs and PROCs')}${pill('rows', 'program', 'Programs')}
-          <span style="width:10px"></span>
-          ${pill('risk', 'all', 'All cells')}${pill('risk', 'warn', 'Warnings')}${pill('risk', 'red', 'Dangers')}
-          <span style="width:10px"></span>
-          ${pill('procs', 'hide', 'PROCs in their jobs')}${pill('procs', 'show', 'PROCs on rows of their own too')}
-          <button type="button" class="zl-action-btn" id="zl-crud-csv" style="margin-left:auto">Download CSV</button>
+        </header>
+        <div class="zl-crud-toolbar">
+          ${fgroup('Focus', 'Matrix orientation',
+            segBtn('axis', 'job', 'Job', 'Job-focused: jobs and steps as rows, stores as columns')
+            + segBtn('axis', 'dataset', 'Dataset', 'Dataset-focused: stores as rows, job steps as columns'))}
+          ${fgroup('Store', 'Store type',
+            segBtn('kind', 'all', `All (${kinds.all})`, 'All store types')
+            + segBtn('kind', 'dataset', `Datasets (${kinds.dataset})`, 'Datasets and VSAM files')
+            + segBtn('kind', 'table', `DB2 (${kinds.table})`, 'DB2 tables')
+            + segBtn('kind', 'ims_segment', `IMS (${kinds.ims_segment})`, 'IMS segments'))}
+          ${fgroup('Scope', 'Row scope',
+            segBtn('rows', 'all', 'All', 'Jobs and programs')
+            + segBtn('rows', 'job', 'Jobs &amp; PROCs', 'Jobs and PROCs only')
+            + segBtn('rows', 'program', 'Programs', 'Standalone programs only'))}
+          ${fgroup('Risk', 'Hazard risk',
+            segBtn('risk', 'all', 'All', 'All cells')
+            + segBtn('risk', 'warn', 'Warnings', 'Warnings and dangers (yellow & red)')
+            + segBtn('risk', 'red', 'Dangers', 'Dangers only (red)'))}
+          ${fgroup('PROCs', 'PROC display',
+            segBtn('procs', 'hide', 'In jobs', 'Show PROCs inside the jobs that call them')
+            + segBtn('procs', 'show', 'Separate rows', 'Show PROCs on rows of their own too'))}
         </div>
-        <div class="zl-crud-legend">${Object.entries(LETTERS).map(([k, v]) => `<span>${letterChips(k)} ${v}</span>`).join('')}<span><span class="zl-disp">DISP</span> Jobs: the DISP their DDs code (hover for the steps)</span><span><span class="zl-crud-risk-dot zl-crud-risk-dot-red"></span>Red: C/U/D with SHR (not VSAM or a library member), R on NEW, MOD on PDS member</span><span><span class="zl-crud-risk-dot zl-crud-risk-dot-yellow"></span>Yellow: C/U/D with SHR on VSAM (SHAREOPTIONS) or a library member, R-only with OLD/MOD, MOD on VSAM, NEW,CATLG w/o abend DELETE</span><span id="zl-crud-count"></span></div>
+        <div class="zl-crud-legend">
+          ${Object.entries(LETTERS).map(([k, v]) => `<span class="zl-crud-legend-key">${letterChips(k)} ${v}</span>`).join('')}
+          <span class="zl-crud-legend-key" title="Jobs: the DISP their DDs code (hover for the steps)"><span class="zl-disp">DISP</span> JCL disposition</span>
+          <button type="button" class="zl-crud-rules-btn" id="zl-crud-rules-btn" aria-expanded="${rulesOpen ? 'true' : 'false'}" aria-controls="zl-crud-rules-panel">
+            <span class="zl-crud-risk-dot zl-crud-risk-dot-red" aria-hidden="true"></span>
+            <span class="zl-crud-risk-dot zl-crud-risk-dot-yellow" aria-hidden="true"></span>
+            <span>Hazard rules ?</span>
+          </button>
+          <span id="zl-crud-count" class="zl-crud-count"></span>
+        </div>
+        <div class="zl-crud-rules-panel" id="zl-crud-rules-panel"${rulesOpen ? '' : ' hidden'}>
+          <div><span class="zl-disp">DISP</span> Jobs: the DISP their DDs code (hover for the steps)</div>
+          <div><span class="zl-crud-risk-dot zl-crud-risk-dot-red"></span><strong>Red:</strong> C/U/D with SHR (not VSAM or a library member), R on NEW, MOD on PDS member</div>
+          <div><span class="zl-crud-risk-dot zl-crud-risk-dot-yellow"></span><strong>Yellow:</strong> C/U/D with SHR on VSAM (SHAREOPTIONS) or a library member, R-only with OLD/MOD, MOD on VSAM, NEW,CATLG w/o abend DELETE</div>
+        </div>
         <div id="zl-crud-colpager"></div>
         <div class="zl-crud-wrap" id="zl-crud-wrap"></div>
         <div id="zl-crud-rowpager"></div>
@@ -1056,6 +1144,13 @@
     main.querySelectorAll('[data-rows]').forEach((b) => b.addEventListener('click', () => { takeTyped(); crudState.rows = b.dataset.rows; firstPage(); renderCrud(main, api); }));
     main.querySelectorAll('[data-risk]').forEach((b) => b.addEventListener('click', () => { takeTyped(); crudState.risk = b.dataset.risk; firstPage(); renderCrud(main, api); }));
     main.querySelectorAll('[data-procs]').forEach((b) => b.addEventListener('click', () => { takeTyped(); crudState.procs = b.dataset.procs; firstPage(); renderCrud(main, api); }));
+    const rulesBtn = main.querySelector('#zl-crud-rules-btn');
+    const rulesPanel = main.querySelector('#zl-crud-rules-panel');
+    rulesBtn?.addEventListener('click', () => {
+      crudState.rulesOpen = !crudState.rulesOpen;
+      rulesPanel.hidden = !crudState.rulesOpen;
+      rulesBtn.setAttribute?.('aria-expanded', String(crudState.rulesOpen));
+    });
     main.querySelector('#zl-crud-csv').addEventListener('click', () => {
       if (takeTyped()) draw();
       csv();
@@ -1104,9 +1199,75 @@
     return options.find((o) => o.target === target) || null;
   }
 
+  // top copybooks, datasets/stores, and programs/jobs ranked by blast radius
+  // for the Impact view's empty state (computed lazily once)
+  let starterCache = null;
+  function highestBlastRadius() {
+    if (starterCache) return starterCache;
+    const routeCounts = new Map();
+    for (const r of G.routes || []) {
+      if (r.f) routeCounts.set(r.f, (routeCounts.get(r.f) || 0) + 1);
+    }
+    const rank = (candidates, limit = 6) => {
+      const top = candidates
+        .filter((c) => c.score > 0)
+        .sort((a, b) => (b.score - a.score) || a.name.localeCompare(b.name))
+        .slice(0, 12);
+      const scored = [];
+      for (const c of top) {
+        const res = impactOf(c.target);
+        if (res && res.total > 0) {
+          scored.push({ target: c.target, name: c.name, note: c.note, total: res.total, title: c.title });
+        }
+      }
+      scored.sort((a, b) => (b.total - a.total) || a.name.localeCompare(b.name));
+      return scored.slice(0, limit);
+    };
+    const copyCandidates = [];
+    const progCandidates = [];
+    for (const f of G.files || []) {
+      if (COPIED_KINDS.includes(f.kind)) {
+        copyCandidates.push({
+          target: 'f:' + f.p,
+          name: f.name,
+          note: f.kind,
+          title: f.p,
+          score: includers.get(f.p)?.size || 0,
+        });
+      } else if (['program', 'job', 'proc'].includes(f.kind)) {
+        const isRunner = ['job', 'proc'].includes(f.kind);
+        const score = (callers.get(f.p)?.size || 0)
+          + (changes.get(f.p)?.size || 0)
+          + (routeCounts.get(f.p) || 0)
+          + (isRunner ? (callees.get(f.p)?.size || 0) : 0);
+        progCandidates.push({
+          target: 'f:' + f.p,
+          name: f.name,
+          note: f.kind,
+          title: f.p,
+          score,
+        });
+      }
+    }
+    const storeCandidates = crud.stores.map((s, i) => ({
+      target: i,
+      name: s.name,
+      note: s.kind.replace('_', ' '),
+      title: `${s.name} (${storeTypeLabel(s) || s.kind.replace('_', ' ')})`,
+      score: (writers.get(i)?.size || 0) + (readers.get(i)?.size || 0),
+    }));
+    starterCache = [
+      { key: 'copybooks', title: 'Copybooks & Maps', subtitle: 'Most widely copied — click to trace', items: rank(copyCandidates) },
+      { key: 'stores', title: 'Datasets & Stores', subtitle: 'Most read and updated — click to trace', items: rank(storeCandidates) },
+      { key: 'programs', title: 'Programs & Jobs', subtitle: 'Highest downstream reach — click to trace', items: rank(progCandidates) },
+    ].filter((sec) => sec.items.length > 0);
+    return starterCache;
+  }
+
   function renderImpact(main, api) {
     const options = choices();
-    const current = options.find((o) => o.target === impactState.target);
+    const optionByTarget = new Map(options.map((o) => [o.target, o]));
+    const current = optionByTarget.get(impactState.target);
     main.innerHTML = `
       <div class="zl-page">
         <header class="zl-page-hdr">
@@ -1116,21 +1277,44 @@
           </div>
         </header>
         <div class="zl-impact-pick">
-          <div class="zl-search-wrap"><input id="zl-impact-input" class="zl-search-input" list="zl-impact-list" placeholder="CBTRN02C, CVACT01Y, ACCTDATA.VSAM.KSDS..." value="${SC.hk(current ? current.label : '')}" autocomplete="off" aria-label="What changes"></div>
+          <div class="zl-search-wrap">
+            ${SEARCH_ICON}
+            <input id="zl-impact-input" class="zl-search-input" list="zl-impact-list" placeholder="Search program, copybook, job, or store..." value="${SC.hk(current ? current.label : '')}" autocomplete="off" aria-label="Pick a program, copybook, job, or store to analyze impact">
+          </div>
           <datalist id="zl-impact-list">${options.map((o) => `<option value="${SC.hk(o.label)}"></option>`).join('')}</datalist>
-          <button type="button" class="zl-action-btn" id="zl-impact-map" hidden>Show on map</button>
+          <button type="button" class="zl-back-btn" id="zl-impact-map" hidden>Show on map</button>
+          <button type="button" class="zl-back-btn" id="zl-impact-clear" hidden>Clear</button>
         </div>
         <div id="zl-impact-out"></div>
       </div>`;
     const out = main.querySelector('#zl-impact-out');
     const mapBtn = main.querySelector('#zl-impact-map');
+    const clearBtn = main.querySelector('#zl-impact-clear');
     const input = main.querySelector('#zl-impact-input');
     function draw() {
-      const pick = options.find((o) => o.target === impactState.target);
+      const pick = optionByTarget.get(impactState.target);
       const result = pick ? impactOf(pick.target) : null;
       mapBtn.hidden = !result || !result.total;
+      clearBtn.hidden = !pick && !String(input.value || '').trim();
       if (!result) {
-        out.innerHTML = `<p class="zl-cell-muted" style="margin-top:16px">Callers, the jobs and transactions that run them, the data it changes and who reads that next. Only what the scan resolved: dynamic calls it could not follow are not counted.</p>`;
+        const starters = highestBlastRadius();
+        const starterHtml = starters.length
+          ? `<div class="zl-impact-section-hdr"><h2>Highest blast radius</h2><span>Click any item to see what a change reaches</span></div>
+             <div class="zl-impact-groups">${starters.map((sec) => `<section class="zl-impact-group"><h2>${h(sec.title)}</h2><p>${h(sec.subtitle)}</p>${sec.items.map((it) => {
+               const attr = typeof it.target === 'number' ? `data-pick-store="${it.target}"` : `data-pick-member="${SC.hk(it.target)}"`;
+               return `<button type="button" class="zl-impact-item" ${attr} title="${SC.hk(it.title)}"><span>${h(it.name)}</span><span class="zl-impact-count-pill">${it.total} ${it.total === 1 ? 'item' : 'items'}</span></button>`;
+             }).join('')}</section>`).join('')}</div>`
+          : '';
+        out.innerHTML = `<p class="zl-cell-muted" style="margin-top:14px">Callers, the jobs and transactions that run them, the data it changes and who reads that next. Only what the scan resolved: dynamic calls it could not follow are not counted.</p>${starterHtml}`;
+        out.querySelectorAll('[data-pick-member], [data-pick-store]').forEach((el) => {
+          el.addEventListener('click', () => {
+            const target = 'pickStore' in el.dataset ? +el.dataset.pickStore : el.dataset.pickMember;
+            impactState.target = target;
+            const chosen = optionByTarget.get(target);
+            if (chosen) input.value = chosen.label;
+            draw();
+          });
+        });
         return;
       }
       if (!result.total) {
@@ -1139,8 +1323,10 @@
       }
       out.innerHTML = `<p style="margin-top:16px">A change to <b>${h(result.target.name)}</b> may reach ${result.total} ${result.total === 1 ? 'item' : 'items'}.</p>
         <div class="zl-impact-groups">${result.groups.map((g) => `<section class="zl-impact-group"><h2>${h(g.label)}</h2><p>${g.total}${g.total > g.items.length ? `, the first ${g.items.length} listed` : ''}</p>
-          ${g.items.map((it) => `<div class="zl-impact-item" ${it.ref && SC.exists(it.ref) ? `data-ref="${SC.hk(it.ref)}" tabindex="0" role="link"` : ''} title="${SC.hk(it.ref || it.name)}"><span>${h(it.name)}</span><span>${h(it.note.replace('_', ' '))}</span></div>`).join('')}</section>`).join('')}</div>`;
-      out.querySelectorAll('[data-ref]').forEach((el) => activate(el, () => api.openInMap(el.dataset.ref)));
+          ${g.items.map((it) => (it.ref && SC.exists(it.ref)
+            ? `<button type="button" class="zl-impact-item" data-ref="${SC.hk(it.ref)}" title="${SC.hk(it.ref || it.name)}"><span>${h(it.name)}</span><span>${h(it.note.replace('_', ' '))}</span></button>`
+            : `<div class="zl-impact-item zl-impact-item-static" title="${SC.hk(it.ref || it.name)}"><span>${h(it.name)}</span><span>${h(it.note.replace('_', ' '))}</span></div>`)).join('')}</section>`).join('')}</div>`;
+      out.querySelectorAll('[data-ref]').forEach((el) => el.addEventListener('click', () => api.openInMap(el.dataset.ref)));
       mapBtn.onclick = () => { api.setView('map'); showOnMap(result); };
     }
     input.addEventListener('change', () => {
@@ -1151,6 +1337,18 @@
       if (!pick && input.value.trim()) {
         out.innerHTML = `<p style="margin-top:16px">No single item is named ${h(input.value.trim())}: pick one from the list.</p>`;
       }
+    });
+    input.addEventListener('input', () => {
+      if (!String(input.value || '').trim() && impactState.target) {
+        impactState.target = '';
+        draw();
+      }
+    });
+    clearBtn?.addEventListener('click', () => {
+      impactState.target = '';
+      input.value = '';
+      draw();
+      input.focus?.();
     });
     draw();
   }
