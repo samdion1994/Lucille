@@ -54,6 +54,11 @@ replacement through `lu`. Unit tests in `tests/cobol/unit/generators/data/layout
 `tests/cobol/unit/analysis/test_pii.py`, and `tests/cobol/unit/analysis/test_lineage_graph.py`
 pin same-line level-66 `RENAMES` placement, PII exposure through `REDEFINES`/FD/`RENAMES`
 aliases, and zero-hit `impact()` caveat preservation (`EXEC CICS` / `EXEC DLI`).
+`tests/cobol/regression/test_wave2_cobol_fixes.py` pins `DECIMAL-POINT IS COMMA`
+capacity/truncation/widening, `GLOBAL`-filtered `undefined-name`, referenced-only
+level-66 `RENAMES` spans, category-aware `INITIALIZE ... REPLACING` lineage,
+path-preserving `CORRESPONDING`, `>>DEFINE` without `OVERRIDE`, and `Z"..."`
+null-terminated `value-clause` checks.
 
 ## See also
 

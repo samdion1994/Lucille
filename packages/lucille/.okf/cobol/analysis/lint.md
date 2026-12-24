@@ -123,7 +123,7 @@ senders) rather than guessing.
 
 | Rule | `kind` | Severity | What and what not |
 |---|---|---|---|
-| `truncation` | `MOVE_LOSES_DIGITS` | warning | sender has more integer digits than numeric receiver (`field_widening.Capacity.losses`); skips REDEFINES-overlaid senders. COMP-5 receivers use native binary capacity (`bug_patterns._receiving_capacity`: 4/9/18 digits, #853); plain COMP/BINARY keep PICTURE (`TRUNC(STD)`) |
+| `truncation` | `MOVE_LOSES_DIGITS` | warning | sender has more integer digits than numeric receiver (`field_widening.Capacity.losses`, forwarding `PictureClause.decimal_point_is_comma`); skips REDEFINES-overlaid senders. COMP-5 receivers use native binary capacity (`bug_patterns._receiving_capacity`: 4/9/18 digits, #853); plain COMP/BINARY keep PICTURE (`TRUNC(STD)`) |
 | | `MOVE_LOSES_CHARACTERS` | warning (constant) / info (variable) | longer sender than alphanumeric receiver. Constants (literal, or unset VALUE item) checked by value length; alphanumeric->numeric left to `move-type-check` |
 | | `ARITHMETIC_LOSES_DIGITS` | warning | ADD/SUBTRACT (TO, FROM, GIVING) or `+`/`-`-only COMPUTE with an item operand having more integer digits than receiver and no `[NOT] ON SIZE ERROR`. Literals skipped; `LENGTH OF`/`ADDRESS OF` registers stripped (`_strip_special_register_tokens`) |
 | `subscript-range` | `SUBSCRIPT_OUT_OF_RANGE` | error | all-literal subscript list matching OCCURS dimensions (ancestors first), value `< 1` or `> max_times`, scanned over `_statement_strings` (delegating recursive value walks to `_walk_statement_value`, quoted literals blanked) |
@@ -151,11 +151,11 @@ describe the issue without release-varying `IGY` codes). In `RULES` after
 
 | Rule | `kind` | Severity | What and what not |
 |---|---|---|---|
-| `undefined-name` | `DATA_NAME_UNDEFINED` / `PROCEDURE_NAME_UNDEFINED` / `FILE_NAME_UNDEFINED` | error | xref `undefined` entries referenced at/after PROCEDURE DIVISION. Skipped (caveat) when `CobolProgram.omitted_copy_lines` is non-empty, an `EXEC SQL INCLUDE` other than SQLCA/SQLDA is unexpanded, or SCREEN/REPORT/COMMUNICATION SECTION exists. Skips DEBUG-ITEM subfields, `PERFORM FOREVER`, file-name qualifiers, and names declared in enclosing programs |
+| `undefined-name` | `DATA_NAME_UNDEFINED` / `PROCEDURE_NAME_UNDEFINED` / `FILE_NAME_UNDEFINED` | error | xref `undefined` entries referenced at/after PROCEDURE DIVISION. Skipped (caveat) when `CobolProgram.omitted_copy_lines` is non-empty, an `EXEC SQL INCLUDE` other than SQLCA/SQLDA is unexpanded, or SCREEN/REPORT/COMMUNICATION SECTION exists. Skips DEBUG-ITEM subfields, `PERFORM FOREVER`, file-name qualifiers, and inherited `GLOBAL` data/file names (`_enclosing_names` via `inherited_data_records`, plus OO `FACTORY`/`OBJECT` data) |
 | `value-clause` | `VALUE_WRONG_CATEGORY` | error | quoted non-number, SPACES, QUOTES, HIGH-/LOW-VALUES on numeric item |
-| | `VALUE_QUOTED_NUMBER`, `VALUE_NUMERIC_FOR_ALPHANUMERIC`, `VALUE_TOO_LONG`, `VALUE_TOO_MANY_DIGITS`, `VALUE_DECIMALS_LOST`, `VALUE_SIGN_LOST` | warning | literal vs PICTURE (`ALL`, edited, national, P-scaled, COMP-5 digit counts skipped) |
+| | `VALUE_QUOTED_NUMBER`, `VALUE_NUMERIC_FOR_ALPHANUMERIC`, `VALUE_TOO_LONG`, `VALUE_TOO_MANY_DIGITS`, `VALUE_DECIMALS_LOST`, `VALUE_SIGN_LOST` | warning | literal vs PICTURE (incl. `X'...'` hex and null-terminated `Z"..."`/`Z'...'` as `len + 1` bytes in `_literal_length`; `ALL`, edited, national, P-scaled, COMP-5 digit counts skipped) |
 | | `VALUE_IGNORED` | warning | non-88 VALUE in FILE or LINKAGE SECTION |
-| | `CONDITION_NEVER_TRUE` / `CONDITION_VALUE_WRONG_CATEGORY` | warning / error | level-88 values using `ConditionNameItem.value_kinds` (not serialized) |
+| | `CONDITION_NEVER_TRUE` / `CONDITION_VALUE_WRONG_CATEGORY` | warning / error | level-88 values using `ConditionNameItem.value_kinds` (not serialized), delegating `X'...'`/`X"..."` and `Z'...'`/`Z"..."` literals to `_literal_length` |
 | `data-layout` | `REDEFINES_LARGER` | warning | below level 01, both lengths known (`compute_record_layout`; skips OCCURS/ODO/national) |
 | | `RECORD_CONTAINS_MISMATCH` | warning | fixed `RECORD CONTAINS n` (no TO, not VARYING) vs longest 01 of the FD |
 | `comparison` | `COMPARISON_ALWAYS_FALSE` / `_TRUE` | warning | relational `ConditionalExpression`s (walked via `_comparisons` / `_comparison_children`): numeric vs literal with more integer digits, unsigned vs negative or `< 0`, alphanumeric `=`/`NOT =` longer literal with non-space tail. Binary (`COMP`/`COMP-4`/`COMP-5`) skipped (`TRUNC(BIN)`) |
@@ -165,7 +165,7 @@ describe the issue without release-varying `IGY` codes). In `RULES` after
 | `subscript-usage` | `SUBSCRIPT_COUNT`, `SUBSCRIPT_MISSING`, `SUBSCRIPT_NOT_A_TABLE`, `REFMOD_OUT_OF_RANGE` | error | word-by-word over `_statement_strings` (`_references` -> `_check_reference_match` / `_extract_subscript_and_refmod` / `_check_subscript_finding`); skips counts containing `+`/`-`, qualifiers, `LENGTH OF`, SEARCH/SET/SORT/MERGE/USE/EXEC; a name subscripted elsewhere in the same statement is not "missing" |
 | `procedure-structure` | `EMPTY_PARAGRAPH` | info | paragraph with no statements, except the last one |
 | | `DUPLICATE_PARAGRAPH` | error (if PERFORMed/GO TO'd) / warning | same name twice in one section (or outside sections) |
-| `corresponding` | `NO_CORRESPONDING_ITEMS` | warning | MOVE/ADD/SUBTRACT CORRESPONDING groups with no common subordinates (FILLER, REDEFINES, OCCURS, 66/88 excluded) |
+| `corresponding` | `NO_CORRESPONDING_ITEMS` | warning | MOVE/ADD/SUBTRACT CORRESPONDING groups with no matching relative qualification paths (`_corresponding_paths` / `_has_corresponding_pair`: at least one side elementary for MOVE, both for ADD/SUBTRACT; FILLER, REDEFINES, OCCURS, 66/88 excluded) |
 | `arithmetic-operand` | `NONNUMERIC_ARITHMETIC_OPERAND` / `_RECEIVER` | error | alphanumeric/group operand; alphanumeric receiver (incl. `DIVIDE ... REMAINDER`), or numeric-edited non-GIVING/REMAINDER/COMPUTE receiver (`01 X CONSTANT AS n` is not a group) |
 
 ## Code-pattern rules

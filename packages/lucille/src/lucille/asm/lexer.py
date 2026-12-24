@@ -185,18 +185,40 @@ def _split_operand_field(
     return operand_start, i, in_quotes, depth
 
 
-def _split_exec_field(text: str, start: int) -> tuple[int, int]:
+def _split_exec_field(
+    text: str,
+    start: int,
+    in_quotes: bool = False,
+    *,
+    continued: bool = False,
+) -> tuple[int, int, bool]:
     """Find the operand field of an ``EXEC CICS`` / ``EXEC SQL`` record.
 
     Unlike an ordinary operand list, an EXEC block's operands are
     blank-separated words (``CICS LINK PROGRAM('X')``) read by the CICS
     translator or the DB2 precompiler, so the field runs to the end of the
     statement area rather than stopping at the first blank.
+
+    When a quoted literal stays open at column 71 on a continued record, the
+    trailing spaces up to column 71 (and any leading spaces from column 16 of
+    the continuation record) are part of that literal and are preserved.
     """
     i = start
-    while i < len(text) and text[i].isspace():
+    if not in_quotes:
+        while i < len(text) and text[i].isspace():
+            i += 1
+    operand_start = i
+    while i < len(text):
+        ch = text[i]
+        if ch == "'":
+            if in_quotes and i + 1 < len(text) and text[i + 1] == "'":
+                i += 2
+                continue
+            if in_quotes or not is_attribute_reference(text, i):
+                in_quotes = not in_quotes
         i += 1
-    return i, len(text.rstrip())
+    end = len(text) if (in_quotes and continued) else len(text.rstrip())
+    return operand_start, max(operand_start, end), in_quotes
 
 
 _CONDITIONAL_CONTINUATION_ENDERS = ".+-*/(,"
@@ -300,12 +322,17 @@ def _parse_continuations(
     """Append continuation-record operand chunks and trailing tokens."""
     # Continuation records: their operand text joins this statement's, and they
     # deliberately produce no LABEL/OPCODE of their own.
-    for cont_text, cont_number in continuations:
+    for cont_idx, (cont_text, cont_number) in enumerate(continuations):
         cont_area = _statement_area(cont_text)
         cont_raw = cont_text.rstrip("\n\r")
         was_in_quotes = in_quotes
         if is_exec:
-            start, end = _split_exec_field(cont_area, _CONTINUE_COLUMN - 1)
+            start, end, in_quotes = _split_exec_field(
+                cont_area,
+                _CONTINUE_COLUMN - 1,
+                in_quotes,
+                continued=cont_idx + 1 < len(continuations),
+            )
         elif operands_open:
             start, end, in_quotes, depth = _split_operand_field(
                 cont_area, _CONTINUE_COLUMN - 1, in_quotes, depth
@@ -384,9 +411,12 @@ def _parse_line(
     depth: int | None = 0 if opcode_upper in CONDITIONAL_ASSEMBLY_OPCODES else None
 
     # Operand field, then this record's comment field.
+    cont_list = continuations or []
     in_quotes = False
     if is_exec:
-        operand_start, operand_end = _split_exec_field(padded, pos)
+        operand_start, operand_end, in_quotes = _split_exec_field(
+            padded, pos, False, continued=bool(cont_list)
+        )
     else:
         operand_start, operand_end, in_quotes, depth = _split_operand_field(
             padded, pos, False, depth
@@ -417,9 +447,9 @@ def _parse_line(
         )
     )
 
-    if continuations:
+    if cont_list:
         _parse_continuations(
-            continuations,
+            cont_list,
             is_exec=is_exec,
             is_conditional=is_conditional,
             in_quotes=in_quotes,
@@ -449,13 +479,14 @@ def _continuation_joiner(
     """Return ``' '`` or ``''`` to place between consecutive continued chunks.
 
     EXEC words on separate records are separate words unless split across
-    column 71 -> column 16. Conditional-assembly continuations (``AIF`` /
-    ``SETB`` / ``SETA``) that begin with leading spaces at column 16 preserve
-    a space separator so tokens at column 71 and column 16+ are not glued
-    together (e.g. ``AND`` + ``NOT`` -> ``ANDNOT``).
+    column 71 -> column 16 or inside an open quoted literal (whose trailing
+    spaces to column 71 are already preserved). Conditional-assembly
+    continuations (``AIF`` / ``SETB`` / ``SETA``) that begin with leading
+    spaces at column 16 preserve a space separator so tokens at column 71 and
+    column 16+ are not glued together (e.g. ``AND`` + ``NOT`` -> ``ANDNOT``).
     """
     split_word = runs_to_col71 and start == _CONTINUE_COLUMN - 1
-    if is_exec and not split_word:
+    if is_exec and not split_word and not was_in_quotes:
         return " "
     if (
         is_conditional

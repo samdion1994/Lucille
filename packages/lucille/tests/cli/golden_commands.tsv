@@ -128,3 +128,4 @@ metrics	0	usage: lu metrics
 bench	0	usage: lu bench
 docs	0	usage: lu docs
 testdata	0	usage: lu testdata
+mock improve	0	usage: lu mock improve

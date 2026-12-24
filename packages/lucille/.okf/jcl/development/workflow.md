@@ -245,3 +245,6 @@ CodeRabbit on PR 192 (2026-12-15): `tests/jcl/test_bug_hunt_1212.py` also holds 
 2026-12-15: tests/jcl/test_bug_hunt_1212.py also covers composed IEBCOPY groups and REPROs fed by an unknown-source target (CodeRabbit on PR 192).
 
 2026-12-15 (PR 192 review, round 4): tests/jcl/test_bug_hunt_1212.py covers an IEBCOPY OUTDD reused across groups.
+
+2026-12-23 (Wave 2): `tests/jcl/unit/test_bug_hunt_1223_jcl.py` covers positional/replacing `EXPORT SYMLIST=`, abended-step `RC` evaluation, `JOB COND=` with `EXEC COND=EVEN`, `^`/`~` NOT and value-first RC in `failure_only_steps`/`abend_only_steps`, ordering ops on `ABENDCC`, concatenated `SYSTSIN`, `DDNAME=` forward refs on control DDs, `ICETOOL` remark/comment continuations, and `IDCAMS` `ALTER` member/parens, `END ELSE DO`, and `idcams_repro_links` `ALTER NEWNAME` pairing.
+

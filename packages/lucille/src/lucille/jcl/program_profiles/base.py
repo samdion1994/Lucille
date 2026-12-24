@@ -122,25 +122,45 @@ def _concatenation(step: Step, dd_name: str) -> list[DDStatement]:
     """
     members: list[DDStatement] = []
     current: str | None = None
+    target = dd_name.upper()
     for dd in step.dd_statements:
         if dd.name:
-            current = dd.name
-        if current == dd_name:
+            current = dd.name.upper()
+        if current == target:
             members.append(dd)
     return members
 
 
-def _concatenated_inline_data(step: Step, dd_name: str) -> str | None:
+def _concatenated_inline_data(
+    step: Step, dd_name: str, _seen: frozenset[str] = frozenset()
+) -> str | None:
     """The in-stream data of *dd_name* and of the unnamed DDs concatenated
     to it, joined in order (#214): ``//SYSIN DD DSN=...`` followed by an
-    unnamed ``DD *`` still hands the program the in-stream records."""
-    parts = [dd.inline_data for dd in _concatenation(step, dd_name) if dd.inline_data]
+    unnamed ``DD *`` still hands the program the in-stream records.
+
+    Also follows ``DDNAME=target`` forward references (per IBM z/OS JCL),
+    guarding against self- or cyclic references.
+    """
+    seen = _seen | {dd_name.upper()}
+    parts: list[str] = []
+    for dd in _concatenation(step, dd_name):
+        if dd.inline_data:
+            parts.append(dd.inline_data)
+            continue
+        ref = dd.parameters.get("DDNAME")
+        if not isinstance(ref, str):
+            continue
+        target = ref.strip().upper()
+        if target and target not in seen:
+            referred = _concatenated_inline_data(step, target, seen)
+            if referred:
+                parts.append(referred)
     return "\n".join(parts) if parts else None
 
 
 def _sysin_text(step: Step, *, card_images: bool = False) -> str | None:
     """Return the in-stream data of the step's SYSIN DD (and of any ``DD *``
-    concatenated to it), or None if there is none.
+    concatenated to it, or referred to via ``DDNAME=``), or None if none.
 
     The records are cut to columns 1-71 (:func:`control_card_text`) unless
     *card_images* is set, for a reader that handles columns 72-80 itself.

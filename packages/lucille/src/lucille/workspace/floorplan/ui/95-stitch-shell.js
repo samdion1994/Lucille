@@ -30,6 +30,8 @@
     map: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>',
     code: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
     lineage: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="12" r="2.5"/><path d="M7.5 6h4a3 3 0 0 1 3 3v3h2"/><path d="M7.5 18h4a3 3 0 0 0 3-3v-3"/></svg>',
+    table_grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="9" x2="9" y2="21"/><line x1="15" y1="9" x2="15" y2="21"/></svg>',
+    impact: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>',
     refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>',
   };
 
@@ -141,6 +143,17 @@ body.zl-has-sidebar #tour {
   left: calc(var(--zl-side-w) + 16px) !important;
   transition: left 200ms ease;
 }
+body.zl-has-sidebar:not(.exported) #tour {
+  bottom: 164px !important;
+}
+@media (max-width: 700px) {
+  body.zl-has-sidebar #tour {
+    left: calc(var(--zl-side-w) + 8px) !important;
+    right: 8px !important;
+    width: auto !important;
+    bottom: 84px !important;
+  }
+}
 body.zl-shell-active #tour {
   display: none !important;
 }
@@ -154,10 +167,42 @@ body.zl-has-sidebar #toast {
   left: calc(var(--zl-side-w) + (100% - var(--zl-side-w) - var(--pw, 0px)) / 2) !important;
 }
 
-/* Widen bottom Ask bar so it doesn't wrap on 1280px laptops */
-body.zl-has-sidebar #ask {
-  width: min(740px, calc(100% - var(--pw, 0px) - 120px)) !important;
+/* Desktop Full Map: dock #zoom top-right of canvas so #ask never covers -, fit, + */
+@media (min-width: 701px) {
+  body.zl-has-sidebar #stage > #zoom {
+    left: auto !important;
+    right: calc(var(--pw, 0px) + 16px) !important;
+    bottom: auto !important;
+    top: calc(var(--hh, 64px) + 12px) !important;
+    flex-direction: column;
+    border-radius: 26px;
+    z-index: 5;
+  }
+  body.zl-has-sidebar #context {
+    max-width: min(520px, calc(100% - var(--pw, 0px) - 104px));
+  }
+  body.zl-has-sidebar #flowbar {
+    width: min(640px, calc(100% - var(--pw, 0px) - 136px));
+  }
+  body.zl-has-sidebar #ask {
+    width: min(720px, calc(100% - var(--pw, 0px) - 48px)) !important;
+  }
 }
+
+/* WCAG AA (>=4.5:1) contrast overrides for Full Map chrome on dark Frappé */
+:root:not([data-theme="light"]) #crumbs .sep { color: var(--text-3); }
+:root:not([data-theme="light"]) .kbd {
+  color: var(--text-2);
+  background: rgba(35, 38, 52, 0.52);
+}
+:root:not([data-theme="light"]) .sec h3 .c,
+:root:not([data-theme="light"]) #panel .c,
+:root:not([data-theme="light"]) #panel .gd { color: var(--text-3); }
+:root:not([data-theme="light"]) #legend label.off { color: var(--text-3); }
+:root:not([data-theme="light"]) #search-btn,
+:root:not([data-theme="light"]) #search-btn .st { color: var(--text-2); }
+:root:not([data-theme="light"]) .zl-rules li .b.val,
+:root:not([data-theme="light"]) .b.val { color: #b4c9fa; }
 
 /* Single theme only + hide redundant header buttons (keep #filters-btn & panel toggle) */
 #theme-toggle,
@@ -261,7 +306,7 @@ body.zl-shell-active #panel-resize {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 24px 16px;
+  padding: 12px 14px;
   z-index: 45;
   user-select: none;
   box-sizing: border-box;
@@ -269,7 +314,7 @@ body.zl-shell-active #panel-resize {
   font-family: var(--sans);
 }
 html.zl-side-collapsed #zl-sidebar {
-  padding: 24px 12px;
+  padding: 12px 10px;
 }
 #zl-sidebar-toggle {
   position: absolute;
@@ -307,8 +352,8 @@ html.zl-side-collapsed #zl-sidebar {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 6px 8px;
-  margin-bottom: 22px;
+  padding: 5px 8px;
+  margin-bottom: 8px;
   border-radius: 8px;
   cursor: pointer;
   border: 0;
@@ -330,11 +375,11 @@ html.zl-side-collapsed #zl-sidebar {
 }
 html.zl-side-collapsed .zl-side-brand {
   justify-content: center;
-  padding: 6px 0;
+  padding: 5px 0;
 }
 .zl-side-brand img {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border-radius: 999px;
   object-fit: contain;
   flex-shrink: 0;
@@ -362,14 +407,85 @@ html.zl-side-collapsed .zl-side-brand {
 }
 html.zl-side-collapsed .zl-side-brand-text,
 html.zl-side-collapsed .zl-beta,
-html.zl-side-collapsed .zl-nav-label {
+html.zl-side-collapsed .zl-nav-label,
+html.zl-side-collapsed .zl-side-kbd {
   display: none;
+}
+
+.zl-side-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border-radius: 7px;
+  border: 1px solid var(--hair);
+  background: rgba(35, 38, 52, 0.42);
+  color: var(--frappe-subtext1);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+}
+.zl-side-search:hover {
+  border-color: var(--frappe-lavender);
+  background: var(--frappe-surface0);
+  color: var(--frappe-text);
+}
+.zl-side-search svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: var(--frappe-subtext0);
+}
+.zl-side-search:hover svg { color: var(--frappe-lavender); }
+.zl-side-kbd {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--frappe-subtext1);
+  background: rgba(65, 69, 89, 0.72);
+  border-radius: 4px;
+  padding: 1px 5px;
+  line-height: 1.3;
+  flex-shrink: 0;
+}
+html.zl-side-collapsed .zl-side-search {
+  justify-content: center;
+  padding: 7px 0;
+}
+
+.zl-nav-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.zl-nav-wrap::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 28px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, rgba(41, 44, 60, 0), var(--frappe-mantle) 88%);
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.zl-nav-wrap.has-more::after {
+  opacity: 1;
 }
 
 .zl-nav {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   overflow-y: auto;
   min-height: 0;
   flex: 1;
@@ -379,7 +495,7 @@ html.zl-side-collapsed .zl-nav-label {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 10px;
+  padding: 6px 10px;
   border-radius: 8px;
   border: 0;
   background: transparent;
@@ -392,7 +508,7 @@ html.zl-side-collapsed .zl-nav-label {
 }
 html.zl-side-collapsed .zl-nav-item {
   justify-content: center;
-  padding: 10px 8px;
+  padding: 7px 8px;
 }
 .zl-nav-item:hover {
   background: var(--frappe-surface0);
@@ -471,10 +587,10 @@ html.zl-side-collapsed .zl-nav-item {
   min-width: 0;
 }
 .zl-nav-title {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 500;
   color: var(--frappe-text);
-  line-height: 1.3;
+  line-height: 1.25;
 }
 .zl-nav-item.active .zl-nav-title {
   font-weight: 700;
@@ -482,21 +598,30 @@ html.zl-side-collapsed .zl-nav-item {
 }
 .zl-nav-sub {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--frappe-subtext0);
-  line-height: 1.35;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .zl-side-footer {
-  padding-top: 16px;
+  padding-top: 8px;
+  margin-top: 6px;
+  border-top: 1px solid var(--hair);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-shrink: 0;
 }
 .zl-side-map-btn {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: flex-start;
+  gap: 12px;
   width: 100%;
-  padding: 10px 12px;
+  padding: 7px 10px;
   border-radius: 8px;
   border: 0;
   background: transparent;
@@ -508,15 +633,26 @@ html.zl-side-collapsed .zl-nav-item {
 }
 html.zl-side-collapsed .zl-side-map-btn {
   justify-content: center;
-  padding: 10px 8px;
+  padding: 8px;
 }
 .zl-map-ico {
-  display: none;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: var(--frappe-lavender);
+  opacity: 0.85;
 }
-html.zl-side-collapsed .zl-map-ico {
+.zl-side-map-btn:hover .zl-map-ico,
+.zl-side-map-btn.active .zl-map-ico {
+  opacity: 1;
+}
+.zl-map-arrow {
   display: inline-flex;
+  align-items: center;
+  margin-left: auto;
 }
 html.zl-side-collapsed .zl-map-arrow {
   display: none;
@@ -574,7 +710,7 @@ html.zl-side-collapsed .zl-map-arrow {
   margin-bottom: 26px;
 }
 .zl-home h1 {
-  font-size: 30px;
+  font-size: 28px;
   font-weight: 600;
   letter-spacing: -0.025em;
   color: var(--frappe-text);
@@ -585,6 +721,38 @@ html.zl-side-collapsed .zl-map-arrow {
   color: var(--frappe-subtext1);
   margin: 0 0 30px;
 }
+.zl-home-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 0 22px;
+}
+.zl-stat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--hair);
+  background: rgba(41, 44, 60, 0.72);
+  color: var(--frappe-subtext1);
+  font-family: var(--mono);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 150ms ease, color 150ms ease, background-color 150ms ease;
+}
+.zl-stat-chip strong {
+  color: var(--frappe-text);
+  font-weight: 600;
+}
+.zl-stat-chip:hover {
+  border-color: var(--frappe-lavender);
+  background: var(--frappe-surface0);
+  color: var(--frappe-text);
+}
+.zl-stat-chip:hover strong { color: var(--frappe-lavender); }
 .zl-home-ask {
   width: 100%;
   background: var(--frappe-mantle);
@@ -631,6 +799,23 @@ html.zl-side-collapsed .zl-map-arrow {
   background: var(--accent-hover);
 }
 .zl-home-ask button[type="submit"] svg { width: 18px; height: 18px; }
+@media (max-width: 560px) {
+  .zl-home-ask {
+    flex-wrap: wrap;
+    padding: 10px 10px 10px 14px;
+    gap: 8px;
+  }
+  .zl-home-ask input {
+    flex: 1 1 100%;
+    padding: 4px 0;
+  }
+  .zl-home-ask .zl-engine-btn {
+    margin-right: auto;
+  }
+  .zl-home-ask button[type="submit"] {
+    margin-left: auto;
+  }
+}
 
 .zl-pills-row {
   display: flex;
@@ -661,14 +846,47 @@ html.zl-side-collapsed .zl-map-arrow {
   font-size: 12px;
   font-family: var(--mono);
   color: var(--frappe-subtext0);
+  line-height: 1.6;
+}
+.zl-inline-kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--hair-2);
+  background: var(--frappe-surface0);
+  color: var(--frappe-text);
+  font-family: var(--mono);
+  font-size: 11px;
+  cursor: pointer;
+  vertical-align: baseline;
+  transition: border-color 150ms ease, color 150ms ease;
+}
+.zl-inline-kbd:hover {
+  border-color: var(--frappe-lavender);
+  color: var(--frappe-lavender);
 }
 
-/* Inner Page Container (Domains, Programs, Resources, Transaction, Batch, Metrics) */
+/* Inner Page Container (Domains, Programs, Resources, Transactions, Batch, Metrics) */
 .zl-page {
   max-width: 1080px;
   margin: 0 auto;
   padding: 40px 44px;
   box-sizing: border-box;
+}
+@media (max-width: 1024px) {
+  .zl-page { padding: 24px 20px; }
+  .zl-page-hdr { padding-bottom: 20px; gap: 14px; }
+}
+@media (max-width: 640px) {
+  .zl-page { padding: 18px 14px; }
+  .zl-page-hdr h1 { font-size: 22px; }
+  .zl-home { padding: 20px 14px; }
+  .zl-home-inner { margin-top: 0; }
+  .zl-home h1 { font-size: 24px; }
+  .zl-detail-actions { flex-wrap: wrap; }
+  .zl-detail-actions-right { flex-wrap: wrap; }
+  .zl-pager { padding: 0 4px; }
 }
 .zl-page-hdr {
   position: static;
@@ -701,7 +919,7 @@ html.zl-side-collapsed .zl-map-arrow {
 }
 .zl-search-wrap {
   position: relative;
-  width: 288px;
+  width: min(340px, 100%);
   max-width: 100%;
 }
 .zl-search-wrap svg {
@@ -843,12 +1061,32 @@ html.zl-side-collapsed .zl-map-arrow {
   overflow: hidden;
 }
 .zl-domain-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--frappe-lavender);
+}
+.zl-meta-part {
+  white-space: nowrap;
 }
 
 /* Tables */
+.zl-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.zl-table-scroll > .zl-table-hdr,
+.zl-table-scroll > .zl-table-body {
+  min-width: 760px;
+}
+.zl-table-scroll.zl-table-compact > .zl-table-hdr,
+.zl-table-scroll.zl-table-compact > .zl-table-body {
+  min-width: 540px;
+}
 .zl-table-hdr {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -893,6 +1131,26 @@ html.zl-side-collapsed .zl-map-arrow {
   border-top: 1px solid var(--hair);
   cursor: pointer;
   transition: background-color 140ms ease;
+}
+.zl-row.zl-row-static {
+  cursor: default;
+}
+.zl-row.zl-row-static:hover {
+  background: transparent;
+  box-shadow: none;
+}
+.zl-res-table > .zl-table-hdr,
+.zl-res-table > .zl-table-body {
+  min-width: 780px;
+}
+.zl-res-table .zl-table-hdr,
+.zl-res-table .zl-row {
+  grid-template-columns: minmax(220px, 2.4fr) minmax(110px, 1fr) minmax(120px, 1.15fr) minmax(175px, 1.25fr) 104px;
+}
+.zl-res-table .zl-table-hdr > *,
+.zl-res-table .zl-row > * {
+  grid-column: auto;
+  min-width: 0;
 }
 .zl-row:first-child { border-top: 0; }
 .zl-row:hover {
@@ -1394,6 +1652,7 @@ html.zl-side-collapsed .zl-map-arrow {
 .zl-metrics-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   gap: 20px;
   margin-top: 28px;
 }
@@ -1409,6 +1668,12 @@ html.zl-side-collapsed .zl-map-arrow {
   flex-direction: column;
   justify-content: flex-start;
   gap: 20px;
+}
+.zl-health-list {
+  max-height: 320px;
+  overflow-y: auto;
+  padding-right: 4px;
+  gap: 10px;
 }
 .zl-issue-detail {
   max-height: 220px;
@@ -1471,6 +1736,23 @@ html.zl-side-collapsed .zl-map-arrow {
     if (window.floorplanTheme) window.floorplanTheme.set('dark');
     else document.documentElement.setAttribute('data-theme', 'dark');
   } catch { /* ignore */ }
+
+  // Ensure Full Map icon-only controls and inputs have accessible names
+  function syncMapA11y() {
+    const labels = [
+      ['#z-out', 'Zoom out'],
+      ['#z-fit', 'Fit map to view'],
+      ['#z-in', 'Zoom in'],
+      ['#ask-send', 'Ask question'],
+      ['#ask-input', 'Ask a question about the codebase'],
+      ['#tour .tx', 'Close tour'],
+    ];
+    for (const [sel, label] of labels) {
+      const el = document.querySelector(sel);
+      if (el && !el.getAttribute('aria-label')) el.setAttribute('aria-label', label);
+    }
+  }
+  syncMapA11y();
 
   // ---------- Clickable Ask Engine / Provider Selector ----------
   const ENGINE_LABELS = { claude: 'Claude Code', copilot: 'GitHub Copilot' };
@@ -1622,7 +1904,7 @@ html.zl-side-collapsed .zl-map-arrow {
   const SIDEBAR_KEY = 'zl-sidebar-collapsed';
   let userCollapsed = false;
   try { userCollapsed = localStorage.getItem(SIDEBAR_KEY) === '1'; } catch { /* ignore */ }
-  const narrowMq = window.matchMedia('(max-width: 767px)');
+  const narrowMq = window.matchMedia('(max-width: 1024px)');
   let collapsed = userCollapsed || narrowMq.matches;
   document.body.classList.add('zl-has-sidebar');
   if (collapsed) document.documentElement.classList.add('zl-side-collapsed');
@@ -1642,52 +1924,59 @@ html.zl-side-collapsed .zl-map-arrow {
         <span class="zl-side-brand-text">Lucille</span>
         <span class="zl-beta" title="Lucille is in beta: expect rough edges and changes">Beta</span>
       </button>
-      <nav class="zl-nav" aria-label="Primary Navigation">
-        <button type="button" class="zl-nav-item" data-view="metrics" title="Metrics">
-          <span class="zl-nav-ico">${ICONS.monitoring}</span>
-          <span class="zl-nav-label"><span class="zl-nav-title">Metrics</span><span class="zl-nav-sub">Lint &amp; graph health</span></span>
-        </button>
-        <button type="button" class="zl-nav-item" data-view="domains" title="Domains">
-          <span class="zl-nav-ico">${ICONS.domain}</span>
-          <span class="zl-nav-label"><span class="zl-nav-title">Domains</span><span class="zl-nav-sub">Business areas</span></span>
-        </button>
-        <button type="button" class="zl-nav-item" data-view="programs" title="Programs">
-          <span class="zl-nav-ico">${ICONS.terminal}</span>
-          <span class="zl-nav-label"><span class="zl-nav-title">Programs</span><span class="zl-nav-sub">COBOL, ASM, REXX</span></span>
-        </button>
-        <button type="button" class="zl-nav-item" data-view="resources" title="Resources">
-          <span class="zl-nav-ico">${ICONS.folder_open}</span>
-          <span class="zl-nav-label"><span class="zl-nav-title">Resources</span><span class="zl-nav-sub">IMS, DB2, DATA</span></span>
-        </button>
-        <button type="button" class="zl-nav-item" data-view="lineage" title="Data Lineage">
-          <span class="zl-nav-ico">${ICONS.lineage}</span>
-          <span class="zl-nav-label"><span class="zl-nav-title">Data Lineage</span><span class="zl-nav-sub">Dataset &amp; DB flow</span></span>
-        </button>
-        <button type="button" class="zl-nav-item" data-view="crud" title="CRUD matrix">
-          <span class="zl-nav-ico">${ICONS.domain}</span>
-          <span class="zl-nav-label"><span class="zl-nav-title">CRUD matrix</span><span class="zl-nav-sub">Who changes which data</span></span>
-        </button>
-        <button type="button" class="zl-nav-item" data-view="impact" title="Impact of a change">
-          <span class="zl-nav-ico">${ICONS.swap_horiz}</span>
-          <span class="zl-nav-label"><span class="zl-nav-title">Impact</span><span class="zl-nav-sub">What a change reaches</span></span>
-        </button>
-        <button type="button" class="zl-nav-item" data-view="screens" title="Screens">
-          <span class="zl-nav-ico">${ICONS.screens}</span>
-          <span class="zl-nav-label"><span class="zl-nav-title">Screens</span><span class="zl-nav-sub">BMS maps &amp; UI</span></span>
-        </button>
-        <button type="button" class="zl-nav-item" data-view="transaction" title="Transaction">
-          <span class="zl-nav-ico">${ICONS.swap_horiz}</span>
-          <span class="zl-nav-label"><span class="zl-nav-title">Transaction</span><span class="zl-nav-sub">CICS, IMS entry</span></span>
-        </button>
-        <button type="button" class="zl-nav-item" data-view="batch" title="Batch">
-          <span class="zl-nav-ico">${ICONS.layers}</span>
-          <span class="zl-nav-label"><span class="zl-nav-title">Batch</span><span class="zl-nav-sub">JCL flows</span></span>
-        </button>
-        <button type="button" class="zl-nav-item" data-view="status" title="Status &amp; Options">
-          <span class="zl-nav-ico">${ICONS.refresh}</span>
-          <span class="zl-nav-label"><span class="zl-nav-title">Status &amp; Options <span class="zl-status-dot" id="zl-side-status-dot" aria-hidden="true"></span></span><span class="zl-nav-sub">Refresh &amp; auto-watch</span></span>
-        </button>
-      </nav>
+      <button type="button" class="zl-side-search" id="zl-side-search-btn" title="Quick search (Ctrl+K)" aria-label="Quick search (Ctrl+K)">
+        ${ICONS.search}
+        <span class="zl-nav-label">Quick jump…</span>
+        <span class="zl-side-kbd">Ctrl+K</span>
+      </button>
+      <div class="zl-nav-wrap" id="zl-nav-wrap">
+        <nav class="zl-nav" aria-label="Primary Navigation">
+          <button type="button" class="zl-nav-item" data-view="metrics" title="Metrics">
+            <span class="zl-nav-ico">${ICONS.monitoring}</span>
+            <span class="zl-nav-label"><span class="zl-nav-title">Metrics</span><span class="zl-nav-sub">Lint &amp; graph health</span></span>
+          </button>
+          <button type="button" class="zl-nav-item" data-view="domains" title="Domains">
+            <span class="zl-nav-ico">${ICONS.domain}</span>
+            <span class="zl-nav-label"><span class="zl-nav-title">Domains</span><span class="zl-nav-sub">Business areas</span></span>
+          </button>
+          <button type="button" class="zl-nav-item" data-view="programs" title="Programs">
+            <span class="zl-nav-ico">${ICONS.terminal}</span>
+            <span class="zl-nav-label"><span class="zl-nav-title">Programs</span><span class="zl-nav-sub">COBOL, JCL, Copybooks</span></span>
+          </button>
+          <button type="button" class="zl-nav-item" data-view="resources" title="Resources">
+            <span class="zl-nav-ico">${ICONS.folder_open}</span>
+            <span class="zl-nav-label"><span class="zl-nav-title">Resources</span><span class="zl-nav-sub">IMS, DB2, DATA</span></span>
+          </button>
+          <button type="button" class="zl-nav-item" data-view="lineage" title="Data Lineage">
+            <span class="zl-nav-ico">${ICONS.lineage}</span>
+            <span class="zl-nav-label"><span class="zl-nav-title">Data Lineage</span><span class="zl-nav-sub">Dataset &amp; DB flow</span></span>
+          </button>
+          <button type="button" class="zl-nav-item" data-view="crud" title="CRUD Matrix">
+            <span class="zl-nav-ico">${ICONS.table_grid}</span>
+            <span class="zl-nav-label"><span class="zl-nav-title">CRUD Matrix</span><span class="zl-nav-sub">Who changes which data</span></span>
+          </button>
+          <button type="button" class="zl-nav-item" data-view="impact" title="Impact of a change">
+            <span class="zl-nav-ico">${ICONS.impact}</span>
+            <span class="zl-nav-label"><span class="zl-nav-title">Impact</span><span class="zl-nav-sub">What a change reaches</span></span>
+          </button>
+          <button type="button" class="zl-nav-item" data-view="screens" title="Screens">
+            <span class="zl-nav-ico">${ICONS.screens}</span>
+            <span class="zl-nav-label"><span class="zl-nav-title">Screens</span><span class="zl-nav-sub">BMS maps &amp; UI</span></span>
+          </button>
+          <button type="button" class="zl-nav-item" data-view="transaction" title="Transactions">
+            <span class="zl-nav-ico">${ICONS.swap_horiz}</span>
+            <span class="zl-nav-label"><span class="zl-nav-title">Transactions</span><span class="zl-nav-sub">CICS, IMS entry</span></span>
+          </button>
+          <button type="button" class="zl-nav-item" data-view="batch" title="Batch">
+            <span class="zl-nav-ico">${ICONS.layers}</span>
+            <span class="zl-nav-label"><span class="zl-nav-title">Batch</span><span class="zl-nav-sub">JCL flows</span></span>
+          </button>
+          <button type="button" class="zl-nav-item" data-view="status" title="Status &amp; Options">
+            <span class="zl-nav-ico">${ICONS.refresh}</span>
+            <span class="zl-nav-label"><span class="zl-nav-title">Status &amp; Options <span class="zl-status-dot" id="zl-side-status-dot" aria-hidden="true"></span></span><span class="zl-nav-sub">Refresh &amp; auto-watch</span></span>
+          </button>
+        </nav>
+      </div>
     </div>
     <div class="zl-side-footer">
       ${!SC.exported ? `<button type="button" class="zl-side-map-btn" id="zl-export-btn" title="Export shareable HTML">
@@ -1706,6 +1995,21 @@ html.zl-side-collapsed .zl-map-arrow {
   main.id = 'zl-shell-main';
   document.body.appendChild(sidebar);
   document.body.appendChild(main);
+
+  // Show bottom scroll-fade cue whenever .zl-nav overflows vertically
+  const navWrapEl = sidebar.querySelector('#zl-nav-wrap');
+  const navEl = sidebar.querySelector('.zl-nav');
+  function syncNavFade() {
+    if (!navWrapEl || !navEl) return;
+    const more = navEl.scrollHeight > navEl.clientHeight + 2
+      && navEl.scrollTop + navEl.clientHeight < navEl.scrollHeight - 2;
+    navWrapEl.classList.toggle('has-more', more);
+  }
+  if (navEl) {
+    navEl.addEventListener('scroll', syncNavFade, { passive: true });
+    window.addEventListener('resize', syncNavFade);
+    requestAnimationFrame(syncNavFade);
+  }
 
   // ---------- Data Preparation from window.Floorplan.graph ----------
   const files = G.files || [];
@@ -1760,6 +2064,18 @@ html.zl-side-collapsed .zl-map-arrow {
       <span class="zl-search-kbd" id="${hk(id)}-kbd" ${initialValue ? 'hidden' : ''}>/</span>
       <button type="button" class="zl-search-clear" id="${hk(id)}-clear" aria-label="Clear search" title="Clear search" ${initialValue ? '' : 'hidden'}>×</button>
     </div>`;
+  }
+
+  const LANG_ACRONYMS = new Set(['COBOL', 'JCL', 'BMS', 'ASM', 'HLASM', 'REXX', 'PL/I', 'PLI', 'MFS', 'DDL', 'DBD', 'PSB', 'CSD', 'SQL', 'DB2', 'IMS', 'CICS', 'MQ', 'VSAM', 'PROC']);
+  function formatLangLabel(code, plural = false) {
+    const up = String(code || '').toUpperCase();
+    if (!up) return 'Other';
+    if (up === 'ALL') return 'All';
+    if (up === 'COPYBOOK') return plural ? 'Copybooks' : 'Copybook';
+    if (up === 'DEFINITION') return plural ? 'Definitions' : 'Definition';
+    if (up === 'OTHER') return 'Other';
+    if (LANG_ACRONYMS.has(up)) return up;
+    return up.charAt(0) + up.slice(1).toLowerCase();
   }
 
   // One page of a long list (CRUD matrix, Data Lineage): which slice to draw.
@@ -1932,6 +2248,20 @@ html.zl-side-collapsed .zl-map-arrow {
     const batchFlows = getDeduplicatedBatchFlows();
     const topBatch = batchFlows.slice().sort((a, b) => (b.steps?.length || 0) - (a.steps?.length || 0))[0];
 
+    const areaNodes = nodes.filter((n) => n.id && n.id.startsWith('area.'));
+    const domainCount = areaNodes.length || nodes.filter((n) => !n.parent && n.id && !n.id.startsWith('ext.')).length;
+    const screenCount = screens.filter((s) => {
+      const t = s.tags || [];
+      return !t.includes('MQ') || t.includes('BMS') || t.includes('MFS');
+    }).length;
+    const jobCount = batchFlows.filter((f) => !f.id.startsWith('chain.')).length;
+    const statChips = [
+      { view: 'programs', count: files.length, label: files.length === 1 ? 'member' : 'members' },
+      { view: 'domains', count: domainCount, label: domainCount === 1 ? 'domain' : 'domains' },
+      { view: 'screens', count: screenCount, label: screenCount === 1 ? 'screen' : 'screens' },
+      { view: 'batch', count: jobCount, label: jobCount === 1 ? 'batch job' : 'batch jobs' },
+    ];
+
     const suggestions = [
       topBatch ? `How does ${topBatch.title || topBatch.id.replace(/^(all\.)?(job|chain)\./, '')} work?` : 'How does nightly batch processing work?',
       busiestDsName ? `Which programs update ${busiestDsName}?` : 'Which programs update the main datasets?',
@@ -1939,9 +2269,19 @@ html.zl-side-collapsed .zl-map-arrow {
     ];
     const canAsk = !!(SERVER && SERVER.token && !SC.exported);
     const engineOk = !!(SERVER && SERVER.cli && SERVER.engine);
+    const kbdBtn = '<button type="button" class="zl-inline-kbd" id="zl-home-cmd">Ctrl+K</button>';
+    const homeNoteHtml = canAsk
+      ? (engineOk
+          ? `Press ${kbdBtn} anytime to search across the codebase.`
+          : `No AI CLI detected — click the provider pill above to switch, or press ${kbdBtn} to jump anywhere.`)
+      : `Static map export — run <code>lu floorplan serve</code> for live AI Q&amp;A, or press ${kbdBtn} to search.`;
     main.innerHTML = `
       <div class="zl-home">
         <div class="zl-home-inner">
+          <h1>${h(projectName)}</h1>
+          <div class="zl-home-stats" aria-label="Codebase summary">
+            ${statChips.map((st) => `<button type="button" class="zl-stat-chip" data-home-view="${hk(st.view)}"><strong>${st.count.toLocaleString()}</strong> ${h(st.label)}</button>`).join('')}
+          </div>
           <form class="zl-home-ask" id="zl-home-ask-form" autocomplete="off">
             <input id="zl-home-ask-input" type="text" placeholder="Ask anything about ${h(projectName)}..." aria-label="Ask a question about ${hk(projectName)}" spellcheck="false">
             ${canAsk ? `<button type="button" class="zl-engine-btn" id="zl-home-engine" aria-haspopup="menu" aria-expanded="false" title="Click to choose AI provider / harness"><i></i>${h(currentEngineName())} ▾</button>` : ''}
@@ -1950,7 +2290,7 @@ html.zl-side-collapsed .zl-map-arrow {
           <div class="zl-pills-row">
             ${suggestions.map((s) => `<button type="button" class="zl-sug-pill">${h(s)}</button>`).join('')}
           </div>
-          <div class="zl-home-note" id="zl-home-note">${canAsk ? (engineOk ? 'Press <span class="zl-mono">Ctrl+K</span> anytime to search across the codebase.' : 'No AI CLI detected — click the provider pill above to switch, or install Claude Code / Copilot CLI.') : 'Static map export — run <code>lu floorplan serve</code> for live AI Q&amp;A.'}</div>
+          <div class="zl-home-note" id="zl-home-note">${homeNoteHtml}</div>
           <div class="zl-home-answer" id="zl-home-answer" hidden></div>
         </div>
       </div>
@@ -1960,6 +2300,10 @@ html.zl-side-collapsed .zl-map-arrow {
     const note = document.getElementById('zl-home-note');
     const answerBox = document.getElementById('zl-home-answer');
     const homeEng = document.getElementById('zl-home-engine');
+    main.querySelectorAll('[data-home-view]').forEach((btn) => {
+      btn.addEventListener('click', () => setView(btn.dataset.homeView));
+    });
+    document.getElementById('zl-home-cmd')?.addEventListener('click', () => openCmdPalette());
     let homeAskCtl = null;
     // A session resumes only with the provider that issued it.
     let homeSession = undefined;
@@ -2147,21 +2491,26 @@ html.zl-side-collapsed .zl-map-arrow {
             <h1>Domains</h1>
             <p id="zl-domain-sub">Business areas across ${h(projectName)} · Showing ${items.length} of ${items.length} domains</p>
           </div>
-          ${searchBoxHtml('zl-domain-filter', 'Search domain name or summary...')}
+          ${searchBoxHtml('zl-domain-filter', 'Search domains or summaries...')}
         </header>
         <section class="zl-domain-grid" id="zl-domain-grid">
-          ${items.map((it) => `
+          ${items.map((it) => {
+            const parts = [`${it.members} ${it.members === 1 ? 'member' : 'members'}`];
+            if (it.loc) parts.push(`${it.loc.toLocaleString()} LOC`);
+            if (it.flows) parts.push(`${it.flows} ${it.flows === 1 ? 'flow' : 'flows'}`);
+            return `
             <button type="button" class="zl-domain-card" data-id="${hk(it.id)}" data-search="${hk((it.label + ' ' + it.desc).toLowerCase())}" title="Click to open ${hk(it.label)} in the map">
               <div>
-                <h2>${h(it.label)}</h2>
+                <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">
+                  <h2>${h(it.label)}</h2>
+                  <span class="zl-hover-hint" style="flex-shrink:0;margin-left:0;">Map →</span>
+                </div>
                 <p title="${hk(it.desc)}">${h(it.desc)}</p>
               </div>
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                <span class="zl-domain-meta">${it.members} members${it.loc ? ` · ${it.loc.toLocaleString()} LOC` : ''}${it.flows ? ` · ${it.flows} flows` : ''}</span>
-                <span class="zl-hover-hint">Open in map →</span>
-              </div>
+              <span class="zl-domain-meta">${parts.map((pt, idx) => `<span class="zl-meta-part">${idx ? '· ' : ''}${h(pt)}</span>`).join('')}</span>
             </button>
-          `).join('')}
+          `;
+          }).join('')}
         </section>
         <div class="zl-empty" id="zl-domain-empty" hidden>
           <div>No domains match your filter.</div>
@@ -2206,15 +2555,15 @@ html.zl-side-collapsed .zl-map-arrow {
 
     main.innerHTML = `
       <div class="zl-page">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:20px;">
+        <div class="zl-detail-actions">
           <button type="button" class="zl-back-btn" id="zl-prog-back">← Back to Programs</button>
           ${SC.exists('f:' + prog.path) ? `<button type="button" class="zl-back-btn" id="zl-prog-map">Open in map →</button>` : ''}
         </div>
         <header class="zl-page-hdr">
           <div>
-            <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px;">
               <h1 class="zl-mono">${h(prog.name)}</h1>
-              <span class="zl-badge ${prog.lang === 'COBOL' ? '' : 'blue'}">${h(prog.lang)}</span>
+              <span class="zl-badge ${prog.lang === 'COBOL' ? '' : 'blue'}">${h(formatLangLabel(prog.lang))}</span>
               ${hot?.cc ? `<span class="zl-badge peach">CC ${hot.cc}</span>` : ''}
             </div>
             <p>${h(prog.desc)}</p>
@@ -2225,20 +2574,22 @@ html.zl-side-collapsed .zl-map-arrow {
         ${calls.length ? `
           <div class="zl-detail-sec">
             <h2>Calls (${calls.length})</h2>
-            <div class="zl-table-body">
-              ${calls.map((c) => {
-                const name = Array.isArray(c) ? c[0] : (c.name || c.target || '');
-                const lines = Array.isArray(c) && Array.isArray(c[1]) ? c[1].join(', ') : '';
-                const target = Array.isArray(c) ? (c[2] || '') : '';
-                const via = Array.isArray(c) ? (c[3] || '') : '';
-                const exists = !!(target && fileByPath.has(target));
-                return `<div class="zl-row zl-prog-call" ${exists ? 'tabindex="0" role="button"' : ''} data-target="${hk(target)}" style="cursor:${exists ? 'pointer' : 'default'};">
-                  <div class="zl-col-4 zl-mono zl-cell-title">${h(name)}</div>
-                  <div class="zl-col-3">${via ? `<span class="zl-badge blue">${h(via)}</span>` : '<span class="zl-badge muted">CALL</span>'}</div>
-                  <div class="zl-col-3 zl-mono zl-cell-muted">${lines ? 'Lines ' + h(lines) : '—'}</div>
-                  <div class="zl-col-2 zl-right zl-mono zl-cell-muted">${exists ? 'Inspect →' : 'External'}</div>
-                </div>`;
-              }).join('')}
+            <div class="zl-table-scroll zl-table-compact">
+              <div class="zl-table-body">
+                ${calls.map((c) => {
+                  const name = Array.isArray(c) ? c[0] : (c.name || c.target || '');
+                  const lines = Array.isArray(c) && Array.isArray(c[1]) ? c[1].join(', ') : '';
+                  const target = Array.isArray(c) ? (c[2] || '') : '';
+                  const via = Array.isArray(c) ? (c[3] || '') : '';
+                  const exists = !!(target && fileByPath.has(target));
+                  return `<div class="zl-row ${exists ? 'zl-prog-call' : 'zl-row-static'}" ${exists ? `tabindex="0" role="button" data-target="${hk(target)}"` : ''}>
+                    <div class="zl-col-4 zl-mono zl-cell-title">${h(name)}</div>
+                    <div class="zl-col-3">${via ? `<span class="zl-badge blue">${h(via)}</span>` : '<span class="zl-badge muted">CALL</span>'}</div>
+                    <div class="zl-col-3 zl-mono zl-cell-muted">${lines ? 'Lines ' + h(lines) : '—'}</div>
+                    <div class="zl-col-2 zl-right zl-mono zl-cell-muted">${exists ? 'Inspect →' : 'External'}</div>
+                  </div>`;
+                }).join('')}
+              </div>
             </div>
           </div>
         ` : ''}
@@ -2246,19 +2597,21 @@ html.zl-side-collapsed .zl-map-arrow {
         ${copies.length ? `
           <div class="zl-detail-sec">
             <h2>Copybooks (${copies.length})</h2>
-            <div class="zl-table-body">
-              ${copies.map((c) => {
-                const name = Array.isArray(c) ? c[0] : (c.name || '');
-                const lines = Array.isArray(c) && Array.isArray(c[1]) ? c[1].join(', ') : '';
-                const target = Array.isArray(c) ? (c[2] || '') : '';
-                const exists = !!(target && fileByPath.has(target));
-                return `<div class="zl-row zl-prog-call" ${exists ? 'tabindex="0" role="button"' : ''} data-target="${hk(target)}" style="cursor:${exists ? 'pointer' : 'default'};">
-                  <div class="zl-col-4 zl-mono zl-cell-title">${h(name)}</div>
-                  <div class="zl-col-3"><span class="zl-badge blue">COPYBOOK</span></div>
-                  <div class="zl-col-3 zl-mono zl-cell-muted">${lines ? 'Lines ' + h(lines) : '—'}</div>
-                  <div class="zl-col-2 zl-right zl-mono zl-cell-muted">${exists ? 'Inspect →' : 'IBM / External'}</div>
-                </div>`;
-              }).join('')}
+            <div class="zl-table-scroll zl-table-compact">
+              <div class="zl-table-body">
+                ${copies.map((c) => {
+                  const name = Array.isArray(c) ? c[0] : (c.name || '');
+                  const lines = Array.isArray(c) && Array.isArray(c[1]) ? c[1].join(', ') : '';
+                  const target = Array.isArray(c) ? (c[2] || '') : '';
+                  const exists = !!(target && fileByPath.has(target));
+                  return `<div class="zl-row ${exists ? 'zl-prog-call' : 'zl-row-static'}" ${exists ? `tabindex="0" role="button" data-target="${hk(target)}"` : ''}>
+                    <div class="zl-col-4 zl-mono zl-cell-title">${h(name)}</div>
+                    <div class="zl-col-3"><span class="zl-badge blue">Copybook</span></div>
+                    <div class="zl-col-3 zl-mono zl-cell-muted">${lines ? 'Lines ' + h(lines) : '—'}</div>
+                    <div class="zl-col-2 zl-right zl-mono zl-cell-muted">${exists ? 'Inspect →' : 'IBM / External'}</div>
+                  </div>`;
+                }).join('')}
+              </div>
             </div>
           </div>
         ` : ''}
@@ -2266,18 +2619,20 @@ html.zl-side-collapsed .zl-map-arrow {
         ${dataRefs.length ? `
           <div class="zl-detail-sec">
             <h2>Data Accessed (${dataRefs.length})</h2>
-            <div class="zl-table-body">
-              ${dataRefs.map((d) => {
-                const name = Array.isArray(d) ? d[0] : (d.name || '');
-                const kind = Array.isArray(d) ? d[1] : '';
-                const access = Array.isArray(d) ? d[2] : '';
-                const lines = Array.isArray(d) && Array.isArray(d[3]) ? d[3].join(', ') : '';
-                return `<div class="zl-row" style="cursor:default;">
-                  <div class="zl-col-4 zl-mono zl-cell-title zl-trunc">${h(name)}</div>
-                  <div class="zl-col-3"><span class="zl-badge ${access.includes('write') ? 'peach' : 'green'}">${h(access || kind)}</span></div>
-                  <div class="zl-col-5 zl-right zl-mono zl-cell-muted">${lines ? 'Lines ' + h(lines) : h(kind)}</div>
-                </div>`;
-              }).join('')}
+            <div class="zl-table-scroll zl-table-compact">
+              <div class="zl-table-body">
+                ${dataRefs.map((d) => {
+                  const name = Array.isArray(d) ? d[0] : (d.name || '');
+                  const kind = Array.isArray(d) ? d[1] : '';
+                  const access = Array.isArray(d) ? d[2] : '';
+                  const lines = Array.isArray(d) && Array.isArray(d[3]) ? d[3].join(', ') : '';
+                  return `<div class="zl-row zl-row-static">
+                    <div class="zl-col-4 zl-mono zl-cell-title zl-trunc">${h(name)}</div>
+                    <div class="zl-col-3"><span class="zl-badge ${access.includes('write') ? 'peach' : 'green'}">${h(access || kind)}</span></div>
+                    <div class="zl-col-5 zl-right zl-mono zl-cell-muted">${lines ? 'Lines ' + h(lines) : h(kind)}</div>
+                  </div>`;
+                }).join('')}
+              </div>
             </div>
           </div>
         ` : ''}
@@ -2287,7 +2642,7 @@ html.zl-side-collapsed .zl-map-arrow {
             <h2>Extracted Business Rules (${rules.length})</h2>
             <div class="zl-table-body">
               ${rules.slice(0, 20).map((r) => `
-                <div class="zl-row" style="cursor:default;">
+                <div class="zl-row zl-row-static">
                   <div class="zl-col-12 zl-cell-muted">${h(typeof r === 'string' ? r : (r.summary || r.rule || r.text || JSON.stringify(r)))}</div>
                 </div>
               `).join('')}
@@ -2349,7 +2704,7 @@ html.zl-side-collapsed .zl-map-arrow {
         path: f.p,
         name: f.name || (f.p || '').split('/').pop(),
         lang,
-        desc: f.d || `${lang} member`,
+        desc: f.d || `${formatLangLabel(lang)} member`,
         loc: f.loc || 0,
         calls: callSet.size,
       };
@@ -2366,22 +2721,24 @@ html.zl-side-collapsed .zl-map-arrow {
         <header class="zl-page-hdr">
           <div>
             <h1>Programs</h1>
-            <p>COBOL, ASM, REXX, PL/I, BMS and Copybooks</p>
+            <p>COBOL, JCL, ASM, REXX, PL/I, BMS and Copybooks</p>
           </div>
-          ${searchBoxHtml('zl-prog-search', 'Search name, path, or description...')}
+          ${searchBoxHtml('zl-prog-search', 'Search program, path, or summary...')}
         </header>
         <div class="zl-filter-bar" id="zl-prog-pills">
-          ${langs.map((l) => `<button type="button" class="zl-filter-pill ${l === 'ALL' ? 'active' : ''}" data-lang="${hk(l)}">${h(l === 'ALL' ? 'All' : l === 'COPYBOOK' ? 'Copybooks' : l)} (${counts.get(l)})</button>`).join('')}
+          ${langs.map((l) => `<button type="button" class="zl-filter-pill ${l === 'ALL' ? 'active' : ''}" data-lang="${hk(l)}">${h(formatLangLabel(l, true))} (${counts.get(l)})</button>`).join('')}
         </div>
-        <div class="zl-table-hdr">
-          <button type="button" class="zl-sort-btn zl-col-2" data-sort="name" aria-sort="none"><span>Program</span>${ICONS.sort}</button>
-          <button type="button" class="zl-sort-btn zl-col-2" data-sort="lang" aria-sort="none"><span>Language</span>${ICONS.sort}</button>
-          <button type="button" class="zl-sort-btn zl-col-4" data-sort="desc" aria-sort="none"><span>Description</span>${ICONS.sort}</button>
-          <button type="button" class="zl-sort-btn zl-col-1 right" data-sort="loc" aria-sort="none"><span>LOC</span>${ICONS.sort}</button>
-          <button type="button" class="zl-sort-btn zl-col-1 right" data-sort="calls" aria-sort="none"><span>Calls</span>${ICONS.sort}</button>
-          <div class="zl-col-2 zl-right">Action</div>
+        <div class="zl-table-scroll">
+          <div class="zl-table-hdr">
+            <button type="button" class="zl-sort-btn zl-col-2" data-sort="name" aria-sort="none"><span>Program</span>${ICONS.sort}</button>
+            <button type="button" class="zl-sort-btn zl-col-2" data-sort="lang" aria-sort="none"><span>Language</span>${ICONS.sort}</button>
+            <button type="button" class="zl-sort-btn zl-col-4" data-sort="desc" aria-sort="none"><span>Description</span>${ICONS.sort}</button>
+            <button type="button" class="zl-sort-btn zl-col-1 right" data-sort="loc" aria-sort="none"><span>LOC</span>${ICONS.sort}</button>
+            <button type="button" class="zl-sort-btn zl-col-1 right" data-sort="calls" aria-sort="none"><span>Calls</span>${ICONS.sort}</button>
+            <div class="zl-col-2 zl-right">Action</div>
+          </div>
+          <div class="zl-table-body" id="zl-prog-body"></div>
         </div>
-        <div class="zl-table-body" id="zl-prog-body"></div>
         <div class="zl-empty" id="zl-prog-empty" hidden>No programs match your current filter.</div>
         <div class="zl-pager" id="zl-prog-pager">
           <span id="zl-prog-count"></span>
@@ -2434,7 +2791,7 @@ html.zl-side-collapsed .zl-map-arrow {
         return `
         <div class="zl-row" tabindex="0" role="button" data-pidx="${i}" data-path="${hk(r.path)}" title="${hk(r.name)} (${hk(r.path)}) — Click to inspect details">
           <div class="zl-col-2 zl-mono zl-cell-title zl-trunc" title="${hk(r.path)}">${h(r.name)}</div>
-          <div class="zl-col-2"><span class="zl-badge ${r.lang === 'COBOL' ? '' : r.lang === 'COPYBOOK' || r.lang === 'BMS' ? 'blue' : 'muted'}">${h(r.lang)}</span></div>
+          <div class="zl-col-2"><span class="zl-badge ${r.lang === 'COBOL' ? '' : r.lang === 'COPYBOOK' || r.lang === 'BMS' ? 'blue' : 'muted'}">${h(formatLangLabel(r.lang))}</span></div>
           <div class="zl-col-4 zl-cell-muted zl-trunc" title="${hk(r.desc)}">${h(r.desc)}</div>
           <div class="zl-col-1 zl-right zl-mono zl-cell-muted">${r.loc.toLocaleString()}</div>
           <div class="zl-col-1 zl-right zl-mono zl-cell-muted">${r.calls}</div>
@@ -2562,23 +2919,25 @@ html.zl-side-collapsed .zl-map-arrow {
             ${records.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 12px;">${records.map((r, i) => `<button type="button" class="zl-filter-pill ${i === recIdx ? 'active' : ''}" data-ridx="${i}" title="${r.length || 0} bytes">01 ${h(r.name || 'Record ' + (i + 1))}</button>`).join('')}</div>` : ''}
             ${rec?.views?.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 12px;">${rec.views.map((vw, i) => `<button type="button" class="zl-filter-pill ${i === viewIdx ? 'active' : ''}" data-vidx="${i}">${h(vw.redefines ? vw.name + ' REDEFINES ' + vw.redefines : 'As declared')}</button>`).join('')}</div>` : ''}
             ${byteBar}
-            <div class="zl-table-hdr">
-              <div class="zl-col-1">Off</div>
-              <div class="zl-col-1">Len</div>
-              <div class="zl-col-1">Lv</div>
-              <div class="zl-col-5">Field Name</div>
-              <div class="zl-col-4">PIC / Usage</div>
-            </div>
-            <div class="zl-table-body">
-              ${fields.map((f) => `
-                <div class="zl-row ${f.filler ? 'zl-filler' : ''}" style="cursor:default;">
-                  <div class="zl-col-1 zl-mono zl-cell-muted">${(f.off ?? 0) + 1}</div>
-                  <div class="zl-col-1 zl-mono zl-cell-muted">${f.len ?? '—'}</div>
-                  <div class="zl-col-1 zl-mono zl-cell-muted">${f.lv ?? '—'}</div>
-                  <div class="zl-col-5 zl-mono zl-cell-title zl-trunc" title="${hk(f.q || f.n || 'FILLER')}"><span class="zl-sw" style="background:${fieldColor(f)}"></span>${h(f.n || 'FILLER')}${f.sub ? h(`(${f.sub.join(',')})`) : ''}</div>
-                  <div class="zl-col-4 zl-mono zl-cell-muted zl-trunc">${h([f.pic ? 'PIC ' + f.pic : '', f.use || '', f.cat || ''].filter(Boolean).join(' · '))}</div>
-                </div>
-              `).join('')}
+            <div class="zl-table-scroll zl-table-compact">
+              <div class="zl-table-hdr">
+                <div class="zl-col-1">Off</div>
+                <div class="zl-col-1">Len</div>
+                <div class="zl-col-1">Lv</div>
+                <div class="zl-col-5">Field Name</div>
+                <div class="zl-col-4">PIC / Usage</div>
+              </div>
+              <div class="zl-table-body">
+                ${fields.map((f) => `
+                  <div class="zl-row zl-row-static ${f.filler ? 'zl-filler' : ''}">
+                    <div class="zl-col-1 zl-mono zl-cell-muted">${(f.off ?? 0) + 1}</div>
+                    <div class="zl-col-1 zl-mono zl-cell-muted">${f.len ?? '—'}</div>
+                    <div class="zl-col-1 zl-mono zl-cell-muted">${f.lv ?? '—'}</div>
+                    <div class="zl-col-5 zl-mono zl-cell-title zl-trunc" title="${hk(f.q || f.n || 'FILLER')}"><span class="zl-sw" style="background:${fieldColor(f)}"></span>${h(f.n || 'FILLER')}${f.sub ? h(`(${f.sub.join(',')})`) : ''}</div>
+                    <div class="zl-col-4 zl-mono zl-cell-muted zl-trunc">${h([f.pic ? 'PIC ' + f.pic : '', f.use || '', f.cat || ''].filter(Boolean).join(' · '))}</div>
+                  </div>
+                `).join('')}
+              </div>
             </div>
             ${l.source?.text ? `<div class="zl-detail-sec"><div class="zl-code-hdr"><h2>Copybook Source (${h(l.source.path || '')})</h2><button type="button" class="zl-copy-btn" data-copy-code>Copy</button></div><pre class="zl-code-block">${h(l.source.text)}</pre></div>` : ''}
           </div>
@@ -2588,23 +2947,25 @@ html.zl-side-collapsed .zl-map-arrow {
         bodyHtml += `
           <div class="zl-detail-sec">
             <h2>DB2 Columns (${cols.length})</h2>
-            <div class="zl-table-hdr">
-              <div class="zl-col-1">#</div>
-              <div class="zl-col-4">Column</div>
-              <div class="zl-col-3">SQL Type</div>
-              <div class="zl-col-2">Nullable</div>
-              <div class="zl-col-2 zl-right">Key</div>
-            </div>
-            <div class="zl-table-body">
-              ${cols.map((c) => `
-                <div class="zl-row" style="cursor:default;">
-                  <div class="zl-col-1 zl-mono zl-cell-muted">${c.pos}</div>
-                  <div class="zl-col-4 zl-mono zl-cell-title">${h(c.n)}</div>
-                  <div class="zl-col-3 zl-mono zl-cell-muted">${h(c.type)}</div>
-                  <div class="zl-col-2 zl-mono zl-cell-muted">${c.nullable ? 'YES' : 'NOT NULL'}</div>
-                  <div class="zl-col-2 zl-right">${c.pk ? '<span class="zl-badge blue">PK</span>' : '<span class="zl-cell-muted">—</span>'}</div>
-                </div>
-              `).join('')}
+            <div class="zl-table-scroll zl-table-compact">
+              <div class="zl-table-hdr">
+                <div class="zl-col-1">#</div>
+                <div class="zl-col-4">Column</div>
+                <div class="zl-col-3">SQL Type</div>
+                <div class="zl-col-2">Nullable</div>
+                <div class="zl-col-2 zl-right">Key</div>
+              </div>
+              <div class="zl-table-body">
+                ${cols.map((c) => `
+                  <div class="zl-row zl-row-static">
+                    <div class="zl-col-1 zl-mono zl-cell-muted">${c.pos}</div>
+                    <div class="zl-col-4 zl-mono zl-cell-title">${h(c.n)}</div>
+                    <div class="zl-col-3 zl-mono zl-cell-muted">${h(c.type)}</div>
+                    <div class="zl-col-2 zl-mono zl-cell-muted">${c.nullable ? 'YES' : 'NOT NULL'}</div>
+                    <div class="zl-col-2 zl-right">${c.pk ? '<span class="zl-badge blue">PK</span>' : '<span class="zl-cell-muted">—</span>'}</div>
+                  </div>
+                `).join('')}
+              </div>
             </div>
           </div>
           ${schema.text ? `<div class="zl-detail-sec"><div class="zl-code-hdr"><h2>DDL (${h(schema.source || '')})</h2><button type="button" class="zl-copy-btn" data-copy-code>Copy</button></div><pre class="zl-code-block">${h(schema.text)}</pre></div>` : ''}
@@ -2615,43 +2976,47 @@ html.zl-side-collapsed .zl-map-arrow {
         bodyHtml += `
           <div class="zl-detail-sec">
             <h2>IMS Segment Fields (${h(schema.database || '')}${schema.parent ? ` · parent ${h(schema.parent)}` : ''} · ${schema.bytes || 0} bytes)</h2>
-            <div class="zl-table-hdr">
-              <div class="zl-col-2">Offset</div>
-              <div class="zl-col-2">Length</div>
-              <div class="zl-col-4">Field</div>
-              <div class="zl-col-2">Type</div>
-              <div class="zl-col-2 zl-right">Key</div>
-            </div>
-            <div class="zl-table-body">
-              ${fields.map((f) => `
-                <div class="zl-row" style="cursor:default;">
-                  <div class="zl-col-2 zl-mono zl-cell-muted">${(f.off ?? 0) + 1}</div>
-                  <div class="zl-col-2 zl-mono zl-cell-muted">${f.len ?? '—'}</div>
-                  <div class="zl-col-4 zl-mono zl-cell-title">${h(f.n)}</div>
-                  <div class="zl-col-2 zl-mono zl-cell-muted">${h(f.type || '')}</div>
-                  <div class="zl-col-2 zl-right">${f.key ? `<span class="zl-badge green">${f.unique ? 'SEQ U' : 'KEY'}</span>` : '<span class="zl-cell-muted">—</span>'}</div>
-                </div>
-              `).join('') || '<div class="zl-empty">No segment fields defined.</div>'}
+            <div class="zl-table-scroll zl-table-compact">
+              <div class="zl-table-hdr">
+                <div class="zl-col-2">Offset</div>
+                <div class="zl-col-2">Length</div>
+                <div class="zl-col-4">Field</div>
+                <div class="zl-col-2">Type</div>
+                <div class="zl-col-2 zl-right">Key</div>
+              </div>
+              <div class="zl-table-body">
+                ${fields.map((f) => `
+                  <div class="zl-row zl-row-static">
+                    <div class="zl-col-2 zl-mono zl-cell-muted">${(f.off ?? 0) + 1}</div>
+                    <div class="zl-col-2 zl-mono zl-cell-muted">${f.len ?? '—'}</div>
+                    <div class="zl-col-4 zl-mono zl-cell-title">${h(f.n)}</div>
+                    <div class="zl-col-2 zl-mono zl-cell-muted">${h(f.type || '')}</div>
+                    <div class="zl-col-2 zl-right">${f.key ? `<span class="zl-badge green">${f.unique ? 'SEQ U' : 'KEY'}</span>` : '<span class="zl-cell-muted">—</span>'}</div>
+                  </div>
+                `).join('') || '<div class="zl-empty">No segment fields defined.</div>'}
+              </div>
             </div>
           </div>
           ${psbs.length ? `
             <div class="zl-detail-sec">
               <h2>PSB Views (${psbs.length})</h2>
-              <div class="zl-table-hdr">
-                <div class="zl-col-3">PSB</div>
-                <div class="zl-col-3">DBD</div>
-                <div class="zl-col-4">Sensitive Fields</div>
-                <div class="zl-col-2 zl-right">PROCOPT</div>
-              </div>
-              <div class="zl-table-body">
-                ${psbs.map((p) => `
-                  <div class="zl-row" style="cursor:default;">
-                    <div class="zl-col-3 zl-mono zl-cell-title">${h(p.psb)}</div>
-                    <div class="zl-col-3 zl-mono zl-cell-muted">${h(p.dbd)}</div>
-                    <div class="zl-col-4 zl-mono zl-cell-muted zl-trunc" title="${hk((p.fields || []).join(', '))}">${h((p.fields || []).join(', ') || 'All')}</div>
-                    <div class="zl-col-2 zl-right zl-mono"><span class="zl-badge">${h(p.procopt || '—')}</span></div>
-                  </div>
-                `).join('')}
+              <div class="zl-table-scroll zl-table-compact">
+                <div class="zl-table-hdr">
+                  <div class="zl-col-3">PSB</div>
+                  <div class="zl-col-3">DBD</div>
+                  <div class="zl-col-4">Sensitive Fields</div>
+                  <div class="zl-col-2 zl-right">PROCOPT</div>
+                </div>
+                <div class="zl-table-body">
+                  ${psbs.map((p) => `
+                    <div class="zl-row zl-row-static">
+                      <div class="zl-col-3 zl-mono zl-cell-title">${h(p.psb)}</div>
+                      <div class="zl-col-3 zl-mono zl-cell-muted">${h(p.dbd)}</div>
+                      <div class="zl-col-4 zl-mono zl-cell-muted zl-trunc" title="${hk((p.fields || []).join(', '))}">${h((p.fields || []).join(', ') || 'All')}</div>
+                      <div class="zl-col-2 zl-right zl-mono"><span class="zl-badge">${h(p.procopt || '—')}</span></div>
+                    </div>
+                  `).join('')}
+                </div>
               </div>
             </div>
           ` : ''}
@@ -2662,6 +3027,7 @@ html.zl-side-collapsed .zl-map-arrow {
       }
 
       // Deduplicate readers/writers into a single row per program, and include DB2/IMS graph link users
+      const fileByPath = new Map(files.map((f) => [f.p, f]));
       const userModes = new Map();
       const noteUser = (p, mode) => {
         if (!p) return;
@@ -2691,40 +3057,43 @@ html.zl-side-collapsed .zl-map-arrow {
             : m.read
               ? { text: 'Reader', cls: 'blue' }
               : { text: 'Uses', cls: '' };
-        const canOpen = SC.exists('f:' + p);
-        return { p, badge, canOpen };
+        const onMap = SC.exists('f:' + p);
+        const canOpen = onMap || fileByPath.has(p);
+        return { p, badge, onMap, canOpen };
       });
       const refsHtml = userRows.length ? `
         <div class="zl-detail-sec">
           <h2>Programs &amp; Jobs Using This Resource (${userRows.length})</h2>
-          <div class="zl-table-hdr">
-            <div class="zl-col-8">Program / Member</div>
-            <div class="zl-col-4 zl-right">Access</div>
-          </div>
-          <div class="zl-table-body">
-            ${userRows.map((u) => `
-              <div class="zl-row ${u.canOpen ? 'zl-res-ref' : ''}" ${u.canOpen ? `tabindex="0" role="button" data-ref="${hk('f:' + u.p)}" title="Click to open ${hk(u.p)} in the map"` : 'style="cursor:default;"'}>
-                <div class="zl-col-8 zl-mono zl-cell-title zl-trunc" title="${hk(u.p)}">${h(u.p)}</div>
-                <div class="zl-col-4 zl-right"><span class="zl-badge ${u.badge.cls}">${h(u.badge.text)}</span></div>
-                ${u.canOpen ? '<span class="zl-row-arrow">→</span>' : ''}
-              </div>
-            `).join('')}
+          <div class="zl-table-scroll zl-table-compact">
+            <div class="zl-table-hdr">
+              <div class="zl-col-8">Program / Member</div>
+              <div class="zl-col-4 zl-right">Access</div>
+            </div>
+            <div class="zl-table-body">
+              ${userRows.map((u) => `
+                <div class="zl-row ${u.canOpen ? 'zl-res-ref' : 'zl-row-static'}" ${u.canOpen ? `tabindex="0" role="button" data-ref="${hk('f:' + u.p)}" data-path="${hk(u.p)}" title="Click to open ${hk(u.p)} ${u.onMap ? 'in the map' : 'details'}"` : ''}>
+                  <div class="zl-col-8 zl-mono zl-cell-title zl-trunc" title="${hk(u.p)}">${h(u.p)}</div>
+                  <div class="zl-col-4 zl-right"><span class="zl-badge ${u.badge.cls}">${h(u.badge.text)}</span></div>
+                  ${u.canOpen ? '<span class="zl-row-arrow">→</span>' : ''}
+                </div>
+              `).join('')}
+            </div>
           </div>
         </div>
       ` : '';
 
       main.innerHTML = `
         <div class="zl-page">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:20px;">
+          <div class="zl-detail-actions">
             <button type="button" class="zl-back-btn" id="zl-res-back">← Back to Resources</button>
-            <div style="display:flex;align-items:center;gap:8px;">
+            <div class="zl-detail-actions-right">
               <button type="button" class="zl-back-btn" id="zl-res-lineage">Data lineage →</button>
               ${item.id && SC.exists(item.id) ? `<button type="button" class="zl-back-btn" id="zl-res-map">Open in map →</button>` : ''}
             </div>
           </div>
           <header class="zl-page-hdr">
             <div>
-              <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px;">
                 <h1 class="zl-mono">${h(item.name)}</h1>
                 <span class="zl-badge ${item.type === 'DB2' ? 'blue' : item.type === 'IMS' ? 'green' : ''}">${h(item.badge)}</span>
               </div>
@@ -2746,7 +3115,14 @@ html.zl-side-collapsed .zl-map-arrow {
         const pre = b.closest('.zl-detail-sec')?.querySelector('pre.zl-code-block');
         if (pre) copyText(pre.textContent, b);
       }));
-      bindRowActivation(main, '.zl-res-ref', (el) => openInMap(el.dataset.ref));
+      bindRowActivation(main, '.zl-res-ref', (el) => {
+        const ref = el.dataset.ref;
+        if (ref && SC.exists(ref)) openInMap(ref);
+        else {
+          const f = fileByPath.get(el.dataset.path);
+          if (f) renderProgramDetail({ path: f.p, name: f.name || f.p.split('/').pop(), lang: (f.l || f.kind || '').toUpperCase(), desc: f.d || '', loc: f.loc || 0 }, () => renderResourceDetail(item));
+        }
+      });
     }
     draw();
 
@@ -2788,7 +3164,7 @@ html.zl-side-collapsed .zl-map-arrow {
         type: kind.toUpperCase().includes('DB2') ? 'DB2' : kind.toUpperCase().includes('IMS') ? 'IMS' : (d.cics_files?.length || kind.toUpperCase().includes('CICS')) ? 'CICS' : 'VSAM',
         badge: d.cics_files?.length ? `CICS ${d.cics_files.join(', ')}` : kind,
         layout,
-        usage: `${rCount} readers · ${wCount} writers`,
+        usage: `${rCount} ${rCount === 1 ? 'reader' : 'readers'} · ${wCount} ${wCount === 1 ? 'writer' : 'writers'}`,
         score: rCount + wCount,
         dataset: d,
       });
@@ -2857,14 +3233,16 @@ html.zl-side-collapsed .zl-map-arrow {
           <button type="button" class="zl-filter-pill ${resourcesState.activeType === 'IMS' ? 'active' : ''}" data-type="IMS">IMS Databases (${counts.IMS})</button>
           <button type="button" class="zl-filter-pill ${resourcesState.activeType === 'CICS' ? 'active' : ''}" data-type="CICS">CICS Files (${counts.CICS})</button>
         </div>
-        <div class="zl-table-hdr">
-          <button type="button" class="zl-sort-btn zl-col-3" data-sort="name" aria-sort="none"><span>Resource</span>${ICONS.sort}</button>
-          <button type="button" class="zl-sort-btn zl-col-2" data-sort="type" aria-sort="none"><span>Type</span>${ICONS.sort}</button>
-          <button type="button" class="zl-sort-btn zl-col-3" data-sort="layout" aria-sort="none"><span>Layout / Schema</span>${ICONS.sort}</button>
-          <button type="button" class="zl-sort-btn zl-col-2 right" data-sort="score" aria-sort="none"><span>Usage</span>${ICONS.sort}</button>
-          <div class="zl-col-2 zl-right">Action</div>
+        <div class="zl-table-scroll zl-res-table">
+          <div class="zl-table-hdr">
+            <button type="button" class="zl-sort-btn" data-sort="name" aria-sort="none"><span>Resource</span>${ICONS.sort}</button>
+            <button type="button" class="zl-sort-btn" data-sort="type" aria-sort="none"><span>Type</span>${ICONS.sort}</button>
+            <button type="button" class="zl-sort-btn" data-sort="layout" aria-sort="none"><span>Layout / Schema</span>${ICONS.sort}</button>
+            <button type="button" class="zl-sort-btn right" data-sort="score" aria-sort="none"><span>Usage</span>${ICONS.sort}</button>
+            <div class="zl-right">Action</div>
+          </div>
+          <div class="zl-table-body" id="zl-res-body"></div>
         </div>
-        <div class="zl-table-body" id="zl-res-body"></div>
         <div class="zl-empty" id="zl-res-empty" hidden>No resources match your current filter.</div>
         <div class="zl-pager">
           <span id="zl-res-count"></span>
@@ -2909,11 +3287,11 @@ html.zl-side-collapsed .zl-map-arrow {
           : 'No COBOL record layout for this resource';
         return `
         <div class="zl-row" tabindex="0" role="button" data-ridx="${i}" title="Click to inspect ${hk(r.name)} (${hk(r.badge)}) fields &amp; usage">
-          <div class="zl-col-3 zl-mono zl-cell-title zl-trunc" title="${hk(r.name)}">${h(r.name)}</div>
-          <div class="zl-col-2"><span class="zl-badge zl-badge-trunc ${r.type === 'DB2' ? 'blue' : r.type === 'IMS' ? 'green' : ''}" title="${hk(r.badge)}">${h(r.badge)}</span></div>
-          <div class="zl-col-3 zl-mono zl-cell-muted zl-trunc" title="${hk(r.layout)}">${h(r.layout)}</div>
-          <div class="zl-col-2 zl-right zl-mono zl-cell-muted zl-trunc" title="${hk(r.usage)}">${h(r.usage)}</div>
-          <div class="zl-col-2 zl-right">
+          <div class="zl-mono zl-cell-title zl-trunc" title="${hk(r.name)}">${h(r.name)}</div>
+          <div><span class="zl-badge zl-badge-trunc ${r.type === 'DB2' ? 'blue' : r.type === 'IMS' ? 'green' : ''}" title="${hk(r.badge)}">${h(r.badge)}</span></div>
+          <div class="zl-mono zl-cell-muted zl-trunc" title="${hk(r.layout)}">${h(r.layout)}</div>
+          <div class="zl-right zl-mono zl-cell-muted zl-trunc" title="${hk(r.usage)}">${h(r.usage)}</div>
+          <div class="zl-right">
             <div class="zl-icon-actions">
               <button type="button" class="zl-icon-btn" data-res-inspect="${i}" title="Inspect fields &amp; usage" aria-label="Inspect fields &amp; usage">${ICONS.search}</button>
               <button type="button" class="zl-icon-btn" data-res-lineage="${i}" title="View data lineage" aria-label="View data lineage">${ICONS.lineage}</button>
@@ -3198,24 +3576,26 @@ html.zl-side-collapsed .zl-map-arrow {
       <div class="zl-page">
         <header class="zl-page-hdr">
           <div>
-            <h1>Transaction</h1>
+            <h1>Transactions</h1>
             <p>CICS and IMS online entry points</p>
           </div>
-          ${searchBoxHtml('zl-tx-search', 'Search entry, program, tag, or description...')}
+          ${searchBoxHtml('zl-tx-search', 'Search transaction, program, or tag...')}
         </header>
         <div class="zl-filter-bar" id="zl-tx-pills">
           <button type="button" class="zl-filter-pill active" data-kind="all">All (${items.length})</button>
           <button type="button" class="zl-filter-pill" data-kind="cics">CICS Transactions (${items.filter((x) => x.kind === 'cics').length})</button>
           <button type="button" class="zl-filter-pill" data-kind="ims">IMS Entry (${items.filter((x) => x.kind === 'ims').length})</button>
         </div>
-        <div class="zl-table-hdr">
-          <button type="button" class="zl-sort-btn zl-col-2" data-sort="code" aria-sort="none"><span>Entry Name</span>${ICONS.sort}</button>
-          <button type="button" class="zl-sort-btn zl-col-4" data-sort="desc" aria-sort="none"><span>Description</span>${ICONS.sort}</button>
-          <div class="zl-col-2">Tags</div>
-          <button type="button" class="zl-sort-btn zl-col-2 right" data-sort="programs" aria-sort="none"><span>Programs</span>${ICONS.sort}</button>
-          <div class="zl-col-2 zl-right">Action</div>
+        <div class="zl-table-scroll">
+          <div class="zl-table-hdr">
+            <button type="button" class="zl-sort-btn zl-col-2" data-sort="code" aria-sort="none"><span>Entry Name</span>${ICONS.sort}</button>
+            <button type="button" class="zl-sort-btn zl-col-4" data-sort="desc" aria-sort="none"><span>Description</span>${ICONS.sort}</button>
+            <div class="zl-col-2">Tags</div>
+            <button type="button" class="zl-sort-btn zl-col-2 right" data-sort="programs" aria-sort="none"><span>Programs</span>${ICONS.sort}</button>
+            <div class="zl-col-2 zl-right">Action</div>
+          </div>
+          <div class="zl-table-body" id="zl-tx-body"></div>
         </div>
-        <div class="zl-table-body" id="zl-tx-body"></div>
         <div class="zl-empty" id="zl-tx-empty" hidden>No transactions match your current filter.</div>
         <div class="zl-pager">
           <span id="zl-tx-count"></span>
@@ -3345,18 +3725,23 @@ html.zl-side-collapsed .zl-map-arrow {
       const t = s.tags || [];
       return !t.includes('MQ') || t.includes('BMS') || t.includes('MFS');
     });
+    const cleanScreenDesc = (raw) => String(raw || '').replace(/^(?:CICS|IMS)\s+transaction\s+\S+\s+starts\s+program\s+\S+[:.\s—-]+/i, '').trim();
     const items = shown.map((s) => {
       const prog = (s.file || '').split('/').pop().replace(/\.[^.]+$/, '');
       const tags = Array.isArray(s.tags) && s.tags.length ? s.tags : (s.fw ? [s.fw] : []);
       const bmsCount = (s.behind || []).filter((b) => b.kind === 'part').length;
       const hasBehind = (s.behind || []).some((b) => SC.exists(b.id));
+      const fallbackDesc = `${bmsCount ? bmsCount + ' BMS map' + (bmsCount > 1 ? 's' : '') : 'Screen program'}`;
+      const rawDesc = s.description || fallbackDesc;
+      const shortDesc = cleanScreenDesc(s.description) || rawDesc;
       return {
         id: s.id || s.file,
         name: s.name || s.url || prog,
         entry: s.url || '—',
         prog,
         file: s.file || '',
-        desc: s.description || `${bmsCount ? bmsCount + ' BMS map' + (bmsCount > 1 ? 's' : '') : 'Screen program'}`,
+        desc: shortDesc,
+        fullDesc: rawDesc,
         tags,
         journey: s.journey && flowById.has(s.journey) ? s.journey : '',
         hasBehind,
@@ -3378,19 +3763,21 @@ html.zl-side-collapsed .zl-map-arrow {
             <h1>Screens</h1>
             <p>BMS maps and online screens across ${h(projectName)}</p>
           </div>
-          ${searchBoxHtml('zl-scr-search', 'Search screen, mapset, program, or details...')}
+          ${searchBoxHtml('zl-scr-search', 'Search screen, mapset, or program...')}
         </header>
         <div class="zl-filter-bar" id="zl-scr-pills">
           ${tags.map((t) => `<button type="button" class="zl-filter-pill ${t === 'ALL' ? 'active' : ''}" data-tag="${hk(t)}">${h(t === 'ALL' ? 'All' : t)} (${tagCounts.get(t)})</button>`).join('')}
         </div>
-        <div class="zl-table-hdr">
-          <button type="button" class="zl-sort-btn zl-col-3" data-sort="name" aria-sort="none"><span>Screen</span>${ICONS.sort}</button>
-          <button type="button" class="zl-sort-btn zl-col-2" data-sort="entry" aria-sort="none"><span>Entry / Mapset</span>${ICONS.sort}</button>
-          <button type="button" class="zl-sort-btn zl-col-2" data-sort="prog" aria-sort="none"><span>Program</span>${ICONS.sort}</button>
-          <button type="button" class="zl-sort-btn zl-col-3" data-sort="desc" aria-sort="none"><span>Details</span>${ICONS.sort}</button>
-          <div class="zl-col-2 zl-right">Action</div>
+        <div class="zl-table-scroll">
+          <div class="zl-table-hdr">
+            <button type="button" class="zl-sort-btn zl-col-3" data-sort="name" aria-sort="none"><span>Screen</span>${ICONS.sort}</button>
+            <button type="button" class="zl-sort-btn zl-col-2" data-sort="entry" aria-sort="none"><span>Entry / Mapset</span>${ICONS.sort}</button>
+            <button type="button" class="zl-sort-btn zl-col-2" data-sort="prog" aria-sort="none"><span>Program</span>${ICONS.sort}</button>
+            <button type="button" class="zl-sort-btn zl-col-3" data-sort="desc" aria-sort="none"><span>Details</span>${ICONS.sort}</button>
+            <div class="zl-col-2 zl-right">Action</div>
+          </div>
+          <div class="zl-table-body" id="zl-scr-body"></div>
         </div>
-        <div class="zl-table-body" id="zl-scr-body"></div>
         <div class="zl-empty" id="zl-scr-empty" hidden>${items.length ? 'No screens match your current filter.' : 'No BMS maps or online screens were found in this scan.'}</div>
         <div class="zl-pager">
           <span id="zl-scr-count"></span>
@@ -3414,7 +3801,7 @@ html.zl-side-collapsed .zl-map-arrow {
     function draw() {
       const q = query.trim().toLowerCase();
       let list = items.filter((r) => (activeTag === 'ALL' || r.tags.includes(activeTag))
-        && (!q || r.name.toLowerCase().includes(q) || r.entry.toLowerCase().includes(q) || r.prog.toLowerCase().includes(q) || r.desc.toLowerCase().includes(q)));
+        && (!q || r.name.toLowerCase().includes(q) || r.entry.toLowerCase().includes(q) || r.prog.toLowerCase().includes(q) || r.desc.toLowerCase().includes(q) || r.fullDesc.toLowerCase().includes(q)));
       if (sortKey) {
         list = list.slice().sort((a, b) => {
           const cmp = String(a[sortKey]).localeCompare(String(b[sortKey]));
@@ -3447,7 +3834,7 @@ html.zl-side-collapsed .zl-map-arrow {
           </div>
           <div class="zl-col-2"><span class="zl-badge zl-badge-trunc ${r.tags.includes('BMS') ? 'blue' : ''}" title="${hk(r.entry)}">${h(r.entry)}</span></div>
           <div class="zl-col-2 zl-mono zl-cell-muted zl-trunc" title="${hk(r.file)}">${h(r.prog)}</div>
-          <div class="zl-col-3 zl-cell-muted zl-trunc" title="${hk(r.desc)}">${h(r.desc)}</div>
+          <div class="zl-col-3 zl-cell-muted zl-trunc" title="${hk(r.fullDesc)}">${h(r.desc)}</div>
           <div class="zl-col-2 zl-right">
             <div class="zl-icon-actions">
               <button type="button" class="zl-icon-btn" data-scr-map="${i}" title="${hk(mapTip)}" aria-label="${hk(mapTip)}">${ICONS.map}</button>
@@ -3684,14 +4071,23 @@ html.zl-side-collapsed .zl-map-arrow {
             ${behind.length ? `
               <section class="zl-detail-sec">
                 <h2>Behind this screen (${behind.length})</h2>
-                <div class="zl-table-body">
-                  ${behind.map((b) => `
-                    <div class="zl-row" style="cursor:default;">
-                      <div class="zl-col-4 zl-mono zl-cell-title zl-trunc">${h(b.id.replace(/^[fn]:/, ''))}</div>
-                      <div class="zl-col-2"><span class="zl-badge muted">${h(b.kind)}</span></div>
-                      <div class="zl-col-6 zl-cell-muted">${h(b.note || '')}</div>
-                    </div>
-                  `).join('')}
+                <div class="zl-table-scroll zl-table-compact">
+                  <div class="zl-table-body">
+                    ${behind.map((b) => {
+                      const cleanId = String(b.id || '')
+                        .replace(/^[fn]:/, '')
+                        .replace(/^ext\.(?:datasets|db2|ims|cics|mq)\./, '')
+                        .replace(/^ext\./, '');
+                      const canOpen = !!(b.id && SC.exists(b.id));
+                      return `
+                      <div class="zl-row ${canOpen ? 'zl-scr-behind-row' : 'zl-row-static'}" ${canOpen ? `tabindex="0" role="button" data-ref="${hk(b.id)}" title="Click to open ${hk(cleanId)} in the map"` : ''}>
+                        <div class="zl-col-4 zl-mono zl-cell-title zl-trunc" title="${hk(cleanId)}">${h(cleanId)}</div>
+                        <div class="zl-col-2"><span class="zl-badge muted">${h(b.kind)}</span></div>
+                        <div class="zl-col-6 zl-cell-muted">${h(b.note || '')}</div>
+                        ${canOpen ? '<span class="zl-row-arrow">→</span>' : ''}
+                      </div>`;
+                    }).join('')}
+                  </div>
                 </div>
               </section>
             ` : ''}
@@ -3699,14 +4095,20 @@ html.zl-side-collapsed .zl-map-arrow {
             ${nextList.length ? `
               <section class="zl-detail-sec">
                 <h2>Next screens (${nextList.length})</h2>
-                <div class="zl-table-body">
-                  ${nextList.map((nx) => `
-                    <div class="zl-row" style="cursor:default;">
-                      <div class="zl-col-4 zl-cell-title">${h(nx.name)}</div>
-                      <div class="zl-col-2"><span class="zl-badge blue">${h(nx.how)}</span></div>
-                      <div class="zl-col-6 zl-mono zl-cell-muted zl-trunc">${h(nx.file)}</div>
-                    </div>
-                  `).join('')}
+                <div class="zl-table-scroll zl-table-compact">
+                  <div class="zl-table-body">
+                    ${nextList.map((nx, idx) => {
+                      const matchItem = items.find((x) => x.file && nx.file && x.file === nx.file && (x.raw?.bms_maps || []).length);
+                      const canOpen = !!(matchItem || (nx.file && SC.exists('f:' + nx.file)));
+                      return `
+                      <div class="zl-row ${canOpen ? 'zl-scr-next-row' : 'zl-row-static'}" ${canOpen ? `tabindex="0" role="button" data-nidx="${idx}" title="Click to open ${hk(nx.name)}"` : ''}>
+                        <div class="zl-col-4 zl-cell-title">${h(nx.name)}</div>
+                        <div class="zl-col-2"><span class="zl-badge blue">${h(nx.how)}</span></div>
+                        <div class="zl-col-6 zl-mono zl-cell-muted zl-trunc" title="${hk(nx.file || '')}">${h(nx.file || '')}</div>
+                        ${canOpen ? '<span class="zl-row-arrow">→</span>' : ''}
+                      </div>`;
+                    }).join('')}
+                  </div>
                 </div>
               </section>
             ` : ''}
@@ -3717,6 +4119,14 @@ html.zl-side-collapsed .zl-map-arrow {
         document.getElementById('zl-scr-journey')?.addEventListener('click', () => playInMap(it.journey));
         document.getElementById('zl-scr-behind')?.addEventListener('click', () => showScreenBehind(s));
         document.getElementById('zl-scr-map')?.addEventListener('click', () => openInMap('f:' + it.file));
+        bindRowActivation(main, '.zl-scr-behind-row', (el) => openInMap(el.dataset.ref));
+        bindRowActivation(main, '.zl-scr-next-row', (el) => {
+          const nx = nextList[+el.dataset.nidx];
+          if (!nx) return;
+          const matchItem = items.find((x) => x.file && nx.file && x.file === nx.file && (x.raw?.bms_maps || []).length);
+          if (matchItem) renderScreenDetail(matchItem);
+          else if (nx.file) openInMap('f:' + nx.file);
+        });
 
         main.querySelectorAll('#zl-bms-map-pills .zl-filter-pill').forEach((b) => {
           b.addEventListener('click', () => {
@@ -3805,14 +4215,16 @@ html.zl-side-collapsed .zl-map-arrow {
           <button type="button" class="zl-filter-pill" data-kind="job">Jobs (${items.filter((x) => x.kind === 'job').length})</button>
           <button type="button" class="zl-filter-pill" data-kind="chain">Chains (${items.filter((x) => x.kind === 'chain').length})</button>
         </div>
-        <div class="zl-table-hdr">
-          <button type="button" class="zl-sort-btn zl-col-2" data-sort="job" aria-sort="none"><span>Entry Name</span>${ICONS.sort}</button>
-          <button type="button" class="zl-sort-btn zl-col-4" data-sort="desc" aria-sort="none"><span>Description</span>${ICONS.sort}</button>
-          <div class="zl-col-2">Tags</div>
-          <button type="button" class="zl-sort-btn zl-col-2 right" data-sort="programs" aria-sort="none"><span>Steps · Progs</span>${ICONS.sort}</button>
-          <div class="zl-col-2 zl-right">Action</div>
+        <div class="zl-table-scroll">
+          <div class="zl-table-hdr">
+            <button type="button" class="zl-sort-btn zl-col-2" data-sort="job" aria-sort="none"><span>Entry Name</span>${ICONS.sort}</button>
+            <button type="button" class="zl-sort-btn zl-col-4" data-sort="desc" aria-sort="none"><span>Description</span>${ICONS.sort}</button>
+            <div class="zl-col-2">Tags</div>
+            <button type="button" class="zl-sort-btn zl-col-2 right" data-sort="programs" aria-sort="none"><span>Steps · Progs</span>${ICONS.sort}</button>
+            <div class="zl-col-2 zl-right">Action</div>
+          </div>
+          <div class="zl-table-body" id="zl-batch-body"></div>
         </div>
-        <div class="zl-table-body" id="zl-batch-body"></div>
         <div class="zl-empty" id="zl-batch-empty" hidden>No batch flows match your current filter.</div>
         <div class="zl-pager">
           <span id="zl-batch-count"></span>
@@ -3973,13 +4385,17 @@ html.zl-side-collapsed .zl-map-arrow {
           // a member that both reads and writes counts once
           summary: `${new Set([...(d.readers?.online || []), ...(d.writers?.online || [])]).size} online · ${new Set([...(d.readers?.batch || []), ...(d.writers?.batch || [])]).size} batch`,
         }))
-      : datasets.map((d) => ({
-          ref: 'n:' + (nodes.find((n) => n.dataset === d.name)?.id || ''),
-          label: d.name,
-          both: false,
-          users: (d.readers || []).length + (d.writers || []).length,
-          summary: `${(d.readers || []).length} readers · ${(d.writers || []).length} writers`,
-        }));
+      : datasets.map((d) => {
+          const rN = (d.readers || []).length;
+          const wN = (d.writers || []).length;
+          return {
+            ref: 'n:' + (nodes.find((n) => n.dataset === d.name)?.id || ''),
+            label: d.name,
+            both: false,
+            users: rN + wN,
+            summary: `${rN} ${rN === 1 ? 'reader' : 'readers'} · ${wN} ${wN === 1 ? 'writer' : 'writers'}`,
+          };
+        });
     // the list is capped (modes.py MAX_SHARED); the count is not
     const sharedBothCount = G.architect?.counts?.shared ?? allSharedData.filter((d) => d.both).length;
     const sharedData = allSharedData.slice(0, 5);
@@ -3988,17 +4404,14 @@ html.zl-side-collapsed .zl-map-arrow {
     const linkCall = links.filter((l) => l.k === 'call').length;
     const linkOther = Math.max(0, links.length - linkData - linkCall);
 
-    // Resource breakdown from G.datasets + G.devres + G.nodes (deduplicated to match Resources view)
-    const devres = G.devres || [];
-    const db2Dev = devres.filter((dr) => dr.kind === 'db2_table');
-    const imsDev = devres.filter((dr) => dr.kind === 'ims_segment');
-    const extraDb2 = nodes.filter((n) => n.id?.startsWith('ext.db2.') && !db2Dev.some((dr) => dr.name === n.label)).length;
-    const extraIms = nodes.filter((n) => n.id?.startsWith('ext.ims.') && !imsDev.some((dr) => dr.name === n.label || dr.schema?.database === n.label)).length;
+    // Resource breakdown derived from resourceItems() so counts match the Resources view
+    const allRes = resourceItems();
+    const extraCicsMq = nodes.filter((n) => (n.id?.startsWith('ext.cics.') && !n.dataset) || n.id?.startsWith('ext.mq.')).length;
     const resCounts = {
-      VSAM: datasets.length,
-      DB2: db2Dev.length + extraDb2,
-      IMS: imsDev.length + extraIms,
-      CICS_MQ: nodes.filter((n) => n.id?.startsWith('ext.cics.') || n.id?.startsWith('ext.mq.')).length,
+      VSAM: allRes.filter((x) => x.type === 'VSAM').length,
+      DB2: allRes.filter((x) => x.type === 'DB2').length,
+      IMS: allRes.filter((x) => x.type === 'IMS').length,
+      CICS_MQ: allRes.filter((x) => x.type === 'CICS').length + extraCicsMq,
     };
     const actualRes = resCounts.VSAM + resCounts.DB2 + resCounts.IMS + resCounts.CICS_MQ;
     const totalRes = Math.max(1, actualRes);
@@ -4130,9 +4543,9 @@ html.zl-side-collapsed .zl-map-arrow {
                 <h2>Health Findings</h2>
                 <p>${healthLeftOut ? 'The health check was left out of this copy of the map' : `${issueCount} total findings across ${healthItems.length} categories`}</p>
               </div>
-              <span class="zl-mono" style="font-size:12px;color:${healthLeftOut ? 'var(--frappe-subtext0)' : healthItems.length ? 'var(--frappe-peach)' : 'var(--frappe-green)'}">${healthLeftOut ? 'Not included' : healthItems.length ? 'Click to expand' : 'Clean'}</span>
+              <span class="zl-mono" style="font-size:12px;color:${healthLeftOut || healthItems.length ? 'var(--frappe-subtext0)' : 'var(--frappe-green)'}">${healthLeftOut ? 'Not included' : healthItems.length ? 'Click row to expand' : 'Clean'}</span>
             </div>
-            <div class="zl-prog-list">
+            <div class="zl-prog-list zl-health-list">
               ${healthItems.map((it, idx) => {
                 const n = findingsOf(it);
                 const sevColor = it.severity === 'high' ? 'var(--frappe-red)' : it.severity === 'medium' ? 'var(--frappe-peach)' : 'var(--frappe-yellow)';
@@ -4144,10 +4557,12 @@ html.zl-side-collapsed .zl-map-arrow {
                   if (loc.line != null && !locsByRef.get(key).includes(loc.line)) locsByRef.get(key).push(loc.line);
                 }
                 const refs = it.items || [];
+                const rawTitle = it.title || it.kind || 'Finding';
+                const cleanTitle = String(rawTitle).replace(/\s*\(\d+\s+findings?(?:\(s\))?\)\s*$/i, '').trim() || rawTitle;
                 return `
                   <div class="zl-issue-item" style="border-bottom:1px solid var(--hair);padding-bottom:8px;">
                     <div class="zl-prog-row-top zl-issue-toggle" tabindex="0" role="button" aria-expanded="false" aria-controls="zl-issue-detail-${idx}" data-idx="${idx}" style="cursor:pointer;gap:8px;margin-bottom:0;">
-                      <span class="zl-trunc" style="color:var(--frappe-text)">${h(it.title || it.kind || 'Finding')}</span>
+                      <span class="zl-trunc" style="color:var(--frappe-text)" title="${hk(cleanTitle)}">${h(cleanTitle)}</span>
                       <span class="zl-mono" style="color:${sevColor};flex-shrink:0;">${n} <span class="zl-issue-chev">▾</span></span>
                     </div>
                     <div class="zl-issue-detail" id="zl-issue-detail-${idx}" hidden style="margin-top:8px;padding:10px;border-radius:6px;background:var(--frappe-base);font-size:12px;">
@@ -4391,21 +4806,23 @@ html.zl-side-collapsed .zl-map-arrow {
           </div>
           ${sampleProgs.length ? `
             <div class="zl-teaser-preview">
-              <div class="zl-table-hdr">
-                <div class="zl-col-3">Program</div>
-                <div class="zl-col-2">Suite</div>
-                <div class="zl-col-5">Description</div>
-                <div class="zl-col-2 zl-right">CLI / Map</div>
-              </div>
-              <div class="zl-table-body">
-                ${sampleProgs.map((f) => `
-                  <div class="zl-row zl-mock-row" tabindex="0" role="button" data-path="${hk(f.p)}" title="Click to open ${hk(f.name || f.p)} in map">
-                    <div class="zl-col-3 zl-mono zl-cell-title zl-trunc" title="${hk(f.p)}">${h(f.name || f.p)}</div>
-                    <div class="zl-col-2"><span class="zl-badge">.cut suite</span></div>
-                    <div class="zl-col-5 zl-cell-muted zl-trunc" title="${hk(f.d || 'Mocked boundaries preview')}">${h(f.d || 'Mocked boundaries preview')}</div>
-                    <div class="zl-col-2 zl-right"><button type="button" class="zl-copy-btn" data-stop-row data-cmd="${hk('lu mock generate ' + shellArg(f.p))}" title="Copy CLI command">Copy CLI</button></div>
-                  </div>
-                `).join('')}
+              <div class="zl-table-scroll zl-table-compact">
+                <div class="zl-table-hdr">
+                  <div class="zl-col-3">Program</div>
+                  <div class="zl-col-2">Suite</div>
+                  <div class="zl-col-5">Description</div>
+                  <div class="zl-col-2 zl-right">CLI / Map</div>
+                </div>
+                <div class="zl-table-body">
+                  ${sampleProgs.map((f) => `
+                    <div class="zl-row zl-mock-row" tabindex="0" role="button" data-path="${hk(f.p)}" title="Click to open ${hk(f.name || f.p)} in map">
+                      <div class="zl-col-3 zl-mono zl-cell-title zl-trunc" title="${hk(f.p)}">${h(f.name || f.p)}</div>
+                      <div class="zl-col-2"><span class="zl-badge">.cut suite</span></div>
+                      <div class="zl-col-5 zl-cell-muted zl-trunc" title="${hk(f.d || 'Mocked boundaries preview')}">${h(f.d || 'Mocked boundaries preview')}</div>
+                      <div class="zl-col-2 zl-right"><button type="button" class="zl-copy-btn" data-stop-row data-cmd="${hk('lu mock generate ' + shellArg(f.p))}" title="Copy CLI command">Copy CLI</button></div>
+                    </div>
+                  `).join('')}
+                </div>
               </div>
             </div>
           ` : ''}
@@ -4475,7 +4892,8 @@ html.zl-side-collapsed .zl-map-arrow {
     }
 
     if (isMap) {
-      setTimeout(() => { try { SC.fit(); } catch { /* ignore */ } }, 220);
+      syncMapA11y();
+      setTimeout(() => { syncMapA11y(); try { SC.fit(); } catch { /* ignore */ } }, 220);
       return;
     }
     if (view === 'home') renderHome();
@@ -4532,7 +4950,7 @@ html.zl-side-collapsed .zl-map-arrow {
   const cmdResults = document.getElementById('zl-cmd-results');
   const cmdIndex = [
     ...nodes.filter((n) => n.id?.startsWith('area.')).map((n) => ({ kind: 'Domain', label: n.label || n.id, sub: n.summary || '', run: () => openInMap('n:' + n.id) })),
-    ...files.map((f) => ({ kind: (f.l || f.kind || 'File').toUpperCase(), label: f.name || f.p.split('/').pop(), sub: f.p, run: () => { setView('programs'); renderProgramDetail({ path: f.p, name: f.name || f.p.split('/').pop(), lang: (f.l || f.kind || '').toUpperCase(), desc: f.d || '', loc: f.loc || 0 }, renderPrograms); } })),
+    ...files.map((f) => ({ kind: formatLangLabel(f.l || f.kind || 'File'), label: f.name || f.p.split('/').pop(), sub: f.p, run: () => { setView('programs'); renderProgramDetail({ path: f.p, name: f.name || f.p.split('/').pop(), lang: (f.l || f.kind || '').toUpperCase(), desc: f.d || '', loc: f.loc || 0 }, renderPrograms); } })),
     ...resourceItems().map((it) => ({ kind: it.badge || it.type, label: it.name, sub: it.usage || '', run: () => { setView('resources'); renderResourceDetail(it, renderResources); } })),
     ...routes.map((r) => ({ kind: 'Transaction', label: r.p, sub: r.d || r.f, run: () => { const fid = 'tran.' + r.p; if (flowById.has(fid)) playInMap(fid); else openInMap('f:' + r.f); } })),
     ...screens.map((s) => ({ kind: 'Screen', label: s.name || s.url, sub: s.url || s.file, run: () => { if (s.journey && flowById.has(s.journey)) playInMap(s.journey); else openInMap('f:' + s.file); } })),
@@ -4566,6 +4984,7 @@ html.zl-side-collapsed .zl-map-arrow {
     renderCmdList();
     cmdInput.focus();
   }
+  document.getElementById('zl-side-search-btn')?.addEventListener('click', () => openCmdPalette());
   cmdInput.addEventListener('input', () => { cmdActive = 0; renderCmdList(); });
   cmdInput.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return; // an IME is composing: its Enter confirms text
@@ -4588,6 +5007,7 @@ html.zl-side-collapsed .zl-map-arrow {
       userCollapsed = next;
       try { localStorage.setItem(SIDEBAR_KEY, next ? '1' : '0'); } catch { /* ignore */ }
     }
+    requestAnimationFrame(syncNavFade);
     if (currentView === 'map') setTimeout(() => { try { SC.fit(); } catch { /* ignore */ } }, 220);
   }
   toggleBtn.addEventListener('click', () => {

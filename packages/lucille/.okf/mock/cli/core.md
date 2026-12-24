@@ -39,9 +39,9 @@ so worker-spawned compilers and test binaries do not outlive `lu mock`.
 - `src/lucille/mock/cli/parser.py` — `build_parser()`, `_TopLevelParser`, `_polish_help`,
   `_tidy_metavar`, `_add_config_flags`, `_COMMAND_EXAMPLES`, and command groups:
   - `MAIN_COMMANDS` (6, described in `--help`): `setup`, `init`, `run`, `report`, `app`, `screens`.
-  - `MORE_COMMANDS` (14, listed on one wrapped `More:` line): `generate`, `lint`, `suites`,
-    `affected`, `mutate`, `job`, `datasets`, `carve`, `dependencies`, `explain`, `export`,
-    `clean`, `skills`, `dashboard`.
+  - `MORE_COMMANDS` (15, listed on one wrapped `More:` line): `generate`, `lint`, `suites`,
+    `affected`, `mutate`, `improve`, `job`, `datasets`, `carve`, `dependencies`, `explain`,
+    `export`, `clean`, `skills`, `dashboard`.
   - `TOOL_COMMANDS` (4, hidden from help; called by editors/assistants/backends): `fixtures`,
     `debug`, `journal`, `runner`.
   - `RETIRED_COMMANDS` (2, hidden from help, still routed): `doctor` (replaced by
@@ -67,7 +67,7 @@ so worker-spawned compilers and test binaries do not outlive `lu mock`.
 
 First-run CLI ergonomics in `main.py`:
 - Unknown first word prints `lu mock: unknown command '<word>' (did you mean '<match>'?)`
-  on stderr (checking all 26 names, including hidden ones) and exits `2`.
+  on stderr (checking all 27 names, including hidden ones) and exits `2`.
 - Stray `.cut` positional (`lu mock run PROG.cbl PROG.cut`) appends
   `(to name the test file, use --cut PROG.cut)` to the subcommand usage error.
 - Uncaught `ToolchainNotAvailableError` prints one `lu mock <command>: ...` line and exits `1`.

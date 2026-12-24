@@ -10,6 +10,7 @@ value (a system symbol, resolved on the execution system) is left as coded.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from .model import Job, iter_execution_steps
@@ -28,11 +29,16 @@ def _symbols_mode(value: Any) -> str | None:
     return mode if mode in _SUBSTITUTING_MODES else None
 
 
-def _exported_table(job: Job, values: dict[str, str] | None = None) -> dict[str, str]:
-    """The SET symbols *job* exports (``SYMLIST=*`` exports them all), taken
-    from *values* (default: the job's final SET table)."""
+def _exported_table(
+    job: Job,
+    values: dict[str, str] | None = None,
+    exported_symbols: Iterable[str] | None = None,
+) -> dict[str, str]:
+    """The SET symbols exported for a step (``SYMLIST=*`` exports them all),
+    taken from *values* (default: the job's final SET table)."""
     table = job.set_statements if values is None else values
-    exported = {name.upper() for name in job.exported_symbols}
+    source = job.exported_symbols if exported_symbols is None else exported_symbols
+    exported = {name.upper() for name in source}
     if "*" in exported:
         return dict(table)
     return {k: v for k, v in table.items() if k.upper() in exported}
@@ -42,10 +48,11 @@ def substitute_instream_symbols(job: Job, at_each_step: bool = False) -> None:
     """Substitute exported symbols into every ``SYMBOLS=`` in-stream DD of *job*.
 
     With *at_each_step* (``parse_jcl`` and ``explode_job``, whose steps carry
-    the active symbol values in effect where each was coded), a DD gets the
-    values in effect at its step, as its step's DD operands do; a symbol first
-    set after it is left as coded (#197). Otherwise the job's final SET table
-    is used.
+    the active symbol values and active ``EXPORT SYMLIST=`` list in effect
+    where each was coded), a DD gets the values and export list in effect at
+    its step; a symbol first set or exported after it (or replaced by a later
+    ``EXPORT``) is left as coded (#197). Otherwise the job's final SET table
+    and job-level exported set are used.
     """
     if not job.exported_symbols:
         return
@@ -59,7 +66,10 @@ def substitute_instream_symbols(job: Job, at_each_step: bool = False) -> None:
             if at_each_step
             else None
         )
-        table = _exported_table(job, snapshot)
+        active_exported = (
+            getattr(step, "_active_exported_symbols", None) if at_each_step else None
+        )
+        table = _exported_table(job, snapshot, active_exported)
         if not table:
             continue
         for dd in step.dd_statements:

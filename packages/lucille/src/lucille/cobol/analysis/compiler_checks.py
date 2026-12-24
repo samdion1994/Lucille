@@ -139,7 +139,7 @@ from .bug_patterns import (
 )
 from .context import ProgramContext
 from .program_flow import ProgramFlowReport
-from .unused_variables import collect_declared_items
+from .unused_variables import inherited_data_records
 
 logger = logging.getLogger(__name__)
 
@@ -273,6 +273,7 @@ _UNDECLARED_SECTIONS = frozenset({"SCREEN", "REPORT", "COMMUNICATION"})
 _NUMERIC_LITERAL_RE = re.compile(r"^([+-]?)(\d*)(?:[.,](\d*))?$")
 _QUOTED_RE = re.compile(r"""^(['"])(.*)\1$""", re.DOTALL)
 _HEX_RE = re.compile(r"""^[Xx](['"])([0-9A-Fa-f]*)\1$""")
+_NULL_TERM_RE = re.compile(r"""^[Zz](['"])(.*)\1$""", re.DOTALL)
 _ZERO_LITERAL_RE = re.compile(r"^[+-]?0*(?:[.,]0*)?$")
 _BARE_ZERO_DENOM_RE = re.compile(
     r"^(?:[+-]?0+(?:[.,]0*)?(?![\w.,-])|(?:ZERO|ZEROS|ZEROES)(?![A-Za-z0-9-]))",
@@ -371,13 +372,19 @@ def _quoted(text: str) -> str | None:
 
 
 def _literal_length(text: str) -> int | None:
-    """Bytes a quoted or X'..' literal occupies, None for anything else."""
-    inner = _quoted(text)
+    """Bytes a quoted, X'..' or null-terminated Z'..' literal occupies, None
+    for anything else."""
+    stripped = text.strip()
+    inner = _quoted(stripped)
     if inner is not None:
         return len(inner)
-    match = _HEX_RE.match(text.strip())
+    match = _HEX_RE.match(stripped)
     if match and len(match.group(2)) % 2 == 0:
         return len(match.group(2)) // 2
+    zmatch = _NULL_TERM_RE.match(stripped)
+    if zmatch:
+        quote = zmatch.group(1)
+        return len(zmatch.group(2).replace(quote * 2, quote)) + 1
     return None
 
 
@@ -613,14 +620,24 @@ class CompilerChecks:
 
     def _enclosing_names(self) -> set[str]:
         """Data and file names declared in the programs that contain this
-        one: a contained program sees their GLOBAL items."""
+        one: a contained program sees their GLOBAL items (and OO methods
+        see their FACTORY / OBJECT data)."""
 
         names: set[str] = set()
-        outer = self.ast.enclosing_program
-        while outer is not None:
-            names.update(i.name.upper() for i in collect_declared_items(outer))
-            names.update(_file_names(outer))
-            outer = outer.enclosing_program
+        for _owner, _section, record in inherited_data_records(self.ast):
+            for item in [record, *record.get_all_children()]:
+                if not item.is_filler:
+                    names.add(item.name.upper())
+                for child in item.children:
+                    if isinstance(child, ConditionNameItem):
+                        names.add(child.name.upper())
+                occurs = item.occurs_clause
+                if occurs and occurs.indexed_by:
+                    for idx in occurs.indexed_by:
+                        names.add(str(idx).upper())
+            fd = record.get_metadata("fd_file_name")
+            if fd:
+                names.add(str(fd).upper())
         return names
 
     # -- value-clause --------------------------------------------------------
@@ -795,7 +812,7 @@ class CompilerChecks:
                     ]
                 length = (
                     _literal_length(value)
-                    if value[:2].upper() in ("X'", 'X"')
+                    if value[:2].upper() in ("X'", 'X"', "Z'", 'Z"')
                     else len(value)
                 )
                 if size is not None and length is not None and length > size:
@@ -1353,7 +1370,8 @@ class CompilerChecks:
         for stmt in self.context.statements():
             if not getattr(stmt, "is_corresponding", False):
                 continue
-            if isinstance(stmt, MoveStatement):
+            is_move = isinstance(stmt, MoveStatement)
+            if is_move:
                 sources = [stmt.source]
             else:
                 sources = list(getattr(stmt, "source_operands", None) or [])
@@ -1363,12 +1381,16 @@ class CompilerChecks:
             source = self._item(sources[0])
             if source is None or _is_elementary(source):
                 continue
-            source_names = _corresponding_names(source)
+            source_paths = _corresponding_paths(source)
             for target_text in targets:
                 target = self._item(target_text)
                 if target is None or _is_elementary(target):
                     continue
-                if source_names & _corresponding_names(target):
+                if _has_corresponding_pair(
+                    source_paths,
+                    _corresponding_paths(target),
+                    require_both_elementary=not is_move,
+                ):
                     continue
                 findings.append(
                     _finding(
@@ -1566,23 +1588,45 @@ def _subscript_count(text: str) -> int | None:
     return len(parts) or None
 
 
-def _corresponding_names(group: CobolDataItem) -> set[str]:
-    """Names CORRESPONDING can pair under *group*: subordinate items that
-    are not FILLER, REDEFINES, RENAMES or tables (nor under one)."""
-    names: set[str] = set()
+def _corresponding_paths(group: CobolDataItem) -> dict[tuple[str, ...], bool]:
+    """Relative qualification paths CORRESPONDING can pair under *group*,
+    mapped to whether an eligible item at that path is elementary. Subordinate
+    FILLER, REDEFINES, RENAMES, level-88 or OCCURS items (and anything under
+    them) are excluded."""
+    paths: dict[tuple[str, ...], bool] = {}
 
-    def walk(node: CobolDataItem) -> None:
+    def walk(node: CobolDataItem, prefix: tuple[str, ...]) -> None:
         for child in node.children:
             if not isinstance(child, CobolDataItem) or child.level in (66, 88):
                 continue
-            if child.redefines or child.occurs_clause is not None:
+            if child.is_filler or child.redefines or child.occurs_clause is not None:
                 continue
-            if not child.is_filler:
-                names.add(child.name.upper())
-            walk(child)
+            path = (*prefix, child.name.upper())
+            paths[path] = paths.get(path, False) or _is_elementary(child)
+            walk(child, path)
 
-    walk(group)
-    return names
+    walk(group, ())
+    return paths
+
+
+def _has_corresponding_pair(
+    source_paths: dict[tuple[str, ...], bool],
+    target_paths: dict[tuple[str, ...], bool],
+    *,
+    require_both_elementary: bool,
+) -> bool:
+    """Whether *source_paths* and *target_paths* share at least one relative
+    qualification path that satisfies the COBOL CORRESPONDING elementary rule
+    (both elementary for ADD/SUBTRACT, at least one elementary for MOVE)."""
+    for path in source_paths.keys() & target_paths.keys():
+        s_elem = source_paths[path]
+        t_elem = target_paths[path]
+        if require_both_elementary:
+            if s_elem and t_elem:
+                return True
+        elif s_elem or t_elem:
+            return True
+    return False
 
 
 def _compute_names(expression: str) -> list[str]:

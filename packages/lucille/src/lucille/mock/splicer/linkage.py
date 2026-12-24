@@ -28,6 +28,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from lucille.mock._decimal import localize_move_line
 from lucille.mock._source_edits import comment_and_replace, replace_columns
 from lucille.mock.analysis.linkage import (
     AddressOfSite,
@@ -67,7 +68,7 @@ def neutralize(lines: list[str], program: Any, plan: LinkagePlan) -> list[str]:
     return lines
 
 
-def extra_reset_lines(plan: LinkagePlan) -> list[str]:
+def extra_reset_lines(plan: LinkagePlan, *, decimal_comma: bool = False) -> list[str]:
     """Reset lines for the LINKAGE items `neutralize` folded into
     WORKING-STORAGE -- `reset_move_lines` walks the AST's WORKING-STORAGE
     section directly and would never see them (the transform above edits
@@ -76,11 +77,12 @@ def extra_reset_lines(plan: LinkagePlan) -> list[str]:
     A rebound (BASED) item is first pointed back at its own backing storage
     -- a previous case may have left it addressing the program's storage,
     which the item's reset would otherwise overwrite."""
-    return (
+    lines = (
         rebinding_reset_lines(plan.rebindings)
         + reset_lines_for_items(plan.linkage_items)
         + unbound_reset_lines(plan.unbound)
     )
+    return [localize_move_line(line, decimal_comma) for line in lines]
 
 
 def unbound_reset_lines(names: list[str]) -> list[str]:

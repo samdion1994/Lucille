@@ -222,6 +222,7 @@ READ_COMMANDS: frozenset[str] = frozenset(
         "mock explain",
         "mock dependencies",
         "ask",
+        "defs",
         "cache info",
         "floorplan query",
     }

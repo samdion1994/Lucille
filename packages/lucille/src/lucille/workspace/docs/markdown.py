@@ -75,6 +75,8 @@ def data_use(link: Link) -> tuple[str, str] | None:
         return "CICS file", found[1]
     if link.type == "uses_ims_segment":
         return found[0], _dli_how(link)
+    if link.type == "uses_view" and link.detail.get("table_type") == "writes_table":
+        return found[0], "writes"
     return found
 
 

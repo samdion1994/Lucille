@@ -42,8 +42,11 @@ _WHENEVER_RE = re.compile(
 
 #: SQL verbs the precompiler never follows with a WHENEVER check: they are
 #: declarations, not statements that run and set SQLCODE.
+#: `DECLARE GLOBAL TEMPORARY TABLE` is executable SQL (it creates a session
+#: temporary table and sets SQLCODE), so it stays a boundary site.
 _DECLARATIVE_RE = re.compile(
-    r"^(?:WHENEVER|INCLUDE|DECLARE|BEGIN\s+DECLARE|END\s+DECLARE)\b",
+    r"^(?:WHENEVER|INCLUDE|DECLARE(?!\s+GLOBAL\s+TEMPORARY\s+TABLE\b)"
+    r"|BEGIN\s+DECLARE|END\s+DECLARE)\b",
     re.IGNORECASE,
 )
 

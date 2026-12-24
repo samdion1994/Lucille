@@ -448,7 +448,9 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: classifies unnamed copybook subordinates under copy_groups (via_group).
 #: 34: extensionless HLASM DSECT copybook and definition member sniffing,
 #: control-member auxiliary stamps, and IF/ELSE exclusive temp dataset origins.
-EXTRACT_VERSION = 34
+#: 35: updatable DB2 view write lineage and summaries, IDCAMS ALTER NEWNAME
+#: lineage pairing, and external proc_path/copybook_path auxiliary stamps.
+EXTRACT_VERSION = 35
 
 
 def _members_tag() -> str:

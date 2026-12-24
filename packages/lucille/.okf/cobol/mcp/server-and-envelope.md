@@ -130,7 +130,7 @@ FastMCP does not pretty-print it to 3x size):
     `mcp` SDK): `test_cobol_server.py`, `test_server_wiring.py`,
     `test_mock_server.py`, `test_cobol_session.py`, `test_stdio_drain.py`,
     `test_surface_golden.py`, `test_bug_hunt_1209b.py`,
-    `test_bug_hunt_1210_mcp.py`.
+    `test_bug_hunt_1210_mcp.py`, `test_wave2_mcp_fixes.py`.
 
 ## See also
 

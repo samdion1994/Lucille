@@ -44,7 +44,9 @@ listed in `.importlinter`.
   `MockDirective`, `REAL_ORGANIZATIONS`, internal `real_cics` / `real_ims`).
 - Source/AST-only readers live in `analysis` (`source_map.py`, `io_copy.py`,
   `cics_resp.py` + `_cics_cvda.py`); `analysis` never imports `dsl` (refusal
-  gates receive `suggest_fix` from `engine/checks.py`).
+  gates receive `suggest_fix` from `engine/checks.py`, which also accepts
+  `source_origin` and `cut_origin` so temp copies resolve relative `FROM CSV` /
+  `USE PROFILE` paths against the original suite directory).
 - `.cut` readers live in `dsl` (`cut_names.py`, `stub_expectations.py`,
   `pictures.py`).
 - Zero-import leaf helpers sit at the bottom (`_source_edits.py`,
@@ -117,8 +119,8 @@ listed in `.importlinter`.
 - **`engine.build`:** `BuildOptions.count_targets` passes `--record-expectations`
   count targets; `uses_cics_session` passes `cics_session` to the driver;
   `decimal_point_is_comma(result.ast)` is threaded to
-  `splice_program_with_origins` (and to `broker_working_storage_lines` in
-  `engine.checks.extra_working_storage`).
+  `splice_program_with_origins`, `splicer.linkage.extra_reset_lines`, and
+  `broker_working_storage_lines` (in `engine.checks.extra_working_storage`).
 - **`engine.mainframe_export`:** provenance header cites no repo file,
   delegates inline `*>` splitting to `_lines.split_inline_comment`, wraps long
   `DISPLAY` lines via `_wrap_single_display_line` / `_peel_display_tail`, and

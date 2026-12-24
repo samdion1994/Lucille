@@ -189,7 +189,8 @@ verb token's location first); there is no node factory (removed in R15).
   `_parse_to_default`. Targets are a comma list; targets and the `REPLACING ...
   BY` value fold subscripts / qualifiers (`"TBL ( 1 )"`, `"B OF C"`). The target
   loop also stops at `ALL` / `THEN` / `TO` / a category word / `FILLER`
-  (`_INITIALIZE_PHRASE_STARTS`). Enterprise COBOL 6 phrases: `[[WITH] FILLER]`
+  (`_INITIALIZE_PHRASE_STARTS`; `_REPLACING_CATEGORIES` includes `UTF-8`).
+  Enterprise COBOL 6 phrases: `[[WITH] FILLER]`
   (`with_filler`; WITH optional, #402), `[{ALL | category} [TO] VALUE]`
   (`to_value_category`; the TO-less form used to drop the phrase with a
   warning, `test_initialize_value_without_to.py`), `[THEN] REPLACING ...`, `[THEN] TO DEFAULT`

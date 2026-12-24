@@ -282,8 +282,11 @@ class _StoreRef:
     #: dataset's DD for the origins it carries).
     step_dd: str = ""
     #: What else names this input in its step's ``written_from`` lists: the
-    #: ``#REPROn`` keys of the IDCAMS REPROs that read it by dataset name.
+    #: ``#REPROn`` / ``#ALTERn`` keys of IDCAMS commands naming it by dataset.
     pair_keys: tuple[str, ...] = ()
+    #: True for rename sources (e.g. ``IDCAMS ALTER OLD NEWNAME(NEW)``) that
+    #: only feed outputs explicitly naming one of their ``pair_keys``.
+    paired_only: bool = False
 
     @property
     def in_dd(self) -> str:
@@ -291,9 +294,9 @@ class _StoreRef:
 
     def fed_into(self, written_from: tuple[str, ...]) -> bool:
         """Whether this input feeds an output whose utility pairs it with
-        *written_from* (empty: every input of the step does)."""
+        *written_from* (empty: every non-paired-only input of the step does)."""
         if not written_from:
-            return True
+            return not self.paired_only
         if self.in_dd and self.in_dd in written_from:
             return True
         return not self.step_dd and any(k in written_from for k in self.pair_keys)
@@ -803,18 +806,34 @@ def _segment_store(ctx: _Context, c: RelationConn) -> _StoreRef:
     )
 
 
+def _effective_sql_type(c: RelationConn) -> str:
+    if c.type == USES_VIEW:
+        return str(c.detail.get("table_type") or READS_TABLE)
+    return c.type
+
+
+def _sql_conn_io(
+    ctx: _Context, c: RelationConn
+) -> tuple[list[_StoreRef], list[_StoreRef]]:
+    eff = _effective_sql_type(c)
+    if eff == READS_TABLE:
+        return [_StoreRef(ctx.canonical_table(c.target_name), STORE_DB2)], []
+    if eff == WRITES_TABLE and _sql_is_write_output(c.detail):
+        return [], [_StoreRef(ctx.canonical_table(c.target_name), STORE_DB2)]
+    return [], []
+
+
 def _program_conn_io(
     ctx: _Context, c: RelationConn
 ) -> tuple[list[_StoreRef], list[_StoreRef]]:
     """Inputs and outputs contributed by one non-JCL connection of a program."""
     if c.resolution == SYSTEM:
         return [], []
-    if c.type in (READS_TABLE, USES_VIEW) and c.target_kind in ("table", "view"):
-        return [_StoreRef(ctx.canonical_table(c.target_name), STORE_DB2)], []
-    if c.type == WRITES_TABLE and c.target_kind == "table":
-        if _sql_is_write_output(c.detail):
-            return [], [_StoreRef(ctx.canonical_table(c.target_name), STORE_DB2)]
-        return [], []
+    if c.type in (READS_TABLE, WRITES_TABLE, USES_VIEW) and c.target_kind in (
+        "table",
+        "view",
+    ):
+        return _sql_conn_io(ctx, c)
     if c.type == USES_IMS_SEGMENT and c.target_kind == "ims_segment":
         ref = _segment_store(ctx, c)
         reads, writes = _dli_directions(c.detail)
@@ -962,6 +981,7 @@ def _record_step_conn(ctx: _Context, spec: _StepSpec, c: RelationConn) -> None:
         NAMES_DATASET,
         READS_TABLE,
         WRITES_TABLE,
+        USES_VIEW,
     ):
         spec.dd_conns.append(c)
 
@@ -990,13 +1010,14 @@ def _classify_step_dd(
     where *role* is ``in``, ``out``, ``temp_in`` or ``temp_out``. *prog_dirs*
     (DD -> directions) is how the step's programs open their files, None
     for a utility step."""
-    if c.type in (READS_TABLE, WRITES_TABLE) and c.resolution != SYSTEM:
+    if c.type in (READS_TABLE, WRITES_TABLE, USES_VIEW) and c.resolution != SYSTEM:
+        eff = _effective_sql_type(c)
         table = ctx.canonical_table(c.target_name)
-        if c.type == READS_TABLE:
+        if eff == READS_TABLE:
             key = str(c.detail.get("pair_key") or "")
             keys = (key.upper(),) if key else ()
             return [("in", _StoreRef(table, STORE_DB2, pair_keys=keys))]
-        if _sql_is_write_output(c.detail):
+        if eff == WRITES_TABLE and _sql_is_write_output(c.detail):
             fed = tuple(str(x).upper() for x in c.detail.get("written_from") or ())
             return [("out", _StoreRef(table, STORE_DB2, written_from=fed))]
         return []
@@ -1071,12 +1092,15 @@ def _classify_named_dataset(
     ctx: _Context, c: RelationConn
 ) -> tuple[str, _StoreRef] | None:
     use = str(c.detail.get("use") or "").lower()
-    if use not in ("read", "write"):
+    pair_keys = tuple(str(x).upper() for x in c.detail.get("repro_keys") or ())
+    is_rename_source = use == "delete" and bool(pair_keys)
+    if use not in ("read", "write") and not is_rename_source:
         return None
     dsn = _clean_dataset(c.target_name)
     if not dsn:
         return None
     cmd = str(c.detail.get("command") or "")
+    is_in = use == "read" or is_rename_source
     ref = _StoreRef(
         dsn,
         ctx.dataset_kind(dsn),
@@ -1084,11 +1108,10 @@ def _classify_named_dataset(
         written_from=tuple(str(x).upper() for x in c.detail.get("written_from") or ())
         if use == "write"
         else (),
-        pair_keys=tuple(str(x).upper() for x in c.detail.get("repro_keys") or ())
-        if use == "read"
-        else (),
+        pair_keys=pair_keys if is_in else (),
+        paired_only=is_rename_source,
     )
-    return ("in" if use == "read" else "out"), ref
+    return ("in" if is_in else "out"), ref
 
 
 def _dd_is_write(c: RelationConn) -> bool:
@@ -1199,9 +1222,15 @@ def _dedupe_refs(refs: list[_StoreRef]) -> list[_StoreRef]:
         if at is None:
             seen[key] = len(out)
             out.append(ref)
-        elif not set(ref.pair_keys) <= set(out[at].pair_keys):
+        elif not set(ref.pair_keys) <= set(out[at].pair_keys) or (
+            out[at].paired_only and not ref.paired_only
+        ):
             merged = tuple(sorted({*out[at].pair_keys, *ref.pair_keys}))
-            out[at] = replace(out[at], pair_keys=merged)
+            out[at] = replace(
+                out[at],
+                pair_keys=merged,
+                paired_only=out[at].paired_only and ref.paired_only,
+            )
     return out
 
 
