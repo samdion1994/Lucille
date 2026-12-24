@@ -17,6 +17,7 @@ fixed-format export. See [../cli.md](../cli.md) for the routing table.
 
 - [`debug` (DAP over stdio)](#debug-dap-over-stdio)
 - [`mutate` (mutation testing)](#mutate-mutation-testing)
+- [`improve` (AI mutation-killing test synthesis)](#improve-ai-mutation-killing-test-synthesis)
 - [`export` (z/OS fixed-format build)](#export-zos-fixed-format-build)
 
 ## `debug` (DAP over stdio)
@@ -186,6 +187,50 @@ exits (pure `mutation.operators`, no Docker).
   loop (`analysis/loops.py`, mapped through `source_location_map`). Console prints `!` hints
   plus a skeleton `equivalent.json` snippet (`report._declaration_snippet`) with empty
   `reason`s; `lu mock report` classifies them as `untestable-mutant`.
+
+## `improve` (AI mutation-killing test synthesis)
+
+```
+lu mock improve [SUITE] [--program FILE] [--cut FILE] [-I/--copybook-path DIR ...]
+  [--toolchain auto|docker|native] [--signs native|mainframe] [--timeout S] [-j/--jobs N]
+  [--no-coverage-gate] [--max-mutants N] [--max-cases N] [--max-rounds N] [--batch-size N]
+  [--operators LIST] [--paragraphs LIST] [--out FILE] [--dry-run] [--format text|json]
+  [--engine auto|claude|copilot] [--model MODEL] [--claude PATH] [--copilot PATH] [--ai-timeout S]
+```
+
+`cli/commands/improve.py` (`register_improve`, `_cmd_improve`, lazy imports) orchestrates
+`src/lucille/mock/mutation/improve.py` (`improve_suite`, `ImproveOptions`, `ImproveReport`,
+`MutationJudge` / `DefaultMutationJudge`).
+
+- **Baseline refusal & short-circuit:** parses the existing `.cut` suite (`dsl.parser.parse_cut`),
+  then runs mutation analysis via `mutation/runner.py::run_mutation` (passing optional
+  `mainframe_signs` and `mutant_filter` for `--operators`, `--paragraphs`, `--max-mutants`).
+  Refuses cleanly if the suite is malformed, has any failing baseline case (`excluded_cases`),
+  or produced an incomplete mutation outcome (`errors > 0`). When 0 surviving mutants exist,
+  exits `0` with zero AI CLI calls.
+- **Read-only local AI synthesis (`lucille.core.ai`):** resolves `[ai]` config honoring
+  `--no-config`, `--config`, and `selected_config`, packs surviving mutants into prompt batches
+  using untruncated length estimates against `prompt_budget(engine)` (with Copilot argv
+  overhead), and calls `run_structured` with `allow_read=False` and `IMPROVE_SCHEMA`.
+- **Zero-trust self-verification loop:** every LLM-proposed `TESTCASE` block must pass:
+  1. Collateral-kill check: when earlier kept cases already kill the target mutant, records
+     `collateral_killed` and skips redundant candidates.
+  2. Directive, syntax, and post-parse AST safety gate (`parse_cut` adds exactly 1 unique
+     `TESTCASE`; strips quoted literals and `*>` comments before rejecting suite-level/host-I/O
+     directives; blocks candidate-owned `USE PROFILE`, `USE REAL`, `EXPECT`/`SAVE FILE`,
+     `FROM CSV`, and dangerous verbatim COBOL verbs/control-flow keywords such as `CALL`,
+     `EXEC`, `OPEN`, `ACCEPT`, `COPY`, `THEN`, `END-IF` inside `MOCK` bodies, `MOVE`, `EXPECT`,
+     and `ROWS`/`TERMINAL` values).
+  3. Unmutated baseline run (`_run_suite_once` on the cumulative suite in an isolated temp dir,
+     passing `cut_origin` so relative `FROM CSV` / `USE PROFILE` still resolve) — must pass.
+  4. Independent target mutant kill check (`_run_one_mutant` against original baseline + this
+     candidate alone) — kept only when `status` is `killed` or `timeout`.
+- **Atomic & symlink-safe output:** `--dry-run` previews verified cases without writing;
+  otherwise `_check_safe_write_path` runs fail-fast up front and before atomic write, refusing
+  any symlink component along the lexical ancestor chain (or path escape) before
+  `lucille.core.atomic_write.write_text` writes the updated suite preserving CRLF/LF endings.
+  `--format json` / `--json` guarantees a single JSON object on stdout including on `ConfigError`,
+  `SourceEncodingError`, and `ToolchainNotAvailableError`.
 
 ## `export` (z/OS fixed-format build)
 

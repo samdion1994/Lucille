@@ -483,6 +483,7 @@ def run_static_checks(
     case_positions: list[int] | None = None,
     *,
     source_origin: Path | None = None,
+    cut_origin: Path | None = None,
     real_cics: bool = False,
     real_ims: bool = False,
 ) -> StaticCheckResult:
@@ -508,6 +509,7 @@ def run_static_checks(
         model_rebinds,
         case_positions,
         source_origin=source_origin,
+        cut_origin=cut_origin,
         real_cics=real_cics,
         real_ims=real_ims,
     )
@@ -550,6 +552,7 @@ class _StaticChecks:
     model_rebinds: bool
     case_positions: list[int] | None
     source_origin: Path | None = None
+    cut_origin: Path | None = None
     real_cics: bool = False
     real_ims: bool = False
     out: StaticCheckResult = field(default_factory=StaticCheckResult)
@@ -760,10 +763,11 @@ class _StaticChecks:
         # the program's PICTUREs, so every later check sees ordinary rows.
         from lucille.mock.engine.csv_rows import resolve_csv_rows
 
+        csv_root = (self.cut_origin or cut_path).parent
         return self._stop(
             resolve_csv_rows(
                 suite,
-                cut_path.parent,
+                csv_root,
                 self.parse_result.ast,
                 decimal_comma=is_decimal_comma,
             )
@@ -853,9 +857,10 @@ class _StaticChecks:
         from lucille.mock.engine.profiles import apply_profiles
         from lucille.mock.project.config import load_config
 
-        cfg = load_config(self.cut_path.parent)
+        origin_cut = self.cut_origin or self.cut_path
+        cfg = load_config(origin_cut.parent)
         problems, notes, active = apply_profiles(
-            self.suite, cfg.profiles, self.cut_path.resolve().parent
+            self.suite, cfg.profiles, origin_cut.resolve().parent
         )
         self.out.notes.extend(notes)
         self.out.active_profiles.extend(active)
@@ -867,7 +872,7 @@ class _StaticChecks:
 
         return resolve_csv_rows(
             self.suite,
-            self.cut_path.parent,
+            origin_cut.parent,
             self.parse_result.ast,
             decimal_comma=decimal_point_is_comma(self.parse_result.ast),
         )
@@ -1735,6 +1740,7 @@ def _run_static_checks(
     case_positions: list[int] | None = None,
     *,
     source_origin: Path | None = None,
+    cut_origin: Path | None = None,
     real_cics: bool = False,
     real_ims: bool = False,
 ) -> StaticCheckResult:
@@ -1748,6 +1754,7 @@ def _run_static_checks(
         model_rebinds,
         case_positions,
         source_origin=source_origin,
+        cut_origin=cut_origin,
         real_cics=real_cics,
         real_ims=real_ims,
     )

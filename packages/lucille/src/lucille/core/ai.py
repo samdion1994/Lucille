@@ -589,7 +589,7 @@ def _parse_claude_output(
         fallback = parse_json_object(stdout)
         if fallback is not None:
             return fallback, None
-    if events and returncode == 0:
+    if returncode == 0:
         raise AIError("Claude Code returned non-JSON output", code="invalid_output")
     msg = stderr.strip() or f"Claude Code exited with code {returncode}"
     raise AIError(msg, code=fail_code(msg))

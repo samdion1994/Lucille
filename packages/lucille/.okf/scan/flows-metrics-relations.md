@@ -50,7 +50,7 @@ Schema 12 stores directed store-to-store edges in `data_relations(source_name, s
 Promoted from `lucille.workspace.testdata` (`plan.py`, `build.py`, `match.py`) so `lu testdata` (EBCDIC/ASCII) and `lu mock app init` (ASCII) share key-linked data generation without coupling `workspace` and `mock`:
 
 * Plans record layouts from `COBOL_DATASET_READS`, `data_items`, `file_io_manifest` (`RECORD KEY` and FD `RECORD CONTAINS`), and `field_flows`; links keys via batch `MOVE`/`MOVE CORRESPONDING`, `CALL USING` (propagating callee modifications via `_reached_changes`), `SORT`/`MERGE`/`RELEASE`/`RETURN`, CICS `RIDFLD` (including REDEFINES and AIX-to-base), and `Plan.paths` (`AlternatePath` for `DEFINE PATH` + `DEFINE AIX`).
-* Enforces digit-only fields (`use_digits`, surviving `--mask` unless a link supplies non-digits), settles unique primary and alternate keys in rounds (`_settle_alternates`, `_encoded_repair`, `_repoint_links`) without breaking applied links or varying record keys, and decodes sources via `discover.decode` (supporting cp037) with `split_source_lines`.
+* Enforces digit-only fields (`use_digits`, surviving `--mask` unless a link supplies non-digits), optionally applies validated non-key `row_overrides` (`_apply_row_overrides`) onto initial rows before key-linking, masking, and encoding (`build(..., row_overrides=)` keeps default deterministic output unchanged when `None`), settles unique primary and alternate keys in rounds (`_settle_alternates`, `_encoded_repair`, `_repoint_links`) without breaking applied links or varying record keys, and decodes sources via `discover.decode` (supporting cp037) with `split_source_lines`.
 
 ## Tests
 

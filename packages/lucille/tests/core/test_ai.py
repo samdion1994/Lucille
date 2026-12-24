@@ -536,3 +536,9 @@ def test_run_structured_claude_and_copilot(
             cwd=tmp_path,
         )
     assert val_err.value.code == "cli_error"
+
+
+def test_parse_claude_output_zero_exit_plain_non_json() -> None:
+    with pytest.raises(ai.AIError, match="non-JSON output") as exc_info:
+        ai._parse_claude_output("plain non-json text\n", "", 0)
+    assert exc_info.value.code == "invalid_output"

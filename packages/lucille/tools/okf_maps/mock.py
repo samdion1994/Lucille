@@ -240,6 +240,10 @@ OKF_MAP: list[tuple[str, list[str]]] = [
         [".okf/mock/cli/debug-mutate-export.md"],
     ),
     (
+        "src/lucille/mock/cli/commands/improve.py",
+        [".okf/mock/cli/debug-mutate-export.md"],
+    ),
+    (
         "src/lucille/mock/cli/commands/export.py",
         [".okf/mock/cli/debug-mutate-export.md"],
     ),

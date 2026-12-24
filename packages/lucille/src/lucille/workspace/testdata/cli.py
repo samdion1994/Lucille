@@ -36,8 +36,11 @@ from typing import Any
 
 from lucille.cobol import api as cobol_api
 from lucille.core import workdir
+from lucille.core.ai import AIError, add_ai_flags, resolve_ai_config
+from lucille.core.config import ConfigError
 from lucille.core.paths import is_within_directory
 from lucille.scan import api as scan_api
+from lucille.workspace.testdata import ai_values as ai_values_module
 from lucille.workspace.testdata import build as build_module
 from lucille.workspace.testdata import plan as plan_module
 
@@ -119,6 +122,27 @@ def _parser(prog: str) -> argparse.ArgumentParser:
     parser.add_argument(
         "--format", choices=("text", "json"), default="text", help="output format"
     )
+    parser.add_argument(
+        "--ai",
+        action="store_true",
+        help="synthesize rule-targeted and domain-realistic field values from "
+        "scanned business rules and copybook layouts using the configured "
+        "local AI CLI (cached under <out>/.cache/ai-values.json)",
+    )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="with --ai, bypass <out>/.cache/ai-values.json and regenerate values",
+    )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=ai_values_module.DEFAULT_BATCH_SIZE,
+        metavar="N",
+        help="datasets per AI CLI call with --ai "
+        f"(default: {ai_values_module.DEFAULT_BATCH_SIZE})",
+    )
+    add_ai_flags(parser)
     return parser
 
 
@@ -162,9 +186,14 @@ def _paths(plan: plan_module.Plan, result: build_module.Result) -> list[dict[str
 
 
 def report(
-    out: Path, plan: plan_module.Plan, result: build_module.Result, args: Any
+    out: Path,
+    plan: plan_module.Plan,
+    result: build_module.Result,
+    args: Any,
+    *,
+    ai_report: ai_values_module.AIValuesReport | None = None,
 ) -> dict[str, Any]:
-    return {
+    out_report: dict[str, Any] = {
         "out": str(out),
         "readme": str(out / "README.md"),
         "rows": args.rows,
@@ -189,6 +218,9 @@ def report(
         "notes": _file_named(result.notes, result),
         "digits": _file_named(result.digits, result),
     }
+    if ai_report is not None:
+        out_report["ai"] = ai_report.to_dict()
+    return out_report
 
 
 def _file_named(lines: list[str], result: build_module.Result) -> list[str]:
@@ -326,7 +358,70 @@ def _ebcdic_intro(rep: dict[str, Any]) -> list[str]:
     ]
 
 
-def readme(rep: dict[str, Any]) -> str:
+def _safe_md(text: str) -> str:
+    clean = " ".join(text.split())
+    return (
+        clean.replace("\\", "\\\\")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("|", "\\|")
+        .replace("[", "\\[")
+        .replace("]", "\\]")
+        .replace("`", "'")
+    )
+
+
+def _ai_label(ai: dict[str, Any]) -> str:
+    engine = str(ai.get("engine") or "ai")
+    model = ai.get("model")
+    raw = f"{engine} / {model}" if model else engine
+    return " ".join(raw.replace("`", "").split())
+
+
+def _ai_section(
+    rep: dict[str, Any],
+    ai_report: ai_values_module.AIValuesReport | None = None,
+) -> list[str]:
+    ai = rep.get("ai")
+    if not isinstance(ai, dict):
+        return []
+    label = _ai_label(ai)
+    lines = [
+        "## AI-synthesized rule scenarios",
+        "",
+        f"Rule-targeted non-key field values were proposed via `{label}` "
+        f"({ai['datasets_enriched']} dataset(s) enriched, {ai['cached']} cached, "
+        f"{ai['scenarios_applied']} scenario(s) applied, "
+        f"{ai['values_accepted']} accepted, {ai['values_rejected']} rejected) "
+        "and verified against Lucille's copybook layouts. Keys, cross-file "
+        "links, PII masking, and fixed-length encoding stayed deterministic.",
+        "",
+    ]
+    scenarios_map = ai_report.scenarios_by_dataset if ai_report is not None else {}
+    if scenarios_map:
+        lines += [
+            "| Dataset | Row | Rule ref | Description | Fields |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        for dataset in sorted(scenarios_map):
+            for row_num, scenario in enumerate(scenarios_map[dataset], start=1):
+                field_pairs = ", ".join(
+                    f"{_safe_md(k)}={_safe_md(v)}" for k, v in scenario.fields.items()
+                )
+                lines.append(
+                    f"| `{_safe_md(dataset)}` | {row_num} | "
+                    f"{_safe_md(scenario.rule_ref)} | "
+                    f"{_safe_md(scenario.description)} | {field_pairs} |"
+                )
+        lines.append("")
+    return lines
+
+
+def readme(
+    rep: dict[str, Any],
+    *,
+    ai_report: ai_values_module.AIValuesReport | None = None,
+) -> str:
     files = rep["files"]
     ascii_files = rep.get("encoding", EBCDIC) == ASCII
     lines = [
@@ -350,6 +445,7 @@ def readme(rep: dict[str, Any]) -> str:
             "job: upload it only to start from it.",
             "",
         ]
+    lines += _ai_section(rep, ai_report)
     if rep["linked"]:
         lines += [
             "## Fields that agree across files",
@@ -391,8 +487,18 @@ def readme(rep: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _check_safe_output(out: Path) -> None:
+    """Refuse symlinks on *out* or any top-level path ``lu testdata`` writes."""
+    ai_values_module.check_safe_dir(out)
+    for name in ("README.md", MANIFEST, "readable"):
+        if (out / name).is_symlink():
+            raise OSError(f"refusing to follow symlink under {out}: {name}")
+
+
 def _blocked(out: Path) -> bool:
     page = out / "README.md"
+    if page.is_symlink():
+        return True
     if not page.exists():
         return False
     try:
@@ -402,21 +508,32 @@ def _blocked(out: Path) -> bool:
         return True
 
 
-def write(out: Path, result: build_module.Result, rep: dict[str, Any]) -> None:
+def write(
+    out: Path,
+    result: build_module.Result,
+    rep: dict[str, Any],
+    *,
+    ai_report: ai_values_module.AIValuesReport | None = None,
+) -> None:
     """The files, then ``testdata.json`` last: the old one goes first, so a
     run that stops part way leaves no manifest that vouches for files it
     did not finish (``lu mock screens`` trusts what the manifest says)."""
+    _check_safe_output(out)
     earlier = _earlier_files(out)
     (out / MANIFEST).unlink(missing_ok=True)
     _remove_earlier(out, earlier, {file_name(t.layout) for t in result.tables})
     (out / "readable").mkdir(parents=True, exist_ok=True)
     for table in result.tables:
         name = file_name(table.layout)
-        (out / name).write_bytes(table.raw)
-        (out / "readable" / f"{name}.csv").write_text(
-            table.data.to_csv(), encoding="utf-8", newline=""
-        )
-    (out / "README.md").write_text(readme(rep), encoding="utf-8", newline="\n")
+        data_file = out / name
+        csv_file = out / "readable" / f"{name}.csv"
+        if data_file.is_symlink() or csv_file.is_symlink():
+            raise OSError(f"refusing to follow symlink under {out}: {name}")
+        data_file.write_bytes(table.raw)
+        csv_file.write_text(table.data.to_csv(), encoding="utf-8", newline="")
+    (out / "README.md").write_text(
+        readme(rep, ai_report=ai_report), encoding="utf-8", newline="\n"
+    )
     (out / MANIFEST).write_text(
         json.dumps(manifest(rep), indent=2) + "\n", encoding="utf-8", newline="\n"
     )
@@ -478,6 +595,19 @@ def _link_place(link: dict[str, Any]) -> str:
     return f"{source[0]} byte {source[1] + 1} -> {target[0]} byte {target[1] + 1}"
 
 
+def _ai_text_lines(rep: dict[str, Any]) -> list[str]:
+    ai = rep.get("ai")
+    if not isinstance(ai, dict):
+        return []
+    model = f" ({ai['model']})" if ai.get("model") else ""
+    return [
+        f"AI values ({ai['engine']}{model}): "
+        f"{ai['datasets_enriched']} dataset(s) enriched "
+        f"({ai['cached']} cached), {ai['scenarios_applied']} scenario(s) applied "
+        f"({ai['values_accepted']} accepted, {ai['values_rejected']} rejected)"
+    ]
+
+
 def _text(rep: dict[str, Any]) -> str:
     count = len(rep["files"])
     lines = [f"wrote {count} file{'' if count == 1 else 's'} to {rep['out']}"]
@@ -487,6 +617,7 @@ def _text(rep: dict[str, Any]) -> str:
             f"  {e['file']}: {e['records']} records of {e['record_length']} bytes"
             f"{key}, from {e['record']} in {e['program']}"
         )
+    lines += _ai_text_lines(rep)
     if rep["linked"]:
         lines.append(
             f"fields that take their values from another file: {len(rep['linked'])}"
@@ -549,7 +680,77 @@ def _check_output(
     return None
 
 
-def _run(con: scan_api.DbConnection, args: argparse.Namespace, prog: str) -> int:
+def _synthesize_ai(
+    plan: plan_module.Plan,
+    ai_context: ai_values_module.DBContext | None,
+    out: Path,
+    args: argparse.Namespace,
+) -> tuple[
+    dict[str, list[dict[int, str]]] | None,
+    ai_values_module.AIValuesReport | None,
+]:
+    if not args.ai:
+        return None, None
+    repo_dir = plan.root if plan.root else Path(args.repo or ".").resolve()
+    ai_cfg = resolve_ai_config(
+        start_dir=repo_dir,
+        engine=args.engine,
+        model=args.model,
+        claude=args.claude,
+        copilot=args.copilot,
+        timeout=args.ai_timeout,
+    )
+    ai_plan = ai_values_module.synthesize_values(
+        plan,
+        ai_context or ai_values_module.DBContext(),
+        out,
+        repo_dir,
+        ai_cfg,
+        rows=args.rows,
+        seed=args.seed,
+        use_cache=not args.no_cache,
+        batch_size=args.batch_size,
+    )
+    return ai_plan.row_overrides, ai_plan.report
+
+
+def _redact_masked_scenarios(
+    ai_report: ai_values_module.AIValuesReport | None,
+    result: build_module.Result,
+) -> None:
+    """Replace PII field values with ``(masked)`` in README provenance under ``--mask``."""
+    if ai_report is None or not ai_report.scenarios_by_dataset:
+        return
+    pii_by_dataset: dict[str, set[str]] = {}
+    for table in result.tables:
+        found = cobol_api.classify_fields(table.data.fields)
+        if found:
+            pii_by_dataset[table.layout.dataset] = {
+                str(table.data.fields[idx].column) for idx in found
+            }
+    for dataset, scenarios in list(ai_report.scenarios_by_dataset.items()):
+        pii_cols = pii_by_dataset.get(dataset)
+        if not pii_cols:
+            continue
+        ai_report.scenarios_by_dataset[dataset] = [
+            ai_values_module.AppliedScenario(
+                rule_ref=s.rule_ref,
+                description=s.description,
+                fields={
+                    k: "(masked)" if k in pii_cols else v for k, v in s.fields.items()
+                },
+                overrides=s.overrides,
+            )
+            for s in scenarios
+        ]
+
+
+def _run(
+    plan: plan_module.Plan,
+    ai_context: ai_values_module.DBContext | None,
+    args: argparse.Namespace,
+    prog: str,
+) -> int:
     out = Path(args.out)
     if args.out == DEFAULT_OUT:
         workdir.note_old_output(
@@ -562,6 +763,7 @@ def _run(con: scan_api.DbConnection, args: argparse.Namespace, prog: str) -> int
     bad = _check_output(out, (), args, prog)
     if bad is not None:
         return bad
+    _check_safe_output(out)
     if _blocked(out):
         print(
             f"{prog}: {out} holds a README.md `lu testdata` did not write: "
@@ -569,13 +771,7 @@ def _run(con: scan_api.DbConnection, args: argparse.Namespace, prog: str) -> int
             file=sys.stderr,
         )
         return 2
-    if args.repo is not None:
-        root: Path | None = Path(args.repo).resolve()
-    elif args.db is None:
-        root = Path(".").resolve()
-    else:
-        root = None
-    plan = plan_module.load(con, root)
+    row_overrides, ai_report = _synthesize_ai(plan, ai_context, out, args)
     if args.mask:
         # the same seed writes the same masked files (card stand-ins too)
         cobol_api.set_mask_key(
@@ -587,8 +783,11 @@ def _run(con: scan_api.DbConnection, args: argparse.Namespace, prog: str) -> int
         args.seed,
         mask_pii=bool(args.mask),
         charset=build_module.ASCII if args.encoding == ASCII else build_module.EBCDIC,
+        row_overrides=row_overrides,
     )
-    rep = report(out, plan, result, args)
+    if args.mask:
+        _redact_masked_scenarios(ai_report, result)
+    rep = report(out, plan, result, args, ai_report=ai_report)
     if not result.tables:
         print(
             f"{prog}: nothing to generate: no COBOL program of this scan reads "
@@ -601,7 +800,7 @@ def _run(con: scan_api.DbConnection, args: argparse.Namespace, prog: str) -> int
     bad = _check_output(out, [file_name(t.layout) for t in result.tables], args, prog)
     if bad is not None:
         return bad
-    write(out, result, rep)
+    write(out, result, rep, ai_report=ai_report)
     print(json.dumps(rep, indent=2) if args.format == "json" else _text(rep))
     return 0
 
@@ -629,6 +828,38 @@ def _foreign_scan(con: Any, args: Any) -> str | None:
     )
 
 
+def _validate_ai_args(args: argparse.Namespace, prog: str) -> int | None:
+    if args.no_cache and not args.ai:
+        print(f"{prog}: --no-cache requires --ai", file=sys.stderr)
+        return 2
+    if args.batch_size <= 0:
+        print(f"{prog}: --batch-size must be a positive integer", file=sys.stderr)
+        return 2
+    return None
+
+
+def _load_snapshot(
+    con: scan_api.DbConnection, args: argparse.Namespace, prog: str
+) -> tuple[plan_module.Plan, ai_values_module.DBContext | None] | int:
+    # one snapshot: on PostgreSQL each SELECT would see the latest scan;
+    # whose scan it is is checked in it, so the scan checked is the one
+    # planned from; the DB connection closes before any AI calls or writes.
+    with scan_api.read_snapshot(con):
+        foreign = _foreign_scan(con, args)
+        if foreign is not None:
+            print(f"{prog}: {foreign}", file=sys.stderr)
+            return 2
+        if args.repo is not None:
+            root: Path | None = Path(args.repo).resolve()
+        elif args.db is None:
+            root = Path(".").resolve()
+        else:
+            root = None
+        plan = plan_module.load(con, root)
+        ai_context = ai_values_module.load_db_context(con, plan) if args.ai else None
+        return plan, ai_context
+
+
 def main(argv: Sequence[str], prog: str = "lu testdata") -> int:
     """Run ``lu testdata``."""
     try:
@@ -648,25 +879,28 @@ def main(argv: Sequence[str], prog: str = "lu testdata") -> int:
                 file=sys.stderr,
             )
             return 2
+    bad_ai = _validate_ai_args(args, prog)
+    if bad_ai is not None:
+        return bad_ai
     con = scan_api.open_metrics_database(args.db, args.repo or ".")
     if isinstance(con, str):
         print(f"{prog}: {con}", file=sys.stderr)
         return 2
     try:
-        # one snapshot: on PostgreSQL each SELECT would see the latest scan;
-        # whose scan it is is checked in it, so the scan checked is the one
-        # planned from
-        with scan_api.read_snapshot(con):
-            foreign = _foreign_scan(con, args)
-            if foreign is not None:
-                print(f"{prog}: {foreign}", file=sys.stderr)
-                return 2
-            return _run(con, args, prog)
+        loaded = _load_snapshot(con, args, prog)
     except scan_api.DB_ERRORS as exc:
         print(f"{prog}: cannot read the database: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        con.close()
+    if isinstance(loaded, int):
+        return loaded
+    plan, ai_context = loaded
+    try:
+        return _run(plan, ai_context, args, prog)
+    except (AIError, ConfigError) as exc:
+        print(f"{prog}: {exc}", file=sys.stderr)
         return 2
     except OSError as exc:
         print(f"{prog}: cannot write {args.out}: {exc}", file=sys.stderr)
         return 2
-    finally:
-        con.close()

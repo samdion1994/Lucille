@@ -2,15 +2,15 @@
 
 `lu mock <subcommand> [options]`. `lu mock --help` describes six:
 `setup`, `init`, `run`, `report`, `app`, `screens`. It names the rest on
-one line: `generate`, `lint`, `suites`, `affected`, `mutate`, `job`,
-`datasets`, `carve`, `dependencies`, `explain`, `export`, `clean`,
+one line: `generate`, `lint`, `suites`, `affected`, `mutate`, `improve`,
+`job`, `datasets`, `carve`, `dependencies`, `explain`, `export`, `clean`,
 `skills`, `dashboard`. `fixtures`, `debug`, `journal` and `runner` are for
 editors, assistants and the LegacyLens backend, and `doctor` (now `setup
 --check`) and `collect` (now `suites --cases`) are retired: no help lists
 these six, but every one still runs and is documented below. Running
 `lu mock` with no subcommand prints help and exits 2.
 
-Only `setup`, `run`, `init`, `debug`, and `mutate` need a GnuCOBOL
+Only `setup`, `run`, `init`, `debug`, `mutate`, and `improve` need a GnuCOBOL
 toolchain: GnuCOBOL 3.2 or later on this machine by default (nothing is
 downloaded; `lu mock setup` says what to install when there is none), or
 the `lucille-cobc-<tag>` Docker container with `LUCILLE_MOCK_TOOLCHAIN=docker`.
@@ -59,9 +59,9 @@ languages:
   --execute`, `app run`) pass the choice on.
 - `--format text|json` (default `text`) on every command that can print
   JSON (`setup --check`, `suites`, `affected`, `generate`, `run`, `lint`,
-  `collect`, `dependencies`, `explain`, `doctor`, `carve`, `app diff`,
-  `screens`, `skills mode`); `--json` is the permanent short form of
-  `--format json`.
+  `improve`, `collect`, `dependencies`, `explain`, `doctor`, `carve`,
+  `app diff`, `screens`, `skills mode`); `--json` is the permanent short
+  form of `--format json`.
 - `--copybook-path DIR` is repeatable everywhere; giving none uses the
   config file's list.
 - `-j N` / `--jobs N` (at least 1) and `-v` / `--verbose` mean the same on
@@ -411,6 +411,46 @@ restarted and retried once, then reported as
 score covers fewer mutants than were generated. A complete run also saves
 its result as `.lucille/<cut stem>.mutation.json` for
 `lu mock report --mutate` to reuse.
+
+## `lu mock improve`
+
+```bash
+lu mock improve <suite.cut> [options]
+```
+
+Closed-loop, self-verifying mutation-killing test synthesizer: runs baseline
+mutation analysis, asks the configured local AI CLI (Claude Code or GitHub
+Copilot via `lucille.core.ai`) for candidate `.cut` `TESTCASE` blocks targeting
+surviving mutants, and keeps **only** cases that parse cleanly, pass against
+the unmutated program in GnuCOBOL, and kill their target mutant. Refuses on a
+broken baseline and short-circuits with zero AI calls when 0 mutants survive.
+
+| Option | Default | Description |
+|---|---|---|
+| `suite` (positional) | inferred | Path to the `.cut` test suite to improve (or COBOL program whose sibling `.cut` is improved). |
+| `--program FILE` | inferred | Explicit COBOL program path (inferred from `suite` when omitted). |
+| `--cut FILE` | inferred | Explicit `.cut` suite path (when passing a COBOL program positionally). |
+| `-I`, `--copybook-path DIR` (repeatable) | none | Directory to search for copybooks. |
+| `--extra-copybook-path DIR` (repeatable) | none | Extra directory searched after `--copybook-path` / config paths. |
+| `--toolchain {auto,docker,native}` | env/auto | Override `LUCILLE_MOCK_TOOLCHAIN` for this run. |
+| `--signs {native,mainframe}` | `native` | Signed DISPLAY representation (same meaning as `run --signs`). |
+| `--timeout SECONDS` | `15` | Per-run execution timeout in seconds. |
+| `-j`, `--jobs N` | `1` | Run N baseline mutants in parallel. |
+| `--no-coverage-gate` | gate on | Build and run every mutant instead of coverage-gating uncovered lines. |
+| `--max-mutants N` | unlimited | Cap on generated mutants evaluated. |
+| `--max-cases N` | `5` | Maximum new verified `.cut` test cases to keep per run. |
+| `--max-rounds N` | `1` | Maximum AI synthesis rounds over remaining surviving mutants. |
+| `--batch-size N` | `5` | Maximum surviving mutants per AI prompt batch. |
+| `--operators LIST` | all | Comma-separated mutation operators (`rel-swap`, `arith-verb-swap`, `move-literal`, `boundary-literal`, `stmt-delete`). |
+| `--paragraphs LIST` | all | Comma-separated paragraph/section names to restrict mutation analysis. |
+| `--out FILE` | in-place | Write the improved `.cut` suite to `FILE` instead of updating `suite` atomically in place. |
+| `--dry-run` | off | Preview verified generated cases without writing any `.cut` file. |
+| `--format {text,json}` / `--json` | `text` | Print one structured JSON report on stdout instead of text. |
+| `--engine {auto,claude,copilot}` | `auto` | AI CLI engine; overrides `[ai] engine` and `$LUCILLE_AI_ENGINE`. |
+| `--model MODEL` | config | Model passed to the AI CLI; overrides `[ai] model` and `$LUCILLE_AI_MODEL`. |
+| `--claude PATH` | auto | Path to the Claude Code CLI. |
+| `--copilot PATH` | auto | Path to the GitHub Copilot CLI. |
+| `--ai-timeout SECONDS` | `300` | Timeout per AI CLI invocation. |
 
 ## `lu mock suites`
 
