@@ -1228,6 +1228,11 @@
       if (!scroll || !scroll.clientWidth) return;
       const availW = scroll.clientWidth - 28;
       const svgEl = scroll.querySelector('svg');
+      const focusTop = () => {
+        if (!centerPos) return 0;
+        const focalY = centerPos.y * state.zoom + 14;
+        return focalY > 160 ? Math.max(0, Math.round(focalY - 120)) : 0;
+      };
       // Auto-fit diagrams that are moderately wider than the scroll box while keeping text readable;
       // for very wide multi-hop diagrams, stay readable and center on the selected store card.
       if (availW > 0 && width > availW && state.zoom === 1 && !state.userZoomed && svgEl && typeof svgEl.setAttribute === 'function') {
@@ -1239,7 +1244,7 @@
           const pctSpan = $('#zl-lin-zfit span');
           if (pctSpan) pctSpan.textContent = `${Math.round(state.zoom * 100)}%`;
           scroll.scrollLeft = 0;
-          scroll.scrollTop = 0;
+          scroll.scrollTop = focusTop();
           return;
         }
       }
@@ -1250,7 +1255,7 @@
       } else {
         scroll.scrollLeft = 0;
       }
-      scroll.scrollTop = 0;
+      scroll.scrollTop = focusTop();
     };
     if (keep) [scroll.scrollLeft, scroll.scrollTop] = keep;
     else if (scroll) {

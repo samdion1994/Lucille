@@ -1339,13 +1339,13 @@
       }
     });
     input.addEventListener('input', () => {
-      if (!String(input.value || '').trim() && impactState.target) {
-        impactState.target = '';
+      if (!String(input.value || '').trim() && impactState.target !== '' && impactState.target != null) {
+        impactState.target = null;
         draw();
       }
     });
     clearBtn?.addEventListener('click', () => {
-      impactState.target = '';
+      impactState.target = null;
       input.value = '';
       draw();
       input.focus?.();
