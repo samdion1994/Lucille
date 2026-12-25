@@ -117,6 +117,7 @@ COMMANDS: tuple[str, ...] = (
     "mock journal",
     "mock clean",
     "mock mutate",
+    "mock improve",
     "mock export",
     "mock fixtures",
     "mock setup",

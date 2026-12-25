@@ -168,7 +168,8 @@ JCL tools import `lucille.jcl` at call time and read JCL through
     incl. `--summary-file` and `--cache-dir` via `_writes()` using cached
     `--help` option resolution `_parse_options()` / `_parse_valued()`, allows
     `--help`/`-h` before `--`) and `run_write_command` (`destructiveHint=True`,
-    `_WRITES_FILES`, any `COMMANDS` entry). Both run `python -P -m lucille ARGS`
+    `_WRITES_FILES`, any `COMMANDS` entry, including write/AI commands such as
+    `mock improve`, `floorplan describe`, and `testdata`). Both run `python -P -m lucille ARGS`
     (timeout up to `MAX_TIMEOUT` 3600 s). `NOT_SERVED` excludes daemons and
     global cache clears (`mcp`, `floorplan serve`, `mock dashboard`/`debug`/
     `runner`, `cache clear`); `PREFER` maps CLI commands to typed tools.

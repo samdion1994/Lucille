@@ -73,6 +73,7 @@ class TestEveryCommandIsCovered:
     def test_read_commands_are_offered_commands(self) -> None:
         assert READ_COMMANDS <= set(COMMANDS)
         assert "scan" not in READ_COMMANDS and "jcl lint" in READ_COMMANDS
+        assert "mock improve" in COMMANDS and "mock improve" not in READ_COMMANDS
 
     def test_each_preferred_tool_exists(self) -> None:
         mock_tools = {n for n in vars(MockyTools) if not n.startswith("_")}
@@ -156,6 +157,7 @@ class TestRunCommand:
         [
             (["scan", "."], "run_write_command"),
             (["mock", "run", "A.cbl"], "run_write_command"),
+            (["mock", "improve", "A.cut"], "run_write_command"),
             # outside the workspace root: refused by both tools
             (["cache", "clear"], "not offered"),
             (["cache", "clear", "--all"], "not offered"),
