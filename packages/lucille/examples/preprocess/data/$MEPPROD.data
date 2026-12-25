@@ -1,0 +1,8 @@
+# File-AID batch card for the scan-speed JCL sample.
+* Replace template parameters in JCL SET statements and SYSIN data.
+EA=(1,0,C'@ENV@',C'PROD')
+EA=(1,0,C'@REGION@',C'2M')
+EA=(1,0,C'@HLQ@',C'PROD')
+EA=(1,0,C'@RUNMODE@',C'NIGHT')
+EA=(1,0,C'@OWNER@',C'OPS')
+EA=(1,0,C'@STREAM@',C'BATCH')

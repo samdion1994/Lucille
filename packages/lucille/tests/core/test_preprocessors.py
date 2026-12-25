@@ -457,21 +457,14 @@ def test_a_slow_call_is_logged(
         root / "j.jcl"
     )
 
+
 def test_scan_speed_fileaid_sample() -> None:
-    """The preprocess benchmark sample has 240 jobs and a valid fixed card."""
-    root = EXAMPLES / "scan-speed"
-    jobs = sorted((root / "jcl").glob("*.jcl"))
-    assert len(jobs) >= 200
+    """The examples application includes its generated JCL fixture and File-AID hook."""
+    root = EXAMPLES.parent
+    jobs = sorted((root / "jcl" / "scan-speed").glob("*.jcl"))
+    assert len(jobs) == 1187
 
-    spec = importlib.util.spec_from_file_location(
-        "scan_speed_fileaid", root / "tools" / "fileaid_sysin.py"
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-
-    text = jobs[0].read_text(encoding="utf-8")
-    rewritten = module.preprocess(text, str(jobs[0]))
-    assert rewritten is not None
-    assert "@ENV@" not in rewritten
-    assert "SET ENV=PROD" in rewritten
+    text = read_source(jobs[0])
+    assert "@ENV@" not in text
+    assert "SET ENV=PROD" in text
+    assert "@ENV@" in jobs[0].read_text(encoding="utf-8")

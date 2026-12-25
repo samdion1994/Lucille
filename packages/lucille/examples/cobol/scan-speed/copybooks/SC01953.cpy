@@ -1,0 +1,1 @@
+       01 CP01953-RECORD PIC X(16).

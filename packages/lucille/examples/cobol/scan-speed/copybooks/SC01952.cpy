@@ -1,0 +1,1 @@
+       01 CP01952-RECORD PIC X(16).

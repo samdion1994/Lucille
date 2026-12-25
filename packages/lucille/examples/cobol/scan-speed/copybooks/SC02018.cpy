@@ -1,0 +1,1 @@
+       01 CP02018-RECORD PIC X(16).

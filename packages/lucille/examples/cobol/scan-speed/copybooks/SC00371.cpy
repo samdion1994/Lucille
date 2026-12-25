@@ -1,0 +1,1 @@
+       01 CP00371-RECORD PIC X(16).

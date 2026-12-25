@@ -1,0 +1,1 @@
+       01 CP01984-RECORD PIC X(16).

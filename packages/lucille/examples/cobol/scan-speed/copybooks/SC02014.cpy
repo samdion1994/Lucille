@@ -1,0 +1,1 @@
+       01 CP02014-RECORD PIC X(16).

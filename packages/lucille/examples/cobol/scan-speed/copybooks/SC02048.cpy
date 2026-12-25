@@ -1,0 +1,1 @@
+       01 CP02048-RECORD PIC X(16).

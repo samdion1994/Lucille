@@ -1,0 +1,1 @@
+       01 CP00779-RECORD PIC X(16).

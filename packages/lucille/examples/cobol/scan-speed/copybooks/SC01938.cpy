@@ -1,0 +1,1 @@
+       01 CP01938-RECORD PIC X(16).

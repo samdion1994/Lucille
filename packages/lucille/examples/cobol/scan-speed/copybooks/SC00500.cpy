@@ -1,0 +1,1 @@
+       01 CP00500-RECORD PIC X(16).

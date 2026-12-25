@@ -71,7 +71,7 @@ silent one beyond `silent-except-baseline.txt` (tests in
 Preprocessor dependency tests in `test_preprocessors.py` cover config-relative
 dependency paths, content edits, deletion, declaration changes, invalid
 cache-safety declarations, non-regular dependencies (including a FIFO without
-blocking), and File-AID card/hook cache invalidation. The `examples/preprocess/scan-speed/` sample adds 240 parameterized JCL jobs and a fixed File-AID SYSIN card for benchmark and cache-invalidation coverage. `test_fileaid.py` also
+blocking), and File-AID card/hook cache invalidation. The `examples/` application has one root `lucille.toml`; its `scan-speed/generate.py` adds the enterprise-scale corpus: 1,200 jobs, 800 PROCs, 50 HLASM members, 240 BMS/MFS definitions, 16 REXX execs, 2,300 copybooks, and 1,000 COBOL programs using those copybooks. `preprocess/fileaid_sysin.py` uses the declared `preprocess/data/$MEPPROD.data` File-AID card. `test_fileaid.py` also
 checks that a fixed card takes precedence over a nearer nested card while the
 default hook keeps its nearest-card behavior. `tests/scan/test_issue_197.py`
 checks that incremental scans re-extract and report stale when a declared

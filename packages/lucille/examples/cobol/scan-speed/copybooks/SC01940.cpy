@@ -1,0 +1,1 @@
+       01 CP01940-RECORD PIC X(16).

@@ -1,44 +1,31 @@
 # Preprocessors
 
-A preprocessor is a small Python module that rewrites a source file's text
-as Lucille reads it, without changing the file on disk. Use one when the
-sources are templates that another tool fills in before they reach the
-mainframe (`//@jobname@ JOB`, `DSN=@hlq@.@env@.MASTER`, `COPY @member@`).
+A preprocessor rewrites source text as Lucille reads it; it never changes the
+source file on disk. Use one when source members are templates filled in by
+another build step (`DSN=@hlq@.@env@.MASTER`, for example).
 
-Name the modules in the checkout's `lucille.toml`, relative to its folder:
+The `examples/` tree is one application rooted at `examples/lucille.toml`.
+Module and dependency paths there are relative to that directory. The shared
+config loads the File-AID hook for JCL and declares its SYSIN card as a
+preprocessor dependency, ensuring edits invalidate scan caches.
 
-```toml
-[preprocess]
-modules = ["tools/placeholders.py"]
-dependencies = [] # list external input files here, relative to lucille.toml
-```
+Each module defines `preprocess(text: str, path: str) -> str | None`. Lucille
+passes decoded source text and its absolute path for each source member; return
+rewritten text or `None` to leave the text unchanged. Modules run in config
+order. Keep the line count so diagnostics continue to point to the source line.
 
-Declare every external file read by the modules so changes invalidate scan
-and dataset-layout caches. Use an empty list when there are none; without a
-declaration, scan reuse and persistent dataset-layout caching are disabled.
+- A missing or failing hook is skipped with a warning.
+- `LUCILLE_NO_PREPROCESS=1` disables all preprocessors for one run.
+- External files read by hooks must be listed under `dependencies`.
+- Data inputs to `lu testdata` and `lu cobol convert` are not preprocessed.
+- Hooks run as your own code, with your rights; inspect the config before
+  scanning a checkout you do not trust.
 
-Each module defines `preprocess(text: str, path: str) -> str | None`. It gets
-the decoded text and the absolute path of every source member Lucille reads
-under that folder: COBOL programs and copybooks, JCL jobs, PROCs and INCLUDE
-members, PL/I, assembler and control cards (`lu scan` and every other
-command). It returns the new text, or `None` to keep it. Modules run in the
-order listed.
-
-- Keep the line count: line numbers in every answer come from the text the
-  preprocessor returned.
-- A module that fails to load, has no `preprocess`, or raises is skipped
-  with a warning on stderr; the file is read as it is.
-- Editing a module (or the list) makes the next `lu scan` read every file
-  again.
-- `LUCILLE_NO_PREPROCESS=1` turns every preprocessor off for one run.
-- Data files (`lu testdata`, `lu cobol convert` inputs) are not passed through
-  preprocessors.
-- The modules run as your own code, with your rights, like a `conftest.py`
-  in pytest. Check a checkout's `[preprocess]` table before scanning a
-  checkout you do not trust.
-
-Samples, both no-ops as shipped:
+Small hook examples:
 
 - [`noop.py`](noop.py): the smallest valid preprocessor.
-- [`placeholders.py`](placeholders.py): fills `@name@` placeholders from a
-  table you fill in (empty as shipped).
+- [`placeholders.py`](placeholders.py): fills `@name@` values from a table,
+  empty as shipped.
+- [`fileaid_sysin.py`](fileaid_sysin.py): applies the fixed File-AID card to
+  the scan-speed jobs under [`../jcl/scan-speed/`](../jcl/scan-speed/).
+  See the application overview at [`../README.md`](../README.md).

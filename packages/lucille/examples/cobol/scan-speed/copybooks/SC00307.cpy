@@ -1,0 +1,1 @@
+       01 CP00307-RECORD PIC X(16).

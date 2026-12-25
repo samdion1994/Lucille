@@ -1,0 +1,1 @@
+       01 CP02019-RECORD PIC X(16).

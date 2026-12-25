@@ -1,0 +1,1 @@
+       01 CP00887-RECORD PIC X(16).

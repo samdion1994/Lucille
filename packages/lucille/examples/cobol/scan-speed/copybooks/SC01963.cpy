@@ -1,0 +1,1 @@
+       01 CP01963-RECORD PIC X(16).
