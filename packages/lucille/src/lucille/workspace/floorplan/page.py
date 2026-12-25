@@ -82,6 +82,22 @@ UI_TEXT = {
             "<b>Screens</b> shows everything behind any page.",
             "<b>Screens</b> and <b>Jobs</b> follow any screen or job step by step.",
         ),
+        (
+            '<button class="btn icon tx" data-x title="Close (Esc)">',
+            '<button class="btn icon tx" data-x title="Close (Esc)" '
+            'aria-label="Close tour">',
+        ),
+        (
+            '<button class="btn icon soft" data-back title="Back (←)">',
+            '<button class="btn icon soft" data-back title="Back (←)" '
+            'aria-label="Previous step">',
+        ),
+    ],
+    "60-export.js": [
+        (
+            "const CMD = 'node floorplan/serve.mjs --export';",
+            "const CMD = 'lu floorplan build';",
+        ),
     ],
 }
 
@@ -555,6 +571,56 @@ VIEWER_TEXT += [
         "  es.addEventListener('graph', (ev) => { try { "
         "const sha = JSON.parse(ev.data).sha; "
         "if (S.graphSha && sha && sha !== S.graphSha) reload(); } catch {} });",
+    ),
+    (
+        # Replace leaked upstream serve.mjs commands with Lucille CLI commands
+        "(run node floorplan/serve.mjs)",
+        "(run lu floorplan serve)",
+    ),
+    (
+        "From the codebase root run <code>node floorplan/serve.mjs</code>",
+        "From the codebase root run <code>lu floorplan serve</code>",
+    ),
+    (
+        "then restart <code>serve.mjs</code>.",
+        "then restart <code>lu floorplan serve</code>.",
+    ),
+    (
+        "then run <code>node floorplan/serve.mjs</code> in the codebase.",
+        "then run <code>lu floorplan serve</code> in the codebase.",
+    ),
+    (
+        "copy('node floorplan/serve.mjs',",
+        "copy('lu floorplan serve',",
+    ),
+    (
+        # Missing ARIA labels on vendored zoom and Ask controls
+        '<button id="z-out" title="Zoom out (−)">',
+        '<button id="z-out" title="Zoom out (−)" aria-label="Zoom out">',
+    ),
+    (
+        '<button id="z-fit" title="Fit to screen (F)">',
+        '<button id="z-fit" title="Fit to screen (F)" aria-label="Fit map to view">',
+    ),
+    (
+        '<button id="z-in" title="Zoom in (+)">',
+        '<button id="z-in" title="Zoom in (+)" aria-label="Zoom in">',
+    ),
+    (
+        '<input id="ask-input" placeholder="Ask anything about this codebase…" '
+        'spellcheck="false">',
+        '<input id="ask-input" aria-label="Ask a question about this codebase" '
+        'placeholder="Ask anything about this codebase…" spellcheck="false">',
+    ),
+    (
+        '<button id="ask-send" type="submit" title="Ask" disabled>',
+        '<button id="ask-send" type="submit" title="Ask" '
+        'aria-label="Send question" disabled>',
+    ),
+    (
+        "  askSend.title = b ? 'Stop' : 'Ask';",
+        "  askSend.title = b ? 'Stop' : 'Ask';\n"
+        "  askSend.setAttribute('aria-label', b ? 'Stop' : 'Send question');",
     ),
 ]
 

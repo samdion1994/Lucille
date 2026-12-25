@@ -629,6 +629,63 @@ class CopyStatementLexer:
         )
         return None
 
+    def _read_colon_pseudo_text(self) -> str | None:
+        """Read alternate ``:text:`` pseudo-text on the same line, or None."""
+        scan = self.pos + 1
+        while scan < self.length and self.source[scan] not in (":", "\n", "\r"):
+            scan += 1
+        if scan > self.pos + 1 and scan < self.length and self.source[scan] == ":":
+            text = self.source[self.pos + 1 : scan]
+            self.pos = scan + 1
+            return text
+        return None
+
+    def _read_string_operand(
+        self, start_pos: int, quote: str, *, keep_literal_quotes: bool
+    ) -> str | None:
+        """Read a single-line quoted literal operand."""
+        self._advance()
+        while not self._is_at_end():
+            if self._peek() in ("\n", "\r"):
+                return None
+            if self._peek() == quote and self._peek(1) == quote:
+                self._advance(2)
+            elif self._peek() == quote:
+                self._advance()
+                if keep_literal_quotes:
+                    return self.source[start_pos : self.pos]
+                return self.source[start_pos + 1 : self.pos - 1].replace(
+                    quote * 2, quote
+                )
+            else:
+                self._advance()
+        return None
+
+    def _read_identifier_operand(self, start_pos: int) -> str | None:
+        """Read an identifier or qualified identifier operand."""
+        while not self._is_at_end():
+            c = self._peek()
+            if c.isspace() or c in (",", ";", "=", "(", ")"):
+                if c == "(":  # Handle MEMBER(QUAL)
+                    while not self._is_at_end() and self._peek() != ")":
+                        self._advance()
+                    if not self._is_at_end():
+                        self._advance()
+                    continue
+                break
+            # Allow dot inside identifier only when followed by alphanumeric
+            # (e.g. "CUSTDATA.CPY" — the .CPY is a file extension)
+            # Stop at dot if followed by space or another non-alnum (statement terminator)
+            if c == ".":
+                next_c = self._peek(1)
+                if next_c and (next_c.isalnum() or next_c == "_"):
+                    self._advance()
+                    continue
+                break
+            self._advance()
+
+        return self.source[start_pos : self.pos] if self.pos > start_pos else None
+
     def _read_operand(self, *, keep_literal_quotes: bool = False) -> str | None:
         """Read a pseudo-text, literal, or identifier operand.
 
@@ -661,60 +718,21 @@ class CopyStatementLexer:
         # stray colon is treated as ordinary token text (mirrors the regex in
         # parse_replacing_clause, which also strips the delimiters).
         if char == ":":
-            scan = self.pos + 1
-            while scan < self.length and self.source[scan] not in (":", "\n", "\r"):
-                scan += 1
-            if scan > self.pos + 1 and scan < self.length and self.source[scan] == ":":
-                text = self.source[self.pos + 1 : scan]
-                self.pos = scan + 1
-                return text
+            colon_text = self._read_colon_pseudo_text()
+            if colon_text is not None:
+                return colon_text
 
         # 2. String literal "..." or '...'. A literal ends at the end of its
         # line at the latest: this scan runs after continuation records are
         # merged, so no real literal spans a newline, and an unmatched quote
         # must not swallow the rest of the file (#251).
         if char in ('"', "'"):
-            quote = char
-            self._advance()
-            while not self._is_at_end():
-                if self._peek() in ("\n", "\r"):
-                    return None
-                if self._peek() == quote and self._peek(1) == quote:
-                    self._advance(2)
-                elif self._peek() == quote:
-                    self._advance()
-                    if keep_literal_quotes:
-                        return self.source[start_pos : self.pos]
-                    return self.source[start_pos + 1 : self.pos - 1].replace(
-                        quote * 2, quote
-                    )
-                else:
-                    self._advance()
-            return None
+            return self._read_string_operand(
+                start_pos, char, keep_literal_quotes=keep_literal_quotes
+            )
 
         # 3. Identifier or qualified identifier
-        while not self._is_at_end():
-            c = self._peek()
-            if c.isspace() or c in (",", ";", "=", "(", ")"):
-                if c == "(":  # Handle MEMBER(QUAL)
-                    while not self._is_at_end() and self._peek() != ")":
-                        self._advance()
-                    if not self._is_at_end():
-                        self._advance()
-                    continue
-                break
-            # Allow dot inside identifier only when followed by alphanumeric
-            # (e.g. "CUSTDATA.CPY" — the .CPY is a file extension)
-            # Stop at dot if followed by space or another non-alnum (statement terminator)
-            if c == ".":
-                next_c = self._peek(1)
-                if next_c and (next_c.isalnum() or next_c == "_"):
-                    self._advance()
-                    continue
-                break
-            self._advance()
-
-        return self.source[start_pos : self.pos] if self.pos > start_pos else None
+        return self._read_identifier_operand(start_pos)
 
     def _read_replacing_operand(self) -> str | None:
         """Read one REPLACING operand (pseudo-text, literal, word or identifier).
@@ -766,6 +784,122 @@ class CopyStatementLexer:
         found = candidates.search(self.source, start)
         self.pos = self.length if found is None else found.start()
 
+    def _has_word_left_boundary(self, start: int) -> bool:
+        """Return True if *start* is not preceded by an identifier character."""
+        if start <= 0:
+            return True
+        prev_char = self.source[start - 1]
+        return not (prev_char.isalnum() or prev_char in ("-", "_"))
+
+    def _match_copy_or_include(
+        self, candidates: re.Pattern[str]
+    ) -> tuple[int, bool] | None:
+        """Match ``COPY`` or ``EXEC SQL INCLUDE``; return ``(match_start, is_include)``."""
+        if self._match_keyword("COPY"):
+            match_start = self.pos - 4
+            # Word-boundary check on the LEFT side: "GOODCOPY." must not
+            # be treated as an identifier followed by a COPY statement.
+            if self._has_word_left_boundary(match_start):
+                return match_start, False
+            return None
+        if self.sql_include and self._match_keyword("INCLUDE"):
+            keyword_start = self.pos - len("INCLUDE")
+            if not self._has_word_left_boundary(keyword_start):
+                return None
+            exec_start = _exec_sql_start(self.source, keyword_start)
+            if exec_start is None:
+                return None  # INCLUDE as an ordinary word, not EXEC SQL INCLUDE
+            return exec_start, True
+        self._skip_to_candidate(candidates, self.pos + 1)
+        return None
+
+    def _parse_sql_include_statement(
+        self,
+        member_name: str,
+        match_start: int,
+        newline_positions: list[int],
+    ) -> CopyStatement | None:
+        """Parse the remainder of ``EXEC SQL INCLUDE member END-EXEC [.]``."""
+        self._skip_separators()
+        if not self._match_keyword("END-EXEC"):
+            self.warnings.append(
+                f"{self.source_file}: EXEC SQL INCLUDE {member_name} at "
+                f"line {self._report_line(match_start, newline_positions)} "
+                "has no END-EXEC and was ignored"
+            )
+            return None
+        if self._peek() == "." and not self._peek(1).isalnum():
+            self._advance()
+        line_num, col_num = self._line_col_of(match_start, newline_positions)
+        return CopyStatement(
+            member_name=member_name.strip(),
+            source_location=(self.source_file, line_num, col_num),
+            original_text=self.source[match_start : self.pos],
+            start_index=match_start,
+            end_index=self.pos,
+            sql_include=True,
+        )
+
+    def _parse_copy_clauses(
+        self,
+        member_name: str,
+        match_start: int,
+        newline_positions: list[int],
+    ) -> CopyStatement | None:
+        """Parse IN/OF, SUPPRESS, and REPLACING clauses up to the closing period."""
+        library_qualifier = None
+        suppress_clause = None
+        replacing_clauses: list[ReplacingClause] = []
+
+        while not self._is_at_end():
+            self._skip_separators()
+
+            # End of statement
+            if self._peek() == "." and not self._peek(1).isalnum():
+                self._advance()
+                line_num, col_num = self._line_col_of(match_start, newline_positions)
+                return CopyStatement(
+                    member_name=member_name.strip(),
+                    library_qualifier=(
+                        library_qualifier.strip() if library_qualifier else None
+                    ),
+                    replacing_clauses=(
+                        replacing_clauses if replacing_clauses else None
+                    ),
+                    suppress_clause=suppress_clause,
+                    source_location=(self.source_file, line_num, col_num),
+                    original_text=self.source[match_start : self.pos],
+                    start_index=match_start,
+                    end_index=self.pos,
+                )
+
+            # IN/OF
+            if self._match_keyword("IN") or self._match_keyword("OF"):
+                library_qualifier = self._read_operand()
+                continue
+
+            # SUPPRESS
+            if self._match_keyword("SUPPRESS"):
+                self._match_keyword("PRINTING")
+                suppress_clause = SuppressClause(suppress_all=True)
+                continue
+
+            # REPLACING
+            if self._match_keyword("REPLACING"):
+                if not self._parse_replacing_clauses(replacing_clauses):
+                    break
+                continue
+
+            # Next COPY or unexpected token
+            curr = self.pos
+            if self._match_keyword("COPY") or self._peek().isalnum():
+                self.pos = curr
+                break
+
+            self._advance()
+
+        return None
+
     def tokenize_copy_statements(self) -> list[CopyStatement]:
         newline_positions = _eol_positions(self.source)
         statements: list[CopyStatement] = []
@@ -785,29 +919,10 @@ class CopyStatementLexer:
                 continue
 
             # 2. Find next 'COPY' -- or, when enabled, an EXEC SQL INCLUDE
-            is_include = False
-            if self._match_keyword("COPY"):
-                match_start = self.pos - 4
-                # Word-boundary check on the LEFT side: "GOODCOPY." must not
-                # be treated as an identifier followed by a COPY statement.
-                if match_start > 0:
-                    prev_char = self.source[match_start - 1]
-                    if prev_char.isalnum() or prev_char in ("-", "_"):
-                        continue
-            elif self.sql_include and self._match_keyword("INCLUDE"):
-                keyword_start = self.pos - len("INCLUDE")
-                if keyword_start > 0:
-                    prev_char = self.source[keyword_start - 1]
-                    if prev_char.isalnum() or prev_char in ("-", "_"):
-                        continue
-                exec_start = _exec_sql_start(self.source, keyword_start)
-                if exec_start is None:
-                    continue  # INCLUDE as an ordinary word, not EXEC SQL INCLUDE
-                match_start = exec_start
-                is_include = True
-            else:
-                self._skip_to_candidate(candidates, self.pos + 1)
+            matched = self._match_copy_or_include(candidates)
+            if matched is None:
                 continue
+            match_start, is_include = matched
             self._skip_separators()
 
             # 3. Read Member Name
@@ -820,100 +935,24 @@ class CopyStatementLexer:
                     "member name and was ignored"
                 )
                 continue
-            stmt_count_before = len(statements)
 
             if is_include:
-                # EXEC SQL INCLUDE member END-EXEC [.] -- no clauses; the
-                # scope terminator is the only thing that may follow.
-                self._skip_separators()
-                if not self._match_keyword("END-EXEC"):
-                    self.warnings.append(
-                        f"{self.source_file}: EXEC SQL INCLUDE {member_name} at "
-                        f"line {self._report_line(match_start, newline_positions)} "
-                        "has no END-EXEC and was ignored"
-                    )
-                    continue
-                if self._peek() == "." and not self._peek(1).isalnum():
-                    self._advance()
-                line_num, col_num = self._line_col_of(match_start, newline_positions)
-                statements.append(
-                    CopyStatement(
-                        member_name=member_name.strip(),
-                        source_location=(self.source_file, line_num, col_num),
-                        original_text=self.source[match_start : self.pos],
-                        start_index=match_start,
-                        end_index=self.pos,
-                        sql_include=True,
-                    )
+                stmt = self._parse_sql_include_statement(
+                    member_name, match_start, newline_positions
                 )
+                if stmt is not None:
+                    statements.append(stmt)
                 continue
 
-            library_qualifier = None
-            suppress_clause = None
-            replacing_clauses: list[ReplacingClause] = []
-
             # 4. Parse Clauses
-            while not self._is_at_end():
-                self._skip_separators()
-
-                # End of statement
-                if self._peek() == "." and not self._peek(1).isalnum():
-                    self._advance()
-                    _nl_idx = bisect.bisect_right(newline_positions, match_start)
-                    line_num = _nl_idx + 1
-                    prev_nl_idx = _nl_idx - 1
-                    col_num = match_start - (
-                        newline_positions[prev_nl_idx] if prev_nl_idx >= 0 else -1
-                    )
-
-                    statements.append(
-                        CopyStatement(
-                            member_name=member_name.strip(),
-                            library_qualifier=(
-                                library_qualifier.strip() if library_qualifier else None
-                            ),
-                            replacing_clauses=(
-                                replacing_clauses if replacing_clauses else None
-                            ),
-                            suppress_clause=suppress_clause,
-                            source_location=(self.source_file, line_num, col_num),
-                            original_text=self.source[match_start : self.pos],
-                            start_index=match_start,
-                            end_index=self.pos,
-                        )
-                    )
-                    break
-
-                # IN/OF
-                if self._match_keyword("IN") or self._match_keyword("OF"):
-                    library_qualifier = self._read_operand()
-                    continue
-
-                # SUPPRESS
-                if self._match_keyword("SUPPRESS"):
-                    self._match_keyword("PRINTING")
-                    suppress_clause = SuppressClause(suppress_all=True)
-                    continue
-
-                # REPLACING
-                if self._match_keyword("REPLACING"):
-                    if not self._parse_replacing_clauses(replacing_clauses):
-                        break
-                    continue
-
-                # Next COPY or unexpected token
-                curr = self.pos
-                if self._match_keyword("COPY") or self._peek().isalnum():
-                    self.pos = curr
-                    break
-
-                self._advance()
-
-            # A COPY whose clause scan ended without reaching a terminating
-            # period is never appended — and therefore never expanded. That
-            # used to be completely silent (audit 2026-07-07 H6a): the
-            # copybook's data items simply did not exist in the AST.
-            if len(statements) == stmt_count_before and not self._abandoned_pseudo:
+            stmt = self._parse_copy_clauses(member_name, match_start, newline_positions)
+            if stmt is not None:
+                statements.append(stmt)
+            elif not self._abandoned_pseudo:
+                # A COPY whose clause scan ended without reaching a terminating
+                # period is never appended — and therefore never expanded. That
+                # used to be completely silent (audit 2026-07-07 H6a): the
+                # copybook's data items simply did not exist in the AST.
                 self.warnings.append(
                     f"{self.source_file}: COPY {member_name.strip()} at line "
                     f"{self._report_line(match_start, newline_positions)} has no "
@@ -1450,6 +1489,182 @@ def _split_literal_segments(line: str) -> list[tuple[str, bool]]:
     return segments
 
 
+class _CompiledReplacing:
+    """Compiled patterns and metadata for :func:`apply_replacing_clauses`."""
+
+    __slots__ = (
+        "code_pattern",
+        "literal_pattern",
+        "replacements",
+        "quoted",
+        "partial_clauses",
+    )
+
+    def __init__(
+        self,
+        code_pattern: re.Pattern[str],
+        literal_pattern: re.Pattern[str] | None,
+        replacements: dict[str, str],
+        quoted: set[str],
+        partial_clauses: list[tuple[str, str, re.Pattern[str]]],
+    ) -> None:
+        self.code_pattern = code_pattern
+        self.literal_pattern = literal_pattern
+        self.replacements = replacements
+        self.quoted = quoted
+        self.partial_clauses = partial_clauses
+
+
+def _compile_replacing_clauses(
+    clauses: list[ReplacingClause],
+) -> _CompiledReplacing | None:
+    """Compile REPLACING clauses into a single alternation pattern and metadata."""
+    # Sort clauses by length descending to prioritize longer matches (e.g. 'ABC-1' before 'ABC')
+    sorted_clauses = sorted(clauses, key=lambda c: len(c.find_text), reverse=True)
+
+    # Every clause goes into ONE alternation applied in ONE left-to-right
+    # pass per segment, so each text word is compared against the clauses
+    # (longest search text first) and replaced at most once -- the
+    # standard's rule. The previous one-pass-per-clause loop re-scanned the
+    # text an earlier clause had just emitted, so
+    # ``==A== BY ==B== ==B== BY ==A==`` turned every A *and* B into A
+    # instead of swapping them.
+    replacements: dict[str, str] = {}
+    quoted: set[str] = set()
+    code_alternatives: list[str] = []
+    literal_alternatives: list[str] = []
+    # LEADING / TRAILING clauses, in clause order, each with its own pattern:
+    # a word one of them matches is settled by the first that fits (#513).
+    # Written order, not the longest-first order above: with
+    # LEADING ==X== ... TRAILING ==XX== the standard (and REPLACE) let the
+    # LEADING clause settle X-NAME-XX because it is written first.
+    partial_clauses: list[tuple[str, str, re.Pattern[str]]] = []
+    written_order = {id(clause): i for i, clause in enumerate(clauses)}
+    partial_order: list[int] = []
+    for index, clause in enumerate(sorted_clauses):
+        source = _build_clause_pattern(clause)
+        if source is None:
+            continue
+        name = f"c{index}"
+        alternative = f"(?P<{name}>{source})"
+        replacements[name] = clause.replace_text
+        if clause.mode in ("LEADING", "TRAILING"):
+            partial_clauses.append(
+                (name, clause.mode, re.compile(source, re.IGNORECASE))
+            )
+            partial_order.append(written_order[id(clause)])
+        code_alternatives.append(alternative)
+        # A search text that itself contains a quote deliberately targets
+        # literal text; only such clauses may match inside string literals.
+        if '"' in clause.find_text or "'" in clause.find_text:
+            quoted.add(name)
+            literal_alternatives.append(alternative)
+    if not code_alternatives:
+        return None
+    partial_clauses = [
+        partial
+        for _, partial in sorted(
+            zip(partial_order, partial_clauses, strict=True),
+            key=lambda pair: pair[0],
+        )
+    ]
+    code_pattern = re.compile("|".join(code_alternatives), re.IGNORECASE)
+    literal_pattern = (
+        re.compile("|".join(literal_alternatives), re.IGNORECASE)
+        if literal_alternatives
+        else None
+    )
+    return _CompiledReplacing(
+        code_pattern, literal_pattern, replacements, quoted, partial_clauses
+    )
+
+
+def _in_spans(spans: list[tuple[int, int]], start: int, end: int) -> bool:
+    """Return True if ``[start, end)`` overlaps any span in sorted disjoint *spans*."""
+    # *spans* are sorted and disjoint: only the last one starting before
+    # *end* can overlap [start, end).
+    index = bisect.bisect_left(spans, (max(end, start + 1), -1)) - 1
+    return index >= 0 and spans[index][1] > start
+
+
+def _build_text_spans(
+    lines: list[str], indicator_position: int
+) -> tuple[list[int], list[tuple[int, int]], list[tuple[int, int]]]:
+    """Compute ``(line_starts, comment_spans, literal_spans)`` for *lines*."""
+    # Comment status is decided once, from the original content, so a
+    # substitution can never shift a line into or out of comment status
+    # midway through applying the clause list.
+    is_comment = [
+        len(line) > indicator_position and line[indicator_position] in ("*", "/")
+        for line in lines
+    ]
+    line_starts: list[int] = []
+    offset = 0
+    for line in lines:
+        line_starts.append(offset)
+        offset += len(line) + 1
+    comment_spans = [
+        (line_starts[idx], line_starts[idx] + len(line))
+        for idx, line in enumerate(lines)
+        if is_comment[idx]
+    ]
+    literal_spans = [
+        (line_starts[idx] + start, line_starts[idx] + start + len(segment))
+        for idx, line in enumerate(lines)
+        if not is_comment[idx] and ('"' in line or "'" in line)
+        for start, segment, is_literal in _segment_offsets(line)
+        if is_literal
+    ]
+    return line_starts, comment_spans, literal_spans
+
+
+def _select_replacing_match(
+    text: str,
+    match: re.Match[str],
+    compiled: _CompiledReplacing,
+    comment_spans: list[tuple[int, int]],
+    literal_spans: list[tuple[int, int]],
+) -> re.Match[str] | None:
+    """Validate *match* against comment and literal spans, returning the usable match."""
+    name = match.lastgroup or ""
+    if _in_spans(comment_spans, match.start(), match.end()):
+        return None
+    if name not in compiled.quoted and _in_spans(
+        literal_spans, match.start(), match.start() + 1
+    ):
+        # A search text with no quote of its own can only lie wholly
+        # inside a literal; at that position the quote-bearing clauses
+        # still get their turn.
+        chosen = (
+            compiled.literal_pattern.match(text, match.start())
+            if compiled.literal_pattern is not None
+            else None
+        )
+        if chosen is not None and _in_spans(
+            comment_spans, chosen.start(), chosen.end()
+        ):
+            return None
+        return chosen
+    return match
+
+
+def _copy_unchanged_text(
+    text: str,
+    start: int,
+    end: int,
+    line_starts: list[int],
+    out: list[str],
+    origins: list[int],
+) -> None:
+    """Append unchanged ``text[start:end]`` to *out* while recording line *origins*."""
+    chunk = text[start:end]
+    newline = chunk.find("\n")
+    while newline != -1:
+        origins.append(bisect.bisect_right(line_starts, start + newline + 1))
+        newline = chunk.find("\n", newline + 1)
+    out.append(chunk)
+
+
 def apply_replacing_clauses(
     content: str,
     clauses: list[ReplacingClause],
@@ -1499,164 +1714,58 @@ def apply_replacing_clauses(
     (#560). A match is never taken inside a comment line.
     """
     lines = _records(content)
-
-    # Comment status is decided once, from the original content, so a
-    # substitution can never shift a line into or out of comment status
-    # midway through applying the clause list.
-    is_comment = [
-        len(line) > indicator_position and line[indicator_position] in ("*", "/")
-        for line in lines
-    ]
-
-    # Sort clauses by length descending to prioritize longer matches (e.g. 'ABC-1' before 'ABC')
-    sorted_clauses = sorted(clauses, key=lambda c: len(c.find_text), reverse=True)
-
-    # Every clause goes into ONE alternation applied in ONE left-to-right
-    # pass per segment, so each text word is compared against the clauses
-    # (longest search text first) and replaced at most once -- the
-    # standard's rule. The previous one-pass-per-clause loop re-scanned the
-    # text an earlier clause had just emitted, so
-    # ``==A== BY ==B== ==B== BY ==A==`` turned every A *and* B into A
-    # instead of swapping them.
-    replacements: dict[str, str] = {}
-    quoted: set[str] = set()
-    code_alternatives: list[str] = []
-    literal_alternatives: list[str] = []
-    # LEADING / TRAILING clauses, in clause order, each with its own pattern:
-    # a word one of them matches is settled by the first that fits (#513).
-    # Written order, not the longest-first order above: with
-    # LEADING ==X== ... TRAILING ==XX== the standard (and REPLACE) let the
-    # LEADING clause settle X-NAME-XX because it is written first.
-    partial_clauses: list[tuple[str, str, re.Pattern[str]]] = []
-    written_order = {id(clause): i for i, clause in enumerate(clauses)}
-    partial_order: list[int] = []
-    for index, clause in enumerate(sorted_clauses):
-        source = _build_clause_pattern(clause)
-        if source is None:
-            continue
-        name = f"c{index}"
-        alternative = f"(?P<{name}>{source})"
-        replacements[name] = clause.replace_text
-        if clause.mode in ("LEADING", "TRAILING"):
-            partial_clauses.append(
-                (name, clause.mode, re.compile(source, re.IGNORECASE))
-            )
-            partial_order.append(written_order[id(clause)])
-        code_alternatives.append(alternative)
-        # A search text that itself contains a quote deliberately targets
-        # literal text; only such clauses may match inside string literals.
-        if '"' in clause.find_text or "'" in clause.find_text:
-            quoted.add(name)
-            literal_alternatives.append(alternative)
-    partial_clauses = [
-        partial
-        for _, partial in sorted(
-            zip(partial_order, partial_clauses, strict=True),
-            key=lambda pair: pair[0],
-        )
-    ]
-    if not code_alternatives:
+    compiled = _compile_replacing_clauses(clauses)
+    if compiled is None:
         if line_origins is not None:
             line_origins[:] = range(1, len(lines) + 1)
         return content
-    code_pattern = re.compile("|".join(code_alternatives), re.IGNORECASE)
-    literal_pattern = (
-        re.compile("|".join(literal_alternatives), re.IGNORECASE)
-        if literal_alternatives
-        else None
-    )
 
     text = "\n".join(lines)
-    # Offset of each line's first character in *text*.
-    line_starts: list[int] = []
-    offset = 0
-    for line in lines:
-        line_starts.append(offset)
-        offset += len(line) + 1
-    comment_spans = [
-        (line_starts[idx], line_starts[idx] + len(line))
-        for idx, line in enumerate(lines)
-        if is_comment[idx]
-    ]
-    literal_spans = [
-        (line_starts[idx] + start, line_starts[idx] + start + len(segment))
-        for idx, line in enumerate(lines)
-        if not is_comment[idx] and ('"' in line or "'" in line)
-        for start, segment, is_literal in _segment_offsets(line)
-        if is_literal
-    ]
-
-    def _in_spans(spans: list[tuple[int, int]], start: int, end: int) -> bool:
-        # *spans* are sorted and disjoint: only the last one starting before
-        # *end* can overlap [start, end).
-        index = bisect.bisect_left(spans, (max(end, start + 1), -1)) - 1
-        return index >= 0 and spans[index][1] > start
-
-    def _line_of(position: int) -> int:
-        return bisect.bisect_right(line_starts, position)  # 1-based
+    line_starts, comment_spans, literal_spans = _build_text_spans(
+        lines, indicator_position
+    )
+    partial_names = {partial_name for partial_name, _, _ in compiled.partial_clauses}
 
     out: list[str] = []
     origins: list[int] = [1]
     pos = 0
     search_from = 0
 
-    def _copy(end: int) -> None:
-        # Unchanged text: each line it starts keeps its own input line.
-        chunk = text[pos:end]
-        newline = chunk.find("\n")
-        while newline != -1:
-            origins.append(_line_of(pos + newline + 1))
-            newline = chunk.find("\n", newline + 1)
-        out.append(chunk)
-
     while True:
-        match = code_pattern.search(text, search_from)
+        match = compiled.code_pattern.search(text, search_from)
         if match is None:
             break
-        name = match.lastgroup or ""
-        chosen: re.Match[str] | None = match
-        if _in_spans(comment_spans, match.start(), match.end()):
-            chosen = None
-        elif name not in quoted and _in_spans(
-            literal_spans, match.start(), match.start() + 1
-        ):
-            # A search text with no quote of its own can only lie wholly
-            # inside a literal; at that position the quote-bearing clauses
-            # still get their turn.
-            chosen = (
-                literal_pattern.match(text, match.start())
-                if literal_pattern is not None
-                else None
-            )
-            if chosen is not None and _in_spans(
-                comment_spans, chosen.start(), chosen.end()
-            ):
-                chosen = None
+        chosen = _select_replacing_match(
+            text, match, compiled, comment_spans, literal_spans
+        )
         if chosen is None:
             search_from = match.start() + 1
             continue
         name = chosen.lastgroup or ""
         start, end = chosen.start(), chosen.end()
         word_end = end
-        if any(name == partial_name for partial_name, _, _ in partial_clauses):
+        if name in partial_names:
             resolved = _resolve_partial_clause(
-                text, pos, start, word_end, partial_clauses
+                text, pos, start, word_end, compiled.partial_clauses
             )
             if resolved is None:
                 search_from = end
                 continue
             name, start, end, word_end = resolved
-        _copy(start)
+        _copy_unchanged_text(text, pos, start, line_starts, out, origins)
         # Literal text, never an re template: a backslash in it
         # (`'C:\TEMP\1'`) must not be read as a group reference.
-        replacement = replacements[name]
+        replacement = compiled.replacements[name]
         out.append(replacement)
         # Lines the BY text adds belong to the line its match started on.
-        origins.extend([_line_of(start)] * replacement.count("\n"))
+        origins.extend(
+            [bisect.bisect_right(line_starts, start)] * replacement.count("\n")
+        )
         pos = end
-        _copy(word_end)  # the rest of a partially replaced word, unchanged
+        # the rest of a partially replaced word, unchanged
+        _copy_unchanged_text(text, pos, word_end, line_starts, out, origins)
         pos = search_from = word_end
-    _copy(len(text))
+    _copy_unchanged_text(text, pos, len(text), line_starts, out, origins)
 
     if line_origins is not None:
         line_origins[:] = origins

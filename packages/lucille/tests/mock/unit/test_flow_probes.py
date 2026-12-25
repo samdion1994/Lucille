@@ -131,14 +131,13 @@ def test_no_check_for_an_unverified_scenario_or_an_arm_no_probe_fits():
         )
         == []
     )
-    # WHEN "B" PERFORM PATH-B shares its line with the WHEN, and PATH-B's
-    # header shares its line too: neither probe can go there.
-    assert (
-        branch_reach_lines(
-            _scenario("targets branch arm MAIN-PARA@11:9/WHEN_1"), context
-        )
-        == []
-    )
+    # WHEN "B" PERFORM PATH-B shares its line with the WHEN: the line is
+    # split there, so the arm itself is counted.
+    assert branch_reach_lines(
+        _scenario("targets branch arm MAIN-PARA@11:9/WHEN_1"), context
+    ) == [
+        'VERIFY BRANCH "MAIN-PARA@11:9/WHEN_1" WAS TAKEN AT LEAST ONCE  *> reach check'
+    ]
 
 
 # --- branch probes ---------------------------------------------------------
@@ -205,8 +204,6 @@ def test_a_branch_probe_goes_in_front_of_the_arm_s_first_statement():
         ("NOPE@8/THEN", "no paragraph named 'NOPE'"),
         ("PATH-A@9/THEN", "no IF or EVALUATE at line 9 of 'PATH-A'"),
         ("MAIN-PARA@8/WHEN_1", "has no WHEN_1 arm"),
-        ("MAIN-PARA@11/WHEN_1", "shares line 12"),
-        ("MAIN-PARA@11/WHEN_OTHER", "shares line 13"),
     ],
 )
 def test_an_uncountable_branch_is_reported_not_refused(key, message):
@@ -439,3 +436,151 @@ def test_an_altered_paragraph_is_refused_as_a_probe():
     )
     assert [r.code for r in reasons] == ["PROBE_ON_ALTERED_PARAGRAPH"]
     assert [p.key for p in plans] == ["T1-P"]
+
+
+# --- an arm starting on the line of its ELSE / WHEN / IF ---------------------
+
+SAME_LINE = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SAMELN.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-MODE   PIC X.
+       01  WS-OUT    PIC X(4).
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           IF WS-MODE = "A" MOVE "A" TO WS-OUT
+           ELSE IF WS-MODE = "B" MOVE "B" TO WS-OUT
+                ELSE MOVE "C" TO WS-OUT
+                END-IF
+           END-IF
+           IF WS-MODE = "D"
+               MOVE "D" TO WS-OUT ELSE MOVE "E" TO WS-OUT
+           END-IF.
+"""
+
+
+def _same_lines():
+    """SAME_LINE as the splicer reads it: columns 8-72 (the AST's columns)."""
+    from lucille.cobol.api import normalize_fixed_format
+
+    return normalize_fixed_format(SAME_LINE.splitlines()).splitlines()
+
+
+def _same_line_plans(*keys):
+    suite = _suite(*(f'VERIFY BRANCH "{key}" WAS TAKEN ONCE' for key in keys))
+    return find_flow_probe_plans(
+        parse(SAME_LINE, recovery=FAIL_FAST).ast, suite, _same_lines()
+    )
+
+
+def test_an_arm_sharing_its_line_is_counted_by_splitting_the_line():
+    plans, reasons = _same_line_plans(
+        "MAIN-PARA@9/THEN", "MAIN-PARA@9/ELSE", "MAIN-PARA@10/THEN"
+    )
+    assert reasons == []
+    # The line holding the arm's first statement, split where it starts.
+    assert [(p.key, p.insert_after, p.split_column) for p in plans] == [
+        ("MAIN-PARA@9/THEN", 9, 21),
+        ("MAIN-PARA@9/ELSE", 10, 9),
+        ("MAIN-PARA@10/THEN", 10, 26),
+    ]
+
+
+def test_an_arm_behind_another_statement_on_its_line_is_not_counted():
+    """`MOVE "D" TO WS-OUT ELSE MOVE ...`: the MOVE in front could itself be
+    spliced, and a splice replaces whole lines -- no count, the VERIFY
+    fails saying why."""
+    key = "MAIN-PARA@14/ELSE"
+    plans, reasons = _same_line_plans(key)
+    assert (plans, reasons) == ([], [])
+    suite = _suite(f'VERIFY BRANCH "{key}" WAS TAKEN ONCE')
+    missing = missing_branch_probes(
+        parse(SAME_LINE, recovery=FAIL_FAST).ast, suite, _same_lines()
+    )
+    assert "which holds the MOVE before it" in missing[key]
+
+
+def test_without_the_program_a_shared_line_is_refused():
+    statements, _ = find_arm(
+        parse(SAME_LINE, recovery=FAIL_FAST).ast, "MAIN-PARA@9/ELSE"
+    )
+    after, problem = arm_insert_problem(_same_lines(), statements)
+    assert after is None
+    assert "put it on a line of its own" in problem
+
+
+def test_the_splice_puts_the_count_between_the_else_and_its_statement():
+    from lucille.mock.splicer.orchestrator import _Splice
+
+    lines = _same_lines()
+    plans, _ = _same_line_plans("MAIN-PARA@9/ELSE", "MAIN-PARA@10/THEN")
+    splice = object.__new__(_Splice)
+    splice.lines = list(lines)
+    splice.spans = []
+    splice.insertions = []
+    splice.column_offset = 0
+    splice.splits = [
+        (p.insert_after, p.split_column, [f"           ADD 1 TO T-{i}"])
+        for i, p in enumerate(plans)
+    ]
+    out = splice.apply()
+    start = out.index('      *>     ELSE IF WS-MODE = "B" MOVE "B" TO WS-OUT')
+    assert out[start + 1 : start + 6] == [
+        "    ELSE",
+        "           ADD 1 TO T-0",
+        '         IF WS-MODE = "B"',
+        "           ADD 1 TO T-1",
+        " " * 26 + 'MOVE "B" TO WS-OUT',
+    ]
+    # Applying again splits nothing twice.
+    assert splice.apply() == out
+
+
+# --- a branch in a paragraph whose name two SECTIONs share -------------------
+
+SHARED_BRANCH = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SHBR.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-MODE   PIC X.
+       01  WS-OUT    PIC X(4).
+       PROCEDURE DIVISION.
+       S1 SECTION.
+       X1.
+           IF WS-MODE = "A"
+               MOVE "A" TO WS-OUT
+           END-IF.
+       S2 SECTION.
+       X1.
+           IF WS-MODE = "B"
+               MOVE "B" TO WS-OUT
+           END-IF.
+"""
+
+
+def test_a_reach_check_needs_the_branch_s_own_paragraph_reachable():
+    """Branch keys spell `X1`; only S1's X1 is reachable here, so S2's arm
+    gets no reach check (it could only fail), while S1's does."""
+    from lucille.mock.analysis.flow_targets import normalize_flow_targets
+
+    ast = parse(SHARED_BRANCH, recovery=FAIL_FAST).ast
+    normalize_flow_targets(ast)
+    from lucille.cobol.api import normalize_fixed_format
+
+    context = ProgramContext(
+        lines=normalize_fixed_format(SHARED_BRANCH.splitlines()).splitlines(),
+        statement_starts=[],
+        program=ast,
+    )
+    reachable = {"X1 OF S1"}
+    assert branch_reach_lines(
+        _scenario("targets branch arm X1@10:12/THEN"), context, reachable
+    ) == ['VERIFY BRANCH "X1@10:12/THEN" WAS TAKEN AT LEAST ONCE  *> reach check']
+    assert (
+        branch_reach_lines(
+            _scenario("targets branch arm X1@15:12/THEN"), context, reachable
+        )
+        == []
+    )

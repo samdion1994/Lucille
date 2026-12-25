@@ -138,9 +138,11 @@ def _note(kind: str, detail: dict[str, Any]) -> str:
     return ", ".join(parts)
 
 
-def _role(kind: str, source_kind: str) -> str:
+def _role(kind: str, source_kind: str, detail: dict[str, Any] | None = None) -> str:
     if kind == "depends_on_dataset" and source_kind == "cics_file":
         return "defines"
+    if kind == "uses_view" and detail and detail.get("table_type") == "writes_table":
+        return "writes"
     return ROLES.get(kind, USES)
 
 
@@ -317,14 +319,15 @@ class ScanFacts:
                 extra = json.loads(detail or "{}")
             except ValueError:
                 extra = {}
+            extra_dict = extra if isinstance(extra, dict) else {}
             facts.append(
                 Fact(
                     subject=str(source).upper(),
-                    role=_role(kind, source_kind),
+                    role=_role(kind, source_kind, extra_dict),
                     object=str(target).upper(),
                     file=path,
                     line=line,
-                    note=_note(kind, extra if isinstance(extra, dict) else {}),
+                    note=_note(kind, extra_dict),
                 )
             )
         return list(dict.fromkeys(facts))

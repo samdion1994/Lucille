@@ -74,7 +74,10 @@ _RE_DATA_COMPONENT = re.compile(
     r"\bDATA\s*\(\s*NAME\s*\(\s*('[^']*'|[A-Z0-9.@#$&\-]+)\s*\)", re.IGNORECASE
 )
 _RE_REPRO = re.compile(r"^\s*REPRO\b", re.IGNORECASE | re.MULTILINE)
-_RE_ALTER = re.compile(r"^\s*ALTER\s+([A-Z0-9.@#$\-']+)", re.IGNORECASE | re.MULTILINE)
+_RE_ALTER = re.compile(
+    r"^\s*ALTER(?:\s*\(\s*(" + _ENTRY_NAME + r")\s*\)|\s+(" + _ENTRY_NAME + r"))",
+    re.IGNORECASE | re.MULTILINE,
+)
 _RE_LISTCAT = re.compile(r"^\s*LISTCAT\b", re.IGNORECASE | re.MULTILINE)
 _RE_PRINT = re.compile(r"^\s*PRINT\b", re.IGNORECASE | re.MULTILINE)
 # The commands the summary counts: one per coded command, however many
@@ -96,8 +99,13 @@ _RE_OUTDATASET = re.compile(
 # DELETE X``) and after a ``;`` terminator (``DELETE A; DELETE B``).  Not
 # inside a name: ``MY.THEN.FILE`` is no keyword.
 _RE_COMMAND_START = re.compile(
-    r"(?:(?<![^\s)])(THEN|ELSE)(?=\s|$)|;)", re.IGNORECASE | re.MULTILINE
+    r"(?:(?<![^\s)])(THEN|ELSE)(?=\s|$|;)|;)", re.IGNORECASE | re.MULTILINE
 )
+
+
+def _alter_entry(match: re.Match[str]) -> str:
+    """Return the entry name matched by :data:`_RE_ALTER`, quotes stripped."""
+    return _strip_quotes(match.group(1) or match.group(2))
 
 
 def _bldindex_notes(text: str) -> list[str]:
@@ -159,7 +167,7 @@ _RE_READ_OPERAND = re.compile(
 )
 _READ_OPERAND_FULL = {"IFILE": "INFILE", "IDS": "INDATASET", "DS": "DATASET"}
 _RE_NEWNAME = re.compile(
-    r"\b(?:NEWNAME|NEWNM)\s*\(\s*('[^']*'|[A-Z0-9.@#$&\-]+)\s*\)", re.IGNORECASE
+    r"\b(?:NEWNAME|NEWNM)\s*\(\s*(" + _ENTRY_NAME + r")\s*\)", re.IGNORECASE
 )
 _RE_TEMPORARY = re.compile(r"\b(?:TEMPORARY|TEMP)\b", re.IGNORECASE)
 # REPRO's source / target: a DD name (INFILE / IFILE, OUTFILE / OFILE) or a
@@ -466,7 +474,7 @@ def _alter_or_listcat_uses(line: str) -> list[tuple[str, str, str, str]]:
     """Uses of ``ALTER`` (rename or attribute update) and ``LISTCAT ENTRIES``."""
     alter = _RE_ALTER.match(line)
     if alter:
-        entry = _strip_quotes(alter.group(1))
+        entry = _alter_entry(alter)
         newname = _RE_NEWNAME.search(line)
         if newname:
             return [
@@ -575,6 +583,39 @@ def _repro_uses(step: Step, command: str) -> list[tuple[str, str, str, str]]:
     return uses
 
 
+def idcams_transfer_pairs(
+    step: Step,
+) -> list[tuple[str, list[tuple[str, str]], list[tuple[str, str]]]]:
+    """Each ``REPRO`` and ``ALTER ... NEWNAME(...)`` of an IDCAMS *step*,
+    in command order: ``(kind, sources, targets)`` where *kind* is
+    ``"REPRO"`` or ``"ALTER"`` and each side lists ``("dd", DDNAME)`` or
+    ``("dsn", DATASET)`` pairs."""
+    text = _one_command_per_line(_normalize_control_text(_sysin_text(step) or ""))
+    pairs: list[tuple[str, list[tuple[str, str]], list[tuple[str, str]]]] = []
+    for line, _ in _branch_lines(split_source_lines(text)):
+        if _RE_REPRO.match(line):
+            sources: list[tuple[str, str]] = []
+            targets: list[tuple[str, str]] = []
+            for match in _RE_REPRO_OPERAND.finditer(line):
+                role, kind = _REPRO_OPERANDS[match.group(1).upper()]
+                name = _strip_quotes(match.group(2)).upper()
+                (sources if role == "read" else targets).append((kind, name))
+            pairs.append(("REPRO", sources, targets))
+            continue
+        alter = _RE_ALTER.match(line)
+        if alter:
+            newname = _RE_NEWNAME.search(line)
+            if newname:
+                pairs.append(
+                    (
+                        "ALTER",
+                        [("dsn", _alter_entry(alter).upper())],
+                        [("dsn", _strip_quotes(newname.group(1)).upper())],
+                    )
+                )
+    return pairs
+
+
 def idcams_repro_pairs(
     step: Step,
 ) -> list[tuple[list[tuple[str, str]], list[tuple[str, str]]]]:
@@ -583,19 +624,11 @@ def idcams_repro_pairs(
     ``("dsn", DATASET)`` (``INDATASET`` / ``OUTDATASET``). A REPRO copies
     its own source into its own target, never another REPRO's: lineage pairs
     them with this."""
-    text = _one_command_per_line(_normalize_control_text(_sysin_text(step) or ""))
-    pairs: list[tuple[list[tuple[str, str]], list[tuple[str, str]]]] = []
-    for line, _ in _branch_lines(split_source_lines(text)):
-        if not _RE_REPRO.match(line):
-            continue
-        sources: list[tuple[str, str]] = []
-        targets: list[tuple[str, str]] = []
-        for match in _RE_REPRO_OPERAND.finditer(line):
-            role, kind = _REPRO_OPERANDS[match.group(1).upper()]
-            name = _strip_quotes(match.group(2)).upper()
-            (sources if role == "read" else targets).append((kind, name))
-        pairs.append((sources, targets))
-    return pairs
+    return [
+        (srcs, tgts)
+        for kind, srcs, tgts in idcams_transfer_pairs(step)
+        if kind == "REPRO"
+    ]
 
 
 def idcams_other_targets(step: Step) -> set[tuple[str, str]]:
@@ -640,9 +673,18 @@ def _repro_notes(step: Step, text: str) -> list[str]:
     return notes
 
 
+def _split_command_start(match: re.Match[str]) -> str:
+    kw = match.group(1)
+    if kw is None:
+        return "\n"
+    if kw.upper() == "ELSE":
+        return f"\n{kw}\n"
+    return f"{kw}\n"
+
+
 def _one_command_per_line(text: str) -> str:
     """Put each command of normalized control text on a line of its own."""
-    return _RE_COMMAND_START.sub(lambda m: (m.group(1) or "") + "\n", text)
+    return _RE_COMMAND_START.sub(_split_command_start, text)
 
 
 def _strip_quotes(s: str) -> str:
@@ -709,7 +751,7 @@ class IDCAMSProfile(ProgramProfile):
         notes.extend(_repro_notes(step, text))
 
         for m in _RE_ALTER.finditer(text):
-            notes.append(f"IDCAMS ALTER {_strip_quotes(m.group(1))}")
+            notes.append(f"IDCAMS ALTER {_alter_entry(m)}")
 
         if _RE_LISTCAT.search(text):
             notes.append("IDCAMS LISTCAT")

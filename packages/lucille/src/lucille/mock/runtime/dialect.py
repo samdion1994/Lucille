@@ -15,6 +15,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from lucille.mock.runtime._ebcdic import (
+    DEFAULT_CODEPAGE,
+    ebcdic_order,
+    ebcdic_table,
+    gnucobol_ebcdic_table,
+    validate_codepage,
+)
+
 TRUNC_VALUES = ("STD", "OPT", "BIN")
 COLLATING_VALUES = ("EBCDIC", "ASCII")
 SIGN_VALUES = ("mainframe", "native")
@@ -41,12 +49,15 @@ class DialectConfig:
     trunc: str = "STD"
     collating: str = "ASCII"
     signs: str = "native"
-    codepage: str = "cp037"
+    codepage: str = DEFAULT_CODEPAGE
     arith: str = "EXTEND"
     trunc_explicit: bool = False
     collating_explicit: bool = False
     signs_explicit: bool = False
     arith_explicit: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "codepage", validate_codepage(self.codepage))
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> DialectConfig:
@@ -62,14 +73,18 @@ class DialectConfig:
         )
         signs = _enum_value(data, "signs", SIGN_VALUES, "native", upper=False)
         arith = _enum_value(data, "arith", ARITH_VALUES, "EXTEND", upper=True)
-        codepage_raw = data.get("codepage", "cp037")
+        codepage_raw = data.get("codepage", DEFAULT_CODEPAGE)
         if not isinstance(codepage_raw, str) or not codepage_raw.strip():
             raise ValueError("[mock.dialect].codepage must be a non-empty string")
+        try:
+            codepage = validate_codepage(codepage_raw)
+        except ValueError as exc:
+            raise ValueError(f"[mock.dialect].codepage: {exc}") from exc
         return cls(
             trunc=trunc,
             collating=collating,
             signs=signs,
-            codepage=codepage_raw.strip(),
+            codepage=codepage,
             arith=arith,
             trunc_explicit="trunc" in data,
             collating_explicit="collating" in data,
@@ -89,16 +104,24 @@ class DialectConfig:
             # the table that sequence is built from. The table alone leaves
             # comparisons in native (ASCII) order.
             flags.append("-fdefault-colseq=EBCDIC")
-            flags.append("-febcdic-table=default")
+            flags.append(f"-febcdic-table={gnucobol_ebcdic_table(self.codepage)}")
         if self.signs == "mainframe":
             flags.append("-fsign=EBCDIC")
-        if self.arith_explicit:
-            flags.append(
-                "-farithmetic-osvs"
-                if self.arith == "COMPAT"
-                else "-fno-arithmetic-osvs"
-            )
+        # IBM ARITH(COMPAT) vs ARITH(EXTEND) selects 18- vs 31-digit decimal
+        # intermediate precision, NOT OS/VS arithmetic. Emitting
+        # -farithmetic-osvs re-enables GnuCOBOL 3.2's broken
+        # `COMPUTE X = P * (1 - D)` -> 0 bug, so both toolchains keep
+        # -fno-arithmetic-osvs unconditionally and INTERMEDIATE_PRECISION
+        # remains unneutralizable.
         return tuple(flags)
+
+    def ebcdic_table(self) -> bytes:
+        """256-byte EBCDIC collation table for this dialect's ``codepage``."""
+        return ebcdic_table(self.codepage)
+
+    def ebcdic_order(self, text: bytes) -> bytes:
+        """Translate *text* into EBCDIC collation order for this dialect."""
+        return ebcdic_order(text, self.codepage)
 
     def neutralized_risk_codes(self) -> frozenset[str]:
         """Dialect risk codes genuinely neutralized by this configuration."""

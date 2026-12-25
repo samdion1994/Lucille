@@ -12,13 +12,14 @@ imports it directly. The GnuCOBOL it runs is, in order:
    pre-release (`3.2-dev`), or one whose `--version` cannot be read, is
    ignored. On Windows, with no cobc on PATH, the installer's own folder is
    looked in too (`_installer_home`);
-3. the tree `lu mock setup` downloaded (`gnucobol_download.py`). No tree is
-   published, so today nothing is downloaded: a machine with no GnuCOBOL
-   gets `install_guide`'s instruction for its platform instead.
+3. the tree `lu mock setup` downloaded (`gnucobol_download.py`: GnuCOBOL
+   3.2 for Linux x64 and arm64 and for Windows, from the `gnucobol-3.2-1`
+   release). On any other machine (macOS, say) with no GnuCOBOL, the error
+   is `install_guide`'s instruction for its platform.
 
 The user's own GnuCOBOL (2) wins over the downloaded one (3): installing
 it is a deliberate act, it is the compiler their own `cobc -x` uses, and
-it means a working install never costs a ~100 MB download (or fails a run
+it means a working install never costs a download (or fails a run
 offline because one could not happen). A tree downloaded before cobc was
 installed stays on disk as the fallback for a cobc later removed or
 downgraded. To force the pinned tree, point `LUCILLE_MOCK_GNUCOBOL_HOME` at
@@ -302,6 +303,8 @@ def _run_version(cobc: str) -> str:
             env=_env(Path(cobc).parent.parent),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=_VERSION_PROBE_TIMEOUT,
             check=False,
         )
@@ -312,14 +315,21 @@ def _run_version(cobc: str) -> str:
     return result.stdout.strip().splitlines()[0].strip()
 
 
-def _path_cobc_version(home: Path) -> str:
-    """`cobc --version`'s first line for the cobc under `home`, or ""."""
-    cobc = home / "bin" / f"cobc{_EXE}"
+def _cobc_cache_key(cobc: Path) -> tuple[str, int, int] | None:
     try:
         info = cobc.stat()
     except OSError:
+        return None
+    return (str(cobc), info.st_mtime_ns, info.st_size)
+
+
+def _path_cobc_version(home: Path) -> str:
+    """`cobc --version`'s first line for the cobc under `home`, or ""."""
+    cobc = home / "bin" / f"cobc{_EXE}"
+    cache_key = _cobc_cache_key(cobc)
+    if cache_key is None:
         return ""
-    return _version_line(str(cobc), (info.st_mtime_ns, info.st_size))
+    return _version_line(cache_key[0], (cache_key[1], cache_key[2]))
 
 
 @dataclass(frozen=True)
@@ -449,10 +459,7 @@ def _missing_message() -> str:
     this platform (`install_guide`)."""
     from lucille.mock.runtime import gnucobol_download, install_guide
 
-    if gnucobol_download.asset() is not None:
-        how = "run `lu mock setup` to download GnuCOBOL"
-    else:
-        how = install_guide.missing_help()
+    how = gnucobol_download.download_hint() or install_guide.missing_help()
     docker = (
         "Docker works too: start it and set LUCILLE_MOCK_TOOLCHAIN=docker; or "
         f"point {HOME_ENV} at a GnuCOBOL you unpacked yourself"
@@ -581,6 +588,8 @@ def _cobc_info(home: Path) -> dict[str, str]:
         env=_env(home),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=30,
         check=False,
     )
@@ -663,12 +672,20 @@ def _check_c_compiler(home: Path) -> None:
 
 def cobc_version(timeout: int = 30) -> str:
     home = _require_home()
+    cobc = home / "bin" / f"cobc{_EXE}"
+    cache_key = _cobc_cache_key(cobc)
+    if cache_key is not None:
+        cached = _VERSION_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
     try:
         result = subprocess.run(
-            [str(home / "bin" / f"cobc{_EXE}"), "--version"],
+            [str(cobc), "--version"],
             env=_env(home),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
             check=False,
         )
@@ -678,7 +695,12 @@ def cobc_version(timeout: int = 30) -> str:
         raise ToolchainNotAvailableError(
             f"lu mock: could not run cobc --version:\n{result.stderr.strip()}"
         )
-    return result.stdout.splitlines()[0] if result.stdout else "unknown"
+    stripped = result.stdout.strip()
+    version = stripped.splitlines()[0].strip() if stripped else "unknown"
+    if cache_key is not None and stripped:
+        _VERSION_CACHE[cache_key] = version
+        _VERSION_FAILURES.pop(cache_key, None)
+    return version
 
 
 def docker_failure_line(stderr: str) -> str | None:
@@ -711,6 +733,7 @@ def _cache_key_for(
     extra_sources: Sequence[Path],
     cmd_flags: Sequence[str],
     *,
+    home: Path,
     coverage: bool,
     debug: bool,
 ) -> str | None:
@@ -729,7 +752,12 @@ def _cache_key_for(
             return None
         version = cobc_version()
         return compute_cache_key(
-            source_path, extra_sources, compiler_version=version, flags=cmd_flags
+            source_path,
+            extra_sources,
+            compiler_version=version,
+            flags=cmd_flags,
+            target="native",
+            env=_env(home),
         )
     except (OSError, ToolchainNotAvailableError):
         return None
@@ -751,8 +779,6 @@ def _compile_flags(
     ]
     if dialect is not None:
         for flag in dialect.cobc_flags():
-            if flag == "-farithmetic-osvs" and "-fno-arithmetic-osvs" in flags:
-                flags.remove("-fno-arithmetic-osvs")
             if flag not in flags:
                 flags.append(flag)
     if coverage:
@@ -797,7 +823,7 @@ def compile_source(
         dialect=dialect,
     )
     cache_key = _cache_key_for(
-        source_path, extra_sources, flags, coverage=coverage, debug=debug
+        source_path, extra_sources, flags, home=home, coverage=coverage, debug=debug
     )
     if cache_key is not None and lookup_binary(cache_key, binary_path):
         return CompileResult(
@@ -842,6 +868,20 @@ def compile_source(
     )
 
 
+def _finalize_brokered(
+    result: ExecutionResult, timeout_seconds: int
+) -> ExecutionResult:
+    exit_code = _shell_exit(result.exit_code)
+    stderr = _LIBXML_VERSION_WARNING_RE.sub("", result.stderr)
+    if exit_code == TIMEOUT_EXIT_CODE:
+        stderr += (
+            f"lu mock: binary timed out after {timeout_seconds}s "
+            f"(a mocked CALL may have removed a loop's terminating "
+            f"condition, producing an infinite loop)\n"
+        )
+    return ExecutionResult(exit_code=exit_code, stdout=result.stdout, stderr=stderr)
+
+
 def run_binary(
     binary_path: Path,
     timeout_seconds: int = 30,
@@ -872,6 +912,7 @@ def run_binary(
                 file_cap=target.file_cap,
                 file_cap_note=_trace_cap_note(),
             )
+            result = _finalize_brokered(result, timeout_seconds)
         else:
             result = _run_traced(
                 binary_path,
@@ -1095,7 +1136,9 @@ def run_gcov(source_path: Path) -> GcovResult:
             stderr=f"lu mock: gcov did not produce {gcov_path.name}\n",
         )
     return GcovResult(
-        success=True, gcov_text=gcov_path.read_text(encoding="utf-8"), stderr=""
+        success=True,
+        gcov_text=gcov_path.read_text(encoding="utf-8", errors="replace"),
+        stderr="",
     )
 
 

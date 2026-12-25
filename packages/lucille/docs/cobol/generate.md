@@ -1,6 +1,6 @@
-# `lu cobol generate`
+# `lu cobol generate` and `lu cobol convert`
 
-Generate sample data and test inputs from copybooks and programs.
+Generate sample data, schemas, typed record codecs and test inputs from copybooks and programs, and convert record data bidirectionally between fixed/variable COBOL records and CSV, JSON or JSONL.
 
 [Back to the COBOL index](README.md) · [All commands](../README.md)
 
@@ -119,4 +119,66 @@ lu cobol generate fixtures tests/cobol/samples/lineage/WRITER.cbl --seed 1
   "coverage": {"total_boundaries": 8, "resolved_boundaries": 8, "unresolved_boundaries": 0}
 }
 ```
+
+## `lu cobol generate schema`
+
+Generates a schema (`--to json-schema|avro|protobuf|sql`) or typed record codec (`--to python|java`) from a copybook.
+
+```bash
+lu cobol generate schema tests/cobol/samples/copybooks/CUSTOMER.cpy --to json-schema
+```
+
+**Output:**
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CUSTOMER-RECORD",
+  "type": "object",
+  "properties": {
+    "CUSTOMER-ID": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 99999999,
+      "x-cobol": {
+        "name": "CUSTOMER-ID",
+        "qualified_name": "CUSTOMER-RECORD.CUSTOMER-ID",
+        "picture": "9(8)",
+        "usage": "DISPLAY",
+        "offset": 0,
+        "length": 8
+      }
+    },
+    "CUSTOMER-NAME": {
+      "type": "string",
+      "maxLength": 40,
+      "x-cobol": {
+        "name": "CUSTOMER-NAME",
+        "qualified_name": "CUSTOMER-RECORD.CUSTOMER-NAME",
+        "picture": "X(40)",
+        "usage": "DISPLAY",
+        "offset": 8,
+        "length": 40,
+        "pii_category": "person_name"
+      }
+    },
+...
+```
+
+## `lu cobol convert`
+
+Converts record data bidirectionally between fixed or variable COBOL record files and CSV, JSON or JSONL (`--from`/`--to record|csv|json|jsonl`), with optional `--mask` PII masking and `--charset ascii|ebcdic`.
+
+```bash
+lu cobol generate data tests/cobol/samples/copybooks/CUSTOMER.cpy --format record --rows 2 --seed 1 -o CUSTOMER.bin
+lu cobol convert CUSTOMER.bin --copybook tests/cobol/samples/copybooks/CUSTOMER.cpy --to jsonl
+```
+
+**Output:**
+
+```json
+{"CUSTOMER-ID":"380941","CUSTOMER-NAME":"THOMAS BROWN","STREET":"6521 LAKE VIEW DR","CITY":"DENVER","STATE":"OH","ZIP":"71089"}
+{"CUSTOMER-ID":"648288","CUSTOMER-NAME":"NANCY MARTIN","STREET":"1078 PARK RD","CITY":"SAN DIEGO","STATE":"OH","ZIP":"4457"}
+```
+
 

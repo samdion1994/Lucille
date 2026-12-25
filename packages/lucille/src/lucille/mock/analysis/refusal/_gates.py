@@ -45,6 +45,7 @@ See `.okf/analysis.md` for the full refusal-package overview.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -56,7 +57,7 @@ from lucille.cobol.api import (
 )
 from lucille.cobol.ast import AlterStatement, CallStatement, ClauseAttr, UseStatement
 from lucille.core.lines import split_source_lines
-from lucille.mock._literals import split_long_move
+from lucille.mock._literals import _operand_lines, split_long_move
 from lucille.mock.analysis.alter import alter_problem as _alter_problem
 from lucille.mock.analysis.cics_handle import (
     parse_handle,
@@ -67,6 +68,7 @@ from lucille.mock.analysis.clause_bodies import (
     clause_bodies_liftable,
     clause_lift_problem,
 )
+from lucille.mock.analysis.flow_targets import paragraph_keys, section_name_hint
 from lucille.mock.analysis.linkage import (
     address_of_sites,
     linkage_plan,
@@ -84,8 +86,10 @@ from lucille.mock.analysis.mock_surface import (
 from lucille.mock.analysis.sql_whenever import is_sql_declaration, whenever_can_fire
 from lucille.mock.model import (
     EXEC_CATEGORIES,
+    EXPECT_FAIL_CONDITIONS,
     FLOW_CATEGORIES,
     PROBE_CATEGORIES,
+    ExpectDirective,
     MockCategory,
     MockDirective,
     MockTestCase,
@@ -529,7 +533,10 @@ def check_whole_program(parse_result: Any) -> list[RefusalReason]:
 
 
 def check_whole_program_scoped(
-    parse_result: Any, raw_source: str
+    parse_result: Any,
+    raw_source: str,
+    *,
+    normalized_lines: list[str] | None = None,
 ) -> tuple[list[RefusalReason], list[ParagraphScopedRefusal]]:
     """check_whole_program, except each PARSE_WARNING whose text carries a
     line number that `_paragraph_owning_line` proves to sit inside exactly
@@ -543,11 +550,31 @@ def check_whole_program_scoped(
     be the exact text `parse_cobol` was called with -- it is normalized
     here independently, purely for the label-scan; nothing derived from it
     is spliced or otherwise trusted as authoritative over the AST."""
-    return _whole_program_reasons(parse_result, classify=True, raw_source=raw_source)
+    return _whole_program_reasons(
+        parse_result,
+        classify=True,
+        raw_source=raw_source,
+        normalized_lines=normalized_lines,
+    )
+
+
+def _resolve_whole_program_lines(
+    classify: bool,
+    raw_source: str | None,
+    normalized_lines: list[str] | None,
+) -> list[str] | None:
+    if not classify or raw_source is None:
+        return None
+    if normalized_lines is not None:
+        return normalized_lines
+    return split_source_lines(normalize_fixed_format(split_source_lines(raw_source)))
 
 
 def _whole_program_reasons(
-    parse_result: Any, classify: bool, raw_source: str | None
+    parse_result: Any,
+    classify: bool,
+    raw_source: str | None,
+    normalized_lines: list[str] | None = None,
 ) -> tuple[list[RefusalReason], list[ParagraphScopedRefusal]]:
     reasons: list[RefusalReason] = []
     scoped: list[ParagraphScopedRefusal] = []
@@ -561,10 +588,8 @@ def _whole_program_reasons(
             )
         )
     program = getattr(parse_result, "ast", None)
-    normalized_lines = (
-        split_source_lines(normalize_fixed_format(split_source_lines(raw_source)))
-        if classify and raw_source is not None
-        else None
+    normalized_lines = _resolve_whole_program_lines(
+        classify, raw_source, normalized_lines
     )
     for warning in getattr(parse_result, "warnings", None) or []:
         # lucille.cobol >= af08deb blanks un-expanded COPY statements before
@@ -680,6 +705,113 @@ _PHANTOM_TERMINATOR_PARAGRAPH_NAMES = frozenset(
 )
 
 
+def _check_declaratives(program: Any, procedure: Any) -> RefusalReason | None:
+    # lu cobol (2026-09-15 and later) models DECLARATIVES: every section
+    # between ``DECLARATIVES.`` and ``END DECLARATIVES.`` carries
+    # ``is_declarative`` (metadata ``declarative``), and the two marker
+    # lines no longer leave a paragraph behind. That flag is the primary
+    # signal; the stray-paragraph artifact of older parsers and the USE
+    # statement fallback below stay, so the refusal holds on every pin.
+    declarative_section = next(
+        (
+            section
+            for section in getattr(procedure, "_sections", {}).values()
+            if getattr(section, "is_declarative", False)
+            or bool(section.get_metadata("declarative"))
+        ),
+        None,
+    )
+    if declarative_section is not None:
+        # Modelled (2026-11-03): a mocked file statement whose outcome is an
+        # exception PERFORMs the USE AFTER procedure that applies, and the
+        # reachability walk follows that edge (`analysis.declaratives`).
+        # Only the USE forms that cannot run under mocks still refuse.
+        from lucille.mock.analysis.declaratives import unsupported_use
+
+        problem = unsupported_use(program)
+        if problem is not None:
+            return RefusalReason(
+                code="UNSUPPORTED_DECLARATIVES",
+                message=f"program contains a DECLARATIVES block: {problem}",
+            )
+        return None
+    for paragraph in _all_paragraphs(procedure):
+        if paragraph.paragraph_name.upper() == "DECLARATIVES":
+            return RefusalReason(
+                code="UNSUPPORTED_DECLARATIVES",
+                message=(
+                    f"program contains a DECLARATIVES block (line "
+                    f"{paragraph.location.line}) -- USE "
+                    f"procedures run on I/O conditions outside any "
+                    f"PERFORM/GO TO edge, so the reachability gate cannot "
+                    f"check the boundary statements inside them"
+                ),
+            )
+    for paragraph in _all_paragraphs(procedure):
+        use_statements = _find_statements_of_type(paragraph.statements, UseStatement)
+        if use_statements:
+            return RefusalReason(
+                code="UNSUPPORTED_DECLARATIVES",
+                message=(
+                    f"paragraph '{paragraph.paragraph_name}' (line "
+                    f"{use_statements[0].location.line}) contains a "
+                    f"USE statement -- legal only inside a "
+                    f"DECLARATIVES section, so the program has one "
+                    f"even though no paragraph literally named "
+                    f"DECLARATIVES survived parsing; USE procedures "
+                    f"run on I/O conditions outside any PERFORM/GO "
+                    f"TO edge, so the reachability gate cannot check "
+                    f"the boundary statements inside them"
+                ),
+            )
+    return None
+
+
+def _check_alter(program: Any, procedure: Any) -> RefusalReason | None:
+    # ALTER runs real (2026-11-03): the analyses see an altered GO TO as
+    # naming every ALTER target (`analysis.alter`), and each case starts
+    # with the GO TOs as written. Refused only when that cannot be done.
+    alter_problem = _alter_problem(program)
+    if alter_problem is None:
+        return None
+    for paragraph in _all_paragraphs(procedure):
+        statements = _find_statements_of_type(paragraph.statements, AlterStatement)
+        if statements:
+            return RefusalReason(
+                code="UNSUPPORTED_ALTER",
+                message=(
+                    f"paragraph '{paragraph.paragraph_name}' (line "
+                    f"{statements[0].location.line}) contains an "
+                    f"ALTER statement, and {alter_problem}"
+                ),
+            )
+    return None
+
+
+def _check_phantom_paragraphs(procedure: Any) -> list[RefusalReason]:
+    reasons: list[RefusalReason] = []
+    for paragraph in _all_paragraphs(procedure):
+        if paragraph.paragraph_name.upper() in _PHANTOM_TERMINATOR_PARAGRAPH_NAMES:
+            reasons.append(
+                RefusalReason(
+                    code="UNSUPPORTED_PHANTOM_PARAGRAPH",
+                    message=(
+                        f"paragraph '{paragraph.paragraph_name}' (line "
+                        f"{paragraph.location.line}) is named after a "
+                        f"reserved arithmetic scope terminator -- lucille.cobol "
+                        f"failed to consume it as the preceding "
+                        f"ADD/SUBTRACT/MULTIPLY/DIVIDE/COMPUTE's own "
+                        f"terminator and parsed it as a paragraph instead, "
+                        f"silently reparenting every statement after it; "
+                        f"drop the explicit terminator and end the "
+                        f"statement with a period instead (moving it to "
+                        f"the same line does not avoid this)"
+                    ),
+                )
+            )
+    return reasons
+
+
 def _check_unsupported_control_flow(program: Any) -> list[RefusalReason]:
     """UNSUPPORTED_DECLARATIVES / UNSUPPORTED_ALTER, unconditional
     whole-program refusals (like SORT/MERGE, but independent of
@@ -712,118 +844,13 @@ def _check_unsupported_control_flow(program: Any) -> list[RefusalReason]:
     if procedure is None:
         return []
     reasons: list[RefusalReason] = []
-    # lu cobol (2026-09-15 and later) models DECLARATIVES: every section
-    # between ``DECLARATIVES.`` and ``END DECLARATIVES.`` carries
-    # ``is_declarative`` (metadata ``declarative``), and the two marker
-    # lines no longer leave a paragraph behind. That flag is the primary
-    # signal; the stray-paragraph artifact of older parsers and the USE
-    # statement fallback below stay, so the refusal holds on every pin.
-    declarative_section = next(
-        (
-            section
-            for section in getattr(procedure, "_sections", {}).values()
-            if getattr(section, "is_declarative", False)
-            or bool(section.get_metadata("declarative"))
-        ),
-        None,
-    )
-    if declarative_section is not None:
-        # Modelled (2026-11-03): a mocked file statement whose outcome is an
-        # exception PERFORMs the USE AFTER procedure that applies, and the
-        # reachability walk follows that edge (`analysis.declaratives`).
-        # Only the USE forms that cannot run under mocks still refuse.
-        from lucille.mock.analysis.declaratives import unsupported_use
-
-        problem = unsupported_use(program)
-        if problem is not None:
-            reasons.append(
-                RefusalReason(
-                    code="UNSUPPORTED_DECLARATIVES",
-                    message=f"program contains a DECLARATIVES block: {problem}",
-                )
-            )
-    declaratives_paragraph = None
-    if declarative_section is None:
-        for paragraph in _all_paragraphs(procedure):
-            if paragraph.paragraph_name.upper() == "DECLARATIVES":
-                declaratives_paragraph = paragraph
-                break
-    if declarative_section is not None:
-        pass
-    elif declaratives_paragraph is not None:
-        reasons.append(
-            RefusalReason(
-                code="UNSUPPORTED_DECLARATIVES",
-                message=(
-                    f"program contains a DECLARATIVES block (line "
-                    f"{declaratives_paragraph.location.line}) -- USE "
-                    f"procedures run on I/O conditions outside any "
-                    f"PERFORM/GO TO edge, so the reachability gate cannot "
-                    f"check the boundary statements inside them"
-                ),
-            )
-        )
-    else:
-        for paragraph in _all_paragraphs(procedure):
-            use_statements = _find_statements_of_type(
-                paragraph.statements, UseStatement
-            )
-            if use_statements:
-                reasons.append(
-                    RefusalReason(
-                        code="UNSUPPORTED_DECLARATIVES",
-                        message=(
-                            f"paragraph '{paragraph.paragraph_name}' (line "
-                            f"{use_statements[0].location.line}) contains a "
-                            f"USE statement -- legal only inside a "
-                            f"DECLARATIVES section, so the program has one "
-                            f"even though no paragraph literally named "
-                            f"DECLARATIVES survived parsing; USE procedures "
-                            f"run on I/O conditions outside any PERFORM/GO "
-                            f"TO edge, so the reachability gate cannot check "
-                            f"the boundary statements inside them"
-                        ),
-                    )
-                )
-                break
-    # ALTER runs real (2026-11-03): the analyses see an altered GO TO as
-    # naming every ALTER target (`analysis.alter`), and each case starts
-    # with the GO TOs as written. Refused only when that cannot be done.
-    alter_problem = _alter_problem(program)
-    if alter_problem is not None:
-        for paragraph in _all_paragraphs(procedure):
-            statements = _find_statements_of_type(paragraph.statements, AlterStatement)
-            if statements:
-                reasons.append(
-                    RefusalReason(
-                        code="UNSUPPORTED_ALTER",
-                        message=(
-                            f"paragraph '{paragraph.paragraph_name}' (line "
-                            f"{statements[0].location.line}) contains an "
-                            f"ALTER statement, and {alter_problem}"
-                        ),
-                    )
-                )
-                break
-    for paragraph in _all_paragraphs(procedure):
-        if paragraph.paragraph_name.upper() in _PHANTOM_TERMINATOR_PARAGRAPH_NAMES:
-            reasons.append(
-                RefusalReason(
-                    code="UNSUPPORTED_PHANTOM_PARAGRAPH",
-                    message=(
-                        f"paragraph '{paragraph.paragraph_name}' (line "
-                        f"{paragraph.location.line}) is named after a "
-                        f"reserved arithmetic scope terminator -- lucille.cobol "
-                        f"failed to consume it as the preceding "
-                        f"ADD/SUBTRACT/MULTIPLY/DIVIDE/COMPUTE's own "
-                        f"terminator and parsed it as a paragraph instead, "
-                        f"silently reparenting every statement after it; "
-                        f"drop the explicit terminator and end the "
-                        f"statement with a period instead (moving it to "
-                        f"the same line does not avoid this)"
-                    ),
-                )
-            )
+    decl_reason = _check_declaratives(program, procedure)
+    if decl_reason is not None:
+        reasons.append(decl_reason)
+    alter_reason = _check_alter(program, procedure)
+    if alter_reason is not None:
+        reasons.append(alter_reason)
+    reasons.extend(_check_phantom_paragraphs(procedure))
     return reasons
 
 
@@ -957,8 +984,30 @@ def check_unresolved_copybooks(raw_source: str) -> list[RefusalReason]:
     return reasons
 
 
+def _copybook_scan_inputs(
+    raw_source: str,
+    normalized_lines: list[str] | None,
+    tokens: Sequence[Any] | None,
+) -> tuple[Sequence[Any], list[str] | None, str | None]:
+    """Resolve tokens and normalized source text/lines for COPY scanning
+    without redundant normalization or lexing when the caller already did it."""
+    normalized: str | None = None
+    if tokens is None:
+        normalized = (
+            "\n".join(normalized_lines)
+            if normalized_lines is not None
+            else normalize_fixed_format(split_source_lines(raw_source))
+        )
+        tokens = CobolLexer(normalized, free_form=True).tokenize()
+    return tokens, normalized_lines, normalized
+
+
 def check_unresolved_copybooks_scoped(
-    raw_source: str, program: Any
+    raw_source: str,
+    program: Any,
+    *,
+    normalized_lines: list[str] | None = None,
+    tokens: Sequence[Any] | None = None,
 ) -> tuple[list[RefusalReason], list[ParagraphScopedRefusal]]:
     """check_unresolved_copybooks, except a COPY statement that
     `_paragraph_owning_line` proves to sit inside exactly one PROCEDURE
@@ -974,13 +1023,20 @@ def check_unresolved_copybooks_scoped(
     the first (whole-program, refuse-now) list, fail closed. `program` is
     the parsed AST of this same source (pass None to classify
     nothing)."""
-    normalized = normalize_fixed_format(split_source_lines(raw_source))
-    lexer = CobolLexer(normalized, free_form=True)
-    tokens = lexer.tokenize()
-    copy_indices = [i for i, t in enumerate(tokens) if t.type == TokenType.COPY]
+    resolved_tokens, resolved_lines, normalized = _copybook_scan_inputs(
+        raw_source, normalized_lines, tokens
+    )
+    copy_indices = [
+        i for i, t in enumerate(resolved_tokens) if t.type == TokenType.COPY
+    ]
     if not copy_indices:
         return [], []
-    normalized_lines = split_source_lines(normalized)
+    if resolved_lines is None:
+        if normalized is None:
+            normalized = normalize_fixed_format(split_source_lines(raw_source))
+        resolved_lines = split_source_lines(normalized)
+    tokens = resolved_tokens
+    normalized_lines = resolved_lines
     whole_lines: dict[int, str] = {}
     scoped: list[ParagraphScopedRefusal] = []
     for index in copy_indices:
@@ -1079,6 +1135,63 @@ def _copy_own_line_span(
     return line, line
 
 
+def _section_members_map(procedure: Any) -> dict[str, list[str]]:
+    section_members: dict[str, list[str]] = {}
+    for section_name, section in getattr(procedure, "_sections", {}).items():
+        if section_name:
+            section_members.setdefault(
+                section_name, [p.paragraph_name for p in section.paragraphs]
+            )
+    return section_members
+
+
+def _entry_case_seeds(entry_cases: Sequence[Any]) -> set[str]:
+    case_seeds: set[str] = set()
+    for case in entry_cases:
+        case_seeds.add(case.perform_target)
+        if case.perform_thru:
+            case_seeds.add(case.perform_thru)
+    return case_seeds
+
+
+def _expand_union_fallthrough_step(
+    program: Any,
+    union: set[str],
+    go_to_targets: set[str],
+    ordered: list[Any],
+    index_by_name: dict[str, int],
+    section_members: dict[str, list[str]],
+    paragraph_safe_section: dict[str, str],
+    falls: list[bool],
+) -> tuple[bool, set[str]] | None:
+    changed = False
+    walked: set[str] = set()
+    for name in sorted(union & go_to_targets):
+        reached = _walk_fallthrough_from(
+            name,
+            ordered,
+            index_by_name,
+            section_members,
+            paragraph_safe_section,
+            falls=falls,
+        )
+        if reached is None:
+            # A reached GO TO target the fall-through walk can't anchor
+            # (e.g. an empty section): the closure is incomplete, so the
+            # union cannot be trusted to waive anything.
+            return None
+        walked.update(reached)
+        for fallen in reached:
+            if fallen in union:
+                continue
+            fallen_seen, fallen_reasons = _reachable_paragraphs(program, fallen)
+            if fallen_reasons:
+                return None
+            union |= fallen_seen
+            changed = True
+    return changed, walked
+
+
 def union_executed_paragraphs(program: Any, suite: MockTestSuite) -> set[str] | None:
     """Union over every selected test case of the paragraph/section names
     the reachability model says that case could execute, or None when the
@@ -1139,54 +1252,34 @@ def union_executed_paragraphs(program: Any, suite: MockTestSuite) -> set[str] | 
     # Computed once here, not per walk: the closure below is a fixpoint
     # loop over every reached GO TO target. See `_fallthrough_flags`.
     falls = _fallthrough_flags(ordered)
-    section_members: dict[str, list[str]] = {}
-    for section_name, section in getattr(procedure, "_sections", {}).items():
-        if section_name:
-            section_members.setdefault(
-                section_name, [p.paragraph_name for p in section.paragraphs]
-            )
+    section_members = _section_members_map(procedure)
 
     # Every selected case's own entry point(s): unlike _reachable_paragraphs
     # (one start/thru per call), this closure walk operates on the union
     # across the whole suite, so a section is excluded here whenever ANY
     # selected case's PERFORM target/thru names one of its member
     # paragraphs directly -- see _paragraph_safe_section_map's docstring.
-    case_seeds: set[str] = set()
-    for case in entry_cases:
-        case_seeds.add(case.perform_target)
-        if case.perform_thru:
-            case_seeds.add(case.perform_thru)
     paragraph_safe_section = _paragraph_safe_section_map(
-        section_members, _fallthrough_safe_sections(program), case_seeds
+        section_members,
+        _fallthrough_safe_sections(program),
+        _entry_case_seeds(entry_cases),
     )
 
     changed = True
     while changed:
-        changed = False
-        walked: set[str] = set()
-        for name in sorted(union & go_to_targets):
-            reached = _walk_fallthrough_from(
-                name,
-                ordered,
-                index_by_name,
-                section_members,
-                paragraph_safe_section,
-                falls=falls,
-            )
-            if reached is None:
-                # A reached GO TO target the fall-through walk can't anchor
-                # (e.g. an empty section): the closure is incomplete, so the
-                # union cannot be trusted to waive anything.
-                return None
-            walked.update(reached)
-            for fallen in reached:
-                if fallen in union:
-                    continue
-                fallen_seen, fallen_reasons = _reachable_paragraphs(program, fallen)
-                if fallen_reasons:
-                    return None
-                union |= fallen_seen
-                changed = True
+        step = _expand_union_fallthrough_step(
+            program,
+            union,
+            go_to_targets,
+            ordered,
+            index_by_name,
+            section_members,
+            paragraph_safe_section,
+            falls,
+        )
+        if step is None:
+            return None
+        changed, walked = step
         # A section fallen into from outside has no return marker at its
         # end: walk again without stopping there.
         exposed = _exposed_sections(paragraph_safe_section, section_members, walked)
@@ -1667,7 +1760,7 @@ def _reached_site_problem(
                 f"{site.unspliceable_reason or _UNANNOTATED}"
             ),
         )
-    if not site.nested and site.unspliceable_reason:
+    if not site.nested and site.unspliceable_reason and not _all_pass_through(matches):
         # Top-level splices comment out whole source lines: a boundary
         # statement that shares a line with sibling code (a one-line
         # paragraph `P1. CALL "X".`, code before it on the line, or a
@@ -1718,7 +1811,7 @@ def _unreached_site_problem(
                 f"spliced: {site.unspliceable_reason or _UNANNOTATED}"
             ),
         )
-    if not site.nested and site.unspliceable_reason:
+    if not site.nested and site.unspliceable_reason and not _all_pass_through(matches):
         return RefusalReason(
             code="UNSUPPORTED_MOCK_TARGET_LAYOUT",
             message=(
@@ -1833,6 +1926,9 @@ class _TestCaseGate:
                     message=(
                         f"PERFORM target '{case.perform_target}' not found in "
                         f"PROCEDURE DIVISION"
+                        + section_name_hint(
+                            case.perform_target, paragraph_keys(program)
+                        )
                     ),
                 )
             )
@@ -1847,21 +1943,22 @@ class _TestCaseGate:
             ambiguous = sorted({*ambiguous, case.perform_target})
         if ambiguous:
             # Reachability, boundary-site matching and the splice plans all
-            # key paragraphs by bare name: for a name defined in two SECTIONs
-            # they walk one body and match sites in both, so a boundary only
-            # the other body reaches ran unmocked after a clean lint (issue
-            # #284). Fail closed until name resolution is section-aware.
+            # key paragraphs by name. Two SECTIONs sharing a name are told
+            # apart as `X OF S` (`qualify_shared_paragraphs`); a name defined
+            # twice in ONE section cannot be, so they would walk one body and
+            # match sites in both, and a boundary only the other body reaches
+            # ran unmocked after a clean lint (issue #284). Fail closed.
             self.reasons.append(
                 RefusalReason(
                     code="AMBIGUOUS_PARAGRAPH",
                     message=(
                         f"paragraph name(s) "
                         f"{', '.join(repr(n) for n in ambiguous)} "
-                        f"reachable from '{case.perform_target}' are defined in "
-                        f"more than one SECTION -- lu mock resolves paragraphs "
-                        f"by name alone, so it cannot tell which definition runs "
-                        f"and cannot check this case's boundaries; rename the "
-                        f"paragraphs so each name is unique in the program"
+                        f"reachable from '{case.perform_target}' are defined "
+                        f"more than once in one SECTION -- nothing tells the "
+                        f"definitions apart, so lu mock cannot tell which one "
+                        f"runs and cannot check this case's boundaries; rename "
+                        f"the paragraphs so each name is unique in its SECTION"
                     ),
                 )
             )
@@ -2281,8 +2378,27 @@ class _TestCaseGate:
     def check_cics_condition(self, directive: MockDirective) -> None:
         # `CONDITION IS X` (issue #268): the dispatch jumps to the HANDLE
         # CONDITION label in force; a site where that cannot be told -- no
-        # handler (the real command would abend), RESP/NOHANDLE, PUSH/POP --
-        # is refused rather than guessed.
+        # handler (the real command would abend), RESP/NOHANDLE, PUSH/POP, or
+        # dynamic (conditional / conflicting) registration -- is refused
+        # rather than guessed.
+        if directive.real_cics:
+            from lucille.mock.analysis.cics_handle import dynamic_aid_problem
+
+            for site in self.surface.boundary_sites:
+                if not directive_matches_site(directive, site):
+                    continue
+                aid_problem = dynamic_aid_problem(self.program, site.statement)
+                if aid_problem:
+                    self.reasons.append(
+                        RefusalReason(
+                            code="UNSUPPORTED_CICS_CONDITION",
+                            message=(
+                                f"EXEC CICS command at line {site.line} "
+                                f"(paragraph '{site.paragraph_name}') relies "
+                                f"on {aid_problem}"
+                            ),
+                        )
+                    )
         if not directive.cics_condition:
             return
         for site in self.surface.boundary_sites:
@@ -2305,6 +2421,25 @@ class _TestCaseGate:
                 )
 
 
+def _directives_for_whole_program_checks(
+    mocks: list[MockDirective],
+    shared: frozenset[int] | set[int],
+    checked_shared_out: set[int] | None,
+) -> list[MockDirective]:
+    """Filter out shared directives already validated on an earlier case."""
+    if checked_shared_out is None:
+        return mocks
+    selected: list[MockDirective] = []
+    for directive in mocks:
+        directive_id = id(directive)
+        if directive_id in shared:
+            if directive_id in checked_shared_out:
+                continue
+            checked_shared_out.add(directive_id)
+        selected.append(directive)
+    return selected
+
+
 def check_test_case(
     surface: MockSurface,
     program: Any,
@@ -2317,6 +2452,7 @@ def check_test_case(
     traps_out: set[int] | None = None,
     direct_matched_out: set[int] | None = None,
     suggest_fix: FixSuggester | None = None,
+    checked_shared_out: set[int] | None = None,
 ) -> list[RefusalReason]:
     """`suggest_fix` renders the MOCK block an UNMOCKED_* reason suggests
     (`dsl.generator.directive_snippet`, handed in by the caller so this
@@ -2377,11 +2513,14 @@ def check_test_case(
     for directive in case.mocks:
         gate.check_unmatched(directive, shared)
     gate.check_verifications()
-    for directive in case.mocks:
+    to_check = _directives_for_whole_program_checks(
+        case.mocks, shared, checked_shared_out
+    )
+    for directive in to_check:
         gate.check_file_status(directive)
-    for directive in case.mocks:
+    for directive in to_check:
         gate.check_captures(directive)
-    for directive in case.mocks:
+    for directive in to_check:
         gate.check_cics_condition(directive)
     return gate.reasons
 
@@ -2408,6 +2547,27 @@ def check_terminator_layout(
     return find_terminator_plans(surface, program, suite, scope_map, lines)[1]
 
 
+def _is_spliced_clause_directive(directive: MockDirective) -> bool:
+    """True when a directive replaces the site rather than running it natively."""
+    return not directive.is_real and directive.real_file is None
+
+
+def _spliced_mock_directives(suite: MockTestSuite) -> list[MockDirective]:
+    """Deduplicated non-pass-through mock directives across BEFORE-ALL and cases."""
+    directives: list[MockDirective] = []
+    seen: set[int] = set()
+    for directive in suite.before_all_mocks:
+        if _is_spliced_clause_directive(directive) and id(directive) not in seen:
+            seen.add(id(directive))
+            directives.append(directive)
+    for case in suite.test_cases:
+        for directive in case.mocks:
+            if _is_spliced_clause_directive(directive) and id(directive) not in seen:
+                seen.add(id(directive))
+                directives.append(directive)
+    return directives
+
+
 def check_clause_bodies(
     surface: MockSurface, suite: MockTestSuite, lines: list[str]
 ) -> list[RefusalReason]:
@@ -2418,10 +2578,13 @@ def check_clause_bodies(
     the whole statement, so every body -- the liftable ones too -- would
     be deleted with it and the case would run code the program does not
     have. Whole-program, like the splicer's own site matching: any site
-    any directive of any selected case matches is spliced. A nested site
+    any non-pass-through directive of BEFORE-ALL or any selected case
+    matches is spliced. Pass-through directives (`is_real` / `real_file`)
+    execute the original statement natively and are skipped. A nested site
     with no validated span is left to UNSUPPORTED_NESTED_MOCK_TARGET."""
     reasons: list[RefusalReason] = []
     seen: set[int] = set()
+    active_directives = _spliced_mock_directives(suite)
     for site in surface.boundary_sites:
         if site.category is None or id(site.statement) in seen:
             continue
@@ -2429,8 +2592,7 @@ def check_clause_bodies(
             continue
         matches = [
             directive
-            for case in suite.test_cases
-            for directive in case.mocks
+            for directive in active_directives
             if directive_matches_site(directive, site)
         ]
         if not matches:
@@ -2460,14 +2622,143 @@ FREE_FORMAT_LINE_LIMIT = 512
 
 #: The indentation a mock body line is spliced at (injector).
 _BODY_INDENT = " " * 19
+#: Indentation of ROWS/TERMINAL assignments inside an injector branch.
+_ROW_INDENT = " " * 27
+#: Indentation of driver MOVE / EXPECT statements.
+_DRIVER_INDENT = " " * 11
+#: Continuation indentation for split EXPECT literals.
+_EXPECT_CONT_INDENT = " " * 15
+_QUOTED_LITERAL_RE = re.compile(r"\"(?:[^\"]|\"\")*\"|'(?:[^']|'')*'")
+_COMBINING_WORD_RE = re.compile(r"(?<![\w-])(?:AND|OR)(?![\w-])", re.IGNORECASE)
+
+
+def _max_utf8_bytes(lines: Sequence[str]) -> int:
+    return max((len(line.encode("utf-8")) for line in lines), default=0)
+
+
+def _assignment_statement(value: str, target: str) -> str:
+    word = value.strip().upper()
+    if word in ("TRUE", "FALSE"):
+        return f"SET {target.strip()} TO {word}"
+    return f"MOVE {value} TO {target}"
+
+
+def _line_too_long_reason(
+    owner: str, kind: str, longest: int, sample: str
+) -> RefusalReason:
+    return RefusalReason(
+        code="MOCK_LINE_TOO_LONG",
+        message=(
+            f"{owner} has a {kind} line of {longest} bytes once spliced "
+            f"({sample[:40].strip()}...) -- cobc truncates a line past "
+            f"{FREE_FORMAT_LINE_LIMIT} bytes; break the statement across "
+            f"several lines"
+        ),
+    )
+
+
+def _check_assignment_rows(
+    owner: str,
+    kind: str,
+    pairs: Sequence[tuple[str, str]],
+    reasons: list[RefusalReason],
+) -> None:
+    for field_name, value in pairs:
+        stmt = _assignment_statement(value, field_name)
+        longest = _max_utf8_bytes(split_long_move(f"{_ROW_INDENT}{stmt}"))
+        if longest > FREE_FORMAT_LINE_LIMIT:
+            reasons.append(_line_too_long_reason(owner, kind, longest, stmt))
+
+
+def _check_directive_line_lengths(
+    directive: MockDirective, reasons: list[RefusalReason]
+) -> None:
+    owner = f"MOCK {directive.describe()}"
+    for body in directive.body_lines:
+        longest = _max_utf8_bytes(split_long_move(f"{_BODY_INDENT}{body}"))
+        if longest > FREE_FORMAT_LINE_LIMIT:
+            reasons.append(_line_too_long_reason(owner, "body", longest, body))
+    if directive.rows:
+        for row in directive.rows:
+            _check_assignment_rows(owner, "ROWS", row, reasons)
+    if directive.terminal_row:
+        _check_assignment_rows(owner, "TERMINAL", directive.terminal_row, reasons)
+
+
+def _check_move_line_length(
+    owner: str, value: str, target: str, reasons: list[RefusalReason]
+) -> None:
+    stmt = _assignment_statement(value, target)
+    longest = _max_utf8_bytes(split_long_move(f"{_DRIVER_INDENT}{stmt}"))
+    if longest > FREE_FORMAT_LINE_LIMIT:
+        reasons.append(_line_too_long_reason(owner, "MOVE", longest, stmt))
+
+
+def _expect_spliced_lines(expectation: ExpectDirective) -> list[str]:
+    upper_val = expectation.expected_value.strip().upper()
+    if upper_val in ("TRUE", "FALSE"):
+        asserted = (upper_val == "TRUE") ^ expectation.operator.startswith("NOT ")
+        return [
+            f"{_DRIVER_INDENT}IF {'NOT ' if asserted else ''}{expectation.data_name}"
+        ]
+    masked = _QUOTED_LITERAL_RE.sub('""', expectation.expected_value)
+    if _COMBINING_WORD_RE.search(masked):
+        if expectation.operator.startswith("NOT "):
+            op = expectation.operator[4:]
+            return [
+                f"{_DRIVER_INDENT}IF ({expectation.data_name} {op} "
+                f"{expectation.expected_value})"
+            ]
+        return [
+            f"{_DRIVER_INDENT}IF NOT ({expectation.data_name} "
+            f"{expectation.operator} {expectation.expected_value})"
+        ]
+    fail_op = EXPECT_FAIL_CONDITIONS.get(expectation.operator, expectation.operator)
+    return _operand_lines(
+        f"{_DRIVER_INDENT}IF {expectation.data_name} {fail_op} ",
+        expectation.expected_value,
+        _EXPECT_CONT_INDENT,
+    )
+
+
+def _check_hook_move_lengths(
+    suite: MockTestSuite, reasons: list[RefusalReason]
+) -> None:
+    for hook_name, steps in (
+        ("BEFORE-ALL", suite.before_all_steps),
+        ("BEFORE-EACH", suite.before_each_steps),
+        ("AFTER-EACH", suite.after_each_steps),
+        ("AFTER-ALL", suite.after_all_steps),
+    ):
+        for step in steps:
+            if step.kind == "MOVE":
+                _check_move_line_length(hook_name, step.value, step.target, reasons)
+
+
+def _check_case_line_lengths(case: MockTestCase, reasons: list[RefusalReason]) -> None:
+    owner = f"TESTCASE {case.name!r}"
+    for step in case.steps:
+        if step.kind == "MOVE":
+            _check_move_line_length(owner, step.value, step.target, reasons)
+    for value, target in case.setup_moves:
+        _check_move_line_length(owner, value, target, reasons)
+    for expectation in case.expectations:
+        longest = _max_utf8_bytes(_expect_spliced_lines(expectation))
+        if longest > FREE_FORMAT_LINE_LIMIT:
+            sample = (
+                f"EXPECT {expectation.data_name} {expectation.operator} "
+                f"{expectation.expected_value}"
+            )
+            reasons.append(_line_too_long_reason(owner, "EXPECT", longest, sample))
 
 
 def check_mock_body_line_length(suite: MockTestSuite) -> list[RefusalReason]:
-    """MOCK_LINE_TOO_LONG (issue #322): a mock body line is spliced
-    verbatim, and cobc -free truncates a line past 512 bytes -- the
-    suite would pass lint and then fail to compile with syntax errors
-    that never mention the truncation. A `MOVE <one long literal> TO ...`
-    is split into `&` pieces by the splicer and never refused."""
+    """MOCK_LINE_TOO_LONG (issue #322): a spliced mock body, ROWS,
+    TERMINAL, MOVE, or EXPECT line past 512 bytes is truncated by
+    `cobc -free` -- the suite would pass lint and then fail to compile
+    with syntax errors that never mention the truncation. A
+    `MOVE <one long literal> TO ...` or simple `EXPECT` with one long
+    literal is split into `&` pieces by the splicer and never refused."""
 
     reasons: list[RefusalReason] = []
     seen: set[int] = set()
@@ -2479,23 +2770,8 @@ def check_mock_body_line_length(suite: MockTestSuite) -> list[RefusalReason]:
         if id(directive) in seen:
             continue
         seen.add(id(directive))
-        for body in directive.body_lines:
-            longest = max(
-                len(line.encode("utf-8"))
-                for line in split_long_move(f"{_BODY_INDENT}{body}")
-            )
-            if longest <= FREE_FORMAT_LINE_LIMIT:
-                continue
-            reasons.append(
-                RefusalReason(
-                    code="MOCK_LINE_TOO_LONG",
-                    message=(
-                        f"MOCK {directive.describe()} has a body line of "
-                        f"{longest} bytes once spliced ({body[:40].strip()}"
-                        f"...) -- cobc truncates a line past "
-                        f"{FREE_FORMAT_LINE_LIMIT} bytes; break the "
-                        f"statement across several lines"
-                    ),
-                )
-            )
+        _check_directive_line_lengths(directive, reasons)
+    _check_hook_move_lengths(suite, reasons)
+    for case in suite.test_cases:
+        _check_case_line_lengths(case, reasons)
     return reasons

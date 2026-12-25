@@ -1,0 +1,5 @@
+# Closed OKF historical archives: kept in git for historical reference and link
+# integrity, but excluded from ripgrep/agent search noise. Live .okf/ topic
+# pages remain searchable.
+**/.okf/**/log.md
+**/.okf/**/history/

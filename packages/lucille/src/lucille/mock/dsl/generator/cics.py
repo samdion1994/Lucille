@@ -3,6 +3,8 @@ operand roles that decide which fields a fixture row fills."""
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from typing import Any
 
 from lucille.mock.analysis.loops import (
@@ -14,6 +16,7 @@ from lucille.mock.analysis.mock_surface import BoundarySite
 from lucille.mock.dsl.fixture_bundle import BoundaryFixture, FieldSpec
 from lucille.mock.dsl.generator._context import ProgramContext, _reply_watched_names
 from lucille.mock.dsl.generator.keys import _unique_prefix
+from lucille.mock.dsl.pictures import numeric_scale
 from lucille.mock.model import MockCategory
 
 #: The EIBRESP a CICS get-next command answers once nothing is left:
@@ -42,11 +45,22 @@ def _accept_loop_end_lines(
         return []
     literal = loop_exit_literal(site, context.guards, target)
     if literal is None:
-        return [
+        pictures = getattr(context, "pictures", None) or {}
+        if numeric_scale(pictures.get(target)) is not None:
+            return [
+                f"*> TODO: a loop waits on the numeric value this ACCEPT reads into "
+                f"{target} -- add a loop-exit MOVE "
+                f"(or use MOCK ACCEPT {target} ROWS ... TERMINAL ( ... ))"
+            ]
+        fallback = f"MOVE HIGH-VALUES TO {site.accept_target or target}"
+        note = (
             f"*> TODO: a loop waits on the value this ACCEPT reads into "
-            f"{target} -- end it by hand (e.g. MOCK ACCEPT {target} ROWS "
-            f"... TERMINAL ( ... )), or this mock never ends it"
-        ]
+            f"{target} -- review the fallback HIGH-VALUES sentinel above "
+            f"(or use MOCK ACCEPT {target} ROWS ... TERMINAL ( ... ))"
+        )
+        if tally is None:
+            return [fallback, note]
+        return [f"IF {tally} > 1", f"    {fallback}", "END-IF", note]
     # The ACCEPT's own target, subscript/qualifier included: the site key
     # is its bare data-name (issue #311).
     move = f"MOVE {literal} TO {site.accept_target or target}"
@@ -109,18 +123,33 @@ def _cics_loop_end_lines(
     if not waits:
         return []
     if len(replies) != 1 or None in replies:
-        return [
-            f"*> TODO: a loop waits on this command's RESP, but its "
-            f"{len(sites)} sites need different end replies -- end the "
-            f"loop by hand (e.g. MOCK CICS ... ROWS ... TERMINAL), or this "
-            f"mock never ends it"
-        ]
+        return _fallback_cics_end_lines(replies, tally, len(sites))
     reply = replies.pop()
     assert reply is not None  # one distinct reply, and None was excluded
     move = f"MOVE {reply[0]} TO {reply[1]}"
     if tally is None:
         return [move]
     return [f"IF {tally} > 1", f"    {move}", "END-IF"]
+
+
+def _fallback_cics_end_lines(
+    replies: set[tuple[int, str] | None], tally: str | None, site_count: int
+) -> list[str]:
+    """Emit non-hanging fallback RESP moves for heterogeneous CICS loop sites."""
+    by_resp: dict[str, int] = {}
+    for code, resp in sorted(r for r in replies if r is not None):
+        by_resp.setdefault(resp, code)
+    moves = [f"MOVE {code} TO {resp}" for resp, code in by_resp.items()]
+    note = (
+        f"*> TODO: a loop waits on this command's RESP, but its "
+        f"{site_count} sites need different end replies -- review the "
+        f"fallback end-of-browse reply above (or use MOCK CICS ... ROWS ... TERMINAL)"
+    )
+    if not moves:
+        return [note]
+    if tally is None:
+        return [*moves, note]
+    return [f"IF {tally} > 1", *(f"    {move}" for move in moves), "END-IF", note]
 
 
 #: CICS options whose operand the command only READS, for every command
@@ -275,3 +304,105 @@ def _cics_output_layout(
             continue
         kept.append(spec)
     return kept
+
+
+_WORD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
+_PROCEDURE_RE = re.compile(r"^\s*PROCEDURE\s+DIVISION\b", re.IGNORECASE)
+
+
+def _procedure_word_counts(lines: list[str]) -> Counter[str]:
+    """How often each word, uppercased, occurs in the PROCEDURE DIVISION,
+    not counting a qualifier (the group after OF / IN in `F OF GROUP`): a
+    qualified reference uses the field, not the whole group."""
+    counts: Counter[str] = Counter()
+    inside = False
+    previous = ""
+    for line in lines:
+        if not inside:
+            inside = _PROCEDURE_RE.match(line) is not None
+            continue
+        for word in _WORD_RE.findall(line):
+            word = word.upper()
+            if previous not in ("OF", "IN"):
+                counts[word] += 1
+            previous = word
+    return counts
+
+
+def _is_receive_map(statement: object) -> bool:
+    command = str(getattr(statement, "_cics_command", "") or "").upper()
+    options = {str(o).upper() for o in (getattr(statement, "options", None) or {})}
+    return command == "RECEIVE" and "MAP" in options
+
+
+def _receive_into_counts(surface: Any) -> Counter[str]:
+    """How many RECEIVE MAP statements of the program name each INTO area."""
+    counts: Counter[str] = Counter()
+    for site in surface.boundary_sites:
+        if site.category is not MockCategory.CICS or not _is_receive_map(
+            site.statement
+        ):
+            continue
+        name = _cics_operand_name(_option(site.statement, "INTO"))
+        if name is not None:
+            counts[name] += 1
+    return counts
+
+
+def receive_map_layout(
+    fixture: BoundaryFixture,
+    layout: list[FieldSpec],
+    source: ProgramContext | None,
+    pinned: frozenset[str] = frozenset(),
+) -> tuple[list[FieldSpec], list[str]]:
+    """(`layout` cut to the map fields the program reads, the MOVEs that
+    clear the input map first) for a RECEIVE MAP; `(layout, [])` otherwise.
+
+    A symbolic map has a length, flag, attribute and input field for every
+    field of the screen, title lines and output-only fields included, and
+    the fixture filled them all with random data: hundreds of MOVEs, most
+    of them never read (a length of -7080, an input field for the date
+    line). A field is kept when the scenario pins it, when the PROCEDURE
+    DIVISION names it or one of its level-88 conditions, or names a group
+    holding it other than as the INTO area of a RECEIVE MAP (a program
+    that moves the whole input map on reads every field). The
+    rest are what CICS gives a field the user did not change: the INTO
+    area is set to LOW-VALUES before the kept fields are moved in. Any
+    other command, or no program to read, keeps `layout` as it is."""
+    statements = _cics_fixture_statements(fixture, source)
+    if source is None or not statements:
+        return layout, []
+    if not all(_is_receive_map(statement) for statement in statements):
+        return layout, []
+    areas = sorted(
+        {
+            name
+            for statement in statements
+            if (name := _cics_operand_name(_option(statement, "INTO"))) is not None
+        }
+    )
+    if not areas:
+        return layout, []
+    words = _procedure_word_counts(source.lines)
+    receives = _receive_into_counts(source.surface)
+    kept = []
+    for spec in layout:
+        parts = spec.qualified_name.upper().split(".")
+        names = source.names_under(parts[-1])
+        if (
+            names & pinned
+            or any(words[name] for name in names)
+            or any(words[group] > receives[group] for group in parts[:-1])
+        ):
+            kept.append(spec)
+    if len(kept) == len(layout):
+        return layout, []
+    return kept, [f"MOVE LOW-VALUES TO {area}" for area in areas]
+
+
+def _option(statement: object, name: str) -> object:
+    options = getattr(statement, "options", None) or {}
+    return next(
+        (value for option, value in options.items() if str(option).upper() == name),
+        None,
+    )

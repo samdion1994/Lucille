@@ -35,6 +35,7 @@ from lucille.mock.analysis.clause_bodies import (
     LiftedClause,
     clause_guard_lines,
 )
+from lucille.mock.analysis.flow_targets import bare_name
 from lucille.mock.analysis.io_copy import DataLayout, from_move, into_move
 from lucille.mock.analysis.mock_surface import BoundarySite
 from lucille.mock.analysis.refusal import (
@@ -114,6 +115,57 @@ def _operand_key(text: str) -> str:
     return re.sub(r"[\s,]+", "", text.upper())
 
 
+def _consume_data_operand(
+    tokens: list[re.Match[str]], words: list[str], upper: list[str], i: int
+) -> tuple[str, int] | None:
+    """Consume one non-literal CALL USING operand starting at *i*; None if unbalanced."""
+    text = words[i]
+    if upper[i] in _ADDRESS_WORDS and i + 2 < len(tokens) and upper[i + 1] == "OF":
+        text = f"{words[i]} OF {words[i + 2]}"
+        i += 3
+    else:
+        i += 1
+    while i + 1 < len(tokens) and upper[i] in _QUALIFIERS:
+        text = f"{text} {words[i]} {words[i + 1]}"
+        i += 2
+    # A subscript and/or reference modification belongs to the operand
+    # (`WS-ENT(WS-I)`, `WS-A(1:2)`): consume each balanced group. This
+    # scan used to give up on any parenthesis, so a literal next to a
+    # subscripted operand was captured as a data-name (issue #291).
+    while i < len(tokens) and tokens[i].group("punct") == "(":
+        depth = 0
+        while i < len(tokens):
+            punct = tokens[i].group("punct")
+            depth += punct == "("
+            depth -= punct == ")"
+            text = f"{text} {words[i]}"
+            i += 1
+            if depth == 0:
+                break
+        if depth:
+            return None  # unbalanced: not a shape this scan models
+    return text, i
+
+
+def _match_using_operands(
+    operands: list[tuple[str, bool]], names: list[str]
+) -> list[str | None] | None:
+    """Verify parsed *operands* agree 1-to-1 with parser *names*; return literal tokens or None."""
+    if len(operands) != len(names):
+        return None
+    result: list[str | None] = []
+    for (text, is_literal), name in zip(operands, names, strict=True):
+        if is_literal:
+            if not _same_literal(text, name):
+                return None
+            result.append(text)
+        else:
+            if _operand_key(text) != _operand_key(name):
+                return None
+            result.append(None)
+    return result
+
+
 def _call_using_literals(statement_text: str, names: list[str]) -> list[str | None]:
     """Per USING operand of the CALL in `statement_text`, the operand's own
     literal token verbatim (quotes, prefix and all) when it is a quoted
@@ -137,12 +189,13 @@ def _call_using_literals(statement_text: str, names: list[str]) -> list[str | No
     operands: list[tuple[str, bool]] = []  # (text, is_literal)
     while i < len(tokens):
         tok, word = tokens[i], upper[i]
-        if tok.group("punct") in (".", ";", ","):
-            if tok.group("punct") == ".":
+        punct = tok.group("punct")
+        if punct in (".", ";", ","):
+            if punct == ".":
                 break
             i += 1
             continue
-        if tok.group("punct"):
+        if punct:
             return none  # a parenthesis not after an operand: unmodelled
         if word in _USING_END_WORDS:
             break
@@ -153,45 +206,13 @@ def _call_using_literals(statement_text: str, names: list[str]) -> list[str | No
             operands.append((words[i], True))
             i += 1
             continue
-        text = words[i]
-        if word in _ADDRESS_WORDS and i + 2 < len(tokens) and upper[i + 1] == "OF":
-            text = f"{words[i]} OF {words[i + 2]}"
-            i += 3
-        else:
-            i += 1
-        while i + 1 < len(tokens) and upper[i] in _QUALIFIERS:
-            text = f"{text} {words[i]} {words[i + 1]}"
-            i += 2
-        # A subscript and/or reference modification belongs to the operand
-        # (`WS-ENT(WS-I)`, `WS-A(1:2)`): consume each balanced group. This
-        # scan used to give up on any parenthesis, so a literal next to a
-        # subscripted operand was captured as a data-name (issue #291).
-        while i < len(tokens) and tokens[i].group("punct") == "(":
-            depth = 0
-            while i < len(tokens):
-                punct = tokens[i].group("punct")
-                depth += punct == "("
-                depth -= punct == ")"
-                text = f"{text} {words[i]}"
-                i += 1
-                if depth == 0:
-                    break
-            if depth:
-                return none  # unbalanced: not a shape this scan models
+        consumed = _consume_data_operand(tokens, words, upper, i)
+        if consumed is None:
+            return none
+        text, i = consumed
         operands.append((text, False))
-    if len(operands) != len(names):
-        return none
-    result: list[str | None] = []
-    for (text, is_literal), name in zip(operands, names, strict=True):
-        if is_literal:
-            if not _same_literal(text, name):
-                return none
-            result.append(text)
-        else:
-            if _operand_key(text) != _operand_key(name):
-                return none
-            result.append(None)
-    return result
+    matched = _match_using_operands(operands, names)
+    return none if matched is None else matched
 
 
 def build_rows_block(
@@ -347,6 +368,8 @@ class _SiteDispatch:
     real_cursors: dict[str, tuple[tuple[str, str | None], ...]] | None = None
     #: Cursor name -> the host variables its DECLARE uses as LIKE patterns.
     real_cursor_likes: dict[str, frozenset[str]] | None = None
+    #: True when the program declares SPECIAL-NAMES. DECIMAL-POINT IS COMMA.
+    decimal_comma: bool = False
 
     def _matches(self, case_id: str, mocks: Any) -> list[MockDirective]:
         site = self.site
@@ -447,13 +470,15 @@ class _SiteDispatch:
             in_fields=in_fields,
             out_fields=out_fields,
             status_field="SQLCODE" if self.sqlcode else None,
-            numeric=(self.layout.numeric if self.layout else set()) | indicators,
+            numeric=(self.layout.numeric if self.layout else set())
+            | {ind.upper() for ind in indicators},
             named_outputs=named,
             case_id=case_id,
             no_answer_status="-901",
             varchars=self.layout.varchars if self.layout else None,
             shapes=self.layout.shapes if self.layout else None,
             untrimmed=likes,
+            decimal_comma=self.decimal_comma,
         )
         return _in_branch([line.lstrip() for line in dispatched])
 
@@ -671,6 +696,13 @@ class _SiteDispatch:
         self, directive: MockDirective, matches: list[MockDirective]
     ) -> list[str]:
         """The answer itself: a ROWS block, or the mock bodies."""
+        status_field = self.file_status_fields.get(directive.file_key.upper())
+        # Without a FILE STATUS field, a hand-coded mock body signals AT END /
+        # INVALID KEY via UT-MOCK-STATUS (`lifted_clauses`); guard the INTO
+        # copy with it so EOF never overwrites the INTO target (real COBOL
+        # leaves INTO untouched on an unsuccessful READ/RETURN).
+        if status_field is None and self.lifted_clauses and directive.rows is None:
+            status_field = OUTCOME_FIELD
         copy_into = into_move(
             self.site.statement,
             self.layout,
@@ -679,7 +711,7 @@ class _SiteDispatch:
                 *(name for row in directive.rows or [] for name, _ in row),
                 *(name for name, _ in directive.terminal_row or []),
             ],
-            self.file_status_fields.get(directive.file_key.upper()),
+            status_field,
         )
         rows = directive.rows
         if rows is None:
@@ -846,6 +878,7 @@ def build_site_dispatch(
     real_cursors: dict[str, tuple[tuple[str, str | None], ...]] | None = None,
     sqlwarn: tuple[str, ...] = (),
     real_cursor_likes: dict[str, frozenset[str]] | None = None,
+    decimal_comma: bool = False,
 ) -> list[str]:
     """EVALUATE block replacing one mocked boundary statement.
 
@@ -982,6 +1015,7 @@ def build_site_dispatch(
         real_cursors=real_cursors,
         sqlwarn=sqlwarn,
         real_cursor_likes=real_cursor_likes,
+        decimal_comma=decimal_comma,
     )
     lines = []
     if lifted_clauses:
@@ -1264,7 +1298,9 @@ def build_flow_dispatch(
     that don't mock it."""
     suffix = " SECTION" if plan.is_section else ""
     lines = [
-        f"       {plan.key}{suffix}.",
+        # A paragraph two SECTIONs share is keyed `X OF S` (issue #284):
+        # its header is still `X.`, which keeps it in its own section.
+        f"       {bare_name(plan.key)}{suffix}.",
         "           EVALUATE UT-CURRENT-CASE",
     ]
     for case_id, mocks in dispatch_entries(suite):

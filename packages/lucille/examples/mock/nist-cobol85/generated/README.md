@@ -10,9 +10,9 @@ each program here and holds it to `expected.json`: a green program must
 pass every case on creation and on replay, a refused one must stay refused
 with the same codes.
 
-The programs are cobol-parser's `examples/cobol/` entries after NIST's
+The programs are `lucille.cobol`'s `examples/cobol/` entries after NIST's
 EXEC85 step (X-cards substituted, optional-code lines dropped), done by
-`python scripts/nist_cobol85.py expand` with the values GnuCOBOL's own
+`python scripts/mock/nist_cobol85.py expand` with the values GnuCOBOL's own
 `tests/cobol85` uses. Expanded, each one runs under plain `cobc -x` and
 reports `NO TEST(S) FAILED`.
 
@@ -69,15 +69,15 @@ falls into at the end returns to the test instead of ending the run.
 ## Whole suite, 2026-11-03 (GnuCOBOL 3.1.2, native toolchain)
 
 ```bash
-python scripts/nist_cobol85.py expand ../cobol-parser/examples/cobol /tmp/nist
-python scripts/nist_cobol85.py check /tmp/nist --out /tmp/nist-results --jobs 4
+python scripts/mock/nist_cobol85.py expand examples/cobol /tmp/nist
+python scripts/mock/nist_cobol85.py check /tmp/nist --out /tmp/nist-results --jobs 4
 ```
 
 459 programs, about 10 minutes on 6 cores:
 
 - **420 green**: every generated case passed on creation and again on
   replay, with the same result. Earlier the same day 292 were green and
-  159 refused; mockymock now supports what those refusals were about:
+  159 refused; `lu mock` now supports what those refusals were about:
   DECLARATIVES (USE AFTER EXCEPTION procedures run after a mocked file
   statement), STOP RUN/GOBACK reached where no EXIT verb fits (the case
   returns through a call frame), SORT/MERGE mixing a file with an INPUT

@@ -30,19 +30,17 @@ import re
 
 _NAME = r"[A-Z@#$_][A-Z0-9@#$_]*"
 _NAME_LIST = rf"{_NAME}(?:\s*,\s*{_NAME})*"
-_DCL = re.compile(
-    rf"^%\s*(?:DCL|DECLARE)\s+(?:\(\s*({_NAME_LIST})\s*\)|({_NAME_LIST})\b)",
+_LITERAL = r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|[+-]?\d+"
+_DCL_HEAD = re.compile(
+    r"^%\s*(?:DCL|DECLARE)(?:\s+(?!\s*=)|(?=\())",
     re.IGNORECASE,
 )
-_ASSIGN = re.compile(rf"^%\s*({_NAME})\s*=\s*('(?:[^']|'')*'|[+-]?\d+)\s*$", re.I)
-_IF_HEAD = re.compile(r"%\s*IF\b", re.IGNORECASE)
-_THEN_KW = re.compile(r"%\s*THEN\b", re.IGNORECASE)
-_ELSE_HEAD = re.compile(r"%\s*ELSE\b", re.IGNORECASE)
+_ASSIGN = re.compile(rf"^%\s*({_NAME})\s*=\s*({_LITERAL})\s*$", re.I)
 _GROUP_OPEN = re.compile(
     rf"^%\s*(?:(?:{_NAME}\s*:\s*)*(?:DO|PROC|PROCEDURE|SELECT)|DO|SELECT)\b(?!\s*=)",
     re.IGNORECASE,
 )
-_END = re.compile(r"^%\s*END\b(?!\s*=)", re.IGNORECASE)
+_END = re.compile(rf"^%\s*END\b(?!\s*=)(?:\s+({_NAME}))?", re.IGNORECASE)
 #: ``%NAME: PROC`` / ``%PROC``: a preprocessor procedure, whose body is
 #: preprocessor code, not program text.
 _PROC_OPEN = re.compile(
@@ -54,7 +52,12 @@ _PROC_OPEN = re.compile(
 #: optional there).
 _BODY_OPEN = re.compile(
     rf"^%?\s*(?:{_NAME}\s*:\s*)*(?:DO|SELECT|BEGIN)\b(?!\s*=)"
-    r"|\b(?:THEN|ELSE)\s+%?\s*(?:DO|BEGIN)\b(?!\s*=)",
+    rf"|\b(?:THEN|ELSE|OTHERWISE|OTHER)\s+%?\s*(?P<inner>(?:{_NAME}\s*:\s*)*)(?:DO|SELECT|BEGIN)\b(?!\s*=)",
+    re.IGNORECASE,
+)
+_WHEN_OPEN = re.compile(r"\bWHEN\s*\(", re.IGNORECASE)
+_AFTER_WHEN_GROUP = re.compile(
+    rf"\s*%?\s*(?P<inner>(?:{_NAME}\s*:\s*)*)(?:DO|SELECT|BEGIN)\b(?!\s*=)",
     re.IGNORECASE,
 )
 #: ``NAME: PROC`` inside a preprocessor procedure (the ``%`` optional): a
@@ -70,11 +73,22 @@ _BODY_END = re.compile(rf"^%?\s*END\b(?!\s*=)\s*({_NAME})?", re.IGNORECASE)
 _ACTIVATION = re.compile(
     rf"^%\s*(DEACTIVATE|DEACT|ACTIVATE|ACT)\s+({_NAME_LIST})", re.IGNORECASE
 )
-_CONDITION = re.compile(
-    rf"^\s*({_NAME})\s*(=|\^=|¬=|<>)\s*('(?:[^']|'')*'|[+-]?\d+)\s*$", re.I
-)
-_WORD = re.compile(_NAME, re.IGNORECASE)
+_CONDITION = re.compile(rf"^\s*({_NAME})\s*(=|\^=|¬=|~=|<>)\s*({_LITERAL})\s*$", re.I)
+_WORD_START = re.compile(_NAME, re.IGNORECASE)
 _QUOTED = re.compile(r"('(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|/\*.*?\*/)", re.DOTALL)
+_REPLACE_TOKEN = re.compile(
+    rf"'(?:[^']|'')*'(?:[A-Z][A-Z0-9]*)?"
+    rf'|"(?:[^"]|"")*"(?:[A-Z][A-Z0-9]*)?'
+    rf"|/\*.*?\*/"
+    rf"|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[EDQSF][+-]?\d[\d_]*)?(?:B?I|B)?"
+    rf"|(?P<word>{_NAME})",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _parse_label_prefix(prefix: str) -> frozenset[str]:
+    """Split a colon-terminated label prefix (``A: B:``) into upper-cased names."""
+    return frozenset(name.strip().upper() for name in prefix.split(":") if name.strip())
 
 
 def _labels(statement: str) -> frozenset[str]:
@@ -82,9 +96,7 @@ def _labels(statement: str) -> frozenset[str]:
     found = _LEADING_LABELS.match(statement)
     if found is None:
         return frozenset()
-    return frozenset(
-        name.strip().upper() for name in found.group(1).split(":") if name.strip()
-    )
+    return _parse_label_prefix(found.group(1))
 
 
 def _scan_string(text: str, start: int) -> int:
@@ -126,6 +138,8 @@ def _statements(text: str) -> list[tuple[int, int]]:
 def _value(literal: str) -> str:
     if literal.startswith("'"):
         return literal[1:-1].replace("''", "'")
+    if literal.startswith('"'):
+        return literal[1:-1].replace('""', '"')
     return literal
 
 
@@ -170,6 +184,33 @@ def _skip_trivia(text: str, index: int, end: int) -> int:
     return index
 
 
+def _match_percent_kw(text: str, pos: int, end: int, keyword: str) -> int | None:
+    """If ``text[pos:end]`` starts with ``% <trivia> <keyword>\\b``, return end offset."""
+    if pos >= end or text[pos] != "%":
+        return None
+    kw_pos = _skip_trivia(text, pos + 1, end)
+    kw_end = kw_pos + len(keyword)
+    if kw_end > end or text[kw_pos:kw_end].upper() != keyword:
+        return None
+    if kw_end < end and (text[kw_end].isalnum() or text[kw_end] in "_@#$"):
+        return None
+    return kw_end
+
+
+def _body_group_labels(code: str) -> frozenset[str] | None:
+    """Return labels for the DO/SELECT/BEGIN group opened by *code*, or None."""
+    found = _BODY_OPEN.search(code)
+    if found is not None:
+        return _labels(code) | _parse_label_prefix(found.group("inner") or "")
+    for match in _WHEN_OPEN.finditer(code):
+        close = _matching_paren(code, match.end() - 1)
+        if close is not None:
+            after = _AFTER_WHEN_GROUP.match(code, close + 1)
+            if after is not None:
+                return _labels(code) | _parse_label_prefix(after.group("inner") or "")
+    return None
+
+
 def _split_if_then(text: str, start: int, end: int) -> tuple[str, int] | None:
     """If ``text[start:end]`` is ``%IF cond %THEN body``, return ``(clean_cond, body_start)``.
 
@@ -177,10 +218,9 @@ def _split_if_then(text: str, start: int, end: int) -> tuple[str, int] | None:
     string literal never terminates the condition prematurely.
     """
     pos = _skip_trivia(text, start, end)
-    head = _IF_HEAD.match(text, pos, end)
-    if head is None:
+    cond_start = _match_percent_kw(text, pos, end, "IF")
+    if cond_start is None:
         return None
-    cond_start = head.end()
     index = cond_start
     while index < end:
         char = text[index]
@@ -192,9 +232,9 @@ def _split_if_then(text: str, start: int, end: int) -> tuple[str, int] | None:
             index = end if close < 0 else close + 2
             continue
         if char == "%":
-            then_match = _THEN_KW.match(text, index, end)
-            if then_match is not None:
-                return _clean(text[cond_start:index]), then_match.end()
+            then_end = _match_percent_kw(text, index, end, "THEN")
+            if then_end is not None:
+                return _clean(text[cond_start:index]), then_end
         index += 1
     return None
 
@@ -202,16 +242,24 @@ def _split_if_then(text: str, start: int, end: int) -> tuple[str, int] | None:
 def _split_else(text: str, start: int, end: int) -> int | None:
     """If ``text[start:end]`` starts with ``%ELSE``, return offset right after ``%ELSE``."""
     pos = _skip_trivia(text, start, end)
-    match = _ELSE_HEAD.match(text, pos, end)
-    return match.end() if match is not None else None
+    return _match_percent_kw(text, pos, end, "ELSE")
 
 
 class _Frame:
-    def __init__(self, taken: bool | None, outer: bool, group: bool = False) -> None:
+    def __init__(
+        self,
+        taken: bool | None,
+        outer: bool,
+        group: bool = False,
+        labels: frozenset[str] = frozenset(),
+        transient: bool = False,
+    ) -> None:
         self.taken = taken  # None: the condition could not be read
         self.outer = outer
         self.in_else = False
         self.group = group  # a standalone %DO/%SELECT/%PROC group, no %IF of its own
+        self.labels = labels
+        self.transient = transient
 
     @property
     def active(self) -> bool:
@@ -229,7 +277,8 @@ class _Preprocessor:
         self.declared: set[str] = set()
         self.values: dict[str, str] = {}
         self.frames: list[_Frame] = []
-        self.pending_else: _Frame | None = None
+        #: Stack of ``(group_depth, frame)`` awaiting an optional ``%ELSE``.
+        self.pending_elses: list[tuple[int, _Frame]] = []
         #: (start, end, the values in force there) of each statement taken
         self.substitutions: list[tuple[int, int, dict[str, str]]] = []
         #: values of names ``%DEACTIVATE``d, back on ``%ACTIVATE``
@@ -252,6 +301,34 @@ class _Preprocessor:
     def certain(self) -> bool:
         """No open branch rests on a condition that could not be read."""
         return all(frame.taken is not None for frame in self.frames)
+
+    def _group_depth(self) -> int:
+        return sum(1 for frame in self.frames if not frame.transient)
+
+    def _clear_pending_elses(self, min_depth: int | None = None) -> None:
+        cutoff = self._group_depth() if min_depth is None else min_depth
+        while self.pending_elses and self.pending_elses[-1][0] >= cutoff:
+            self.pending_elses.pop()
+
+    def _pop_pending_else(self) -> _Frame | None:
+        depth = self._group_depth()
+        if self.pending_elses and self.pending_elses[-1][0] == depth:
+            return self.pending_elses.pop()[1]
+        return None
+
+    def _pop_end_frame(self, label: str) -> _Frame | None:
+        if label:
+            for idx in range(len(self.frames) - 1, -1, -1):
+                if label in self.frames[idx].labels:
+                    done = self.frames[idx]
+                    del self.frames[idx:]
+                    self._clear_pending_elses(self._group_depth() + 1)
+                    return done
+        if not self.frames:
+            return None
+        done = self.frames.pop()
+        self._clear_pending_elses(self._group_depth() + 1)
+        return done
 
     def substitute(self, start: int, end: int) -> None:
         active = {k: v for k, v in self.values.items() if k not in self.inactive}
@@ -285,8 +362,10 @@ class _Preprocessor:
                 self.blank(start, end)
             else:
                 self.substitute(start, end)
-            self.pending_else = None
+            self._clear_pending_elses()
             return
+        if _split_else(self.text, start, end) is None:
+            self._clear_pending_elses()
         self.directive(clean, start, end)
 
     def directive(self, clean: str, start: int, end: int) -> None:
@@ -297,23 +376,26 @@ class _Preprocessor:
             self.branch(frame, start, body_start, end)
             return
         else_body = _split_else(self.text, start, end)
-        if else_body is not None and self.pending_else is not None:
-            frame = self.pending_else
-            frame.in_else = True
-            self.branch(frame, start, else_body, end, reopen=True)
-            return
+        if else_body is not None:
+            pending = self._pop_pending_else()
+            if pending is not None:
+                pending.in_else = True
+                self.branch(pending, start, else_body, end, reopen=True)
+                return
         if _GROUP_OPEN.match(clean):
-            self.frames.append(_Frame(True, self.active, group=True))
+            self.frames.append(
+                _Frame(True, self.active, group=True, labels=_labels(clean))
+            )
             if not self.active:
                 self.blank(start, end)
-            self.pending_else = None
             return
-        if _END.match(clean):
+        end_match = _END.match(clean)
+        if end_match is not None:
             if not self.active:
                 self.blank(start, end)
-            if self.frames:
-                done = self.frames.pop()
-                self.pending_else = None if done.in_else or done.group else done
+            done = self._pop_end_frame((end_match.group(1) or "").upper())
+            if done is not None and not done.in_else and not done.group:
+                self.pending_elses.append((self._group_depth(), done))
             return
         self.declaration(clean, start, end)
 
@@ -327,10 +409,10 @@ class _Preprocessor:
     ) -> None:
         body_clean = _clean(self.text[body_start:end])
         if _GROUP_OPEN.match(body_clean):
+            frame.labels = _labels(body_clean)
             self.frames.append(frame)
             if not frame.active:
                 self.blank(start, end)
-            self.pending_else = None
             return
         if body_clean.startswith("%"):
             # Nested/chained directive (e.g. ``%ELSE %IF ...``, ``%IF ... %THEN %IF``
@@ -340,10 +422,12 @@ class _Preprocessor:
             return
         if not frame.active:
             self.blank(start, end)
-        elif frame.taken is not None:
-            self.blank(start, body_start)
+        else:
+            if frame.taken is not None:
+                self.blank(start, body_start)
             self.substitute(body_start, end)
-        self.pending_else = None if reopen else frame
+        if not reopen:
+            self.pending_elses.append((self._group_depth(), frame))
 
     def _nested_directive(
         self,
@@ -354,32 +438,36 @@ class _Preprocessor:
         end: int,
         reopen: bool,
     ) -> None:
-        if _END.match(body_clean):
+        end_match = _END.match(body_clean)
+        if end_match is not None:
             if not frame.active:
                 self.blank(start, end)
             elif frame.taken is not None:
                 self.blank(start, body_start)
-                if self.frames:
-                    self.frames.pop()
-            self.pending_else = None if reopen else frame
+                self._pop_end_frame((end_match.group(1) or "").upper())
+            if not reopen:
+                self.pending_elses.append((self._group_depth(), frame))
             return
         if not frame.active or frame.taken is not None:
             self.blank(start, body_start)
+        insert_depth = self._group_depth()
+        insert_idx = len(self.pending_elses)
+        frame.transient = True
         self.frames.append(frame)
-        self.pending_else = None
         self.directive(body_clean, body_start, end)
+        frame.transient = False
         if frame in self.frames:
             self.frames.remove(frame)
-        # Preserve an inner %IF's pending_else (e.g. %ELSE %IF ... %ELSE ...);
-        # otherwise record *frame* for a following %ELSE unless already in %ELSE.
-        if self.pending_else is None and not reopen:
-            self.pending_else = frame
+        # Keep outer *frame* below any inner %IF's pending_else so nested
+        # %IF/%THEN %IF/%ELSE/%ELSE pairs each %ELSE with its matching %IF.
+        if not reopen:
+            self.pending_elses.insert(insert_idx, (insert_depth, frame))
 
     def procedure_body(self, clean: str, start: int, end: int) -> None:
         """A preprocessor procedure runs at compile time: its statements
         (``DCL``, ``RETURN``, without ``%``) are no program text."""
         self.blank(start, end)
-        self.pending_else = None
+        self._clear_pending_elses()
         if self.proc_groups is None:
             self.proc_groups = [_labels(clean)]
             return
@@ -397,8 +485,10 @@ class _Preprocessor:
                 groups.pop()
             if not self.proc_groups:
                 self.proc_groups = None
-        elif _BODY_PROC.match(clean) is not None or _BODY_OPEN.search(code):
+        elif _BODY_PROC.match(clean) is not None:
             self.proc_groups.append(_labels(clean))
+        elif (opened := _body_group_labels(code)) is not None:
+            self.proc_groups.append(opened)
 
     def activation(self, verb: str, names: str) -> None:
         for name in (n.strip().upper() for n in names.split(",")):
@@ -419,13 +509,11 @@ class _Preprocessor:
         activation = _ACTIVATION.match(clean)
         if activation is not None:
             self.activation(activation.group(1), activation.group(2))
-            self.pending_else = None
             return
-        dcl, assign = _DCL.match(clean), _ASSIGN.match(clean)
+        dcl, assign = _DCL_HEAD.match(clean), _ASSIGN.match(clean)
         if dcl is not None:
-            names = dcl.group(1) or dcl.group(2)
-            for name in names.split(","):
-                self.declared.add(name.strip().upper())
+            for name in _extract_dcl_names(clean[dcl.end() :]):
+                self.declared.add(name)
         elif assign is not None and assign.group(1).upper() in self.declared:
             name = assign.group(1).upper()
             if self.certain:
@@ -433,7 +521,6 @@ class _Preprocessor:
             else:
                 # assigned in a branch that may not run: unknown from here
                 self.values.pop(name, None)
-        self.pending_else = None
 
     def substituted(self) -> str:
         text = "".join(self.out)
@@ -449,15 +536,78 @@ class _Preprocessor:
         return "".join(parts)
 
 
+def _split_top_level_commas(text: str) -> list[str]:
+    """Split *text* on commas at parenthesis depth 0, ignoring quoted strings."""
+    items: list[str] = []
+    start = 0
+    depth = 0
+    index, length = 0, len(text)
+    while index < length:
+        char = text[index]
+        if char in "'\"":
+            index = _scan_string(text, index)
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(0, depth - 1)
+        elif char == "," and depth == 0:
+            items.append(text[start:index].strip())
+            start = index + 1
+        index += 1
+    items.append(text[start:].strip())
+    return items
+
+
+def _matching_paren(text: str, start: int) -> int | None:
+    """Return index of the ``)`` matching ``text[start] == '('``, or None."""
+    depth = 0
+    index, length = start, len(text)
+    while index < length:
+        char = text[index]
+        if char in "'\"":
+            index = _scan_string(text, index)
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return None
+
+
+def _extract_dcl_names(body: str, _depth: int = 0) -> list[str]:
+    """Return declared variable names from the body of a ``%DCL`` statement."""
+    if _depth > 16:
+        return []
+    names: list[str] = []
+    for item in _split_top_level_commas(body):
+        if not item:
+            continue
+        if item.startswith("("):
+            close = _matching_paren(item, 0)
+            if close is not None:
+                names.extend(_extract_dcl_names(item[1:close], _depth + 1))
+            continue
+        match = _WORD_START.match(item)
+        if match is not None:
+            names.append(match.group(0).upper())
+    return names
+
+
 def _replace_words(statement: str, values: dict[str, str]) -> str:
     """*statement* with each name in *values* replaced, outside string
-    literals (either quote) and comments."""
-    pieces = _QUOTED.split(statement)
-    for index in range(0, len(pieces), 2):
-        pieces[index] = _WORD.sub(
-            lambda m: values.get(m.group(0).upper(), m.group(0)), pieces[index]
-        )
-    return "".join(pieces)
+    literals (with any suffix), numeric constants, and comments."""
+
+    def _sub(match: re.Match[str]) -> str:
+        word = match.group("word")
+        if word is None:
+            return match.group(0)
+        return values.get(word.upper(), word)
+
+    return _REPLACE_TOKEN.sub(_sub, statement)
 
 
 def apply_preprocessor(text: str) -> str:

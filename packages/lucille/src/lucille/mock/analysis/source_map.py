@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_right
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -297,10 +297,38 @@ class ScopeMap:
             yield from by_line[index_lines[idx]]
 
 
-def collect_scope_map(program: Any, lines: list[str]) -> ScopeMap:
+def _collect_scope_tokens(
+    lines: list[str],
+    exec_starts: list[int],
+    tokens: Sequence[Any] | None,
+) -> list[ScopeBoundary]:
+    exec_index = _exec_line_index([_exec_range(lines, start) for start in exec_starts])
+    resolved_tokens = (
+        tokens
+        if tokens is not None
+        else CobolLexer("\n".join(lines), free_form=True).tokenize()
+    )
+    found: list[ScopeBoundary] = []
+    for token in resolved_tokens:
+        word = str(token.value or "").upper()
+        if word not in _SCOPE_WORDS:
+            continue
+        if _inside_exec_range(exec_index, token.location.line, token.location.column):
+            continue
+        found.append(ScopeBoundary(token.location.line, token.location.column, word))
+    return found
+
+
+def collect_scope_map(
+    program: Any,
+    lines: list[str],
+    *,
+    tokens: Sequence[Any] | None = None,
+) -> ScopeMap:
     """Every span boundary relevant to nested statements: SECTION and
     paragraph headers, statement starts at EVERY depth, and scope-word token
-    locations from re-lexing `lines`. Tokens inside EXEC ... END-EXEC ranges
+    locations from re-lexing `lines` (or reusing caller-supplied `tokens`
+    from the same normalized text). Tokens inside EXEC ... END-EXEC ranges
     are excluded: embedded SQL/CICS text may legally contain WHEN/ELSE/CASE
     words that are not COBOL block words. Clause headers of every READ /
     WRITE / CALL / ... with clause bodies are boundaries too
@@ -345,17 +373,7 @@ def collect_scope_map(program: Any, lines: list[str]) -> ScopeMap:
         for line, column, name in clause_header_positions(statement, lines):
             boundaries.append(ScopeBoundary(line, column, name, clause_header=True))
 
-    exec_index = _exec_line_index([_exec_range(lines, start) for start in exec_starts])
-    lexer = CobolLexer("\n".join(lines), free_form=True)
-    for token in lexer.tokenize():
-        word = str(token.value or "").upper()
-        if word not in _SCOPE_WORDS:
-            continue
-        if _inside_exec_range(exec_index, token.location.line, token.location.column):
-            continue
-        boundaries.append(
-            ScopeBoundary(token.location.line, token.location.column, word)
-        )
+    boundaries.extend(_collect_scope_tokens(lines, exec_starts, tokens))
 
     boundaries.sort(key=lambda b: (b.line, b.column))
     return ScopeMap(boundaries)

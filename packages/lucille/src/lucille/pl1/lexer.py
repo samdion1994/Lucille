@@ -83,6 +83,14 @@ _KEYWORDS = {
     "OTHERWISE": TokenType.OTHERWISE,
 }
 
+_PUNCTUATION: dict[str, TokenType] = {
+    ";": TokenType.SEMICOLON,
+    ":": TokenType.COLON,
+    "(": TokenType.LPAREN,
+    ")": TokenType.RPAREN,
+    ",": TokenType.COMMA,
+}
+
 
 @dataclass(slots=True)
 class Token:
@@ -224,31 +232,10 @@ class Lexer:
             return self._scan_percent_directive()
 
         # Punctuation
-        if ch == ";":
+        punct_type = _PUNCTUATION.get(ch)
+        if punct_type is not None:
             col = self._col
-            return Token(
-                TokenType.SEMICOLON, self._advance(), self._pos - 1, self._line, col
-            )
-        if ch == ":":
-            col = self._col
-            return Token(
-                TokenType.COLON, self._advance(), self._pos - 1, self._line, col
-            )
-        if ch == "(":
-            col = self._col
-            return Token(
-                TokenType.LPAREN, self._advance(), self._pos - 1, self._line, col
-            )
-        if ch == ")":
-            col = self._col
-            return Token(
-                TokenType.RPAREN, self._advance(), self._pos - 1, self._line, col
-            )
-        if ch == ",":
-            col = self._col
-            return Token(
-                TokenType.COMMA, self._advance(), self._pos - 1, self._line, col
-            )
+            return Token(punct_type, self._advance(), self._pos - 1, self._line, col)
 
         # Identifier or keyword
         if self._is_ident_start(ch):

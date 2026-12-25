@@ -58,13 +58,9 @@ class SearchStatementParser(IStatementParser):
     def matches(self, token_stream: ITokenStream) -> bool:
         return matches_keyword(token_stream, TokenType.SEARCH, "SEARCH")
 
-    def parse(
-        self, token_stream: ITokenStream, context: Any | None = None
-    ) -> SearchStatement:
-        start = token_stream.consume()
-        stmt = SearchStatement(token_location(start))
-        skip_whitespace(token_stream)
-
+    @staticmethod
+    def _parse_search_header(token_stream: ITokenStream, stmt: SearchStatement) -> None:
+        """Consume optional ``ALL``, table-name, and optional ``VARYING``."""
         # Check for ALL
         token = token_stream.peek()
         if token and _val(token) == "ALL":
@@ -97,6 +93,104 @@ class SearchStatementParser(IStatementParser):
                 )
             skip_whitespace(token_stream)
 
+    def _parse_at_end_body(
+        self, token_stream: ITokenStream, stmt: SearchStatement
+    ) -> bool:
+        """Parse statements after ``[AT] END``; return True if period closed sentence."""
+        skip_whitespace(token_stream)
+        at_end_stmts = self._parse_nested_statements(token_stream)
+        if at_end_stmts:
+            stmt.set_at_end_clause(at_end_stmts)
+            return _sentence_period_consumed(token_stream)
+        return False
+
+    @staticmethod
+    def _collect_when_condition(token_stream: ITokenStream) -> list[str]:
+        """Collect condition tokens of a SEARCH WHEN clause up to the statement verb."""
+        cond_parts: list[str] = []
+        paren_depth = 0
+        # The lexer ends every stream with EOF, which ends the
+        # condition (as a statement keyword's absence does not, EOF
+        # is not consumed: the ``else`` of the outer loop stops).
+        while not token_stream.is_empty():  # pragma: no branch
+            t = token_stream.peek()
+            if not t:  # pragma: no cover - see above
+                break
+            # A separator comma/semicolon is a space (#386).
+            if is_bare_separator(t, paren_depth):
+                token_stream.consume()
+                skip_whitespace(token_stream)
+                continue
+            # Clause words only as words: WHEN K = "WHEN" compares
+            # against a literal (the lexer strips its quotes).
+            tv = keyword_upper(t)
+            if t.type == TokenType.PERIOD or (
+                not is_parenthesized_name(t, paren_depth)
+                and tv in ("WHEN", "END-SEARCH", "AT")
+            ):
+                break
+            if (
+                t.type not in LITERAL_TOKEN_TYPES
+                and not is_parenthesized_name(t, paren_depth)
+                and (tv in STATEMENT_KEYWORDS or t.type in STATEMENT_TOKEN_TYPES)
+            ):
+                break
+            token_stream.consume()
+            paren_depth = paren_depth_after(t, paren_depth)
+            # Re-quote string literals so ``= 'X'`` and ``= X`` stay
+            # distinguishable in the recorded condition text.
+            cond_parts.append(condition_token_text(t))
+            skip_whitespace(token_stream)
+        return cond_parts
+
+    def _parse_when_clause(
+        self, token_stream: ITokenStream, stmt: SearchStatement
+    ) -> bool:
+        """Consume ``WHEN <condition> <stmts>``; return True if period closed sentence."""
+        when_location = token_location(token_stream.consume())
+        skip_whitespace(token_stream)
+        cond_parts = self._collect_when_condition(token_stream)
+        when_stmts = self._parse_nested_statements(token_stream)
+        stmt.add_when_clause(
+            " ".join(cond_parts),
+            when_stmts,
+            _condition_tree(
+                cond_parts,
+                when_location,
+                condition_symbols(get_parse_context(token_stream)),
+            ),
+        )
+        return bool(when_stmts and _sentence_period_consumed(token_stream))
+
+    @staticmethod
+    def _consume_end_search(token_stream: ITokenStream) -> None:
+        """Consume ``END-SEARCH`` and an optional trailing period."""
+        token_stream.consume()
+        skip_whitespace(token_stream)
+        p = token_stream.peek()
+        if p and p.type == TokenType.PERIOD:
+            token_stream.consume()
+
+    def _parse_at_clause(
+        self, token_stream: ITokenStream, stmt: SearchStatement
+    ) -> bool:
+        """Consume ``AT [END <stmts>]``; return True if sentence period was consumed."""
+        token_stream.consume()
+        skip_whitespace(token_stream)
+        nxt = token_stream.peek()
+        if nxt and _val(nxt) == "END":
+            token_stream.consume()
+            return self._parse_at_end_body(token_stream, stmt)
+        return False
+
+    def parse(
+        self, token_stream: ITokenStream, context: Any | None = None
+    ) -> SearchStatement:
+        start = token_stream.consume()
+        stmt = SearchStatement(token_location(start))
+        skip_whitespace(token_stream)
+        self._parse_search_header(token_stream, stmt)
+
         # Parse AT END and WHEN clauses. peek() returns None only on an
         # empty stream, which the loop condition has already ruled out, so
         # the ``not token`` guards here and below cannot fire.
@@ -109,86 +203,18 @@ class SearchStatementParser(IStatementParser):
                 break
             val = _val(token)
             if val == "END-SEARCH":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                p = token_stream.peek()
-                if p and p.type == TokenType.PERIOD:
-                    token_stream.consume()
+                self._consume_end_search(token_stream)
                 break
             if val == "AT":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                nxt = token_stream.peek()
-                if nxt and _val(nxt) == "END":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                    # Parse AT END nested statements
-                    at_end_stmts = self._parse_nested_statements(token_stream)
-                    if at_end_stmts:
-                        stmt.set_at_end_clause(at_end_stmts)
-                        if _sentence_period_consumed(token_stream):
-                            break
+                if self._parse_at_clause(token_stream, stmt):
+                    break
             elif bare_end_starts_at_end_clause(token_stream):
                 # ``SEARCH T END stmts WHEN ...`` -- AT is optional.
                 token_stream.consume()  # END
-                skip_whitespace(token_stream)
-                at_end_stmts = self._parse_nested_statements(token_stream)
-                if at_end_stmts:
-                    stmt.set_at_end_clause(at_end_stmts)
-                    if _sentence_period_consumed(token_stream):
-                        break
+                if self._parse_at_end_body(token_stream, stmt):
+                    break
             elif val == "WHEN":
-                when_location = token_location(token_stream.consume())
-                skip_whitespace(token_stream)
-                # Collect condition text until statement keyword
-                cond_parts: list[str] = []
-                paren_depth = 0
-                # The lexer ends every stream with EOF, which ends the
-                # condition (as a statement keyword's absence does not, EOF
-                # is not consumed: the ``else`` of the outer loop stops).
-                while not token_stream.is_empty():  # pragma: no branch
-                    t = token_stream.peek()
-                    if not t:  # pragma: no cover - see above
-                        break
-                    # A separator comma/semicolon is a space (#386).
-                    if is_bare_separator(t, paren_depth):
-                        token_stream.consume()
-                        skip_whitespace(token_stream)
-                        continue
-                    # Clause words only as words: WHEN K = "WHEN" compares
-                    # against a literal (the lexer strips its quotes).
-                    tv = keyword_upper(t)
-                    if t.type == TokenType.PERIOD or (
-                        not is_parenthesized_name(t, paren_depth)
-                        and tv in ("WHEN", "END-SEARCH", "AT")
-                    ):
-                        break
-                    if (
-                        t.type not in LITERAL_TOKEN_TYPES
-                        and not is_parenthesized_name(t, paren_depth)
-                        and (
-                            tv in STATEMENT_KEYWORDS or t.type in STATEMENT_TOKEN_TYPES
-                        )
-                    ):
-                        break
-                    token_stream.consume()
-                    paren_depth = paren_depth_after(t, paren_depth)
-                    # Re-quote string literals so ``= 'X'`` and ``= X`` stay
-                    # distinguishable in the recorded condition text.
-                    cond_parts.append(condition_token_text(t))
-                    skip_whitespace(token_stream)
-                # Parse nested statements after condition
-                when_stmts = self._parse_nested_statements(token_stream)
-                stmt.add_when_clause(
-                    " ".join(cond_parts),
-                    when_stmts,
-                    _condition_tree(
-                        cond_parts,
-                        when_location,
-                        condition_symbols(get_parse_context(token_stream)),
-                    ),
-                )
-                if when_stmts and _sentence_period_consumed(token_stream):
+                if self._parse_when_clause(token_stream, stmt):
                     break
             elif token.type in SEPARATOR_TOKEN_TYPES:
                 token_stream.consume()

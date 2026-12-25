@@ -527,6 +527,8 @@ class FieldFlowReport:
     overlays: list[Overlay] = field(default_factory=list)
     #: True when ``summary`` stopped at the analyzer's ``summary_limit``.
     summary_truncated: bool = False
+    #: True when the program declares ``SPECIAL-NAMES. DECIMAL-POINT IS COMMA``.
+    decimal_point_is_comma: bool = False
 
     def port(self, kind: str, key: str) -> Port | None:
         for port in self.ports:
@@ -538,6 +540,7 @@ class FieldFlowReport:
         return {
             "lineage_version": LINEAGE_VERSION,
             "program_id": self.program_id,
+            **({"decimal_point_is_comma": True} if self.decimal_point_is_comma else {}),
             "items": self.items,
             "ports": [p.to_dict() for p in self.ports],
             "edges": [e.to_dict() for e in self.edges],
@@ -644,12 +647,40 @@ class _Item:
     #: what a value of the item can hold, for ``field_widening``.
     picture: str | None = None
     usage: str | None = None
+    #: Whether the program declaring this item set ``DECIMAL-POINT IS COMMA``.
+    decimal_point_is_comma: bool = False
 
 
 _FLOAT_USAGES = frozenset(
     {"COMP-1", "COMP-2", "COMPUTATIONAL-1", "COMPUTATIONAL-2"}
     | {"FLOAT-SHORT", "FLOAT-LONG", "FLOAT-EXTENDED"}
 )
+
+_NON_INIT_USAGES = frozenset(
+    {
+        "INDEX",
+        "POINTER",
+        "POINTER-32",
+        "POINTER-64",
+        "PROCEDURE-POINTER",
+        "FUNCTION-POINTER",
+        "OBJECT REFERENCE",
+    }
+)
+
+
+def _has_decimal_point_is_comma(ast: CobolProgram) -> bool:
+    """Whether *ast* (or an enclosing program) declared ``DECIMAL-POINT IS COMMA``."""
+    cur: CobolProgram | None = ast
+    while cur is not None:
+        env = cur.get_division("ENVIRONMENT")
+        for section in getattr(env, "sections", None) or []:
+            if isinstance(section, CobolSection):
+                special = section.get_metadata("special_names")
+                if isinstance(special, dict) and special.get("decimal_point_is_comma"):
+                    return True
+        cur = cur.enclosing_program
+    return False
 
 
 def _category(picture: Any, usage: Any) -> str:
@@ -663,6 +694,55 @@ def _category(picture: Any, usage: Any) -> str:
     if symbols & set("XANGU"):
         return ""
     return "numeric-edited"
+
+
+_INIT_EDIT_CHARS = frozenset("B0/")
+
+
+def _initialize_picture_category(stripped: str, upper_usage: str) -> str:
+    """Classify a non-empty, repeat-stripped PICTURE string for INITIALIZE."""
+    chars = set(stripped)
+    if "U" in chars:
+        return "UTF-8"
+    if chars <= set("9SVP"):
+        return "NUMERIC"
+    if "N" in chars:
+        return "NATIONAL-EDITED" if chars & _INIT_EDIT_CHARS else "NATIONAL"
+    if "G" in chars or upper_usage == "DISPLAY-1":
+        return "DBCS"
+    if stripped.endswith(("CR", "DB")):
+        return "NUMERIC-EDITED"
+    if chars <= {"A"}:
+        return "ALPHABETIC"
+    if "X" in chars or "A" in chars:
+        return "ALPHANUMERIC-EDITED" if chars & _INIT_EDIT_CHARS else "ALPHANUMERIC"
+    return "NUMERIC-EDITED"
+
+
+def _initialize_category(picture: Any, usage: Any) -> str:
+    """IBM Enterprise COBOL 6.4 data category for ``INITIALIZE ... REPLACING``
+    matching, or ``""`` for items INITIALIZE does not categorize."""
+    upper_usage = str(usage or "").upper()
+    if upper_usage in _NON_INIT_USAGES:
+        return ""
+    if not picture:
+        return _initialize_usage_category(upper_usage)
+    stripped = re.sub(r"\(\d+\)", "", str(picture).upper()).strip()
+    if not stripped:
+        return _initialize_usage_category(upper_usage)
+    return _initialize_picture_category(stripped, upper_usage)
+
+
+def _initialize_usage_category(upper_usage: str) -> str:
+    if upper_usage in _FLOAT_USAGES:
+        return "NUMERIC"
+    if upper_usage == "NATIONAL":
+        return "NATIONAL"
+    if upper_usage == "DISPLAY-1":
+        return "DBCS"
+    if upper_usage == "UTF-8":
+        return "UTF-8"
+    return ""
 
 
 @dataclass(frozen=True)
@@ -867,7 +947,10 @@ class FieldFlowAnalyzer:
                 f"precompiler item) were not traced: {names}{suffix}"
             )
 
-        report = FieldFlowReport(program_id=self._program_id)
+        report = FieldFlowReport(
+            program_id=self._program_id,
+            decimal_point_is_comma=_has_decimal_point_is_comma(ast),
+        )
         report.items = [
             {
                 "qualified_name": item.qname,
@@ -880,6 +963,11 @@ class FieldFlowAnalyzer:
                 **({"occurs": item.occurs} if item.occurs is not None else {}),
                 **({"picture": item.picture} if item.picture else {}),
                 **({"usage": item.usage} if item.usage else {}),
+                **(
+                    {"decimal_point_is_comma": True}
+                    if item.decimal_point_is_comma
+                    else {}
+                ),
                 **(
                     {"redefines": item.redefines_chain[-1]}
                     if item.redefines_chain
@@ -950,12 +1038,16 @@ class FieldFlowAnalyzer:
                 blocks[-1].append(entry)
         return blocks
 
-    def _index_items(self, ast: CobolProgram) -> None:
-
+    def _collect_record_blocks(
+        self, ast: CobolProgram
+    ) -> tuple[list[tuple[list[dict[str, Any]], bool]], list[str]]:
         # One block per 01/77 record: the layout emits the record root first,
         # then its subordinates with every group *after* its own children.
         data = compute_program_data_items(ast)
-        blocks = self._record_blocks(data["items"])
+        own_comma = _has_decimal_point_is_comma(ast)
+        blocks: list[tuple[list[dict[str, Any]], bool]] = [
+            (block, own_comma) for block in self._record_blocks(data["items"])
+        ]
         # A contained program's statements can name its containers' GLOBAL
         # records too (#504): they are indexed like its own, from the
         # container's layout.
@@ -963,60 +1055,79 @@ class FieldFlowAnalyzer:
         for owner, _section, record in inherited_data_records(ast):
             inherited.setdefault(id(owner), (owner, set()))[1].add(record.name.upper())
         for owner, names in inherited.values():
+            owner_comma = _has_decimal_point_is_comma(owner)
             blocks += [
-                block
+                (block, owner_comma)
                 for block in self._record_blocks(
                     compute_program_data_items(owner)["items"]
                 )
                 if str(block[0].get("name") or "").upper() in names
             ]
+        return blocks, list(data.get("unresolved") or [])
+
+    @staticmethod
+    def _find_parent_key(
+        index: int, parent_raw: str, raws: list[str], keys: list[str]
+    ) -> str | None:
+        if not parent_raw:
+            return None
+        # The enclosing group is the next entry of that name (a
+        # group follows its children), else the record root.
+        for later in range(index + 1, len(raws)):
+            if raws[later] == parent_raw:
+                return keys[later]
+        return keys[0] if raws[0] == parent_raw else None
+
+    def _index_record_block(
+        self,
+        block: list[dict[str, Any]],
+        used: dict[str, int],
+        *,
+        block_comma: bool = False,
+    ) -> None:
+        raws = [str(e["qualified_name"]).upper() for e in block]
+        keys: list[str] = []
+        for raw in raws:
+            used[raw] = used.get(raw, 0) + 1
+            keys.append(raw if used[raw] == 1 else f"{raw}#{used[raw]}")
+        for index, entry in enumerate(block):
+            parent_raw = str(entry.get("parent_qualified_name") or "").upper()
+            parent = self._find_parent_key(index, parent_raw, raws, keys)
+            name = (entry.get("name") or "").upper()
+            occurs = entry.get("occurs")
+            item = _Item(
+                qname=keys[index],
+                name=name,
+                level=int(entry.get("level") or 0),
+                is_group=bool(entry.get("is_group")),
+                offset=entry.get("byte_offset"),
+                length=int(entry.get("byte_length") or 0),
+                parent=parent,
+                redefines_chain=[
+                    str(r).upper() for r in entry.get("redefines_chain") or []
+                ],
+                raw=raws[index],
+                occurs=(
+                    int(occurs.get("max") or occurs.get("min") or 1)
+                    if isinstance(occurs, dict)
+                    else None
+                ),
+                category=_category(entry.get("picture"), entry.get("usage")),
+                picture=entry.get("picture"),
+                usage=entry.get("usage"),
+                decimal_point_is_comma=block_comma,
+            )
+            self._items[item.qname] = item
+            self._by_raw.setdefault(item.raw, []).append(item.qname)
+            # FILLER is still bytes: kept for overlays, never by name.
+            if name and name != "FILLER":
+                self._by_name.setdefault(name, []).append(item.qname)
+
+    def _index_items(self, ast: CobolProgram) -> None:
+        blocks, unresolved = self._collect_record_blocks(ast)
         used: dict[str, int] = {}
-        for block in blocks:
-            raws = [str(e["qualified_name"]).upper() for e in block]
-            keys: list[str] = []
-            for raw in raws:
-                used[raw] = used.get(raw, 0) + 1
-                keys.append(raw if used[raw] == 1 else f"{raw}#{used[raw]}")
-            for index, entry in enumerate(block):
-                parent_raw = str(entry.get("parent_qualified_name") or "").upper()
-                parent = None
-                if parent_raw:
-                    # The enclosing group is the next entry of that name (a
-                    # group follows its children), else the record root.
-                    for later in range(index + 1, len(block)):
-                        if raws[later] == parent_raw:
-                            parent = keys[later]
-                            break
-                    else:
-                        parent = keys[0] if raws[0] == parent_raw else None
-                name = (entry.get("name") or "").upper()
-                occurs = entry.get("occurs")
-                item = _Item(
-                    qname=keys[index],
-                    name=name,
-                    level=int(entry.get("level") or 0),
-                    is_group=bool(entry.get("is_group")),
-                    offset=entry.get("byte_offset"),
-                    length=int(entry.get("byte_length") or 0),
-                    parent=parent,
-                    redefines_chain=[
-                        str(r).upper() for r in entry.get("redefines_chain") or []
-                    ],
-                    raw=raws[index],
-                    occurs=(
-                        int(occurs.get("max") or occurs.get("min") or 1)
-                        if isinstance(occurs, dict)
-                        else None
-                    ),
-                    category=_category(entry.get("picture"), entry.get("usage")),
-                    picture=entry.get("picture"),
-                    usage=entry.get("usage"),
-                )
-                self._items[item.qname] = item
-                self._by_raw.setdefault(item.raw, []).append(item.qname)
-                # FILLER is still bytes: kept for overlays, never by name.
-                if name and name != "FILLER":
-                    self._by_name.setdefault(name, []).append(item.qname)
+        for block, block_comma in blocks:
+            self._index_record_block(block, used, block_comma=block_comma)
         # Children in source order: within a block a group follows its
         # children, so attach them in block order.
         for item in self._items.values():
@@ -1026,7 +1137,7 @@ class FieldFlowAnalyzer:
             while root.parent and root.parent in self._items:
                 root = self._items[root.parent]
             item.root = root.qname
-        for message in data.get("unresolved") or []:
+        for message in unresolved:
             self._caveat(f"byte layout: {message}")
 
     def _index_renames(self, ast: CobolProgram) -> None:
@@ -1212,6 +1323,42 @@ class FieldFlowAnalyzer:
             return None
         return subscripts
 
+    def _extract_ref_names(
+        self, value: Any, role: str
+    ) -> tuple[list[str], re.Match[str] | None]:
+        if not isinstance(value, str):
+            names = [
+                name
+                for name, resolved, _exact in self._xref._names_for(value, role)
+                if resolved == role
+            ]
+            return names, None
+        base, _refmod, _subscripts, exact = _split_operand(value)
+        if exact:
+            names = sorted(base - _qualifier_names(value))
+        else:
+            # An intrinsic FUNCTION: its arguments, best-effort.
+            names = sorted(base)
+        return names, _SINGLE_REF_RE.match(value)
+
+    def _extract_ref_window(
+        self, value: Any, single: re.Match[str] | None
+    ) -> tuple[tuple[int, int | None] | None, bool]:
+        window = self._refmod(value) if single else None
+        if single and window is None and isinstance(value, str):
+            variable = _ANY_REFMOD_RE.search(value)
+            if variable:
+                length = variable.group(2)
+                window = (0, int(length)) if length.isdigit() else None
+                shown = re.sub(r"\s*([():])\s*", r"\1", " ".join(value.split()))
+                self._caveat(
+                    f"{shown}: reference modifier with a "
+                    "non-literal start or length; mapped inexactly to every "
+                    "field it can reach"
+                )
+                return window, True
+        return window, False
+
     def _refs(self, value: Any, role: str) -> list[_Ref]:
         """The operands one value (operand text or expression) reads or
         writes in *role*. Subscripts, reference-modifier offsets/lengths and
@@ -1225,37 +1372,10 @@ class FieldFlowAnalyzer:
                     if ref not in out:
                         out.append(ref)
             return out
-        if not isinstance(value, str):
-            names = [
-                name
-                for name, resolved, _exact in self._xref._names_for(value, role)
-                if resolved == role
-            ]
-            single: re.Match[str] | None = None
-        else:
-            if is_quoted_literal(value):
-                return []
-            base, _refmod, _subscripts, exact = _split_operand(value)
-            if exact:
-                names = sorted(base - _qualifier_names(value))
-            else:
-                # An intrinsic FUNCTION: its arguments, best-effort.
-                names = sorted(base)
-            single = _SINGLE_REF_RE.match(value)
-        window = self._refmod(value) if single else None
-        loose = False
-        if single and window is None and isinstance(value, str):
-            variable = _ANY_REFMOD_RE.search(value)
-            if variable:
-                loose = True
-                length = variable.group(2)
-                window = (0, int(length)) if length.isdigit() else None
-                shown = re.sub(r"\s*([():])\s*", r"\1", " ".join(value.split()))
-                self._caveat(
-                    f"{shown}: reference modifier with a "
-                    "non-literal start or length; mapped inexactly to every "
-                    "field it can reach"
-                )
+        if isinstance(value, str) and is_quoted_literal(value):
+            return []
+        names, single = self._extract_ref_names(value, role)
+        window, loose = self._extract_ref_window(value, single)
         subscripts = _constant_subscripts(value) if single else None
         for name in names:
             for qname in self._resolve(name):
@@ -1355,13 +1475,7 @@ class FieldFlowAnalyzer:
 
     # -- files -------------------------------------------------------------
 
-    def _index_files(
-        self, ast: CobolProgram, context: ProgramContext | None = None
-    ) -> None:
-        inner = _contained_node_ids(ast)
-        for group in same_record_area_groups(ast):
-            for member in group:
-                self._record_area[member] = group[0]
+    def _index_select_statements(self, ast: CobolProgram, inner: set[int]) -> None:
         for node in ast.traverse_depth_first():
             if id(node) in inner or not isinstance(node, SelectStatement):
                 continue
@@ -1377,13 +1491,17 @@ class FieldFlowAnalyzer:
                 if alternate.get("key"):
                     keys.append(alternate["key"])
             self._record_keys[file_name] = [str(k) for k in keys]
+
+    def _index_file_records(
+        self, ast: CobolProgram, context: ProgramContext | None
+    ) -> bool:
         try:
             index = (
                 context.layout if context is not None else ProgramLayoutIndex.build(ast)
             )
         except Exception as exc:  # pragma: no cover - defensive
             self._caveat(f"file/record index could not be built: {exc}")
-            return
+            return False
         for file_name in index.file_names():
             records = [
                 r.name.upper()
@@ -1395,6 +1513,9 @@ class FieldFlowAnalyzer:
             self._file_dd.setdefault(upper, upper)
             for record in records:
                 self._record_file[record] = upper
+        return True
+
+    def _index_record_key_uses(self) -> None:
         for file_name, keys in self._record_keys.items():
             for key in keys:
                 for qname in self._resolve(key):
@@ -1403,6 +1524,18 @@ class FieldFlowAnalyzer:
                         self._key_uses.append(
                             KeyUse(port, qname, 0, "SELECT RECORD KEY")
                         )
+
+    def _index_files(
+        self, ast: CobolProgram, context: ProgramContext | None = None
+    ) -> None:
+        inner = _contained_node_ids(ast)
+        for group in same_record_area_groups(ast):
+            for member in group:
+                self._record_area[member] = group[0]
+        self._index_select_statements(ast, inner)
+        if not self._index_file_records(ast, context):
+            return
+        self._index_record_key_uses()
 
     def _index_reports(self, ast: CobolProgram) -> None:
         self._report_to_file = report_to_file_map(ast)
@@ -1509,6 +1642,110 @@ class FieldFlowAnalyzer:
     def _as_ref(value: str | _Ref) -> _Ref:
         return value if isinstance(value, _Ref) else _Ref(value)
 
+    @staticmethod
+    def _window_bounds(ref: _Ref, length: int) -> tuple[int, int]:
+        if ref.window is None:
+            return 0, length
+        start = ref.window[0]
+        return start, ref.window[1] or max(length - start, 0)
+
+    def _overlay_unknown_offsets(
+        self,
+        src_ref: _Ref,
+        tgt_ref: _Ref,
+        kind: str,
+        ctx: _Context,
+        statement: str,
+    ) -> None:
+        for s_leaf in self._leaves(src_ref.qname):
+            for t_leaf in self._leaves(tgt_ref.qname):
+                self._edge(
+                    self._item_node(s_leaf.qname),
+                    self._item_node(t_leaf.qname),
+                    kind,
+                    ctx,
+                    statement,
+                    exact=False,
+                )
+
+    def _overlay_loose(
+        self,
+        sources: list[_Piece],
+        targets: list[_Piece],
+        refs: tuple[_Ref, _Ref],
+        bounds: tuple[int, int, int],
+        kind: str,
+        ctx: _Context,
+        statement: str,
+        windows: tuple[_Window, _Window],
+    ) -> None:
+        # A side whose window may start anywhere can reach every field
+        # under it; how it lines up with the other side is unknown, so
+        # every pair is an inexact edge (#527).
+        src_ref, tgt_ref = refs
+        s_start, t_start, span = bounds
+        s_reach = (
+            sources
+            if src_ref.loose_window
+            else [
+                p
+                for p in sources
+                if p.rel + p.length > s_start and p.rel < s_start + span
+            ]
+        )
+        t_reach = (
+            targets
+            if tgt_ref.loose_window
+            else [
+                p
+                for p in targets
+                if p.rel + p.length > t_start and p.rel < t_start + span
+            ]
+        )
+        for s in s_reach:
+            for t in t_reach:
+                self._edge(s.node, t.node, kind, ctx, statement, False, windows)
+
+    def _overlay_aligned(
+        self,
+        sources: list[_Piece],
+        targets: list[_Piece],
+        bounds: tuple[int, int, int],
+        kind: str,
+        ctx: _Context,
+        statement: str,
+        windows: tuple[_Window, _Window],
+    ) -> None:
+        # Both sides relative to the start of the bytes actually moved, clamped
+        # to [0, span) so a partial reference-modified read/write is never
+        # marked exact.
+        s_start, t_start, span = bounds
+        moved_s = [
+            _clamp_piece(p, s_start, span)
+            for p in sources
+            if p.rel + p.length > s_start and p.rel < s_start + span
+        ]
+        moved_t = sorted(
+            (
+                _clamp_piece(p, t_start, span)
+                for p in targets
+                if p.rel + p.length > t_start and p.rel < t_start + span
+            ),
+            key=lambda p: p.rel,
+        )
+        starts = [p.rel for p in moved_t]
+        longest = max((p.length for p in moved_t), default=0)
+        for s in moved_s:
+            low = bisect_left(starts, s.rel - longest + 1)
+            for t in moved_t[low:]:
+                if t.rel >= s.rel + s.length:
+                    break
+                if s.rel < t.rel + t.length:
+                    exact = (
+                        s.exact and t.exact and s.rel == t.rel and s.length == t.length
+                    )
+                    self._edge(s.node, t.node, kind, ctx, statement, exact, windows)
+
     def _overlay(
         self,
         source: str | _Ref,
@@ -1547,80 +1784,24 @@ class FieldFlowAnalyzer:
             self._edge(s.node, t.node, kind, ctx, statement, exact, windows)
             return
         if sources is None or targets is None:
-            for s_leaf in self._leaves(src_ref.qname):
-                for t_leaf in self._leaves(tgt_ref.qname):
-                    self._edge(
-                        self._item_node(s_leaf.qname),
-                        self._item_node(t_leaf.qname),
-                        kind,
-                        ctx,
-                        statement,
-                        exact=False,
-                    )
+            self._overlay_unknown_offsets(src_ref, tgt_ref, kind, ctx, statement)
             return
-        s_start, s_len = 0, src.length
-        t_start, t_len = 0, tgt.length
-        if src_ref.window is not None:
-            s_start = src_ref.window[0]
-            s_len = src_ref.window[1] or max(s_len - s_start, 0)
-        if tgt_ref.window is not None:
-            t_start = tgt_ref.window[0]
-            t_len = tgt_ref.window[1] or max(t_len - t_start, 0)
-        span = min(s_len, t_len)
+        s_start, s_len = self._window_bounds(src_ref, src.length)
+        t_start, t_len = self._window_bounds(tgt_ref, tgt.length)
+        bounds = (s_start, t_start, min(s_len, t_len))
         if loose:
-            # A side whose window may start anywhere can reach every field
-            # under it; how it lines up with the other side is unknown, so
-            # every pair is an inexact edge (#527).
-            s_reach = (
-                sources
-                if src_ref.loose_window
-                else [
-                    p
-                    for p in sources
-                    if p.rel + p.length > s_start and p.rel < s_start + span
-                ]
+            self._overlay_loose(
+                sources,
+                targets,
+                (src_ref, tgt_ref),
+                bounds,
+                kind,
+                ctx,
+                statement,
+                windows,
             )
-            t_reach = (
-                targets
-                if tgt_ref.loose_window
-                else [
-                    p
-                    for p in targets
-                    if p.rel + p.length > t_start and p.rel < t_start + span
-                ]
-            )
-            for s in s_reach:
-                for t in t_reach:
-                    self._edge(s.node, t.node, kind, ctx, statement, False, windows)
             return
-        # Both sides relative to the start of the bytes actually moved, clamped
-        # to [0, span) so a partial reference-modified read/write is never
-        # marked exact.
-        moved_s = [
-            _clamp_piece(p, s_start, span)
-            for p in sources
-            if p.rel + p.length > s_start and p.rel < s_start + span
-        ]
-        moved_t = sorted(
-            (
-                _clamp_piece(p, t_start, span)
-                for p in targets
-                if p.rel + p.length > t_start and p.rel < t_start + span
-            ),
-            key=lambda p: p.rel,
-        )
-        starts = [p.rel for p in moved_t]
-        longest = max((p.length for p in moved_t), default=0)
-        for s in moved_s:
-            low = bisect_left(starts, s.rel - longest + 1)
-            for t in moved_t[low:]:
-                if t.rel >= s.rel + s.length:
-                    break
-                if s.rel < t.rel + t.length:
-                    exact = (
-                        s.exact and t.exact and s.rel == t.rel and s.length == t.length
-                    )
-                    self._edge(s.node, t.node, kind, ctx, statement, exact, windows)
+        self._overlay_aligned(sources, targets, bounds, kind, ctx, statement, windows)
 
     def _to_port(
         self,
@@ -1706,11 +1887,7 @@ class FieldFlowAnalyzer:
                 if link.into_program:
                     self._edge(pnode, node, link.edge_kind, ctx, link.statement)
 
-    def _redefines_edges(self) -> None:
-        """Two-way edges between elementary fields that share bytes:
-        ``REDEFINES``, the 01 records of one FD (one buffer), and the
-        records of every file one ``SAME RECORD AREA`` clause names (one
-        area, across FDs)."""
+    def _redefines_buffers(self) -> dict[str, list[str]]:
         buffers: dict[str, list[str]] = {}
         for item in self._items.values():
             # A RENAMES alias is a view of bytes its record already holds.
@@ -1726,36 +1903,49 @@ class FieldFlowAnalyzer:
                     file_name = self._record_area.get(file_name, file_name)
                 key = f"FD:{file_name}" if file_name else anchor
                 buffers.setdefault(key, []).append(item.qname)
-        for roots in buffers.values():
-            pieces: list[tuple[int, int, _Item]] = []
-            for root in roots:
-                for leaf in self._leaves(root):
-                    for offset, length in self._placements(leaf.qname) or []:
-                        if length:
-                            pieces.append((offset, length, leaf))
-            pieces.sort(key=lambda p: (p[0], p[2].qname))
-            for i, (a_off, a_len, a) in enumerate(pieces):
-                for b_off, b_len, b in pieces[i + 1 :]:
-                    if b_off >= a_off + a_len:
-                        break
-                    if a.qname == b.qname:
-                        continue
-                    a_table, b_table = self._table(a.qname), self._table(b.qname)
-                    if (
-                        (a.qname in self._wide or b.qname in self._wide)
-                        and a_table is not None
-                        and a_table == b_table
-                    ):
-                        continue  # two fields of one table, spanned as a whole
-                    exact = (
-                        a_off == b_off
-                        and a_len == b_len
-                        and a_table is None
-                        and b_table is None
-                    )
-                    na, nb = self._item_node(a.qname), self._item_node(b.qname)
-                    self._edge(na, nb, "redefines", _NO_CONTEXT, "REDEFINES", exact)
-                    self._edge(nb, na, "redefines", _NO_CONTEXT, "REDEFINES", exact)
+        return buffers
+
+    def _buffer_pieces(self, roots: list[str]) -> list[tuple[int, int, _Item]]:
+        pieces: list[tuple[int, int, _Item]] = []
+        for root in roots:
+            for leaf in self._leaves(root):
+                for offset, length in self._placements(leaf.qname) or []:
+                    if length:
+                        pieces.append((offset, length, leaf))
+        pieces.sort(key=lambda p: (p[0], p[2].qname))
+        return pieces
+
+    def _emit_buffer_redefines(self, pieces: list[tuple[int, int, _Item]]) -> None:
+        for i, (a_off, a_len, a) in enumerate(pieces):
+            for b_off, b_len, b in pieces[i + 1 :]:
+                if b_off >= a_off + a_len:
+                    break
+                if a.qname == b.qname:
+                    continue
+                a_table, b_table = self._table(a.qname), self._table(b.qname)
+                if (
+                    (a.qname in self._wide or b.qname in self._wide)
+                    and a_table is not None
+                    and a_table == b_table
+                ):
+                    continue  # two fields of one table, spanned as a whole
+                exact = (
+                    a_off == b_off
+                    and a_len == b_len
+                    and a_table is None
+                    and b_table is None
+                )
+                na, nb = self._item_node(a.qname), self._item_node(b.qname)
+                self._edge(na, nb, "redefines", _NO_CONTEXT, "REDEFINES", exact)
+                self._edge(nb, na, "redefines", _NO_CONTEXT, "REDEFINES", exact)
+
+    def _redefines_edges(self) -> None:
+        """Two-way edges between elementary fields that share bytes:
+        ``REDEFINES``, the 01 records of one FD (one buffer), and the
+        records of every file one ``SAME RECORD AREA`` clause names (one
+        area, across FDs)."""
+        for roots in self._redefines_buffers().values():
+            self._emit_buffer_redefines(self._buffer_pieces(roots))
 
     def _linkage_edges(
         self, ast: CobolProgram, context: ProgramContext | None = None
@@ -1824,8 +2014,7 @@ class FieldFlowAnalyzer:
         for child in node.children:
             self._walk(child, paragraph, fallback, nested, visited)
 
-    def _visit(self, stmt: CobolStatement, ctx: _Context) -> None:
-        name = type(stmt).__name__
+    def _visit_data_stmt(self, stmt: CobolStatement, ctx: _Context) -> bool:
         if isinstance(stmt, MoveStatement):
             self._visit_move(stmt, ctx)
         elif isinstance(stmt, ArithmeticStatement) and stmt.is_corresponding:
@@ -1834,42 +2023,64 @@ class FieldFlowAnalyzer:
             self._reads_to_writes(stmt, "arith", ctx)
         elif isinstance(stmt, (StringStatement, UnstringStatement, InspectStatement)):
             self._reads_to_writes(stmt, "string", ctx)
-        elif isinstance(stmt, (InitializeStatement, SetStatement, XmlJsonStatement)):
+        elif isinstance(stmt, InitializeStatement):
+            self._visit_initialize(stmt, ctx)
+        elif isinstance(stmt, (SetStatement, XmlJsonStatement)):
             kind = "set" if isinstance(stmt, SetStatement) else "move"
             self._reads_to_writes(stmt, kind, ctx)
-        elif isinstance(stmt, IOReadStatement):
+        else:
+            return False
+        return True
+
+    def _visit_release(self, stmt: ReleaseStatement, ctx: _Context) -> None:
+        if stmt.record_name and stmt.from_source:
+            for src in self._refs(stmt.from_source, ROLE_READ):
+                for rec in self._refs(stmt.record_name, ROLE_READ):
+                    self._overlay(src, rec, "move", ctx, "RELEASE FROM")
+
+    def _visit_return(self, stmt: ReturnStatement, ctx: _Context) -> None:
+        if stmt.file_name and stmt.into_target:
+            for record in self._file_records.get(stmt.file_name.upper(), []):
+                for into in self._refs(stmt.into_target, ROLE_WRITE):
+                    self._overlay(record, into, "move", ctx, "RETURN INTO")
+
+    def _visit_file_stmt(self, stmt: CobolStatement, ctx: _Context) -> bool:
+        if isinstance(stmt, IOReadStatement):
             self._visit_read(stmt, ctx)
         elif isinstance(stmt, (IOWriteStatement, IORewriteStatement)):
             self._visit_write(stmt, ctx)
         elif isinstance(stmt, IOStartStatement):
             self._key_use(stmt.file_name, stmt.key_name, ctx, "START")
         elif isinstance(stmt, ReleaseStatement):
-            if stmt.record_name and stmt.from_source:
-                for src in self._refs(stmt.from_source, ROLE_READ):
-                    for rec in self._refs(stmt.record_name, ROLE_READ):
-                        self._overlay(src, rec, "move", ctx, "RELEASE FROM")
+            self._visit_release(stmt, ctx)
         elif isinstance(stmt, ReturnStatement):
-            if stmt.file_name and stmt.into_target:
-                for record in self._file_records.get(stmt.file_name.upper(), []):
-                    for into in self._refs(stmt.into_target, ROLE_WRITE):
-                        self._overlay(record, into, "move", ctx, "RETURN INTO")
+            self._visit_return(stmt, ctx)
         elif isinstance(stmt, (SortStatement, MergeStatement)):
             self._visit_sort(stmt, ctx)
-        elif isinstance(stmt, IOAcceptStatement):
+        else:
+            return False
+        return True
+
+    def _visit_display(self, stmt: DisplayStatement, ctx: _Context) -> None:
+        port = self._port(PORT_CONSOLE, "SYSOUT")
+        for item in stmt.display_items:
+            for src in self._refs(item, ROLE_READ):
+                self._to_port(
+                    src,
+                    port,
+                    "display",
+                    ctx,
+                    "DISPLAY",
+                    into_program=False,
+                    out_of_program=True,
+                )
+
+    def _visit_external_stmt(self, stmt: CobolStatement, ctx: _Context) -> None:
+        name = type(stmt).__name__
+        if isinstance(stmt, IOAcceptStatement):
             self._visit_accept(stmt, ctx)
         elif isinstance(stmt, DisplayStatement):
-            port = self._port(PORT_CONSOLE, "SYSOUT")
-            for item in stmt.display_items:
-                for src in self._refs(item, ROLE_READ):
-                    self._to_port(
-                        src,
-                        port,
-                        "display",
-                        ctx,
-                        "DISPLAY",
-                        into_program=False,
-                        out_of_program=True,
-                    )
+            self._visit_display(stmt, ctx)
         elif isinstance(stmt, CallStatement):
             self._visit_call(stmt, ctx)
         elif stmt.statement_type in ("GENERATE", "TERMINATE"):
@@ -1883,6 +2094,13 @@ class FieldFlowAnalyzer:
             )
         elif name == "ExecImsStatement":
             self._caveat("EXEC DLI I/O areas are not traced yet")
+
+    def _visit(self, stmt: CobolStatement, ctx: _Context) -> None:
+        if self._visit_data_stmt(stmt, ctx):
+            return
+        if self._visit_file_stmt(stmt, ctx):
+            return
+        self._visit_external_stmt(stmt, ctx)
 
     def _reads_to_writes(self, stmt: CobolStatement, kind: str, ctx: _Context) -> None:
         reads: list[_Ref] = []
@@ -1913,7 +2131,7 @@ class FieldFlowAnalyzer:
         ctx: _Context,
         statement: str,
     ) -> None:
-        reads, writes = refs
+        _reads, writes = refs
         if (
             isinstance(stmt, ArithmeticStatement)
             and not isinstance(stmt, ComputeStatement)
@@ -1925,34 +2143,128 @@ class FieldFlowAnalyzer:
             for tgt in writes:
                 for t in self._pieces(tgt) or self._loose_pieces(tgt):
                     self._edge(t.node, t.node, kind, ctx, statement, t.exact)
-        if isinstance(stmt, InitializeStatement) and not reads:
-            self._reset_in_place(writes, ctx, statement, stmt.with_filler)
 
-    def _reset_in_place(
-        self, writes: list[_Ref], ctx: _Context, statement: str, filler: bool
-    ) -> None:
-        """A plain ``INITIALIZE`` gives each receiver a value of its own (no
-        field feeds it): an in-place change, so a value that reached the
-        field before does not pass through it unmarked. A FILLER leaf keeps
-        its bytes unless the statement says ``WITH FILLER``."""
-        line = ctx.location.line if ctx.location is not None else 0
+    def _initialize_replacing_map(
+        self, stmt: InitializeStatement
+    ) -> dict[str, list[_Ref]]:
+        """Map normalized IBM COBOL category names to REPLACING BY sending refs
+        (empty list when replaced by a literal or figurative constant)."""
+        by_category: dict[str, list[_Ref]] = {}
+        for clause in stmt.replacing_clauses:
+            cat = str(clause.get("category") or "").upper()
+            if cat == "EGCS":
+                cat = "DBCS"
+            if not cat:
+                continue
+            by_val = clause.get("by_value")
+            by_category[cat] = self._refs(by_val, ROLE_READ) if by_val else []
+        return by_category
+
+    def _has_subordinate_redefines(self, target_qname: str, leaf_qname: str) -> bool:
+        """True if *leaf_qname* or an ancestor strictly below *target_qname*
+        carries REDEFINES (IBM COBOL: INITIALIZE skips subordinate REDEFINES)."""
+        cur = leaf_qname
+        while cur and cur != target_qname:
+            item = self._items.get(cur)
+            if item is None:
+                break
+            if item.redefines_chain:
+                return True
+            cur = item.parent or ""
+        return False
+
+    @staticmethod
+    def _initialize_resets_unmatched(
+        item_cat: str,
+        by_category: dict[str, list[_Ref]],
+        to_val: str,
+        to_default: bool,
+    ) -> bool:
+        if to_default or (not by_category and not to_val):
+            return True
+        return bool(to_val) and to_val in ("ALL", item_cat)
+
+    def _visit_initialize(self, stmt: InitializeStatement, ctx: _Context) -> None:
+        """Trace ``INITIALIZE`` respecting ``REPLACING <category> DATA BY``
+        category filters, ``WITH FILLER``, ``TO VALUE``, ``TO DEFAULT``, and
+        subordinate ``REDEFINES``."""
+        writes: list[_Ref] = []
+        for target in stmt.targets:
+            writes += [r for r in self._refs(target, ROLE_WRITE) if r not in writes]
+        by_category = self._initialize_replacing_map(stmt)
+        to_val = (stmt.to_value_category or "").upper()
+        if to_val == "EGCS":
+            to_val = "DBCS"
+        statement = stmt.statement_type or "INITIALIZE"
         for tgt in writes:
-            for t in self._pieces(tgt) or self._loose_pieces(tgt):
-                if not filler and self._is_filler(t.node):
-                    continue
-                self._in_place.setdefault(
-                    (t.node, "move", line),
-                    LineageEdge(
-                        source=t.node,
-                        target=t.node,
-                        kind="move",
-                        line=line,
-                        statement=statement,
-                        paragraph=ctx.paragraph,
-                        guarded=ctx.guarded,
-                        exact=t.exact,
-                    ),
+            for piece in self._pieces(tgt) or self._loose_pieces(tgt):
+                self._apply_initialize_piece(
+                    tgt.qname,
+                    piece,
+                    by_category,
+                    stmt.with_filler,
+                    to_val,
+                    stmt.to_default,
+                    ctx,
+                    statement,
                 )
+
+    def _apply_initialize_piece(
+        self,
+        target_qname: str,
+        piece: _Piece,
+        by_category: dict[str, list[_Ref]],
+        with_filler: bool,
+        to_val: str,
+        to_default: bool,
+        ctx: _Context,
+        statement: str,
+    ) -> None:
+        if not with_filler and self._is_filler(piece.node):
+            return
+        leaf_qname = piece.node.name.split("(", 1)[0]
+        if self._has_subordinate_redefines(target_qname, leaf_qname):
+            return
+        item = self._items.get(leaf_qname)
+        item_cat = _initialize_category(item.picture, item.usage) if item else ""
+        if item is not None and not item_cat:
+            return
+        if item_cat in by_category:
+            src_refs = by_category[item_cat]
+            if src_refs:
+                self._emit_initialize_edges(src_refs, piece, ctx, statement)
+            else:
+                self._record_in_place(piece, ctx, statement)
+            return
+        if self._initialize_resets_unmatched(item_cat, by_category, to_val, to_default):
+            self._record_in_place(piece, ctx, statement)
+
+    def _emit_initialize_edges(
+        self, src_refs: list[_Ref], piece: _Piece, ctx: _Context, statement: str
+    ) -> None:
+        for src in src_refs:
+            for s in self._pieces(src) or self._loose_pieces(src):
+                self._edge(
+                    s.node, piece.node, "move", ctx, statement, s.exact and piece.exact
+                )
+
+    def _record_in_place(self, piece: _Piece, ctx: _Context, statement: str) -> None:
+        """Record an in-place reset on *piece* (plain ``INITIALIZE`` or a
+        category replaced by a literal/default)."""
+        line = ctx.location.line if ctx.location is not None else 0
+        self._in_place.setdefault(
+            (piece.node, "move", line),
+            LineageEdge(
+                source=piece.node,
+                target=piece.node,
+                kind="move",
+                line=line,
+                statement=statement,
+                paragraph=ctx.paragraph,
+                guarded=ctx.guarded,
+                exact=piece.exact,
+            ),
+        )
 
     def _is_filler(self, node: LineageNode) -> bool:
         """Whether *node* is a FILLER (or unnamed) elementary item, or one
@@ -2387,7 +2699,80 @@ class FieldFlowAnalyzer:
     # -- summary -----------------------------------------------------------
 
     @staticmethod
+    def _build_port_flow(
+        start: LineageNode,
+        target: LineageNode,
+        first: tuple[LineageNode, int],
+        nxt: tuple[LineageNode, int],
+        parent: dict[
+            tuple[LineageNode, int], tuple[tuple[LineageNode, int], LineageEdge]
+        ],
+        changed: dict[LineageNode, list[str]],
+    ) -> PortFlow:
+        path: list[LineageEdge] = []
+        cursor = nxt
+        while cursor != first:
+            cursor, step = parent[cursor]
+            path.append(step)
+        path.reverse()
+        kinds = [e.kind for e in path]
+        for step in path[:-1]:
+            kinds += changed.get(step.target, [])
+        return PortFlow(
+            source=start,
+            target=target,
+            kinds=tuple(dict.fromkeys(kinds)),
+            via=tuple(e.target.name for e in path[:-1]),
+            lines=tuple(sorted({e.line for e in path if e.line})),
+            guarded=any(e.guarded for e in path),
+        )
+
+    @classmethod
+    def _bfs_port_flows(
+        cls,
+        start: LineageNode,
+        out_edges: dict[LineageNode, list[LineageEdge]],
+        changed: dict[LineageNode, list[str]],
+        flows: dict[tuple[LineageNode, LineageNode], PortFlow],
+        limit: int | None,
+    ) -> bool:
+        # State is (node, overlay class of the edge it arrived over). Two
+        # alias edges of one class in a row are never followed (see
+        # ``overlay_class``): two redefines would carry a value from one
+        # field of a record to an unrelated one through the alias covering
+        # both, two occurrence edges one occurrence into another.
+        State = tuple[LineageNode, int]
+        parent: dict[State, tuple[State, LineageEdge]] = {}
+        first: State = (start, 0)
+        queue: deque[State] = deque([first])
+        seen = {first}
+        while queue:
+            state = queue.popleft()
+            node, arrived = state
+            for edge in out_edges.get(node, []):
+                overlay = overlay_class(edge.kind)
+                if overlay and overlay == arrived:
+                    continue
+                nxt: State = (edge.target, overlay)
+                if nxt in seen:
+                    continue
+                seen.add(nxt)
+                parent[nxt] = (state, edge)
+                if not edge.target.is_port:
+                    queue.append(nxt)
+                    continue
+                if (start, edge.target) in flows:
+                    continue
+                if limit is not None and len(flows) >= limit:
+                    return True
+                flows[(start, edge.target)] = cls._build_port_flow(
+                    start, edge.target, first, nxt, parent, changed
+                )
+        return False
+
+    @classmethod
     def _summarize(
+        cls,
         edges: list[LineageEdge],
         in_place: Sequence[LineageEdge] = (),
         limit: int | None = None,
@@ -2412,58 +2797,11 @@ class FieldFlowAnalyzer:
         starts = sorted(
             {e.source for e in edges if e.source.is_port}, key=LineageNode.sort_key
         )
-        # State is (node, overlay class of the edge it arrived over). Two
-        # alias edges of one class in a row are never followed (see
-        # ``overlay_class``): two redefines would carry a value from one
-        # field of a record to an unrelated one through the alias covering
-        # both, two occurrence edges one occurrence into another.
-        State = tuple[LineageNode, int]
         truncated = False
         for start in starts:
-            if truncated:
+            if cls._bfs_port_flows(start, out_edges, changed, flows, limit):
+                truncated = True
                 break
-            parent: dict[State, tuple[State, LineageEdge]] = {}
-            first: State = (start, 0)
-            queue: deque[State] = deque([first])
-            seen = {first}
-            while queue:
-                state = queue.popleft()
-                node, arrived = state
-                for edge in out_edges.get(node, []):
-                    overlay = overlay_class(edge.kind)
-                    if overlay and overlay == arrived:
-                        continue
-                    nxt: State = (edge.target, overlay)
-                    if nxt in seen:
-                        continue
-                    seen.add(nxt)
-                    parent[nxt] = (state, edge)
-                    if edge.target.is_port:
-                        if (start, edge.target) in flows:
-                            continue
-                        if limit is not None and len(flows) >= limit:
-                            truncated = True
-                            queue.clear()
-                            break
-                        path: list[LineageEdge] = []
-                        cursor = nxt
-                        while cursor != first:
-                            cursor, step = parent[cursor]
-                            path.append(step)
-                        path.reverse()
-                        kinds = [e.kind for e in path]
-                        for step in path[:-1]:
-                            kinds += changed.get(step.target, [])
-                        flows[(start, edge.target)] = PortFlow(
-                            source=start,
-                            target=edge.target,
-                            kinds=tuple(dict.fromkeys(kinds)),
-                            via=tuple(e.target.name for e in path[:-1]),
-                            lines=tuple(sorted({e.line for e in path if e.line})),
-                            guarded=any(e.guarded for e in path),
-                        )
-                        continue
-                    queue.append(nxt)
         ordered = sorted(
             flows.values(), key=lambda f: (f.source.sort_key(), f.target.sort_key())
         )

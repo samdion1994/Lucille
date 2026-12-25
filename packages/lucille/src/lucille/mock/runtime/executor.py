@@ -1,10 +1,10 @@
 """Execution result type and exit-code conventions for running compiled
 COBOL test binaries.
 
-The local-subprocess implementation that used to live here was removed when
-the toolchain went Docker-only (see
-design/mock/2026-07-04-docker-toolchain-design.md); execution now happens in
-runtime/docker_toolchain.py via `docker exec ... timeout N <binary>`.
+Compiled binaries execute through ``runtime/native_toolchain.py`` (the default
+host backend via ``runtime/_proc.py``), ``runtime/docker_toolchain.py`` (the
+hardened container backend via ``docker exec ... timeout N <binary>``), or
+``runtime/broker.py`` (live stdin/stdout IPC for either backend).
 """
 
 from __future__ import annotations

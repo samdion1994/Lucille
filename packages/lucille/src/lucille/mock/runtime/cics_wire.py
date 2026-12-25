@@ -224,11 +224,11 @@ class CicsTask(WireTask):
         self._out = {
             "EIBAID": (aid.encode("latin-1"), False),
             "EIBTRNID": (session.eibtrnid.encode("latin-1"), True),
-            "EIBTRMID": (b"T001", True),
+            "EIBTRMID": (session.termid.encode("latin-1", errors="replace"), True),
             "COMMAREA": (commarea, False),
         }
         if not session.link_depth:
-            session.task_number = len(self.journal.commands) + 1
+            session.next_task_number()
         self._numbers = {
             "EIBCALEN": len(commarea),
             "EIBDATE": (moment.year - 1900) * 1000 + moment.timetuple().tm_yday,
@@ -302,10 +302,9 @@ class CicsTask(WireTask):
             text = _text(command.bytes_of("FROM", "LENGTH"))
             self.session.send_text(text, erase=command.has("ERASE"))
             return RESP_NORMAL
-        args = {
-            "MAP": command.name("MAP"),
-            "MAPSET": command.name("MAPSET") or command.name("MAP"),
-        }
+        args = {"MAP": command.name("MAP")}
+        if mapset := command.name("MAPSET"):
+            args["MAPSET"] = mapset
         for flag in ("ERASE", "DATAONLY", "MAPONLY", "FRSET"):
             if command.has(flag):
                 args[flag] = "1"
@@ -400,16 +399,19 @@ class CicsTask(WireTask):
         self._aid_handled(command)
         if not command.has("MAP"):
             return self._not_emulated(command, "RECEIVE with no MAP")
-        resp, out = self.session.execute_command(
-            "RECEIVE MAP",
-            {
-                "MAP": command.name("MAP"),
-                "MAPSET": command.name("MAPSET") or command.name("MAP"),
-            },
-        )
+        args = {"MAP": command.name("MAP")}
+        if mapset := command.name("MAPSET"):
+            args["MAPSET"] = mapset
+        resp, out = self.session.execute_command("RECEIVE MAP", args)
         for warning in self.session.scenario_warnings:
             self.journal.problem(f"{self.program} line {command.line}: {warning}")
         self.session.scenario_warnings.clear()
+        if "UNKNOWN MAP" in out:
+            self.journal.problem(
+                f"{self.program} line {command.line}: RECEIVE MAP names "
+                f"{out['UNKNOWN MAP']}, which no BMS source in MAPS defines; "
+                "under CICS the mapset load fails (abend APCT)"
+            )
         if resp != RESP_NORMAL:
             return resp
         target = command.names.get("INTO", "")
@@ -571,6 +573,7 @@ class CicsTask(WireTask):
             args["FROM"] = command.bytes_of("FROM", "FLENGTH").decode("latin-1")
         room = command.number("INTOLEN")
         if room is not None:
+            room = max(0, room)
             args["INTOLEN"] = str(room)
         resp, out = self.session.execute_command(f"{command.verb} CONTAINER", args)
         if resp in (RESP_NORMAL, RESP_LENGERR) and "INTO" in out:

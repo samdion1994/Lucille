@@ -52,6 +52,48 @@ def _is_procedure_name_token(token: Token | None) -> bool:
     return token.type.name in _NAME_TOKEN_TYPES and token.value.isdigit()
 
 
+def _is_header_terminator(token: Token) -> bool:
+    """True when *token* is a period or the non-literal ``SECTION`` keyword."""
+    return token.value == "." or (
+        token.type not in LITERAL_TOKEN_TYPES
+        and bool(token.value)
+        and token.value.upper() == "SECTION"
+    )
+
+
+def _follows_header_terminator(token_stream: ITokenStream, start_idx: int) -> bool:
+    """True if a procedure name at *start_idx - 1* is followed by ``.`` or ``SECTION``."""
+    next_next_idx = start_idx
+    while next_next_idx < 10:
+        next_next_token = token_stream.peek(next_next_idx)
+        if not next_next_token:
+            return True  # Assume it's a paragraph name
+        if next_next_token.type.name in ("NEWLINE", "WHITESPACE"):
+            next_next_idx += 1
+            continue
+        return _is_header_terminator(next_next_token)
+    return False
+
+
+def _paragraph_starts_after_period(token_stream: ITokenStream) -> bool:
+    """True when a period at offset 0 is followed by a paragraph or section header."""
+    # Skip the period and any whitespace/newlines
+    next_idx = 1
+    while next_idx < 10:  # Reasonable lookahead
+        next_token = token_stream.peek(next_idx)
+        if not next_token:
+            return False
+        if next_token.type.name in ("NEWLINE", "WHITESPACE", "COMMENT"):
+            next_idx += 1
+            continue
+        # Found a non-whitespace token
+        if _is_procedure_name_token(next_token):
+            # Check if it's followed by SECTION or a period (paragraph name pattern)
+            return _follows_header_terminator(token_stream, next_idx + 1)
+        return False
+    return False
+
+
 def is_paragraph_or_section_start(token_stream: ITokenStream) -> bool:
     """Check if current position starts a new paragraph or section.
 
@@ -79,37 +121,7 @@ def is_paragraph_or_section_start(token_stream: ITokenStream) -> bool:
     # Case 1: If current token is a PERIOD, check if the next token after it
     # is an IDENTIFIER (new paragraph name)
     if token.value == ".":
-        # Skip the period and any whitespace/newlines
-        next_idx = 1
-        while next_idx < 10:  # Reasonable lookahead
-            next_token = token_stream.peek(next_idx)
-            if not next_token:
-                return False
-            if next_token.type.name in ("NEWLINE", "WHITESPACE", "COMMENT"):
-                next_idx += 1
-                continue
-            # Found a non-whitespace token
-            if _is_procedure_name_token(next_token):
-                # Check if it's followed by SECTION or a period (paragraph name pattern)
-                next_next_idx = next_idx + 1
-                while next_next_idx < 10:
-                    next_next_token = token_stream.peek(next_next_idx)
-                    if not next_next_token:
-                        return True  # Assume it's a paragraph name
-                    if next_next_token.type.name in ("NEWLINE", "WHITESPACE"):
-                        next_next_idx += 1
-                        continue
-                    # Check for SECTION or period after identifier
-                    if next_next_token.value == "." or (
-                        next_next_token.type not in LITERAL_TOKEN_TYPES
-                        and next_next_token.value
-                        and next_next_token.value.upper() == "SECTION"
-                    ):
-                        return True
-                    break
-                return False
-            return False
-        return False
+        return _paragraph_starts_after_period(token_stream)
 
     # Case 2: Original logic - current token is a procedure name (an
     # identifier, or an all-digit numeric paragraph name)
@@ -127,17 +139,7 @@ def is_paragraph_or_section_start(token_stream: ITokenStream) -> bool:
     if not next_token:
         return False
 
-    if next_token.value == ".":
-        return True
-
-    if (
-        next_token.type not in LITERAL_TOKEN_TYPES
-        and next_token.value
-        and next_token.value.upper() == "SECTION"
-    ):
-        return True
-
-    return False
+    return _is_header_terminator(next_token)
 
 
 def is_leftover_word(token_stream: ITokenStream, *, fixed_format: bool = False) -> bool:

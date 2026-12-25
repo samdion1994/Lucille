@@ -495,7 +495,9 @@ def _procedure_start(tokens: list[_Token]) -> int:
 def _set_source(tokens: list[_Token], index: int) -> tuple[str, int] | None:
     """(`ADDRESS OF <NAME>` or `<NAME>`, token index of the source) for the
     SET whose receiving `ADDRESS` token sits at `index`, or None when its
-    sending operand is anything else (qualified, subscripted, unreadable)."""
+    sending operand is anything else (unreadable, qualified/subscripted
+    pointer variable). Qualified/subscripted `ADDRESS OF <item>` still takes
+    the address of real program storage and qualifies."""
     depth = 0
     for i in range(index, len(tokens)):
         text = tokens[i].text
@@ -511,9 +513,6 @@ def _set_source(tokens: list[_Token], index: int) -> tuple[str, int] | None:
                 and rest[1].text == "OF"
                 and rest[2].is_word
             ):
-                tail = rest[3:]
-                if tail and tail[0].text in ("OF", "IN", "("):
-                    return None
                 return f"ADDRESS OF {rest[2].text}", i + 1
             if rest and rest[0].is_word and rest[0].text not in _STOP_WORDS:
                 if len(rest) > 1 and rest[1].text in ("OF", "IN", "("):
@@ -525,6 +524,30 @@ def _set_source(tokens: list[_Token], index: int) -> tuple[str, int] | None:
     return None
 
 
+def _is_program_owned_assignment(
+    tokens: list[_Token], i: int, previous: str, following: list[str], cics_sets: bool
+) -> bool:
+    """True when `tokens[i]` is assigned a program-owned address."""
+    if cics_sets and previous == "(" and i > 1 and tokens[i - 2].text == "SET":
+        return True  # EXEC CICS ... SET(<pointer>)
+    return (
+        previous == "SET"
+        and following[:3] == ["TO", "ADDRESS", "OF"]
+        and len(tokens) > i + 4
+        and tokens[i + 4].is_word
+    )
+
+
+def _is_program_owned_non_assign_use(previous: str, following: list[str]) -> bool:
+    """True when `tokens[i]` is pointer arithmetic (`SET p UP/DOWN BY ...`)
+    or a read-only comparison (`IF p = NULL`), which preserves ownership."""
+    if previous == "SET" and following[:2] in (["UP", "BY"], ["DOWN", "BY"]):
+        return True
+    if previous in ("IF", "AND", "OR", "WHEN", "NOT"):
+        return True
+    return bool(following) and following[0] in ("=", "EQUAL", "NOT")
+
+
 def _only_set_to_addresses(
     tokens: list[_Token],
     procedure: int,
@@ -533,29 +556,20 @@ def _only_set_to_addresses(
     cics_sets: bool = False,
 ) -> bool:
     """True when every PROCEDURE DIVISION occurrence of `pointer` is either
-    the receiving operand of `SET <pointer> TO ADDRESS OF <item>` or the
-    sending operand of a receiving `SET ADDRESS OF ... TO <pointer>` -- and
-    there is at least one of the first kind."""
+    the receiving operand of `SET <pointer> TO ADDRESS OF <item>`, pointer
+    arithmetic (`SET <pointer> UP/DOWN BY ...`), a read-only comparison, or
+    the sending operand of a receiving `SET ADDRESS OF ... TO <pointer>` --
+    and there is at least one address assignment."""
     assigned = False
     for i in range(procedure, len(tokens)):
-        if tokens[i].text != pointer:
-            continue
-        if i in rebind_sources:
+        if tokens[i].text != pointer or i in rebind_sources:
             continue
         previous = tokens[i - 1].text if i > 0 else ""
         following = [t.text for t in tokens[i + 1 : i + 4]]
-        if cics_sets and previous == "(" and i > 1 and tokens[i - 2].text == "SET":
-            assigned = True  # EXEC CICS ... SET(<pointer>)
-            continue
-        if cics_sets and previous in ("IF", "AND", "OR", "WHEN", "NOT"):
-            continue  # a test of the pointer (`IF WS-PTR = NULL`)
-        if (
-            previous == "SET"
-            and following[:3] == ["TO", "ADDRESS", "OF"]
-            and len(tokens) > i + 4
-            and tokens[i + 4].is_word
-        ):
+        if _is_program_owned_assignment(tokens, i, previous, following, cics_sets):
             assigned = True
+            continue
+        if _is_program_owned_non_assign_use(previous, following):
             continue
         return False
     return assigned
@@ -626,6 +640,50 @@ def _compared_with_null(tokens: list[_Token], start: int, end: int) -> bool:
 
 
 OMITTED_ARGUMENT = "OMITTED_ARGUMENT_UNTESTABLE"
+REDIRECTED_REBIND = "LINKAGE_REBIND_REDIRECTED"
+
+
+def _procedure_starts(program: Any) -> list[tuple[int, str, str | None]]:
+    """Sorted `(line, paragraph, section)` headers in `program`."""
+    procedure = program.get_division("PROCEDURE") if program is not None else None
+    if procedure is None:
+        return []
+    starts: list[tuple[int, str, str | None]] = []
+    for paragraph in procedure.paragraphs:
+        if paragraph.location is not None:
+            starts.append((paragraph.location.line, paragraph.paragraph_name, None))
+    for section_name, section in procedure._sections.items():
+        if section.location is not None:
+            starts.append((section.location.line, section_name, section_name))
+        for paragraph in section.paragraphs:
+            if paragraph.location is not None:
+                starts.append(
+                    (paragraph.location.line, paragraph.paragraph_name, section_name)
+                )
+    starts.sort(key=lambda entry: entry[0])
+    return starts
+
+
+def _owner_at(
+    starts: list[tuple[int, str, str | None]], line: int
+) -> tuple[int, str, str | None] | None:
+    owner = None
+    for start in starts:
+        if start[0] > line:
+            break
+        owner = start
+    return owner
+
+
+def _owner_is_executed(
+    owner: tuple[int, str, str | None] | None, executed_upper: set[str] | None
+) -> bool:
+    if executed_upper is None:
+        return True
+    names = {owner[1].upper()} if owner else set()
+    if owner and owner[2]:
+        names.add(owner[2].upper())
+    return bool(names & executed_upper)
 
 
 def omitted_argument_warnings(
@@ -638,39 +696,13 @@ def omitted_argument_warnings(
     tested; only the omitted-argument branch cannot (issue #288)."""
     if not tests:
         return []
-    procedure = program.get_division("PROCEDURE") if program is not None else None
-    starts: list[tuple[int, str, str | None]] = []  # (line, paragraph, section)
-    if procedure is not None:
-        for paragraph in procedure.paragraphs:
-            if paragraph.location is not None:
-                starts.append((paragraph.location.line, paragraph.paragraph_name, None))
-        for section_name, section in procedure._sections.items():
-            if section.location is not None:
-                starts.append((section.location.line, section_name, section_name))
-            for paragraph in section.paragraphs:
-                if paragraph.location is not None:
-                    starts.append(
-                        (
-                            paragraph.location.line,
-                            paragraph.paragraph_name,
-                            section_name,
-                        )
-                    )
-    starts.sort(key=lambda entry: entry[0])
+    starts = _procedure_starts(program)
     executed_upper = None if executed is None else {n.upper() for n in executed}
     warnings: list[str] = []
     for test in tests:
-        owner = None
-        for start in starts:
-            if start[0] > test.line:
-                break
-            owner = start
-        if executed_upper is not None:
-            names = {owner[1].upper()} if owner else set()
-            if owner and owner[2]:
-                names.add(owner[2].upper())
-            if not names & executed_upper:
-                continue
+        owner = _owner_at(starts, test.line)
+        if not _owner_is_executed(owner, executed_upper):
+            continue
         where = f"paragraph {owner[1]}, " if owner else ""
         if test.item_name is None:
             what = (
@@ -688,5 +720,33 @@ def omitted_argument_warnings(
             f"The program's branch for an omitted argument cannot be reached "
             f"by any TESTCASE; lu mock has no way yet to omit a LINKAGE "
             f"parameter"
+        )
+    return warnings
+
+
+def redirected_rebind_warnings(
+    program: Any, sites: list[AddressOfSite], executed: set[str] | None
+) -> list[str]:
+    """One unprefixed warning line per redirected `SET ADDRESS OF <item>`
+    in a paragraph some selected test case can execute: redirecting the SET
+    into `UT-ADDR-SINK` leaves `<item>` pointing at its own LOW-VALUES
+    storage instead of the pointer's target."""
+    if not sites:
+        return []
+    starts = _procedure_starts(program)
+    executed_upper = None if executed is None else {n.upper() for n in executed}
+    warnings: list[str] = []
+    for site in sites:
+        owner = _owner_at(starts, site.line)
+        if not _owner_is_executed(owner, executed_upper):
+            continue
+        where = f"paragraph {owner[1]}, " if owner else ""
+        warnings.append(
+            f"warning ({REDIRECTED_REBIND}): {where}line {site.line}: "
+            f"SET ADDRESS OF {site.item_name} is redirected to a discard "
+            f"pointer (UT-ADDR-SINK) and {site.item_name} starts as "
+            f"LOW-VALUES because its source pointer is not statically proven "
+            f"to be program-owned storage -- reads through {site.item_name} "
+            f"will not see the pointer's target"
         )
     return warnings

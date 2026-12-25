@@ -15,6 +15,7 @@ from lucille.mock.jobstream.runner import (
     run_job_stream,
 )
 from tests.cobol._builders import FAIL_FAST, parse
+from tests.mock.argv_engine import ArgvEngine
 
 # #155: a dataset name holding `/`, `\` or `..` (or an absolute path) must
 # never put a file outside the carry, expected or data folder.
@@ -608,7 +609,7 @@ def test_missing_command_fails_before_any_step_runs(monkeypatch, tmp_path):
         "_run_step",
         lambda self, name, step: ran.append(name) or original(self, name, step),
     )
-    with pytest.raises(ValueError, match="JobOptions.command"):
+    with pytest.raises(ValueError, match="JobOptions.engine"):
         _run(
             monkeypatch,
             tmp_path,
@@ -693,7 +694,7 @@ def test_trace_asks_each_cobol_step_for_its_trace_and_coverage(tmp_path):
     )
     (proj / "job.jcl").write_text("//J JOB 1\n//S1 EXEC PGM=P\n")
     report = _run_real(
-        tmp_path, proj, command=command, trace_dir=tmp_path / "trace" / "J"
+        tmp_path, proj, engine=ArgvEngine(command), trace_dir=tmp_path / "trace" / "J"
     )
     run = next(argv for argv in seen if argv[0] == "run")
     assert run[run.index("--case") + 1] == "step S1"
@@ -713,3 +714,209 @@ def test_work_dir_is_created_when_missing(tmp_path):
         )
     )
     assert report["steps"][0]["status"] == "ran"
+
+
+def test_vb_rdw_dataset_diff_and_metadata_persistence(tmp_path):
+    """Wave 2 bug fix: RECFM=VB / variable-length RDW datasets compare with
+    FileLayout(..., variable=True) and persist variable metadata across
+    snapshots and carry folders."""
+    from types import SimpleNamespace
+
+    from lucille.mock.analysis.mock_surface import analyze
+    from lucille.mock.dsl.real_file_suite import plan_real_files
+    from lucille.mock.jobstream.runner import (
+        CARRY_LAYOUTS,
+        JobRun,
+        _CatalogSnapshot,
+        _dd_recfm_variable,
+    )
+    from tests.cobol._builders import FAIL_FAST, parse
+
+    def _rdw(*payloads: bytes) -> bytes:
+        return b"".join(
+            (len(p) + 4).to_bytes(2, "big") + b"\x00\x00" + p for p in payloads
+        )
+
+    def _dd(recfm: str | None) -> SimpleNamespace:
+        return SimpleNamespace(dcb=SimpleNamespace(recfm=recfm) if recfm else None)
+
+    assert _dd_recfm_variable(_dd("VB")) is True
+    assert _dd_recfm_variable(_dd("V")) is True
+    assert _dd_recfm_variable(_dd("VBA")) is True
+    assert _dd_recfm_variable(_dd("FB")) is False
+    assert _dd_recfm_variable(_dd("F")) is False
+    assert _dd_recfm_variable(_dd("U")) is False
+    assert _dd_recfm_variable(_dd(None)) is None
+
+    vb_cobol = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. VBP.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT VB-F ASSIGN TO VBDD ORGANIZATION IS SEQUENTIAL.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  VB-F
+           RECORDING MODE IS V
+           RECORD IS VARYING FROM 4 TO 20 DEPENDING ON WS-LEN.
+       01  VB-REC PIC X(20).
+       WORKING-STORAGE SECTION.
+       01  WS-LEN PIC 9(4) COMP VALUE 0.
+       PROCEDURE DIVISION.
+       MAIN-P.
+           OPEN OUTPUT VB-F
+           WRITE VB-REC
+           CLOSE VB-F
+           GOBACK.
+"""
+    ast = parse(vb_cobol, recovery=FAIL_FAST).ast
+    plans, _ = plan_real_files(ast, analyze(ast))
+    assert len(plans) == 1 and plans[0].variable is True
+
+    data_dir = tmp_path / "data"
+    expected_dir = tmp_path / "expected"
+    data_dir.mkdir()
+    expected_dir.mkdir()
+    (expected_dir / "APP.VB").write_bytes(_rdw(b"REC1", b"REC2-OLD"))
+    run = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J.jcl",
+            sources=[],
+            data=data_dir,
+            expected=expected_dir,
+            work_dir=tmp_path / "work",
+        )
+    )
+    dd = SimpleNamespace(
+        is_dummy=False,
+        sysout=None,
+        dataset="APP.VB",
+        disposition=("NEW", "CATLG", None),
+        record_length=24,
+        dcb=SimpleNamespace(recfm="VB"),
+    )
+    assert run._write_output("S1", "VBDD", [dd], _rdw(b"REC1", b"REC2-NEW")) == "APP.VB"
+    assert run.variable_datasets["APP.VB"] is True
+    results = run._finish()
+    vb = next(r for r in results if r.name == "APP.VB")
+    assert vb.status == "differs"
+    assert vb.detail == 'record 2 differs: expected "REC2-OLD", got "REC2-NEW"'
+
+    snap = _CatalogSnapshot(run, "S2")
+    run.variable_datasets["APP.VB"] = False
+    snap.restore()
+    snap.cleanup()
+    assert run.variable_datasets["APP.VB"] is True
+
+    carry_dir = tmp_path / "carry"
+    run._carry(carry_dir)
+    assert (carry_dir / CARRY_LAYOUTS).is_file()
+    run2 = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J2.jcl",
+            sources=[],
+            data=carry_dir,
+            work_dir=tmp_path / "work2",
+        )
+    )
+    run2._load_inputs()
+    assert run2.variable_datasets.get("APP.VB") is True
+
+
+def test_resolve_variable_trusts_explicit_false_over_recfm_vb(tmp_path):
+    """PR #233 review fix: explicit writer-reported variable=False must not be
+    overridden by a JCL DD coding RECFM=VB."""
+    import json
+    from types import SimpleNamespace
+
+    from lucille.mock.jobstream.runner import CARRY_LAYOUTS, JobRun, _resolve_variable
+
+    vb_dd = SimpleNamespace(
+        is_dummy=False,
+        sysout=None,
+        dataset="APP.FIXED",
+        disposition=("NEW", "CATLG", None),
+        record_length=10,
+        dcb=SimpleNamespace(recfm="VB"),
+    )
+    fb_dd = SimpleNamespace(dcb=SimpleNamespace(recfm="FB"))
+    no_dd = SimpleNamespace(dcb=None)
+
+    assert _resolve_variable(vb_dd, False) is False
+    assert _resolve_variable(vb_dd, None) is True
+    assert _resolve_variable(fb_dd, True) is True
+    assert _resolve_variable(fb_dd, None) is False
+    assert _resolve_variable(no_dd, None) is None
+
+    data_dir = tmp_path / "data"
+    expected_dir = tmp_path / "expected"
+    data_dir.mkdir()
+    expected_dir.mkdir()
+    (expected_dir / "APP.FIXED").write_bytes(b"0123456789ABCDEFGHIJ")
+    run = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J.jcl",
+            sources=[],
+            data=data_dir,
+            expected=expected_dir,
+            work_dir=tmp_path / "work",
+        )
+    )
+    assert (
+        run._write_output(
+            "S1",
+            "OUTDD",
+            [vb_dd],
+            b"0123456789ABCDEFGHIX",
+            line_sequential=False,
+            lrecl=10,
+            variable=False,
+        )
+        == "APP.FIXED"
+    )
+    assert run.variable_datasets["APP.FIXED"] is False
+    results = run._finish()
+    fixed = next(r for r in results if r.name == "APP.FIXED")
+    assert fixed.status == "differs"
+    assert fixed.detail == 'record 2 differs: expected "ABCDEFGHIJ", got "ABCDEFGHIX"'
+
+    carry_dir = tmp_path / "carry"
+    run._carry(carry_dir)
+    meta = json.loads((carry_dir / CARRY_LAYOUTS).read_text(encoding="utf-8"))
+    assert meta["APP.FIXED"].get("variable") is False
+
+
+def test_step_catalog_store_clears_stale_variable_flag(tmp_path):
+    """PR #233 review fix: overwriting a previously VB dataset with an IDCAMS
+    VSAM cluster via _StepCatalog.store clears stale variable_datasets[key]."""
+    from lucille.mock.jobstream.idcams import VsamCluster
+    from lucille.mock.jobstream.runner import JobRun, _StepCatalog
+
+    data_dir = tmp_path / "data"
+    expected_dir = tmp_path / "expected"
+    data_dir.mkdir()
+    expected_dir.mkdir()
+    (expected_dir / "APP.CLUS").write_bytes(b"KEY1VAL1KEY2VAL2")
+
+    run = JobRun(
+        JobOptions(
+            jcl=tmp_path / "J.jcl",
+            sources=[],
+            data=data_dir,
+            expected=expected_dir,
+            work_dir=tmp_path / "work",
+        )
+    )
+    run.variable_datasets["APP.CLUS"] = True
+    catalog = _StepCatalog(run, "S1", {})
+    catalog.store(
+        "APP.CLUS",
+        [b"KEY1VAL1", b"KEY2VALX"],
+        VsamCluster(kind="KSDS", lrecl=8, key_offset=0, key_length=4),
+    )
+    assert "APP.CLUS" not in run.variable_datasets
+    results = run._finish()
+    clus = next(r for r in results if r.name == "APP.CLUS")
+    assert clus.status == "differs"
+    assert clus.detail == 'record 2 differs: expected "KEY2VAL2", got "KEY2VALX"'

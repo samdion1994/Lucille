@@ -37,6 +37,7 @@ def _clean_env(monkeypatch):
     # on PATH whatever this machine has.
     monkeypatch.setattr(native_toolchain, "_installer_home", lambda: None)
     monkeypatch.setattr(toolchain, "_docker_on_path", lambda: True)
+    monkeypatch.setattr(toolchain, "_c_compiler_on_path", lambda: True)
     monkeypatch.setattr(gnucobol_download, "asset", lambda: None)
     # An installed GnuCOBOL sets these for the whole machine (the Windows
     # installers do), and `_env` lets a variable already set win.
@@ -255,6 +256,44 @@ def test_auto_downloads_rather_than_use_an_old_cobc(monkeypatch, tmp_path):
     assert chosen.backend == "native"
     assert "can be downloaded" in chosen.reason
     assert "3.1.2" in chosen.reason
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_auto_keeps_docker_when_the_tree_could_not_compile(
+    monkeypatch, tmp_path, installed
+):
+    # A Linux tree carries no gcc: with none on PATH, Docker would compile
+    # where the tree could not, so `auto` must not switch a Docker user to it.
+    monkeypatch.setattr(toolchain, "_c_compiler_on_path", lambda: False)
+    if installed:
+        monkeypatch.setattr(gnucobol_download, "installed_home", lambda: tmp_path)
+    else:
+        monkeypatch.setattr(
+            gnucobol_download, "asset", lambda: gnucobol_download.ASSETS["linux-x64"]
+        )
+    chosen = toolchain.decision()
+    assert chosen.backend == "docker"
+    assert "no C compiler" in chosen.reason
+    # Without Docker the tree is still the way: its error names gcc.
+    monkeypatch.setattr(toolchain, "_docker_on_path", lambda: False)
+    assert toolchain.decision().backend == "native"
+
+
+def test_c_compiler_on_path_reads_cob_cc(monkeypatch, tmp_path):
+    monkeypatch.undo()
+    monkeypatch.setattr(toolchain.sys, "platform", "linux")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.delenv("COB_CC", raising=False)
+    assert toolchain._c_compiler_on_path() is False
+    cc = tmp_path / "mycc"
+    cc.write_text("#!/bin/sh\n")
+    cc.chmod(0o755)
+    monkeypatch.setenv("COB_CC", "mycc -m64")
+    assert toolchain._c_compiler_name() == "mycc"
+    assert toolchain._c_compiler_on_path() is (sys.platform != "win32")
+    monkeypatch.setattr(toolchain.sys, "platform", "win32")
+    monkeypatch.delenv("COB_CC")
+    assert toolchain._c_compiler_on_path() is True
 
 
 def test_auto_reasons_name_their_source(monkeypatch, tmp_path):

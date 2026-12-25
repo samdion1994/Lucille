@@ -1,7 +1,7 @@
 # INVUPDT — all boundary categories in one program
 
 `INVUPDT.cbl` is a small inventory updater that touches every boundary
-mockymock can mock:
+`lu mock` can mock:
 
 | Boundary | Statement in INVUPDT | Mocked by |
 |----------|---------------------|-----------|
@@ -13,7 +13,7 @@ mockymock can mock:
 | MQ notification | `CALL "MQPUT" USING MQ-COMPCODE` | `MOCK MQ "MQPUT"` |
 | Operator input | `ACCEPT WS-CONFIRM` | `MOCK ACCEPT WS-CONFIRM` |
 
-The program also uses `EXEC SQL INCLUDE SQLCA END-EXEC`, which mockymock
+The program also uses `EXEC SQL INCLUDE SQLCA END-EXEC`, which `lu mock`
 replaces with a generated SQLCA so mock bodies can set `SQLCODE`.
 
 Things this example demonstrates on purpose:
@@ -33,5 +33,5 @@ Things this example demonstrates on purpose:
 Run it:
 
 ```bash
-lu mock run examples/invupdt/INVUPDT.cbl --cut examples/invupdt/INVUPDT.cut
+lu mock run examples/mock/invupdt/INVUPDT.cbl --cut examples/mock/invupdt/INVUPDT.cut
 ```

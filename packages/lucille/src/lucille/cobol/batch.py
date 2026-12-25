@@ -32,6 +32,7 @@ from lucille.cobol.parser import (
 )
 from lucille.cobol.plugins.options import DialectType, ErrorRecoveryMode
 from lucille.cobol.preprocess import PreprocessingError
+from lucille.cobol.preprocess._fs_memo import keep_for_worker
 from lucille.cobol.preprocess.copybook_expander import (
     expand_copybooks,
     read_program_source,
@@ -40,6 +41,7 @@ from lucille.cobol.preprocess.models import CopybookSearchPath
 from lucille.cobol.preprocess.path_resolver import PathResolver
 from lucille.cobol.profiling import ProfilingResult
 from lucille.core.frontend import BatchResult as _FrontEndBatchResult
+from lucille.core.isolated import inherited_timeout
 
 logger = logging.getLogger(__name__)
 
@@ -297,8 +299,10 @@ def _warm_parser(
     """A timeout worker's warm-up: build and exercise the reused parser.
 
     *copybooks* is accepted for the callers' sake: the copybook expander is
-    imported with this module, so there is nothing more to load for it.
+    imported with this module, so there is nothing more to load for it. The
+    worker keeps its copybook lookups for its life (one batch).
     """
+    keep_for_worker()
     _get_reusable_parser(error_recovery, dialect, debug_lines).parse(
         _WARMUP_PROGRAM, filename="<warm-up>", error_recovery=error_recovery
     )
@@ -369,6 +373,10 @@ def parse_files(
     if workers is not None and workers <= 0:
         raise ValueError("workers must be >= 1 or None")
     validate_limits(timeout_seconds, max_file_bytes)
+    if timeout_seconds is None:
+        # ``lu scan`` gives the commands storing its results its per-file
+        # deadline: a file that never finishes fails alone
+        timeout_seconds = inherited_timeout()
 
     if prof_output is not None and prof_output.endswith(".prof"):
         raise ValueError(
@@ -507,7 +515,9 @@ def _worker_copybook_state(job: _CopybookJob) -> _CopybookState:
 
 
 def _warm_copybook_worker(job: _CopybookJob) -> None:
-    """A timeout worker's warm-up: build the shared state, parse once."""
+    """A timeout worker's warm-up: build the shared state, parse once, and
+    keep copybook lookups for the worker's life (one batch)."""
+    keep_for_worker()
     state = _worker_copybook_state(job)
     state.parser.parse(
         _WARMUP_PROGRAM, filename="<warm-up>", error_recovery=job.error_recovery
@@ -697,6 +707,8 @@ def parse_files_with_copybooks(
         list[BatchResult] in input order.
     """
     validate_limits(timeout_seconds, max_file_bytes)
+    if timeout_seconds is None:
+        timeout_seconds = inherited_timeout()  # as parse_files
     if timeout_seconds is not None and workers is not None and workers <= 0:
         raise ValueError("workers must be >= 1 or None")
     if prof_output is not None and prof_output.endswith(".prof"):

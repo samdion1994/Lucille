@@ -75,11 +75,71 @@ def test_health_from_lint(tmp_path: Path) -> None:
     health = build_health(_scan(files, links), tmp_path, lint)
     go_to = _issue(health, "lint:go-to")
     assert go_to["severity"] == "high"
-    assert go_to["title"] == "Lint: go-to (4 finding(s))"
+    assert go_to["title"] == "Lint: go-to (4 findings)"
     assert go_to["notes"]["f:a.cbl"] == "GO TO in A; worse"
     undefined = _issue(health, "lint:undefined-name")
+    assert undefined["title"] == "Lint: undefined-name (1 finding)"
     assert undefined["items"] == ["f:a.cbl"]  # b.cbl copies X: skipped
     assert not any(i["id"] == "lint:style" for i in health["issues"])
+
+
+def test_health_titles_use_clean_singular_and_plural(tmp_path: Path) -> None:
+    files = [
+        ScanFile(1, "a.cbl", "cobol", "program", "A", "partial", "bad syntax"),
+        ScanFile(
+            2,
+            "b.cbl",
+            "cobol",
+            "program",
+            "B",
+            "partial",
+            "COPY DFHAID was not expanded",
+        ),
+        ScanFile(3, "c.cbl", "cobol", "program", "C", "ok"),
+        ScanFile(4, "d.cpy", "cobol", "copybook", "D", "ok"),
+    ]
+    links = [
+        ScanLink(1, "A", "calls", "WS-PGM", "variable", None, "unresolved", 10),
+        ScanLink(1, "A", "includes", "MISSING1", "copybook", None, "unresolved", 4),
+        ScanLink(1, "A", "calls", "EXT1", "program", None, "unresolved", 12),
+        ScanLink(1, "A", "calls", "EXT2", "program", None, "unresolved", 13),
+        ScanLink(2, "B", "includes", "DFHAID", "copybook", None, "system", 2),
+    ]
+    scan = ScanData(
+        "/repo",
+        "2026-11-24T00:00:00Z",
+        files,
+        links,
+        lint=[(1, "single-rule", "warning", "once", "", 5)],
+        unused=[
+            (3, "program", "C", 1, "unreached"),
+            (4, "copybook", "D", 1, "not copied"),
+        ],
+    )
+    issues = {i["id"]: i for i in build_health(scan, tmp_path)["issues"]}
+    assert issues["scan:parse"]["title"] == "1 member could not be read completely"
+    assert (
+        issues["scan:supplied-copybooks"]["title"]
+        == "1 program copies IBM-supplied or generated copybooks"
+    )
+    assert (
+        issues["scan:missing-copybook"]["title"]
+        == "1 copybook named in the code is not in the repository"
+    )
+    assert (
+        issues["scan:missing-program"]["title"]
+        == "2 programs named in the code are not in the repository"
+    )
+    assert (
+        issues["scan:dynamic-call"]["title"]
+        == "1 CALL through a variable the scan could not follow"
+    )
+    assert (
+        issues["scan:unused"]["title"]
+        == "1 program and 1 copybook nothing in the repository uses"
+    )
+    assert issues["lint:single-rule"]["title"] == "Lint: single-rule (1 finding)"
+    assert all("(s)" not in i["title"] for i in issues.values())
 
 
 def test_cobol_lint_reads_one_program() -> None:
@@ -168,7 +228,24 @@ def test_viewer_wording_is_swapped() -> None:
     for name, pairs in page.UI_TEXT.items():
         source = (page.ASSETS / "ui" / name).read_text("utf-8")
         for old, _new in pairs:
-            assert old in source, f"floorplan changed its wording in ui/{name}"
+            assert source.count(old) == 1, f"floorplan changed its wording in ui/{name}"
     graph_page = page._ui_scripts()
     assert "Supabase" not in graph_page
     assert "lu cobol lint" in graph_page
+    assert "node floorplan/serve.mjs" not in graph_page
+    assert "const CMD = 'lu floorplan build';" in graph_page
+    assert 'aria-label="Close tour"' in graph_page
+
+    template = page.viewer_template()
+    assert "node floorplan/serve.mjs" not in template
+    assert "restart <code>serve.mjs</code>" not in template
+    assert "<code>lu floorplan serve</code>" in template
+    assert "copy('lu floorplan serve'," in template
+    for expected in (
+        'id="z-out" title="Zoom out (−)" aria-label="Zoom out"',
+        'id="z-fit" title="Fit to screen (F)" aria-label="Fit map to view"',
+        'id="z-in" title="Zoom in (+)" aria-label="Zoom in"',
+        'id="ask-input" aria-label="Ask a question about this codebase"',
+        'id="ask-send" type="submit" title="Ask" aria-label="Send question"',
+    ):
+        assert expected in template

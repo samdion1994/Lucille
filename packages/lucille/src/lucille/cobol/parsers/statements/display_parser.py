@@ -106,6 +106,180 @@ class DisplayStatementParser(IStatementParser):
     def matches(self, token_stream: ITokenStream) -> bool:
         return matches_keyword(token_stream, TokenType.DISPLAY, "DISPLAY")
 
+    _DISPLAY_ITEM_TYPES = (
+        TokenType.STRING_LITERAL,
+        TokenType.IDENTIFIER,
+        TokenType.NUMERIC_LITERAL,
+        # The lexer classifies a bare 1-2 digit integer (``DISPLAY
+        # 21``) as a LEVEL_NUMBER regardless of context.
+        TokenType.LEVEL_NUMBER,
+        TokenType.FIGURATIVE_CONSTANT,  # SPACE(S), ZERO(S), HIGH-VALUE(S), ... (M1)
+    )
+
+    def _parse_with_or_no_advancing(
+        self, token_stream: ITokenStream, stmt: DisplayStatement, token: Any
+    ) -> bool:
+        """Consume ``[WITH] NO ADVANCING`` or ``WITH <screen-phrase>``; return True to continue."""
+        # Check for WITH NO ADVANCING (M2) -- WITH is an optional
+        # filler word; NO ADVANCING is the fixed phrase. Neither
+        # currently introduces any other DISPLAY clause, so once we
+        # commit to consuming WITH we must find NO ADVANCING or stop
+        # (matching this loop's "unknown token -> stop" convention).
+        if token.type == TokenType.WITH:
+            token_stream.consume()
+            skip_whitespace(token_stream)
+            token = token_stream.peek()
+            # `WITH HIGHLIGHT BLANK SCREEN ...`: screen phrases.
+            if self._parse_screen_phrase(token_stream, stmt):
+                return True
+        if token and token.type == TokenType.NO:
+            token_stream.consume()
+            skip_whitespace(token_stream)
+            adv_token = token_stream.peek()
+            if adv_token and adv_token.type == TokenType.ADVANCING:
+                token_stream.consume()
+                stmt.set_no_advancing(True)
+                return True
+        return False
+
+    def _try_parse_display_clause(
+        self, token_stream: ITokenStream, stmt: DisplayStatement, token: Any
+    ) -> str | None:
+        """Try to handle UPON, AT, screen phrase, or WITH/NO ADVANCING.
+
+        Returns ``"continue"``, ``"break"``, or ``None`` if *token* is not a clause.
+        """
+        # Check for UPON (output device specification)
+        if self._is_keyword(token, "UPON"):
+            token_stream.consume()  # Consume UPON
+            skip_whitespace(token_stream)
+            device_token = token_stream.peek()
+            if device_token:
+                token_stream.consume()
+                stmt.set_output_device(device_token.value or "")
+            # Keep looping instead of breaking: clauses may legally
+            # follow the device name (`UPON CONSOLE WITH NO ADVANCING`),
+            # and the sentence period must be consumed like the non-UPON
+            # path does -- breaking here dropped the trailing clause and
+            # left the period in the stream, which the procedure parser
+            # then misread as an empty paragraph named ".".
+            return "continue"
+
+        # Check for AT LINE/COLUMN positioning (M3a)
+        if token.type == TokenType.AT:
+            start = len(stmt.screen_phrases)
+            self._parse_at_clause(token_stream, stmt)
+            if len(stmt.screen_phrases) == start:
+                stmt.screen_phrases.append("AT")
+            return "continue"
+
+        # Screen phrases outside AT: `LINE 3 COL 5`, `HIGHLIGHT`, ...
+        # Without WITH, a bare attribute word is one only once the
+        # statement is already a screen DISPLAY: `DISPLAY BELL` shows
+        # the SYMBOLIC CHARACTER BELL (issue #519's sample).
+        # A word the program declares as a data item (`COLOR`, `POS`,
+        # `COL` are not reserved in IBM Enterprise COBOL) is an item to
+        # display, never a phrase (issue #821).
+        if self._parse_screen_phrase(
+            token_stream,
+            stmt,
+            bare_attributes=bool(stmt.screen_phrases),
+            operands=bool(stmt.display_items),
+            data_names=getattr(
+                get_parse_context(token_stream), "known_data_names", frozenset()
+            ),
+        ):
+            return "continue"
+
+        if token.type in (TokenType.WITH, TokenType.NO):
+            return (
+                "continue"
+                if self._parse_with_or_no_advancing(token_stream, stmt, token)
+                else "break"
+            )
+        return None
+
+    def _consume_display_item(self, token_stream: ITokenStream, token: Any) -> str:
+        """Consume a literal, figurative constant, FUNCTION call, or qualified identifier."""
+        item_token = token_stream.consume()
+
+        # Format string literals. A typed literal (X"41", Z"...")
+        # keeps its original prefixed text in raw_value -- re-quoting
+        # only the content would turn the one-byte hex literal X"41"
+        # into the two-character text literal "41".
+        item_value: str = item_token.value or ""
+        if token.type == TokenType.STRING_LITERAL:
+            return (
+                item_token.raw_value
+                if item_token.raw_value
+                else quote_literal(item_value)
+            )
+        if token.type != TokenType.IDENTIFIER:
+            return item_value
+
+        # Subscripted operand, e.g. `SQLERRD(3)`: fold the
+        # parenthesized subscript into this item instead of
+        # leaving it for the next iteration, where a bare
+        # LEFT_PAREN would fall into the "unknown token" branch
+        # below and abort the whole DISPLAY item list.
+        function_name = (
+            self._consume_function_name(token_stream)
+            if item_value.upper() == "FUNCTION"
+            else None
+        )
+        if function_name is not None:
+            # ``DISPLAY FUNCTION TRIM(A)`` is one item, rendered the
+            # way MOVE/CALL render it (``FUNCTION TRIM(A)``), with
+            # the argument list and any reference modification
+            # (``FUNCTION CURRENT-DATE(1:8)``) folded in.
+            item_value = f"{item_value} {function_name}"
+            while group := self._consume_subscript(token_stream):
+                item_value += group
+            return item_value
+
+        item_value += self._consume_subscript(token_stream)
+        # ``DISPLAY ELEM-1 OF GRP-1`` -- fold a qualifier chain
+        # (and any subscript that follows it) into the item
+        # rather than stranding ``OF GRP-1`` as unparsed tokens.
+        qualifier, _ = peek_past_noise(token_stream, 0)
+        if qualifier and qualifier.type in (TokenType.OF, TokenType.IN):
+            item_value = consume_optional_qualifiers(token_stream, item_value)
+        # A reference modification after the subscript
+        # (``X(I)(1:N)``) is a second parenthesized group. It
+        # was left behind, and the bare LEFT_PAREN then ended
+        # the item list: ``(1:N)`` and every later item lost.
+        item_value += self._consume_subscript(token_stream)
+        return item_value
+
+    @staticmethod
+    def _stops_display_items(
+        token_stream: ITokenStream, token: Any, start_column: int | None
+    ) -> bool:
+        """True when *token* is a statement or paragraph boundary ending DISPLAY."""
+        if token.type != TokenType.IDENTIFIER:
+            return False
+        # Scope terminators of an enclosing statement (e.g. END-READ when
+        # this DISPLAY is an AT END clause body) end the item list. Also
+        # stop at a following statement's verb when it lexes as a plain
+        # IDENTIFIER (e.g. PURGE/RAISE/RESUME have no dedicated TokenType,
+        # so they are otherwise indistinguishable from a data-name item) —
+        # without this, `DISPLAY X` immediately followed by an un-punctuated
+        # `PURGE Y` silently folded PURGE/Y into the display item list.
+        if is_statement_boundary(token):
+            return True
+        # A missing period on this DISPLAY followed by what looks like
+        # the next paragraph/section header (H9): stop instead of
+        # folding it into the item list. Disambiguated by indentation
+        # (Area A vs Area B) so an item that merely wraps onto its own
+        # continuation line -- legitimate for any item in the list, not
+        # just the first -- isn't misread as a boundary and dropped.
+        if looks_like_paragraph_boundary(token_stream) and looks_dedented_relative_to(
+            token_stream, start_column
+        ):
+            warn_paragraph_boundary_swallowed(token_stream)
+            return True
+        return False
+
     def parse(
         self, token_stream: ITokenStream, context: Any | None = None
     ) -> DisplayStatement:
@@ -137,113 +311,22 @@ class DisplayStatementParser(IStatementParser):
         # Parse display items and optional output device
         while not token_stream.is_empty():
             token = token_stream.peek()
-
             if not token:
                 break
 
-            # Check for period (statement terminator)
-            if token.type == TokenType.PERIOD:
-                token_stream.consume()  # Consume period
-                break
-
-            # Check for END-DISPLAY (explicit terminator)
-            if self._is_keyword(token, "END-DISPLAY"):
+            # Check for period or END-DISPLAY (statement terminators)
+            if token.type == TokenType.PERIOD or self._is_keyword(token, "END-DISPLAY"):
                 token_stream.consume()
                 break
 
-            # Check for UPON (output device specification)
-            if self._is_keyword(token, "UPON"):
-                token_stream.consume()  # Consume UPON
-                skip_whitespace(token_stream)
-
-                device_token = token_stream.peek()
-                if device_token:
-                    token_stream.consume()
-                    stmt.set_output_device(device_token.value or "")
-                # Keep looping instead of breaking: clauses may legally
-                # follow the device name (`UPON CONSOLE WITH NO ADVANCING`),
-                # and the sentence period must be consumed like the non-UPON
-                # path does -- breaking here dropped the trailing clause and
-                # left the period in the stream, which the procedure parser
-                # then misread as an empty paragraph named ".".
+            clause_action = self._try_parse_display_clause(token_stream, stmt, token)
+            if clause_action == "continue":
                 skip_whitespace(token_stream)
                 continue
-
-            # Check for AT LINE/COLUMN positioning (M3a)
-            if token.type == TokenType.AT:
-                start = len(stmt.screen_phrases)
-                self._parse_at_clause(token_stream, stmt)
-                if len(stmt.screen_phrases) == start:
-                    stmt.screen_phrases.append("AT")
-                skip_whitespace(token_stream)
-                continue
-
-            # Screen phrases outside AT: `LINE 3 COL 5`, `HIGHLIGHT`, ...
-            # Without WITH, a bare attribute word is one only once the
-            # statement is already a screen DISPLAY: `DISPLAY BELL` shows
-            # the SYMBOLIC CHARACTER BELL (issue #519's sample).
-            # A word the program declares as a data item (`COLOR`, `POS`,
-            # `COL` are not reserved in IBM Enterprise COBOL) is an item to
-            # display, never a phrase (issue #821).
-            if self._parse_screen_phrase(
-                token_stream,
-                stmt,
-                bare_attributes=bool(stmt.screen_phrases),
-                operands=bool(stmt.display_items),
-                data_names=getattr(
-                    get_parse_context(token_stream), "known_data_names", frozenset()
-                ),
-            ):
-                skip_whitespace(token_stream)
-                continue
-
-            # Check for WITH NO ADVANCING (M2) -- WITH is an optional
-            # filler word; NO ADVANCING is the fixed phrase. Neither
-            # currently introduces any other DISPLAY clause, so once we
-            # commit to consuming WITH we must find NO ADVANCING or stop
-            # (matching this loop's "unknown token -> stop" convention).
-            if token.type in (TokenType.WITH, TokenType.NO):
-                if token.type == TokenType.WITH:
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                    token = token_stream.peek()
-                    # `WITH HIGHLIGHT BLANK SCREEN ...`: screen phrases.
-                    if self._parse_screen_phrase(token_stream, stmt):
-                        skip_whitespace(token_stream)
-                        continue
-                if token and token.type == TokenType.NO:
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                    adv_token = token_stream.peek()
-                    if adv_token and adv_token.type == TokenType.ADVANCING:
-                        token_stream.consume()
-                        stmt.set_no_advancing(True)
-                        skip_whitespace(token_stream)
-                        continue
+            if clause_action == "break":
                 break
 
-            # Scope terminators of an enclosing statement (e.g. END-READ when
-            # this DISPLAY is an AT END clause body) end the item list. Also
-            # stop at a following statement's verb when it lexes as a plain
-            # IDENTIFIER (e.g. PURGE/RAISE/RESUME have no dedicated TokenType,
-            # so they are otherwise indistinguishable from a data-name item) —
-            # without this, `DISPLAY X` immediately followed by an un-punctuated
-            # `PURGE Y` silently folded PURGE/Y into the display item list.
-            if token.type == TokenType.IDENTIFIER and is_statement_boundary(token):
-                break
-
-            # A missing period on this DISPLAY followed by what looks like
-            # the next paragraph/section header (H9): stop instead of
-            # folding it into the item list. Disambiguated by indentation
-            # (Area A vs Area B) so an item that merely wraps onto its own
-            # continuation line -- legitimate for any item in the list, not
-            # just the first -- isn't misread as a boundary and dropped.
-            if (
-                token.type == TokenType.IDENTIFIER
-                and looks_like_paragraph_boundary(token_stream)
-                and looks_dedented_relative_to(token_stream, start_column)
-            ):
-                warn_paragraph_boundary_swallowed(token_stream)
+            if self._stops_display_items(token_stream, token, start_column):
                 break
 
             if token.type in SEPARATOR_TOKEN_TYPES:
@@ -252,92 +335,18 @@ class DisplayStatementParser(IStatementParser):
                 # collecting items, mirroring the MOVE/SET parsers'
                 # target-list handling.
                 token_stream.consume()
-                skip_whitespace(token_stream)
-                continue
-
-            # `DISPLAY OMITTED AT 0101 WITH BLANK SCREEN`: clears the screen,
-            # displays nothing.
-            if (token.value or "").upper() == "OMITTED":
+            elif (token.value or "").upper() == "OMITTED":
+                # `DISPLAY OMITTED AT 0101 WITH BLANK SCREEN`: clears the screen,
+                # displays nothing.
                 token_stream.consume()
                 stmt.add_display_item("OMITTED")
-                skip_whitespace(token_stream)
-                continue
-
-            # A signed numeric literal (``DISPLAY +123``) lexes as a sign
-            # then the digits; read the two as one item instead of stopping
-            # at the sign and dropping the statement's items (CORPUS-C1).
-            signed = consume_signed_numeric(token_stream)
-            if signed is not None:
+            elif (signed := consume_signed_numeric(token_stream)) is not None:
+                # A signed numeric literal (``DISPLAY +123``) lexes as a sign
+                # then the digits; read the two as one item instead of stopping
+                # at the sign and dropping the statement's items (CORPUS-C1).
                 stmt.add_display_item(signed)
-                skip_whitespace(token_stream)
-                continue
-
-            # Collect display item
-            if (
-                token.type
-                in (
-                    TokenType.STRING_LITERAL,
-                    TokenType.IDENTIFIER,
-                    TokenType.NUMERIC_LITERAL,
-                    # The lexer classifies a bare 1-2 digit integer (``DISPLAY
-                    # 21``) as a LEVEL_NUMBER regardless of context.
-                    TokenType.LEVEL_NUMBER,
-                    TokenType.FIGURATIVE_CONSTANT,  # SPACE(S), ZERO(S), HIGH-VALUE(S), ... (M1)
-                )
-            ):
-                item_token = token_stream.consume()
-
-                # Format string literals. A typed literal (X"41", Z"...")
-                # keeps its original prefixed text in raw_value -- re-quoting
-                # only the content would turn the one-byte hex literal X"41"
-                # into the two-character text literal "41".
-                item_value = item_token.value or ""
-                if token.type == TokenType.STRING_LITERAL:
-                    item_value = (
-                        item_token.raw_value
-                        if item_token.raw_value
-                        else quote_literal(item_value)
-                    )
-
-                # Subscripted operand, e.g. `SQLERRD(3)`: fold the
-                # parenthesized subscript into this item instead of
-                # leaving it for the next iteration, where a bare
-                # LEFT_PAREN would fall into the "unknown token" branch
-                # below and abort the whole DISPLAY item list.
-                function_name = (
-                    self._consume_function_name(token_stream)
-                    if token.type == TokenType.IDENTIFIER
-                    and item_value.upper() == "FUNCTION"
-                    else None
-                )
-                if function_name is not None:
-                    # ``DISPLAY FUNCTION TRIM(A)`` is one item, rendered the
-                    # way MOVE/CALL render it (``FUNCTION TRIM(A)``), with
-                    # the argument list and any reference modification
-                    # (``FUNCTION CURRENT-DATE(1:8)``) folded in.
-                    item_value = f"{item_value} {function_name}"
-                    while True:
-                        group = self._consume_subscript(token_stream)
-                        if not group:
-                            break
-                        item_value += group
-                elif token.type == TokenType.IDENTIFIER:
-                    item_value += self._consume_subscript(token_stream)
-                    # ``DISPLAY ELEM-1 OF GRP-1`` -- fold a qualifier chain
-                    # (and any subscript that follows it) into the item
-                    # rather than stranding ``OF GRP-1`` as unparsed tokens.
-                    qualifier, _ = peek_past_noise(token_stream, 0)
-                    if qualifier and qualifier.type in (TokenType.OF, TokenType.IN):
-                        item_value = consume_optional_qualifiers(
-                            token_stream, item_value
-                        )
-                    # A reference modification after the subscript
-                    # (``X(I)(1:N)``) is a second parenthesized group. It
-                    # was left behind, and the bare LEFT_PAREN then ended
-                    # the item list: ``(1:N)`` and every later item lost.
-                    item_value += self._consume_subscript(token_stream)
-
-                stmt.add_display_item(item_value)
+            elif token.type in self._DISPLAY_ITEM_TYPES:
+                stmt.add_display_item(self._consume_display_item(token_stream, token))
             else:
                 # Unknown token - probably next statement, stop parsing
                 break

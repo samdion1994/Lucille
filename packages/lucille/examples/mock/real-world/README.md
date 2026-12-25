@@ -7,7 +7,7 @@ each with its own copybooks resolved via `--copybook-path`. Unlike
 teaching programs built to showcase one boundary category apiece, these
 are closer to production shape — multi-paragraph flows, `COPY`-based
 WORKING-STORAGE, and (for the IMS batch programs) a real `LINKAGE
-SECTION`/`ENTRY` pair that mockymock neutralizes into ordinary
+SECTION`/`ENTRY` pair that `lu mock` neutralizes into ordinary
 WORKING-STORAGE.
 
 The first four (`ACCTPRG`, `DEPTIMSM`, `DEPTMQC`, `DEPTMQP`) are
@@ -23,9 +23,9 @@ Every run needs `--copybook-path` pointed at that program's own
 `copybooks/` directory:
 
 ```bash
-lu mock run examples/real-world/<PROGRAM>/<PROGRAM>.cbl \
-    --cut examples/real-world/<PROGRAM>/<PROGRAM>.cut \
-    --copybook-path examples/real-world/<PROGRAM>/copybooks
+lu mock run examples/mock/real-world/<PROGRAM>/<PROGRAM>.cbl \
+    --cut examples/mock/real-world/<PROGRAM>/<PROGRAM>.cut \
+    --copybook-path examples/mock/real-world/<PROGRAM>/copybooks
 ```
 
 ## ACCTPRG — IMS DL/I batch account purge
@@ -33,7 +33,7 @@ lu mock run examples/real-world/<PROGRAM>/<PROGRAM>.cbl \
 Scans every `CUSTSEG` segment in `CUSTDB` via `CALL 'CBLTDLI'` (`GHN`/
 `DLET`) and purges closed, stale accounts. Demonstrates the classic IMS
 batch idiom: a bare `ENTRY 'DLITCBL'` with a `LINKAGE SECTION` PCB mask
-(`CUST-PCB-LNK`) that mockymock neutralizes into real, addressable
+(`CUST-PCB-LNK`) that `lu mock` neutralizes into real, addressable
 WORKING-STORAGE — a `MOCK CALL "CBLTDLI"` body can `MOVE` straight into
 `CUST-STATUS` to simulate a DL/I response code. The last three test cases
 drive `0000-MAIN-PROCESS`, the program's real entry point, to `GOBACK`: one
@@ -42,9 +42,9 @@ using `MOCK CALL "CBLTDLI" ROWS ( ... ) TERMINAL ( ... )`, which answers
 the priming GHN, the DLET and the loop GHN in call order.
 
 ```bash
-lu mock run examples/real-world/ACCTPRG/ACCTPRG.cbl \
-    --cut examples/real-world/ACCTPRG/ACCTPRG.cut \
-    --copybook-path examples/real-world/ACCTPRG/copybooks
+lu mock run examples/mock/real-world/ACCTPRG/ACCTPRG.cbl \
+    --cut examples/mock/real-world/ACCTPRG/ACCTPRG.cut \
+    --copybook-path examples/mock/real-world/ACCTPRG/copybooks
 ```
 
 ## DEPTIMSM — IMS MPP deposit transaction (and the coverage worked example)
@@ -57,9 +57,9 @@ boundary. Its 20-case suite is also this repo's coverage-reporting worked
 example (`.okf/mock/coverage.md`, `design/mock/2026-07-17-coverage-reporting-design.md`):
 
 ```bash
-lu mock run examples/real-world/DEPTIMSM/DEPTIMSM.cbl \
-    --cut examples/real-world/DEPTIMSM/DEPTIMSM.cut \
-    --copybook-path examples/real-world/DEPTIMSM/copybooks \
+lu mock run examples/mock/real-world/DEPTIMSM/DEPTIMSM.cbl \
+    --cut examples/mock/real-world/DEPTIMSM/DEPTIMSM.cut \
+    --copybook-path examples/mock/real-world/DEPTIMSM/copybooks \
     --coverage
 ```
 
@@ -82,9 +82,9 @@ happy-path plus the rollback pairing: a DB2 failure both rolls back the
 sync.
 
 ```bash
-lu mock run examples/real-world/DEPTMQC/DEPTMQC.cbl \
-    --cut examples/real-world/DEPTMQC/DEPTMQC.cut \
-    --copybook-path examples/real-world/DEPTMQC/copybooks
+lu mock run examples/mock/real-world/DEPTMQC/DEPTMQC.cbl \
+    --cut examples/mock/real-world/DEPTMQC/DEPTMQC.cut \
+    --copybook-path examples/mock/real-world/DEPTMQC/copybooks
 ```
 
 ## DEPTMQP — IBM MQ batch producer
@@ -97,9 +97,9 @@ happy-path and failure-path (a failed `MQCONN` must short-circuit before
 reachable).
 
 ```bash
-lu mock run examples/real-world/DEPTMQP/DEPTMQP.cbl \
-    --cut examples/real-world/DEPTMQP/DEPTMQP.cut \
-    --copybook-path examples/real-world/DEPTMQP/copybooks
+lu mock run examples/mock/real-world/DEPTMQP/DEPTMQP.cbl \
+    --cut examples/mock/real-world/DEPTMQP/DEPTMQP.cut \
+    --copybook-path examples/mock/real-world/DEPTMQP/copybooks
 ```
 
 ## ACCTMNT — account maintenance batch
@@ -107,14 +107,14 @@ lu mock run examples/real-world/DEPTMQP/DEPTMQP.cbl \
 Applies parameter-card-driven maintenance to `BANK.ACCOUNT` over a DB2
 cursor: interest-rate changes by account type, minimum-balance fee
 assessment (with its own fetch-and-assess sub-cursor), and dormancy
-flagging by inactivity threshold. 13 test cases covering the rate-change
+flagging by inactivity threshold. 14 test cases covering the rate-change
 and dormancy commit/rollback paths, the fee cursor's posted-vs-skipped
 branches, and the job's `RETURN-CODE` exit contract.
 
 ```bash
-lu mock run examples/real-world/ACCTMNT/ACCTMNT.cbl \
-    --cut examples/real-world/ACCTMNT/ACCTMNT.cut \
-    --copybook-path examples/real-world/ACCTMNT/copybooks
+lu mock run examples/mock/real-world/ACCTMNT/ACCTMNT.cbl \
+    --cut examples/mock/real-world/ACCTMNT/ACCTMNT.cut \
+    --copybook-path examples/mock/real-world/ACCTMNT/copybooks
 ```
 
 ## ACHPROC — ACH (NACHA) batch processor
@@ -127,9 +127,9 @@ test cases spanning the full record-type dispatch (header/batch/entry/
 control/padding) and every entry-detail rejection reason.
 
 ```bash
-lu mock run examples/real-world/ACHPROC/ACHPROC.cbl \
-    --cut examples/real-world/ACHPROC/ACHPROC.cut \
-    --copybook-path examples/real-world/ACHPROC/copybooks
+lu mock run examples/mock/real-world/ACHPROC/ACHPROC.cbl \
+    --cut examples/mock/real-world/ACHPROC/ACHPROC.cut \
+    --copybook-path examples/mock/real-world/ACHPROC/copybooks
 ```
 
 ## CHKCLR — check clearing
@@ -141,9 +141,9 @@ cases cover a cleared check, a posting rollback, and each of the six
 early-return reason codes.
 
 ```bash
-lu mock run examples/real-world/CHKCLR/CHKCLR.cbl \
-    --cut examples/real-world/CHKCLR/CHKCLR.cut \
-    --copybook-path examples/real-world/CHKCLR/copybooks
+lu mock run examples/mock/real-world/CHKCLR/CHKCLR.cbl \
+    --cut examples/mock/real-world/CHKCLR/CHKCLR.cut \
+    --copybook-path examples/mock/real-world/CHKCLR/copybooks
 ```
 
 ## CTRRPT — currency transaction report (BSA/AML)
@@ -156,9 +156,9 @@ transactions). 10 test cases cover both filing types, both edges of the
 SAR amount/count band, and the cursor-open/fetch/insert failure paths.
 
 ```bash
-lu mock run examples/real-world/CTRRPT/CTRRPT.cbl \
-    --cut examples/real-world/CTRRPT/CTRRPT.cut \
-    --copybook-path examples/real-world/CTRRPT/copybooks
+lu mock run examples/mock/real-world/CTRRPT/CTRRPT.cbl \
+    --cut examples/mock/real-world/CTRRPT/CTRRPT.cut \
+    --copybook-path examples/mock/real-world/CTRRPT/copybooks
 ```
 
 ## DEPTBMP — IMS BMP deposit posting
@@ -170,9 +170,9 @@ one via `CALL 'CBLTDLI'` (`GU`/`ISRT`), checkpointing every
 plus an end-to-end run through the real `0000-MAIN-PROCESS` entry point.
 
 ```bash
-lu mock run examples/real-world/DEPTBMP/DEPTBMP.cbl \
-    --cut examples/real-world/DEPTBMP/DEPTBMP.cut \
-    --copybook-path examples/real-world/DEPTBMP/copybooks
+lu mock run examples/mock/real-world/DEPTBMP/DEPTBMP.cbl \
+    --cut examples/mock/real-world/DEPTBMP/DEPTBMP.cut \
+    --copybook-path examples/mock/real-world/DEPTBMP/copybooks
 ```
 
 ## DORMACCT — dormant account identification
@@ -184,9 +184,9 @@ test cases cover both cutoff branches and their exact boundary edges,
 UPDATE-failure error paths, and the interim-commit batch idiom.
 
 ```bash
-lu mock run examples/real-world/DORMACCT/DORMACCT.cbl \
-    --cut examples/real-world/DORMACCT/DORMACCT.cut \
-    --copybook-path examples/real-world/DORMACCT/copybooks
+lu mock run examples/mock/real-world/DORMACCT/DORMACCT.cbl \
+    --cut examples/mock/real-world/DORMACCT/DORMACCT.cut \
+    --copybook-path examples/mock/real-world/DORMACCT/copybooks
 ```
 
 ## EODPROC — end-of-day processing driver
@@ -199,9 +199,9 @@ cases cover every summary paragraph's happy and DB2-error paths plus two
 full end-to-end runs.
 
 ```bash
-lu mock run examples/real-world/EODPROC/EODPROC.cbl \
-    --cut examples/real-world/EODPROC/EODPROC.cut \
-    --copybook-path examples/real-world/EODPROC/copybooks
+lu mock run examples/mock/real-world/EODPROC/EODPROC.cbl \
+    --cut examples/mock/real-world/EODPROC/EODPROC.cut \
+    --copybook-path examples/mock/real-world/EODPROC/copybooks
 ```
 
 ## FNDTXFR — IMS BMP funds transfer
@@ -214,9 +214,9 @@ paths (customer-not-found, unexpected status, insert failure) plus an
 end-to-end run through the real entry point.
 
 ```bash
-lu mock run examples/real-world/FNDTXFR/FNDTXFR.cbl \
-    --cut examples/real-world/FNDTXFR/FNDTXFR.cut \
-    --copybook-path examples/real-world/FNDTXFR/copybooks
+lu mock run examples/mock/real-world/FNDTXFR/FNDTXFR.cbl \
+    --cut examples/mock/real-world/FNDTXFR/FNDTXFR.cut \
+    --copybook-path examples/mock/real-world/FNDTXFR/copybooks
 ```
 
 ## GLRECON — general ledger reconciliation
@@ -230,9 +230,9 @@ cursors' fetched-row/end-of-cursor/DB2-error paths independently and
 end-to-end.
 
 ```bash
-lu mock run examples/real-world/GLRECON/GLRECON.cbl \
-    --cut examples/real-world/GLRECON/GLRECON.cut \
-    --copybook-path examples/real-world/GLRECON/copybooks
+lu mock run examples/mock/real-world/GLRECON/GLRECON.cbl \
+    --cut examples/mock/real-world/GLRECON/GLRECON.cut \
+    --copybook-path examples/mock/real-world/GLRECON/copybooks
 ```
 
 ## INTCALC — interest calculation
@@ -244,9 +244,9 @@ vs. pay-day branches, a zero-balance edge case, and the INTRATE/DB2
 failure fallback paths.
 
 ```bash
-lu mock run examples/real-world/INTCALC/INTCALC.cbl \
-    --cut examples/real-world/INTCALC/INTCALC.cut \
-    --copybook-path examples/real-world/INTCALC/copybooks
+lu mock run examples/mock/real-world/INTCALC/INTCALC.cbl \
+    --cut examples/mock/real-world/INTCALC/INTCALC.cut \
+    --copybook-path examples/mock/real-world/INTCALC/copybooks
 ```
 
 ## LNRECOV — IMS DBB loan recovery
@@ -259,9 +259,9 @@ individually plus DL/I success/end-of-database/error paths and an
 end-to-end entry-point run.
 
 ```bash
-lu mock run examples/real-world/LNRECOV/LNRECOV.cbl \
-    --cut examples/real-world/LNRECOV/LNRECOV.cut \
-    --copybook-path examples/real-world/LNRECOV/copybooks
+lu mock run examples/mock/real-world/LNRECOV/LNRECOV.cbl \
+    --cut examples/mock/real-world/LNRECOV/LNRECOV.cut \
+    --copybook-path examples/mock/real-world/LNRECOV/copybooks
 ```
 
 ## LOANPMT — loan payment posting
@@ -275,9 +275,9 @@ fetch/update failure paths — including a real business-logic finding
 sequenced) pinned as a documented test case rather than silently masked.
 
 ```bash
-lu mock run examples/real-world/LOANPMT/LOANPMT.cbl \
-    --cut examples/real-world/LOANPMT/LOANPMT.cut \
-    --copybook-path examples/real-world/LOANPMT/copybooks
+lu mock run examples/mock/real-world/LOANPMT/LOANPMT.cbl \
+    --cut examples/mock/real-world/LOANPMT/LOANPMT.cut \
+    --copybook-path examples/mock/real-world/LOANPMT/copybooks
 ```
 
 ## STMTGEN — monthly statement generation
@@ -291,9 +291,9 @@ end-to-end runs proving the outer cursor loop and the inner cursor's
 per-account reset both work.
 
 ```bash
-lu mock run examples/real-world/STMTGEN/STMTGEN.cbl \
-    --cut examples/real-world/STMTGEN/STMTGEN.cut \
-    --copybook-path examples/real-world/STMTGEN/copybooks
+lu mock run examples/mock/real-world/STMTGEN/STMTGEN.cbl \
+    --cut examples/mock/real-world/STMTGEN/STMTGEN.cut \
+    --copybook-path examples/mock/real-world/STMTGEN/copybooks
 ```
 
 ## Provenance

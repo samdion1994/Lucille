@@ -86,24 +86,41 @@ class IfStatementParser(IStatementParser):
     def matches(self, token_stream: ITokenStream) -> bool:
         return matches_keyword(token_stream, TokenType.IF, "IF")
 
-    def parse(
-        self, token_stream: ITokenStream, context: Any | None = None
-    ) -> IfStatement:
-        """Parse an IF statement with nested statement support.
+    def _is_condition_stop(
+        self,
+        token_stream: ITokenStream,
+        token: Any,
+        paren_depth: int,
+        start_token: Any,
+    ) -> bool:
+        """True when *token* terminates the IF condition expression."""
+        token_upper = token.value.upper()
+        # THEN / ELSE / END-IF only as words: IF X = "ELSE" compares
+        # against a literal (the lexer strips its quotes).
+        word = keyword_upper(token)
+        if word in ("THEN", "ELSE", "END-IF"):
+            return True
+        # Stop at statement keywords (implicit THEN) -- but a literal
+        # spelled like a verb (``IF X = "IF"``) is condition content.
+        if (
+            token.type not in LITERAL_TOKEN_TYPES
+            and not is_parenthesized_name(token, paren_depth)
+            and self._is_statement_keyword(token_upper)
+        ):
+            return True
+        # A legacy verb (EXHIBIT, EXAMINE, TRANSFORM, ...) is matched by
+        # its token type, not its spelling (CORPUS-C15): the lexer keeps
+        # that type only where the program does not declare the word as
+        # a data name.
+        if token.type in STATEMENT_TOKEN_TYPES or token.type == TokenType.PERIOD:
+            return True
+        # The next paragraph's header after a missing period
+        return ends_at_paragraph_header(token_stream, token_column(start_token))
 
-        Supports:
-        - IF condition statement [ELSE statement] [END-IF]
-        - IF condition THEN statement [ELSE statement] [END-IF]
-        """
-        start_token = token_stream.consume()
-        stmt = IfStatement(
-            start_token.location if start_token else SourceLocation(0, 0)
-        )
-        context = get_parse_context(token_stream)
-
-        skip_whitespace(token_stream)
-
-        # Parse condition tokens - stop at THEN or statement keyword
+    def _collect_condition_tokens(
+        self, token_stream: ITokenStream, start_token: Any
+    ) -> list[str]:
+        """Collect condition tokens up to THEN, ELSE, END-IF, period, or verb."""
         condition_tokens: list[str] = []
         paren_depth = 0
         # The lexer's closing EOF token has an empty value, so the check
@@ -123,97 +140,65 @@ class IfStatementParser(IStatementParser):
                 TokenType.NEWLINE,
                 TokenType.CONTINUATION,
                 TokenType.COMMENT,
-            ):
-                token_stream.consume()
-                continue
-            # A separator comma/semicolon is a space (#386): ``IF X = 1,``
-            # must not leave ``1 ,`` as the right operand.
-            if is_bare_separator(token, paren_depth):
+            ) or is_bare_separator(token, paren_depth):
+                # A separator comma/semicolon is a space (#386): ``IF X = 1,``
+                # must not leave ``1 ,`` as the right operand.
                 token_stream.consume()
                 continue
 
-            token_upper = token.value.upper()
-            # THEN / ELSE / END-IF only as words: IF X = "ELSE" compares
-            # against a literal (the lexer strips its quotes).
-            word = keyword_upper(token)
-
-            # Stop at explicit THEN
-            if word == "THEN":
-                break
-
-            # Stop at statement keywords (implicit THEN) -- but a literal
-            # spelled like a verb (``IF X = "IF"``) is condition content.
-            if (
-                token.type not in LITERAL_TOKEN_TYPES
-                and not is_parenthesized_name(token, paren_depth)
-                and self._is_statement_keyword(token_upper)
-            ):
-                break
-            # A legacy verb (EXHIBIT, EXAMINE, TRANSFORM, ...) is matched by
-            # its token type, not its spelling (CORPUS-C15): the lexer keeps
-            # that type only where the program does not declare the word as
-            # a data name.
-            if token.type in STATEMENT_TOKEN_TYPES:
-                break
-
-            # Stop at ELSE or END-IF
-            if word in ("ELSE", "END-IF"):
-                break
-
-            # Stop at period
-            if token.type == TokenType.PERIOD:
-                break
-
-            # The next paragraph's header after a missing period
-            if ends_at_paragraph_header(token_stream, token_column(start_token)):
+            if self._is_condition_stop(token_stream, token, paren_depth, start_token):
                 break
 
             # Add token to condition
             paren_depth = paren_depth_after(token, paren_depth)
             condition_tokens.append(condition_token_text(token))
             token_stream.consume()
+        return condition_tokens
 
-        # Create condition expression tree
-        loc = start_token.location if start_token else SourceLocation(0, 0)
-        if condition_tokens:
-            condition_expr = self._build_condition_expression(
-                condition_tokens, loc, symbols=condition_symbols(context)
-            )
-            if condition_expr:
-                stmt.set_condition(condition_expr)
-                if _has_incomplete_relation(
-                    condition_expr
-                ) and not _copy_omitted_within(token_stream, loc):
-                    report_parse_error(
-                        context,
-                        "IF statement: relation condition is missing an operand",
-                        loc,
-                    )
-            else:
-                report_parse_error(
-                    context,
-                    "IF statement: could not parse condition expression",
-                    loc,
-                )
-        else:
+    def _attach_condition(
+        self,
+        token_stream: ITokenStream,
+        stmt: IfStatement,
+        context: Any,
+        condition_tokens: list[str],
+        loc: SourceLocation,
+    ) -> None:
+        """Build and attach the IF condition expression, reporting any error."""
+        if not condition_tokens:
             report_parse_error(
                 context,
                 "IF statement requires a condition before the THEN branch",
                 loc,
             )
+            return
+        condition_expr = self._build_condition_expression(
+            condition_tokens, loc, symbols=condition_symbols(context)
+        )
+        if condition_expr:
+            stmt.set_condition(condition_expr)
+            if _has_incomplete_relation(condition_expr) and not _copy_omitted_within(
+                token_stream, loc
+            ):
+                report_parse_error(
+                    context,
+                    "IF statement: relation condition is missing an operand",
+                    loc,
+                )
+        else:
+            report_parse_error(
+                context,
+                "IF statement: could not parse condition expression",
+                loc,
+            )
 
-        skip_whitespace(token_stream)
+    def _parse_branch(
+        self, token_stream: ITokenStream, stmt: IfStatement, *, is_else: bool
+    ) -> bool:
+        """Parse THEN or ELSE branch statements.
 
-        # Skip explicit THEN keyword if present (EOF is always left)
-        if not token_stream.is_empty():  # pragma: no branch
-            token = token_stream.peek()
-            if token and token.value and token.value.upper() == "THEN":
-                token_stream.consume()
-                skip_whitespace(token_stream)
-
-        # Parse THEN branch statements until ELSE, END-IF, or period. The
-        # lexer ends every stream with EOF, which no statement parser takes,
-        # so the stream never runs dry inside these loops.
+        Returns True when the IF statement itself terminated (END-IF or period).
+        """
+        add_stmt = stmt.add_else_statement if is_else else stmt.add_then_statement
         while not token_stream.is_empty():
             skip_statement_separators(token_stream)
 
@@ -227,10 +212,10 @@ class IfStatementParser(IStatementParser):
             token_upper = token.value.upper() if token.value else ""
 
             # End of THEN branch at ELSE
-            if token_upper == "ELSE":
+            if not is_else and token_upper == "ELSE":
                 token_stream.consume()
                 skip_whitespace(token_stream)
-                break
+                return False
 
             # End of IF statement at END-IF
             if token_upper == "END-IF":
@@ -238,63 +223,63 @@ class IfStatementParser(IStatementParser):
                 stmt.ended_by_end_if = True
                 stmt.period_after_end_if = self._next_is_period(token_stream)
                 self._try_consume_period(token_stream)
-                return stmt
+                return True
 
             # End of IF statement at period (when not in a multi-line block)
             if token.type == TokenType.PERIOD:
                 token_stream.consume()
-                return stmt
+                return True
 
             # Try to parse nested statement
             nested_stmt = try_parse_nested_statement(token_stream)
             if nested_stmt:
-                stmt.add_then_statement(nested_stmt)
+                add_stmt(nested_stmt)
                 previous_token = self._previous_meaningful_token(token_stream)
                 skip_whitespace(token_stream)
                 if previous_token and previous_token.type == TokenType.PERIOD:
-                    return stmt
+                    return True
             else:
                 # Couldn't parse - stop trying to parse statements in this branch
                 break
+        return False
+
+    def parse(
+        self, token_stream: ITokenStream, context: Any | None = None
+    ) -> IfStatement:
+        """Parse an IF statement with nested statement support.
+
+        Supports:
+        - IF condition statement [ELSE statement] [END-IF]
+        - IF condition THEN statement [ELSE statement] [END-IF]
+        """
+        start_token = token_stream.consume()
+        loc = start_token.location if start_token else SourceLocation(0, 0)
+        stmt = IfStatement(loc)
+        context = get_parse_context(token_stream)
+
+        skip_whitespace(token_stream)
+
+        # Parse condition tokens - stop at THEN or statement keyword
+        condition_tokens = self._collect_condition_tokens(token_stream, start_token)
+        self._attach_condition(token_stream, stmt, context, condition_tokens, loc)
+
+        skip_whitespace(token_stream)
+
+        # Skip explicit THEN keyword if present (EOF is always left)
+        if not token_stream.is_empty():  # pragma: no branch
+            token = token_stream.peek()
+            if token and token.value and token.value.upper() == "THEN":
+                token_stream.consume()
+                skip_whitespace(token_stream)
+
+        # Parse THEN branch statements until ELSE, END-IF, or period. The
+        # lexer ends every stream with EOF, which no statement parser takes,
+        # so the stream never runs dry inside these loops.
+        if self._parse_branch(token_stream, stmt, is_else=False):
+            return stmt
 
         # Parse ELSE branch statements until END-IF or period
-        while not token_stream.is_empty():
-            skip_statement_separators(token_stream)
-
-            if token_stream.is_empty():  # pragma: no cover - EOF is left
-                break
-
-            token = token_stream.peek()
-            if not token:  # pragma: no cover - EOF is left
-                break
-
-            token_upper = token.value.upper() if token.value else ""
-
-            # End of IF statement at END-IF
-            if token_upper == "END-IF":
-                token_stream.consume()
-                stmt.ended_by_end_if = True
-                stmt.period_after_end_if = self._next_is_period(token_stream)
-                self._try_consume_period(token_stream)
-                return stmt
-
-            # End of IF statement at period
-            if token.type == TokenType.PERIOD:
-                token_stream.consume()
-                return stmt
-
-            # Try to parse nested statement
-            nested_stmt = try_parse_nested_statement(token_stream)
-            if nested_stmt:
-                stmt.add_else_statement(nested_stmt)
-                previous_token = self._previous_meaningful_token(token_stream)
-                skip_whitespace(token_stream)
-                if previous_token and previous_token.type == TokenType.PERIOD:
-                    return stmt
-            else:
-                # Couldn't parse - stop trying to parse statements in this branch
-                break
-
+        self._parse_branch(token_stream, stmt, is_else=True)
         return stmt
 
     # Kept as a class attribute for backward compatibility; the canonical

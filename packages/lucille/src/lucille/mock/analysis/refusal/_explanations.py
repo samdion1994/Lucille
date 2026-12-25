@@ -521,13 +521,14 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
         "number."
     ),
     "AMBIGUOUS_PARAGRAPH": (
-        "A paragraph this test case can reach shares its name with a "
-        "paragraph in another SECTION. COBOL resolves such a name by "
-        "section, but lu mock resolves paragraphs by name alone, so it "
-        "cannot tell which body runs or which boundaries the case "
-        "reaches -- a CALL only the other body makes would run for real. "
-        "Refused rather than guessed; rename the paragraphs so each name "
-        "is unique in the program."
+        "A paragraph this test case can reach shares its name with another "
+        "paragraph in the same SECTION (or outside any SECTION). Paragraphs "
+        "two SECTIONs share are told apart (write `PERFORM X OF S`, `MOCK "
+        "PARAGRAPH X OF S`), but two in one SECTION cannot be: lu mock "
+        "cannot tell which body runs or which boundaries the case reaches "
+        "-- a CALL only the other body makes would run for real. Refused "
+        "rather than guessed; rename the paragraphs so each name is unique "
+        "in its SECTION."
     ),
     "UNKNOWN_PARAGRAPH": (
         "A test case's own PERFORM target (or a driver-side PERFORM ... "
@@ -641,5 +642,13 @@ REFUSAL_EXPLANATIONS: dict[str, str] = {
         "SQLWARNING and NOT FOUND with CONTINUE or GO TO <paragraph>. Any "
         "other shape is refused rather than dropped, since dropping it "
         "would run different control flow than DB2 does."
+    ),
+    "HARNESS_NAME_COLLISION": (
+        "The program under test already declares a data item, paragraph, or "
+        "section with the same name as a UT-* bookkeeping identifier the "
+        "test driver injects into the instrumented copy. Splicing the "
+        "driver would cause duplicate-definition compile errors or silent "
+        "name shadowing. Rename the colliding symbol or exclude the "
+        "conflicting mock/suite name."
     ),
 }

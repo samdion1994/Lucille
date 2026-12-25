@@ -46,7 +46,7 @@ import json
 import logging
 import math
 import re
-import subprocess
+import shutil
 import sys
 import tempfile
 import time
@@ -58,7 +58,6 @@ from pathlib import Path
 from typing import Any
 
 from lucille import __version__
-from lucille.core.selfexec import module_command
 from lucille.mock.debugging_lines import activate_debugging_lines
 from lucille.mock.report.artifacts import fresh_result
 
@@ -314,23 +313,85 @@ def _reach(
     return seen
 
 
-def _run_cli(args: list[str], timeout: int | None) -> tuple[int, str]:
-    from lucille.mock.project.config import config_argv
-
-    # -P: never import Python planted in the cwd, the user's tree (#150).
-    command = [
-        *module_command("lucille.mock"),
-        *args,
-        *config_argv(),
-    ]
-    from lucille.mock.runtime._proc import run_child
+def _project_config() -> Any:
+    """The project config `lu mock report` itself runs under (the
+    `--config`/`--no-config` choice travels in a context variable), or
+    None when it cannot be read: the report command already refused a
+    malformed one before getting here."""
+    from lucille.mock.project.config import ConfigError, load_config
 
     try:
-        # stopped so it cleans up (its binary, its sandbox), never SIGKILLed
-        completed = run_child(command, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return 124, f"timed out after {timeout}s"
-    return completed.returncode, (completed.stdout + completed.stderr)
+        return load_config()
+    except ConfigError:
+        logger.debug("no project config for the report's run", exc_info=True)
+        return None
+
+
+def _run_step(
+    options: ReportOptions, run_json: Path, coverage_json: Path
+) -> tuple[int, str]:
+    """Run the suite in this process (the engine's `run_suite`), writing
+    its JSON report and coverage to the given paths; returns the exit code
+    and everything the run printed."""
+    import io
+
+    from lucille.mock.engine.run_suite import RunSuiteRequest, run_suite
+
+    request = RunSuiteRequest(
+        program=str(options.program),
+        cut=str(options.cut),
+        json_report=str(run_json),
+        coverage_json=str(coverage_json),
+        copybook_path=list(options.copybook_paths),
+        _config=_project_config(),
+    )
+    if options.timeout:
+        request.timeout = options.timeout
+    out = io.StringIO()
+    try:
+        code = run_suite(request, out=out).exit_code
+    except Exception as exc:  # a crash is this step's failure, not the report's
+        logger.debug("the report's run crashed", exc_info=True)
+        return 1, f"{out.getvalue()}{type(exc).__name__}: {exc}"
+    return code, out.getvalue()
+
+
+def _mutate_step(options: ReportOptions, mutation_json: Path) -> tuple[int, str]:
+    """Mutation-test the suite in this process and write its JSON report
+    (and the saved result `--mutate` reuses later), as `lu mock mutate
+    --json-report` would; returns an exit code and the notes it made."""
+    from types import SimpleNamespace
+
+    from lucille.core.output import render
+    from lucille.mock.engine.common import _apply_config_to_args, _save_result
+    from lucille.mock.mutation.report import format_console, to_json_dict
+    from lucille.mock.mutation.runner import run_mutation
+    from lucille.mock.report.artifacts import fingerprint
+
+    args = SimpleNamespace(
+        copybook_path=list(options.copybook_paths), _config=_project_config()
+    )
+    _apply_config_to_args(args, options.program)
+    inputs = fingerprint(options.program, options.cut, args.copybook_path)
+    try:
+        problems, outcome, notes = run_mutation(
+            options.program, options.cut, args.copybook_path
+        )
+    except Exception as exc:  # a crash is this step's failure, not the report's
+        logger.debug("the report's mutation run crashed", exc_info=True)
+        return 1, f"{type(exc).__name__}: {exc}"
+    lines = [f"lu mock mutate: {note}" for note in notes]
+    if problems or outcome is None:
+        lines += [f"lu mock mutate: {problem}" for problem in problems]
+        return 1, "\n".join(lines)
+    text = render(to_json_dict(outcome))
+    if outcome.complete:
+        _save_result(
+            "mutate", options.cut, options.program, "mutation", text, args, inputs
+        )
+    mutation_json.write_text(text, encoding="utf-8")
+    lines.append(format_console(outcome))
+    return (0 if outcome.complete else 1), "\n".join(lines)
 
 
 def _tail(text: str, lines: int = 40) -> str:
@@ -598,8 +659,9 @@ class _ReportBuild:
     verdict_step: Step | None = None
 
     def _work_dir(self) -> Path:
-        """The scratch directory `--execute`/`--mutate` write their JSON to
-        (made by `run_suite`, the first step that may need it)."""
+        """The scratch directory `--execute`/`--mutate` write their JSON to,
+        made only when one of them actually runs; `build_report` removes it
+        once the document holds what was read from it."""
         if self.workdir is None:
             self.workdir = Path(tempfile.mkdtemp(prefix="lucille-mock-report-"))
         return self.workdir
@@ -977,11 +1039,10 @@ class _ReportBuild:
         )
         coverage_step = Step("coverage", "Measure line coverage")
         self.coverage_step = coverage_step
-        workdir = self._work_dir()
         self.run_json = self.options.run_json
         self.coverage_json = self.options.coverage_json
         with _Timer(run_step):
-            self._obtain_run(run_step, workdir)
+            self._obtain_run(run_step)
             self._load_run(run_step)
             if self.run_report is not None:
                 self._match_run(self.run_report)
@@ -992,7 +1053,7 @@ class _ReportBuild:
             self._measure_coverage(coverage_step)
         self.steps.append(coverage_step)
 
-    def _obtain_run(self, run_step: Step, workdir: Path) -> None:
+    def _obtain_run(self, run_step: Step) -> None:
         """Point `run_json`/`coverage_json` at a saved result, or run."""
         options = self.options
         saved_run = (
@@ -1020,27 +1081,13 @@ class _ReportBuild:
                 run_step.status = "skipped"
                 run_step.summary = "Skipped: lint problems would refuse the run."
             else:
-                self._execute_run(run_step, workdir)
+                self._execute_run(run_step)
 
-    def _execute_run(self, run_step: Step, workdir: Path) -> None:
-        options = self.options
+    def _execute_run(self, run_step: Step) -> None:
+        workdir = self._work_dir()
         self.run_json = workdir / "run.json"
         self.coverage_json = workdir / "coverage.json"
-        args = [
-            "run",
-            str(options.program),
-            "--cut",
-            str(options.cut),
-            "--json-report",
-            str(self.run_json),
-            "--coverage-json",
-            str(self.coverage_json),
-        ]
-        for path in options.copybook_paths:
-            args += ["--copybook-path", path]
-        if options.timeout:
-            args += ["--timeout", str(options.timeout)]
-        code, output = _run_cli(args, None)
+        code, output = _run_step(self.options, self.run_json, self.coverage_json)
         run_step.details["output"] = _tail(output)
         run_step.details["exitCode"] = code
 
@@ -1204,19 +1251,8 @@ class _ReportBuild:
                 self._execute_mutation(mutation_step)
 
     def _execute_mutation(self, mutation_step: Step) -> None:
-        options = self.options
         self.mutation_json = self._work_dir() / "mutation.json"
-        args = [
-            "mutate",
-            str(options.program),
-            "--cut",
-            str(options.cut),
-            "--json-report",
-            str(self.mutation_json),
-        ]
-        for path in options.copybook_paths:
-            args += ["--copybook-path", path]
-        code, output = _run_cli(args, None)
+        code, output = _mutate_step(self.options, self.mutation_json)
         mutation_step.details["output"] = _tail(output)
         mutation_step.details["exitCode"] = code
 
@@ -1518,6 +1554,15 @@ class _ReportBuild:
 def build_report(options: ReportOptions) -> dict[str, Any]:
     """Run every step of the test report in order and return the document."""
     build = _ReportBuild(options)
+    try:
+        return _build(build)
+    finally:
+        if build.workdir is not None:
+            shutil.rmtree(build.workdir, ignore_errors=True)
+
+
+def _build(build: _ReportBuild) -> dict[str, Any]:
+    options = build.options
     build.check_environment()
     build.understand_program()
     build.extract_rules()
@@ -1587,6 +1632,266 @@ def _plain_arm_reason(reason: str | None) -> str:
     return text
 
 
+def _append_finding(
+    findings: list[dict[str, Any]],
+    severity: str,
+    category: str,
+    title: str,
+    detail: str = "",
+    **extra: Any,
+) -> None:
+    findings.append(
+        {
+            "severity": severity,
+            "category": category,
+            "title": title,
+            "detail": detail,
+            **extra,
+        }
+    )
+
+
+def _case_findings(
+    findings: list[dict[str, Any]],
+    cases: list[dict[str, Any]],
+    assertions: list[dict[str, Any]],
+) -> None:
+    label_by_line = {a["line"]: a for a in assertions}
+    for case in cases:
+        if case["status"] == "crashed":
+            _append_finding(
+                findings,
+                "high",
+                "test-failure",
+                f"“{case['name']}” crashed",
+                case=case["name"],
+                line=case["line"],
+            )
+        for failure in case["failures"]:
+            assertion = label_by_line.get(failure.get("line"))
+            expected, actual = failure.get("expected"), failure.get("actual")
+            values = (
+                f"expected {expected}, the program produced {actual}"
+                if expected is not None
+                else failure.get("message", "")
+            )
+            if assertion is not None and assertion["label"] == "intent":
+                _append_finding(
+                    findings,
+                    "high",
+                    "suspected-bug",
+                    f"Possible program bug in “{case['name']}”",
+                    f"{values}. The expected value comes from the program's intent "
+                    f"({assertion['note'] or 'labelled INTENT'}), so the program, "
+                    f"not the test, is the likelier culprit.",
+                    case=case["name"],
+                    line=failure.get("line"),
+                )
+            else:
+                _append_finding(
+                    findings,
+                    "high",
+                    "test-failure",
+                    f"“{case['name']}” fails",
+                    values,
+                    case=case["name"],
+                    line=failure.get("line"),
+                )
+        if case["status"] == "passed" and case["assertions"]["total"] == 0:
+            _append_finding(
+                findings,
+                "medium",
+                "no-assertion",
+                f"“{case['name']}” asserts nothing",
+                "It passes as long as the paragraph runs. Add an EXPECT on what "
+                "it writes or a VERIFY on what it calls.",
+                case=case["name"],
+                line=case["line"],
+            )
+
+
+def _mutation_findings(
+    findings: list[dict[str, Any]], mutation: dict[str, Any] | None
+) -> None:
+    if not mutation:
+        return
+    for mutant in mutation.get("survivors") or []:
+        line = mutant.get("line")
+        if mutant.get("hint"):
+            _append_finding(
+                findings,
+                "medium",
+                "untestable-mutant",
+                f"The test data cannot expose a change at line {line}",
+                f"{mutant.get('description') or mutant.get('operator')}: "
+                f"{mutant['hint']}",
+                line=line,
+            )
+            continue
+        _append_finding(
+            findings,
+            "medium",
+            "missing-assertion",
+            f"No test notices a change at line {line}",
+            f"{mutant.get('description') or mutant.get('operator')}: "
+            f"`{(mutant.get('original') or '').strip()}` became "
+            f"`{(mutant.get('mutated') or '').strip()}` and every test still "
+            f"passed.",
+            line=line,
+        )
+
+
+def _structure_findings(
+    findings: list[dict[str, Any]],
+    paragraphs: list[dict[str, Any]],
+    cases: list[dict[str, Any]],
+    rules: list[dict[str, Any]],
+    rules_available: bool,
+    assertions: list[dict[str, Any]],
+) -> None:
+    for p in paragraphs:
+        if p["unreachable"]:
+            _append_finding(
+                findings,
+                "low",
+                "dead-code",
+                f"{p['name']} is never performed",
+                "No test is needed; it is likely dead code worth removing.",
+                line=p["line"],
+            )
+        elif not p["reachedBy"] and cases and not p.get("isLeadingSentences"):
+            _append_finding(
+                findings,
+                "medium",
+                "untested-paragraph",
+                f"No test reaches {p['name']}",
+                "Add a TESTCASE that PERFORMs it (or a paragraph that performs it).",
+                line=p["line"],
+            )
+    if rules_available:
+        for rule in rules:
+            if not rule["citedBy"]:
+                _append_finding(
+                    findings,
+                    "low",
+                    "rule-without-intent",
+                    f"{rule['id']} ({rule['kind']} in {rule['procedure']}) has no intent assertion",
+                    f"{rule['condition'] or ''}. Cite it in an `*> INTENT: {rule['id']} ...` "
+                    f"label above the EXPECT that checks it.",
+                    line=rule["line"],
+                )
+    unlabelled = [a for a in assertions if a["label"] is None]
+    if unlabelled:
+        _append_finding(
+            findings,
+            "low",
+            "unlabelled",
+            (
+                f"{_count(len(unlabelled), 'check')} "
+                f"{'does' if len(unlabelled) == 1 else 'do'} not say where "
+                "the expected value came from"
+            ),
+            "Label each with `*> INTENT: ...` (derived from a rule or the "
+            "developer) or `*> CHARACTERIZATION: ...` (recorded from a run).",
+        )
+
+
+def _arm_line(arm: dict[str, Any]) -> int | None:
+    origin = arm.get("origin") or {}
+    if origin.get("line") is not None:
+        line: int = origin["line"]
+        return line
+    # No copybook expansion happened, so the arm_key's own line
+    # already counts lines in this file -- see stamp_arm_origins.
+    match = re.match(r".*@(\d+):", arm.get("arm_key") or "")
+    return int(match.group(1)) if match else None
+
+
+def _describe_arm(arm: dict[str, Any], line: int | None) -> str:
+    # "<PARAGRAPH> line N (ELSE arm)" instead of the raw
+    # "PARAGRAPH@expanded-line:col/ARM" key, which is internal
+    # bookkeeping syntax, not something to read off a line.
+    arm_id = (arm.get("arm_key") or "").rsplit("/", 1)[-1] or "?"
+    where = f"line {line}" if line is not None else "an unknown line"
+    return f"{arm.get('parent_proc') or '?'} {where} ({arm_id} branch)"
+
+
+def _scenario_findings(
+    findings: list[dict[str, Any]],
+    scenario_coverage: dict[str, Any] | None,
+    coverage: dict[str, Any] | None,
+) -> None:
+    if not scenario_coverage:
+        return
+    # "missed" here means the *automatic* generator alone could not
+    # construct data for the arm -- not that no test reaches it. Cross
+    # check each arm's real line against the suite's own line coverage
+    # (when available) before calling it a gap: a hand-written case
+    # (a MOVE before the PERFORM, or a mock body) routinely reaches an
+    # arm this generator cannot drive on its own, and that is not
+    # something to flag as unfinished.
+    uncovered_lines = set((coverage or {}).get("uncoveredLines") or [])
+    still_gap: list[tuple[dict[str, Any], int | None]] = []
+    hand_covered: list[tuple[dict[str, Any], int | None]] = []
+    for arm in scenario_coverage.get("details") or []:
+        if arm.get("status") != "missed":
+            continue
+        arm_line = _arm_line(arm)
+        if coverage and arm_line is not None and arm_line not in uncovered_lines:
+            hand_covered.append((arm, arm_line))
+        else:
+            still_gap.append((arm, arm_line))
+
+    # One finding for the whole suite: each listed arm is one line of
+    # its detail, so a program with dozens of unreachable arms does
+    # not bury the findings that need action.
+    if still_gap:
+        total = scenario_coverage.get("total_arms") or len(still_gap)
+        items = [
+            f"{_describe_arm(arm, line)}: {_plain_arm_reason(arm.get('reason'))}"
+            for arm, line in still_gap
+        ]
+        shown = "; ".join(items[:8])
+        more = f"; and {len(still_gap) - 8} more" if len(still_gap) > 8 else ""
+        if coverage:
+            title = (
+                f"{_count(len(still_gap), 'branch')} of {total} never ran: "
+                "no test reaches them and the automatic generator cannot either"
+            )
+        else:
+            # Without a coverage run there is no telling whether the
+            # suite's own cases reach these arms -- say so instead of
+            # claiming they are untested.
+            title = (
+                f"The automatic generator cannot reach "
+                f"{_count(len(still_gap), 'branch')} of {total}; "
+                "run with coverage to see whether your tests do"
+            )
+        _append_finding(
+            findings,
+            "info",
+            "scenario-gap",
+            title,
+            f"{shown}{more}. Set these branches up by hand in the test case "
+            "(MOVE before the PERFORM, or a mock body).",
+            items=items,
+        )
+    if hand_covered and coverage:
+        items = [_describe_arm(arm, line) for arm, line in hand_covered]
+        shown = "; ".join(items[:8])
+        more = f"; and {len(hand_covered) - 8} more" if len(hand_covered) > 8 else ""
+        _append_finding(
+            findings,
+            "info",
+            "scenario-gap-covered-by-hand",
+            f"{_count(len(hand_covered), 'branch')} the automatic generator "
+            "can't reach are covered by your own test cases",
+            f"{shown}{more}. Nothing to do here -- listed so the count "
+            "above doesn't read as unfinished work.",
+            items=items,
+        )
+
+
 def _findings(
     *,
     cases: list[dict[str, Any]],
@@ -1603,255 +1908,46 @@ def _findings(
     program_lines: list[str],
 ) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
-
-    def add(
-        severity: str, category: str, title: str, detail: str = "", **extra: Any
-    ) -> None:
-        findings.append(
-            {
-                "severity": severity,
-                "category": category,
-                "title": title,
-                "detail": detail,
-                **extra,
-            }
-        )
-
     for problem in lint_problems:
         if not problem.startswith("  "):
-            add("high", "refused", "The suite is refused before it can run", problem)
-
+            _append_finding(
+                findings,
+                "high",
+                "refused",
+                "The suite is refused before it can run",
+                problem,
+            )
     for error in run_errors[:1]:
-        add(
+        _append_finding(
+            findings,
             "high",
             "run-failure",
             "The suite did not run: it failed before its test cases started",
             error.strip(),
         )
-
-    label_by_line = {a["line"]: a for a in assertions}
-    for case in cases:
-        if case["status"] == "crashed":
-            add(
-                "high",
-                "test-failure",
-                f"“{case['name']}” crashed",
-                case=case["name"],
-                line=case["line"],
-            )
-        for failure in case["failures"]:
-            assertion = label_by_line.get(failure.get("line"))
-            expected, actual = failure.get("expected"), failure.get("actual")
-            values = (
-                f"expected {expected}, the program produced {actual}"
-                if expected is not None
-                else failure.get("message", "")
-            )
-            if assertion is not None and assertion["label"] == "intent":
-                add(
-                    "high",
-                    "suspected-bug",
-                    f"Possible program bug in “{case['name']}”",
-                    f"{values}. The expected value comes from the program's intent "
-                    f"({assertion['note'] or 'labelled INTENT'}), so the program, "
-                    f"not the test, is the likelier culprit.",
-                    case=case["name"],
-                    line=failure.get("line"),
-                )
-            else:
-                add(
-                    "high",
-                    "test-failure",
-                    f"“{case['name']}” fails",
-                    values,
-                    case=case["name"],
-                    line=failure.get("line"),
-                )
-        if case["status"] == "passed" and case["assertions"]["total"] == 0:
-            add(
-                "medium",
-                "no-assertion",
-                f"“{case['name']}” asserts nothing",
-                "It passes as long as the paragraph runs. Add an EXPECT on what "
-                "it writes or a VERIFY on what it calls.",
-                case=case["name"],
-                line=case["line"],
-            )
-
-    if mutation:
-        for mutant in mutation.get("survivors") or []:
-            line = mutant.get("line")
-            if mutant.get("hint"):
-                add(
-                    "medium",
-                    "untestable-mutant",
-                    f"The test data cannot expose a change at line {line}",
-                    f"{mutant.get('description') or mutant.get('operator')}: "
-                    f"{mutant['hint']}",
-                    line=line,
-                )
-                continue
-            add(
-                "medium",
-                "missing-assertion",
-                f"No test notices a change at line {line}",
-                f"{mutant.get('description') or mutant.get('operator')}: "
-                f"`{(mutant.get('original') or '').strip()}` became "
-                f"`{(mutant.get('mutated') or '').strip()}` and every test still "
-                f"passed.",
-                line=line,
-            )
-
-    for p in paragraphs:
-        if p["unreachable"]:
-            add(
-                "low",
-                "dead-code",
-                f"{p['name']} is never performed",
-                "No test is needed; it is likely dead code worth removing.",
-                line=p["line"],
-            )
-        elif not p["reachedBy"] and cases and not p.get("isLeadingSentences"):
-            add(
-                "medium",
-                "untested-paragraph",
-                f"No test reaches {p['name']}",
-                "Add a TESTCASE that PERFORMs it (or a paragraph that performs it).",
-                line=p["line"],
-            )
-
-    if rules_available:
-        for rule in rules:
-            if not rule["citedBy"]:
-                add(
-                    "low",
-                    "rule-without-intent",
-                    f"{rule['id']} ({rule['kind']} in {rule['procedure']}) has no intent assertion",
-                    f"{rule['condition'] or ''}. Cite it in an `*> INTENT: {rule['id']} ...` "
-                    f"label above the EXPECT that checks it.",
-                    line=rule["line"],
-                )
-
-    unlabelled = [a for a in assertions if a["label"] is None]
-    if unlabelled:
-        add(
-            "low",
-            "unlabelled",
-            (
-                f"{_count(len(unlabelled), 'check')} "
-                f"{'does' if len(unlabelled) == 1 else 'do'} not say where "
-                "the expected value came from"
-            ),
-            "Label each with `*> INTENT: ...` (derived from a rule or the "
-            "developer) or `*> CHARACTERIZATION: ...` (recorded from a run).",
-        )
-
+    _case_findings(findings, cases, assertions)
+    _mutation_findings(findings, mutation)
+    _structure_findings(findings, paragraphs, cases, rules, rules_available, assertions)
     for risk in risks:
         if risk["severity"] in ("high", "medium"):
-            add(
+            _append_finding(
+                findings,
                 risk["severity"],
                 "dialect",
                 f"{risk['code'].replace('_', ' ').title()} at line {risk['line'] or '(copybook)'}",
                 f"{risk['message']} ({risk['detail']})",
                 line=risk["line"],
             )
-
     if coverage and coverage.get("uncoveredLines"):
         lines = coverage["uncoveredLines"]
         shown = ", ".join(str(n) for n in lines[:12])
-        add(
+        _append_finding(
+            findings,
             "low",
             "coverage",
             f"{len(lines)} executable line(s) never ran",
             f"Lines {shown}{'…' if len(lines) > 12 else ''}.",
         )
-
-    if scenario_coverage:
-        # "missed" here means the *automatic* generator alone could not
-        # construct data for the arm -- not that no test reaches it. Cross
-        # check each arm's real line against the suite's own line coverage
-        # (when available) before calling it a gap: a hand-written case
-        # (a MOVE before the PERFORM, or a mock body) routinely reaches an
-        # arm this generator cannot drive on its own, and that is not
-        # something to flag as unfinished.
-        def _arm_line(arm: dict[str, Any]) -> int | None:
-            origin = arm.get("origin") or {}
-            if origin.get("line") is not None:
-                line: int = origin["line"]
-                return line
-            # No copybook expansion happened, so the arm_key's own line
-            # already counts lines in this file -- see stamp_arm_origins.
-            match = re.match(r".*@(\d+):", arm.get("arm_key") or "")
-            return int(match.group(1)) if match else None
-
-        def _describe_arm(arm: dict[str, Any], line: int | None) -> str:
-            # "<PARAGRAPH> line N (ELSE arm)" instead of the raw
-            # "PARAGRAPH@expanded-line:col/ARM" key, which is internal
-            # bookkeeping syntax, not something to read off a line.
-            arm_id = (arm.get("arm_key") or "").rsplit("/", 1)[-1] or "?"
-            where = f"line {line}" if line is not None else "an unknown line"
-            return f"{arm.get('parent_proc') or '?'} {where} ({arm_id} branch)"
-
-        uncovered_lines = set((coverage or {}).get("uncoveredLines") or [])
-        still_gap: list[tuple[dict[str, Any], int | None]] = []
-        hand_covered: list[tuple[dict[str, Any], int | None]] = []
-        for arm in scenario_coverage.get("details") or []:
-            if arm.get("status") != "missed":
-                continue
-            arm_line = _arm_line(arm)
-            if coverage and arm_line is not None and arm_line not in uncovered_lines:
-                hand_covered.append((arm, arm_line))
-            else:
-                still_gap.append((arm, arm_line))
-
-        # One finding for the whole suite: each listed arm is one line of
-        # its detail, so a program with dozens of unreachable arms does
-        # not bury the findings that need action.
-        if still_gap:
-            total = scenario_coverage.get("total_arms") or len(still_gap)
-            items = [
-                f"{_describe_arm(arm, line)}: {_plain_arm_reason(arm.get('reason'))}"
-                for arm, line in still_gap
-            ]
-            shown = "; ".join(items[:8])
-            more = f"; and {len(still_gap) - 8} more" if len(still_gap) > 8 else ""
-            if coverage:
-                title = (
-                    f"{_count(len(still_gap), 'branch')} of {total} never ran: "
-                    "no test reaches them and the automatic generator cannot either"
-                )
-            else:
-                # Without a coverage run there is no telling whether the
-                # suite's own cases reach these arms -- say so instead of
-                # claiming they are untested.
-                title = (
-                    f"The automatic generator cannot reach "
-                    f"{_count(len(still_gap), 'branch')} of {total}; "
-                    "run with coverage to see whether your tests do"
-                )
-            add(
-                "info",
-                "scenario-gap",
-                title,
-                f"{shown}{more}. Set these branches up by hand in the test case "
-                "(MOVE before the PERFORM, or a mock body).",
-                items=items,
-            )
-        if hand_covered and coverage:
-            items = [_describe_arm(arm, line) for arm, line in hand_covered]
-            shown = "; ".join(items[:8])
-            more = (
-                f"; and {len(hand_covered) - 8} more" if len(hand_covered) > 8 else ""
-            )
-            add(
-                "info",
-                "scenario-gap-covered-by-hand",
-                f"{_count(len(hand_covered), 'branch')} the automatic generator "
-                "can't reach are covered by your own test cases",
-                f"{shown}{more}. Nothing to do here -- listed so the count "
-                "above doesn't read as unfinished work.",
-                items=items,
-            )
-
+    _scenario_findings(findings, scenario_coverage, coverage)
     findings.sort(key=lambda f: (_SEVERITY_RANK[f["severity"]], f.get("line") or 0))
     return findings

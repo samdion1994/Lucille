@@ -64,6 +64,20 @@ def _passes(body: list[str], head: str) -> list[Route]:
     return passes
 
 
+def pass_routes(names: list[str]) -> list[Route]:
+    """The route of each pass of the loop `routes` finds, in the order the
+    passes ran (pass 1 first); empty when there is no loop."""
+    count = Counter(names)
+    head = next((name for name in names if count[name] > 1), None)
+    if head is None:
+        return []
+    body = names[names.index(head) :]
+    cut = len(body)
+    while cut and count[body[cut - 1]] == 1:
+        cut -= 1
+    return _passes(body[:cut], head)
+
+
 def routes(names: list[str]) -> tuple[list[str], list[tuple[Route, int]], list[str]]:
     """(start, [(route of one pass of the loop, passes that took it)], end)
     of a paragraph sequence; the routes in the order they first ran."""

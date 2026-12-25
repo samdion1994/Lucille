@@ -132,6 +132,9 @@ This directory contains comprehensive JCL test fixtures designed to cover all ed
   - SET with no value
   - Symbolic parameters in JOB statement
 
+- **simple_proc.jcl** - Simple standalone PROC without `PROC`/`PEND` statements (EXEC and DD only, no JOB card)
+- **standalone_proc.jcl** - Standalone cataloged PROC with symbolic parameters (`PROC`, no JOB card)
+
 - **procedure_edge_cases.jcl** - Procedure scenarios:
   - Simple inline procedures (PROC/PEND)
   - Procedures with parameters

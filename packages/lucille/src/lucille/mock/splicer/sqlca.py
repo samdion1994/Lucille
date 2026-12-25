@@ -38,19 +38,20 @@ import re
 from typing import Any
 
 from lucille.core.lines import split_source_lines
+from lucille.mock._lines import find_inline_comment, strip_inline_comment
 from lucille.mock.analysis.refusal import RefusalReason, check_expansion_warnings
 from lucille.mock.splicer.headers import is_data_division, is_procedure_division
 
 SQLCA_FIELDS = [
     "01  SQLCA.",
     '    05  SQLCAID              PIC X(8)  VALUE "SQLCA   ".',
-    "    05  SQLCABC              PIC S9(9) COMP-5 VALUE 136.",
-    "    05  SQLCODE              PIC S9(9) COMP-5 VALUE 0.",
+    "    05  SQLCABC              PIC S9(9) COMP VALUE 136.",
+    "    05  SQLCODE              PIC S9(9) COMP VALUE 0.",
     "    05  SQLERRM.",
-    "        49  SQLERRML         PIC S9(4) COMP-5 VALUE 0.",
+    "        49  SQLERRML         PIC S9(4) COMP VALUE 0.",
     "        49  SQLERRMC         PIC X(70) VALUE SPACES.",
     "    05  SQLERRP              PIC X(8)  VALUE SPACES.",
-    "    05  SQLERRD              PIC S9(9) COMP-5 OCCURS 6 TIMES.",
+    "    05  SQLERRD              PIC S9(9) COMP OCCURS 6 TIMES.",
     "    05  SQLWARN.",
     "        10  SQLWARN0         PIC X(1)  VALUE SPACE.",
     "        10  SQLWARN1         PIC X(1)  VALUE SPACE.",
@@ -90,30 +91,6 @@ def _in_literal(line: str, position: int) -> bool:
     return quote is not None
 
 
-def _comment_start(line: str) -> int | None:
-    """Index of the first `*>` inline comment marker in `line` that is not
-    inside a string literal, or None if there is none. Everything from that
-    index onward is a COBOL free-form comment, live nowhere -- normalized
-    free-form text only drops *column-7* `*`/`/` full-line comments
-    upstream, so an inline `*>` (including one that starts right after the
-    indicator area, e.g. `      *> EXEC SQL ...`) still reaches this
-    scanner as ordinary text unless this function's caller strips it."""
-    quote: str | None = None
-    index = 0
-    length = len(line)
-    while index < length:
-        character = line[index]
-        if quote is None:
-            if character in "'\"":
-                quote = character
-            elif character == "*" and index + 1 < length and line[index + 1] == ">":
-                return index
-        elif character == quote:
-            quote = None
-        index += 1
-    return None
-
-
 def _search_outside_literals(pattern: re.Pattern[str], line: str) -> Any:
     """First match of `pattern` in `line` that is not inside a string
     literal and not inside a `*>` inline comment, or None -- so
@@ -121,7 +98,7 @@ def _search_outside_literals(pattern: re.Pattern[str], line: str) -> Any:
     "END-EXEC"` never terminates a real one early, and a commented-out
     `*> EXEC SQL ...` / `*> END-EXEC` never starts or ends a block scan
     either."""
-    comment_start = _comment_start(line)
+    comment_start = find_inline_comment(line)
     for match in pattern.finditer(line):
         if comment_start is not None and match.start() >= comment_start:
             continue
@@ -222,7 +199,20 @@ def transform_data_division_exec(
     copybook_paths: list[str] | None = None,
 ) -> tuple[list[str], list[RefusalReason]]:
     """Return (new lines, refusal reasons) for the DATA DIVISION EXEC SQL
-    blocks in already-normalized free-form `lines`.
+    blocks in already-normalized free-form `lines`."""
+    result, _origins, reasons = transform_data_division_exec_with_origins(
+        lines, copybook_paths=copybook_paths
+    )
+    return result, reasons
+
+
+def transform_data_division_exec_with_origins(
+    lines: list[str],
+    origins: list[int | None] | None = None,
+    copybook_paths: list[str] | None = None,
+) -> tuple[list[str], list[int | None], list[RefusalReason]]:
+    """Return (new lines, updated origins, refusal reasons) for the DATA
+    DIVISION EXEC SQL blocks in already-normalized free-form `lines`.
 
     All transforms here replace or comment out WHOLE lines, so a block that
     shares a line with other content -- data-item text before the
@@ -242,6 +232,9 @@ def transform_data_division_exec(
     that re-scanned region refuses instead of resolving (only one level of
     INCLUDE resolution is supported)."""
     result = list(lines)
+    tracked: list[int | None] = (
+        list(origins) if origins is not None else list(range(1, len(lines) + 1))
+    )
     reasons: list[RefusalReason] = []
 
     in_data_division = False
@@ -285,13 +278,20 @@ def transform_data_division_exec(
                 index = end + 1
                 continue
             block = " ".join(
-                " ".join(_strip_inline_comment(result[i]).upper().split())
+                " ".join(strip_inline_comment(result[i]).upper().split())
                 for i in range(index, end + 1)
             )
             nested_include = include_splice_end is not None
             prev_len = len(result)
             index, splice_end = _handle_block(
-                result, index, end, block, reasons, copybook_paths, nested_include
+                result,
+                tracked,
+                index,
+                end,
+                block,
+                reasons,
+                copybook_paths,
+                nested_include,
             )
             include_splice_end = _next_splice_end(
                 include_splice_end, splice_end, len(result) - prev_len
@@ -299,13 +299,7 @@ def transform_data_division_exec(
             continue
         index += 1
 
-    return result, reasons
-
-
-def _strip_inline_comment(line: str) -> str:
-    """`line` up to any inline `*>` comment outside string literals."""
-    comment_at = _comment_start(line)
-    return line if comment_at is None else line[:comment_at]
+    return result, tracked, reasons
 
 
 def _next_splice_end(
@@ -343,7 +337,7 @@ def _shared_line_problem(
                 f"SQL block on its own line(s)"
             ),
         )
-    end_code = _strip_inline_comment(result[end])
+    end_code = strip_inline_comment(result[end])
     trailing = end_code[end_match.end() :].lstrip()
     trailing = trailing.removeprefix(".").strip()
     if trailing:
@@ -361,6 +355,7 @@ def _shared_line_problem(
 
 def _handle_block(
     result: list[str],
+    origins: list[int | None],
     start: int,
     end: int,
     block: str,
@@ -381,6 +376,7 @@ def _handle_block(
             "      *> EXEC SQL INCLUDE SQLCA replaced by lucille-mock-generated SQLCA:"
         ] + [f"       {field}" for field in SQLCA_FIELDS]
         result[start : end + 1] = replacement
+        origins[start : end + 1] = [None] * len(replacement)
         return start + len(replacement), None
 
     if re.search(r"\b(BEGIN|END)\s+DECLARE\s+SECTION\b", block) or re.search(
@@ -417,6 +413,7 @@ def _handle_block(
             f"      *> EXEC SQL INCLUDE {member} replaced by resolved copybook content:"
         ] + resolved_lines
         result[start : end + 1] = replacement
+        origins[start : end + 1] = [None] * len(replacement)
         new_index = start + len(replacement)
         return start, new_index
 

@@ -61,6 +61,9 @@ class TestOkfMaps:
         assert okf.get_okf_files("README.md") == []
         assert okf.get_okf_files("tools/okf_check.py") == []
         assert okf.get_okf_files("design/mock/index.md") == []
+        assert okf.get_okf_files("src/lucille/jcl/AGENTS.md") == []
+        assert okf.get_okf_files("src/lucille/jcl/CLAUDE.md") == []
+        assert okf.get_okf_files("src/lucille/cobol/README.md") == []
 
     @pytest.mark.parametrize("lang", LANGS_WITH_MAPS)
     def test_every_module_of_the_language_is_covered(self, lang: str) -> None:
@@ -97,10 +100,50 @@ class TestOkfMaps:
     def test_mock_is_mapped_by_package_without_the_log(self) -> None:
         # #70: mock changes ask for their page; the log no longer stands in.
         pages = okf.get_okf_files("src/lucille/mock/cli/main.py")
-        assert pages == [".okf/mock/cli.md"]
+        assert pages
+        assert all(p.startswith(".okf/mock/cli") for p in pages)
+        assert ".okf/mock/log.md" not in pages
         assert (
             okf.get_okf_files("src/lucille/mock/_state.py")[0] == ".okf/mock/index.md"
         )
+
+    def test_cli_is_mapped_and_covers_source_and_tests(self) -> None:
+        assert "cli" in okf.LANGUAGES
+        assert okf.get_okf_files("src/lucille/cli/__init__.py") == [".okf/cli/index.md"]
+        assert okf.get_okf_files("tests/cli/test_controller.py") == [
+            ".okf/cli/index.md"
+        ]
+        assert okf.missing_updates("src/lucille/cli/__init__.py", set()) == [
+            ".okf/cli/index.md"
+        ]
+        assert (
+            okf.missing_updates("src/lucille/cli/__init__.py", {".okf/cli/index.md"})
+            == []
+        )
+
+    @pytest.mark.parametrize(
+        ("source", "expected_first"),
+        [
+            ("src/lucille/scan/discover.py", ".okf/scan/extraction.md"),
+            ("src/lucille/scan/store.py", ".okf/scan/storage-and-incremental.md"),
+            ("src/lucille/scan/relations.py", ".okf/scan/flows-metrics-relations.md"),
+            ("src/lucille/workspace/cli/ask.py", ".okf/workspace/cli.md"),
+            (
+                "src/lucille/workspace/floorplan/graph.py",
+                ".okf/workspace/floorplan.md",
+            ),
+            (
+                "src/lucille/workspace/docs/cli.py",
+                ".okf/workspace/docs-testdata-bench.md",
+            ),
+        ],
+    )
+    def test_scan_and_workspace_split_pages_are_mapped(
+        self, source: str, expected_first: str
+    ) -> None:
+        assert okf.get_okf_files(source)[0] == expected_first
+        assert okf.missing_updates(source, set()) == [expected_first]
+        assert okf.missing_updates(source, {expected_first}) == []
 
 
 class TestMissingUpdates:

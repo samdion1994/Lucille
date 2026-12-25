@@ -219,12 +219,57 @@ def test_field_use_named_and_through_a_group(db: Path) -> None:
             " FROM field_metrics WHERE copybook = 'CUSTREC'",
         )
     }
-    # MAINPGM and SUBPGM both name the record. MAINPGM tests CUST-ID and
-    # fills every field with READ INTO; SUBPGM only moves the whole record,
-    # so it reaches the fields through their group.
+    # MAINPGM and SUBPGM both name the record. MAINPGM tests CUST-ID directly
+    # and passes/moves CUSTOMER-RECORD whole; SUBPGM only moves the whole record.
+    # Neither program names CUST-SPARE directly, so both reach it via its group.
     assert rows["CUSTOMER-RECORD"] == (2, 0, 2, 1)
     assert rows["CUST-ID"] == (1, 1, 2, 1)
-    assert rows["CUST-SPARE"] == (1, 1, 2, 1)
+    assert rows["CUST-SPARE"] == (0, 2, 2, 1)
+
+
+def test_call_using_group_counts_unnamed_subordinates_as_via_group(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    _write(root, "lucille.toml", '[cobol.project]\ncopybook_path = ["cpy"]\n')
+    _write(
+        root,
+        "cpy/ORDREC.cpy",
+        (
+            "       01  ORD-REC.\n"
+            "           05  ORD-ID     PIC X(6).\n"
+            "           05  ORD-UNUSED PIC X(4).\n"
+        ),
+    )
+    _write(
+        root,
+        "src/CALLER.cbl",
+        (
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. CALLER.\n"
+            "       DATA DIVISION.\n"
+            "       WORKING-STORAGE SECTION.\n"
+            "       COPY ORDREC.\n"
+            "       PROCEDURE DIVISION.\n"
+            "       MAIN-PARA.\n"
+            "           MOVE '000001' TO ORD-ID\n"
+            "           CALL 'SUB' USING ORD-REC\n"
+            "           STOP RUN.\n"
+        ),
+    )
+    db = tmp_path / "scan.db"
+    scan_repository(root, db, jobs=1)
+    rows = {
+        row[0]: row[1:]
+        for row in _all(
+            db,
+            "SELECT field, programs, via_group FROM field_metrics"
+            " WHERE copybook = 'ORDREC'",
+        )
+    }
+    assert rows["ORD-REC"] == (1, 0)
+    assert rows["ORD-ID"] == (1, 0)
+    assert rows["ORD-UNUSED"] == (0, 1)
 
 
 def test_dataset_touches_follow_the_job(db: Path) -> None:

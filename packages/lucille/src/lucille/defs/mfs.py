@@ -11,7 +11,15 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from ._asm import AsmStatement, OperandValue, as_int, flatten, read_statements
+from ._asm import (
+    AsmStatement,
+    OperandValue,
+    _split_top_level,
+    as_int,
+    flatten,
+    keyword_texts,
+    read_statements,
+)
 
 #: MFS defaults a 3270 Model 2 screen to 24 x 80.
 DEFAULT_SIZE = (24, 80)
@@ -60,12 +68,10 @@ class MfsField:
     @property
     def kind(self) -> str:
         """``input``, ``output``, or ``constant``."""
+        if self.initial is not None or not self.name:
+            return "constant"
         protected = "PROT" in self.attributes or self.div_type == "OUTPUT"
-        if not protected and self.name:
-            return "input"
-        if self.name:
-            return "output"
-        return "constant"
+        return "output" if protected else "input"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -185,12 +191,11 @@ def _dev_size(stmt: AsmStatement) -> tuple[int, int]:
     return DEFAULT_SIZE
 
 
-def _pair_ints(value: OperandValue | None) -> tuple[int | None, int | None, int | None]:
+def _pair_ints(value: OperandValue | None) -> tuple[int | None, int | None]:
     items = flatten(value) if value is not None else []
     row = as_int(items[0]) if len(items) > 0 else None
     col = as_int(items[1]) if len(items) > 1 else None
-    lth = as_int(items[2]) if len(items) > 2 else None
-    return row, col, lth
+    return row, col
 
 
 def _normalize_attrs(
@@ -221,12 +226,49 @@ def _normalize_attrs(
     return attrs, color
 
 
+_QUOTED_LITERAL = re.compile(r"^[CX]?'(.*)'$", re.DOTALL | re.IGNORECASE)
+
+
+def _decode_literal(raw: str) -> str | None:
+    """Decode an MFS literal (``'...'``, ``C'...'``, or ``X'...'`` in cp037)."""
+    text = raw.strip()
+    match = _QUOTED_LITERAL.match(text)
+    if match is None:
+        return None
+    inner = match.group(1)
+    if text[:2].upper() == "X'":
+        try:
+            return bytes.fromhex(inner).decode("cp037")
+        except ValueError:
+            return None
+    return inner.replace("''", "'").replace("&&", "&")
+
+
 def _initial_text(stmt: AsmStatement) -> str | None:
-    if stmt.positional:
-        first = stmt.positional[0]
-        if isinstance(first, str):
-            return first
+    for part in _split_top_level(stmt.operand_text):
+        raw = part.strip()
+        if not raw:
+            continue
+        if raw.startswith(("'", "(")) or "=" not in raw.split("'", 1)[0]:
+            decoded = _decode_literal(raw)
+            if decoded is not None:
+                return decoded
+            break
+    raw_text = keyword_texts(stmt).get("TEXT")
+    if raw_text is not None:
+        decoded = _decode_literal(raw_text)
+        if decoded is not None:
+            return decoded
     return stmt.text("TEXT")
+
+
+def _is_cursor_pos(page: MfsPage, row: int | None, col: int | None) -> bool:
+    return (
+        page.cursor is not None
+        and row is not None
+        and col is not None
+        and page.cursor == (row, col)
+    )
 
 
 class _MfsBuilder:
@@ -235,38 +277,66 @@ class _MfsBuilder:
         self.fmt: MfsFormat | None = None
         self.page: MfsPage | None = None
         self.div_type = "INOUT"
+        self.dev_rows = DEFAULT_SIZE[0]
+        self.dev_columns = DEFAULT_SIZE[1]
+        self.has_dev = False
+
+    def warn(self, stmt: AsmStatement, message: str) -> None:
+        self.result.warnings.append({"line": stmt.line, "message": message})
 
     def fmt_start(self, stmt: AsmStatement) -> None:
         if not stmt.name:
+            self.fmt = None
+            self.page = None
+            self.div_type = "INOUT"
+            self.dev_rows, self.dev_columns = DEFAULT_SIZE
+            self.has_dev = False
+            self.warn(stmt, "FMT without a format name")
             return
         self.fmt = MfsFormat(name=stmt.name.upper(), line=stmt.line)
         self.result.formats.append(self.fmt)
         self.page = None
         self.div_type = "INOUT"
+        self.dev_rows, self.dev_columns = DEFAULT_SIZE
+        self.has_dev = False
 
     def fmt_end(self, _stmt: AsmStatement) -> None:
         self.fmt = None
         self.page = None
+        self.div_type = "INOUT"
+        self.dev_rows, self.dev_columns = DEFAULT_SIZE
+        self.has_dev = False
 
     def dev_stmt(self, stmt: AsmStatement) -> None:
         if self.fmt is None:
+            self.warn(stmt, "DEV outside a FMT")
             return
         rows, cols = _dev_size(stmt)
-        self.fmt.rows = rows
-        self.fmt.columns = cols
+        self.dev_rows = rows
+        self.dev_columns = cols
+        if not self.has_dev:
+            self.fmt.rows = rows
+            self.fmt.columns = cols
+            self.has_dev = True
+        self.page = None
+        self.div_type = "INOUT"
 
     def div_stmt(self, stmt: AsmStatement) -> None:
+        if self.fmt is None:
+            self.warn(stmt, "DIV outside a FMT")
+            return
         self.div_type = (stmt.text("TYPE") or "INOUT").upper()
 
     def dpage_stmt(self, stmt: AsmStatement) -> None:
         if self.fmt is None:
+            self.warn(stmt, "DPAGE outside a FMT")
             return
-        r, c, _ = _pair_ints(stmt.keyword("CURSOR"))
+        r, c = _pair_ints(stmt.keyword("CURSOR"))
         cursor = (r, c) if r is not None and c is not None else None
         self.page = MfsPage(
             name=(stmt.name or self.fmt.name).upper(),
-            rows=self.fmt.rows,
-            columns=self.fmt.columns,
+            rows=self.dev_rows,
+            columns=self.dev_columns,
             line=stmt.line,
             cursor=cursor,
         )
@@ -274,27 +344,24 @@ class _MfsBuilder:
 
     def dfld_stmt(self, stmt: AsmStatement) -> None:
         if self.fmt is None:
+            self.warn(stmt, "DFLD outside a FMT")
             return
         if self.page is None:
             self.page = MfsPage(
                 name=self.fmt.name,
-                rows=self.fmt.rows,
-                columns=self.fmt.columns,
+                rows=self.dev_rows,
+                columns=self.dev_columns,
                 line=self.fmt.line,
             )
             self.fmt.pages.append(self.page)
-        row, col, pos_lth = _pair_ints(stmt.keyword("POS"))
+        row, col = _pair_ints(stmt.keyword("POS"))
         initial = _initial_text(stmt)
-        lth = as_int(stmt.keyword("LTH")) or pos_lth
+        lth = as_int(stmt.keyword("LTH"))
         if lth is None and initial is not None:
             lth = len(initial)
-        is_cursor = (
-            self.page.cursor is not None
-            and row is not None
-            and col is not None
-            and self.page.cursor == (row, col)
-        )
-        attrs, color = _normalize_attrs(stmt, is_cursor)
+        attrs, color = _normalize_attrs(stmt, _is_cursor_pos(self.page, row, col))
+        if initial is not None and "PROT" not in attrs:
+            attrs.append("PROT")
         self.page.fields.append(
             MfsField(
                 name=stmt.name.upper() if stmt.name else None,
@@ -311,6 +378,7 @@ class _MfsBuilder:
 
     def msg_stmt(self, stmt: AsmStatement) -> None:
         if not stmt.name:
+            self.warn(stmt, "MSG without a message name")
             return
         sor = flatten(stmt.keyword("SOR") or [])
         fmt_name = sor[0].upper() if sor else None

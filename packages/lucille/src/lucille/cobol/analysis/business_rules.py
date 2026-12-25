@@ -331,6 +331,20 @@ class BusinessRule:
             "in_dead_code": self.in_dead_code,
         }
 
+    def _format_branch_lines(self) -> list[str]:
+        lines = [f"  {self.statement:<9} {self.condition}"]
+        for branch in self.branches:
+            label = branch.label
+            if branch.condition and label not in ("THEN", "ELSE"):
+                label = f"{label} {branch.condition}"
+            lines.append(f"  {label}")
+            if not branch.actions:
+                lines.append("            (no action)")
+            for action in branch.actions:
+                suffix = f"  -> {action.rule_id}" if action.rule_id else ""
+                lines.append(f"            {action.text}{suffix}")
+        return lines
+
     def to_text(self) -> str:
         """A readable IF/THEN/ELSE-shaped rendering of this one rule."""
         where = f"{self.procedure}"
@@ -355,17 +369,7 @@ class BusinessRule:
         if self.formula is not None:
             lines.append(f"  compute   {self.formula}")
         else:
-            lines.append(f"  {self.statement:<9} {self.condition}")
-            for branch in self.branches:
-                label = branch.label
-                if branch.condition and label not in ("THEN", "ELSE"):
-                    label = f"{label} {branch.condition}"
-                lines.append(f"  {label}")
-                if not branch.actions:
-                    lines.append("            (no action)")
-                for action in branch.actions:
-                    suffix = f"  -> {action.rule_id}" if action.rule_id else ""
-                    lines.append(f"            {action.text}{suffix}")
+            lines.extend(self._format_branch_lines())
         if self.inputs:
             lines.append(f"  inputs    {', '.join(self.inputs)}")
         if self.outputs:
@@ -491,6 +495,40 @@ class BusinessRuleExtractor:
         #: Every procedure of the PROCEDURE DIVISION, in source order.
         self._procedures = ProcedureIndex([])
 
+    @staticmethod
+    def _prune_excluded_action_links(
+        kept: list[BusinessRule], kept_ids: set[int]
+    ) -> None:
+        # A reference to an excluded rule would dangle: the action stays, the
+        # link goes.
+        for rule in kept:
+            for branch in rule.branches:
+                for action in branch.actions:
+                    if action.rule is not None and id(action.rule) not in kept_ids:
+                        action.rule = None
+
+    def _populate_reached_via(
+        self, kept: list[BusinessRule], kept_ids: set[int]
+    ) -> None:
+        # A rule's own procedure is looked up, not resolved as a reference:
+        # a paragraph outside any section has no section to narrow by.
+        own_key = {
+            (entry.name, entry.section): entry.key
+            for entry in self._procedures.entries
+            if entry.procedure_type == "PARAGRAPH"
+        }
+        rule_keys = {
+            id(rule): own_key.get((rule.procedure, rule.section)) for rule in kept
+        }
+        for procedure, source, label in self._invocations:
+            if id(source) not in kept_ids:
+                continue
+            for rule in kept:
+                if procedure in (rule_keys[id(rule)], rule.section):
+                    via = f"{source.rule_id} {label}"
+                    if via not in rule.reached_via:
+                        rule.reached_via.append(via)
+
     def analyze(self, ast: CobolProgram) -> BusinessRuleReport:
         """Extract the business rules of *ast* (one program unit)."""
         self._declared = set()
@@ -528,32 +566,8 @@ class BusinessRuleExtractor:
         for index, rule in enumerate(kept, start=1):
             rule.rule_id = f"BR-{index:03d}"
         kept_ids = {id(rule) for rule in kept}
-        # A reference to an excluded rule would dangle: the action stays, the
-        # link goes.
-        for rule in kept:
-            for branch in rule.branches:
-                for action in branch.actions:
-                    if action.rule is not None and id(action.rule) not in kept_ids:
-                        action.rule = None
-
-        # A rule's own procedure is looked up, not resolved as a reference:
-        # a paragraph outside any section has no section to narrow by.
-        own_key = {
-            (entry.name, entry.section): entry.key
-            for entry in self._procedures.entries
-            if entry.procedure_type == "PARAGRAPH"
-        }
-        rule_keys = {
-            id(rule): own_key.get((rule.procedure, rule.section)) for rule in kept
-        }
-        for procedure, source, label in self._invocations:
-            if id(source) not in kept_ids:
-                continue
-            for rule in kept:
-                if procedure in (rule_keys[id(rule)], rule.section):
-                    via = f"{source.rule_id} {label}"
-                    if via not in rule.reached_via:
-                        rule.reached_via.append(via)
+        self._prune_excluded_action_links(kept, kept_ids)
+        self._populate_reached_via(kept, kept_ids)
 
         report.rules = kept
         used = sorted({name for rule in kept for name in rule.condition_names})
@@ -589,10 +603,9 @@ class BusinessRuleExtractor:
                     if index_name:
                         self._declared.add(index_name.upper())
 
-    def _collect_technical_items(self, ast: CobolProgram) -> None:
-        technical: set[str] = {
-            name for name in self._declared if _TECHNICAL_NAME_RE.search(name)
-        }
+    def _collect_ast_technical_names(
+        self, ast: CobolProgram, technical: set[str]
+    ) -> None:
         inner = _contained_node_ids(ast)
         for node in ast.traverse_depth_first():
             if id(node) in inner:
@@ -607,6 +620,8 @@ class BusinessRuleExtractor:
                     for name, role in self._statement_names(stmt):
                         if role in _OUTPUT_ROLES:
                             technical.add(name)
+
+    def _propagate_technical_condition_names(self, technical: set[str]) -> None:
         # A technical item's condition names are technical, and a technical
         # condition name's item (and its sibling names) are too.
         for name, (_cond, parent) in self._condition_names.items():
@@ -615,6 +630,13 @@ class BusinessRuleExtractor:
         for name, (_cond, parent) in self._condition_names.items():
             if parent.name.upper() in technical:
                 technical.add(name)
+
+    def _collect_technical_items(self, ast: CobolProgram) -> None:
+        technical: set[str] = {
+            name for name in self._declared if _TECHNICAL_NAME_RE.search(name)
+        }
+        self._collect_ast_technical_names(ast, technical)
+        self._propagate_technical_condition_names(technical)
         # The EXEC DLI DIB* fields are special registers but status fields
         # a program branches on for business outcomes, like a CICS RESP
         # field ("GE -> CUSTOMER NOT FOUND"), so they stay business (#311).
@@ -692,6 +714,75 @@ class BusinessRuleExtractor:
                 self._walk(nested, procedure, section, guards, owner)
         return actions
 
+    def _evaluate_arms(
+        self, stmt: EvaluateStatement
+    ) -> tuple[str, list[tuple[str, str, list[CobolStatement]]]]:
+        subjects = [self._subject_text(s) for s in stmt.subjects]
+        condition = " ALSO ".join(subjects)
+        arms: list[tuple[str, str, list[CobolStatement]]] = []
+        seen: list[str] = []
+        # Stacked WHENs (``WHEN 'A' WHEN 'B' stmt``) are one arm whose
+        # condition is either phrase's, not an empty 'A' arm.
+        for group in stmt.when_groups():
+            texts = [self._when_text(subjects, clause) for clause in group]
+            seen.extend(texts)
+            text = " OR ".join(
+                f"({t})" if len(texts) > 1 and _BOOL_WORD_RE.search(t) else t
+                for t in texts
+            )
+            arms.append(("WHEN", text, group[-1].statements))
+        if stmt.default_when is not None:
+            other = " AND ".join(_negate(text) for text in seen) or "TRUE"
+            arms.append(("WHEN OTHER", other, stmt.default_when.statements))
+        return condition, arms
+
+    def _search_arms(
+        self, stmt: SearchStatement
+    ) -> tuple[str, list[tuple[str, str, list[CobolStatement]]]]:
+        arms: list[tuple[str, str, list[CobolStatement]]] = []
+        seen: list[str] = []
+        for when in stmt.when_clauses:
+            self._raw_conditions = True
+            text = _tidy(str(when.get("condition") or ""))
+            seen.append(text)
+            arms.append(("WHEN", text, list(when.get("statements") or [])))
+        if stmt.at_end_clause:
+            other = " AND ".join(_negate(text) for text in seen) or "TRUE"
+            arms.append(("AT END", other, stmt.at_end_clause))
+        return stmt.table_name or "", arms
+
+    def _decision_arms(
+        self, stmt: IfStatement | EvaluateStatement | SearchStatement
+    ) -> tuple[str, list[tuple[str, str, list[CobolStatement]]]]:
+        if isinstance(stmt, IfStatement):
+            condition = _tidy(render_condition_text(stmt.condition))
+            arms: list[tuple[str, str, list[CobolStatement]]] = [
+                ("THEN", condition, stmt.then_statements)
+            ]
+            if stmt.else_statements:
+                arms.append(("ELSE", _negate(condition), stmt.else_statements))
+            return condition, arms
+        if isinstance(stmt, EvaluateStatement):
+            return self._evaluate_arms(stmt)
+        return self._search_arms(stmt)
+
+    def _collect_decision_io(
+        self, rule: BusinessRule, own: list[tuple[str, str]]
+    ) -> tuple[set[str], set[str], set[str]]:
+        inputs = {name for name, role in own if role in _INPUT_ROLES}
+        outputs = {name for name, role in own if role in _OUTPUT_ROLES}
+        tested = set(inputs)
+        for branch in rule.branches:
+            for action in branch.actions:
+                if action.rule is not None:
+                    continue
+                for name, role in self._action_names(action):
+                    if role in _INPUT_ROLES:
+                        inputs.add(name)
+                    if role in _OUTPUT_ROLES:
+                        outputs.add(name)
+        return inputs, outputs, tested
+
     def _decision(
         self,
         stmt: IfStatement | EvaluateStatement | SearchStatement,
@@ -709,42 +800,7 @@ class BusinessRuleExtractor:
             guards=list(guards),
         )
         self._rules.append(rule)
-        arms: list[tuple[str, str, list[CobolStatement]]] = []
-
-        if isinstance(stmt, IfStatement):
-            condition = _tidy(render_condition_text(stmt.condition))
-            rule.condition = condition
-            arms.append(("THEN", condition, stmt.then_statements))
-            if stmt.else_statements:
-                arms.append(("ELSE", _negate(condition), stmt.else_statements))
-        elif isinstance(stmt, EvaluateStatement):
-            subjects = [self._subject_text(s) for s in stmt.subjects]
-            rule.condition = " ALSO ".join(subjects)
-            seen: list[str] = []
-            # Stacked WHENs (``WHEN 'A' WHEN 'B' stmt``) are one arm whose
-            # condition is either phrase's, not an empty 'A' arm.
-            for group in stmt.when_groups():
-                texts = [self._when_text(subjects, clause) for clause in group]
-                seen.extend(texts)
-                text = " OR ".join(
-                    f"({t})" if len(texts) > 1 and _BOOL_WORD_RE.search(t) else t
-                    for t in texts
-                )
-                arms.append(("WHEN", text, group[-1].statements))
-            if stmt.default_when is not None:
-                other = " AND ".join(_negate(text) for text in seen) or "TRUE"
-                arms.append(("WHEN OTHER", other, stmt.default_when.statements))
-        else:
-            rule.condition = stmt.table_name or ""
-            seen = []
-            for when in stmt.when_clauses:
-                self._raw_conditions = True
-                text = _tidy(str(when.get("condition") or ""))
-                seen.append(text)
-                arms.append(("WHEN", text, list(when.get("statements") or [])))
-            if stmt.at_end_clause:
-                other = " AND ".join(_negate(text) for text in seen) or "TRUE"
-                arms.append(("AT END", other, stmt.at_end_clause))
+        rule.condition, arms = self._decision_arms(stmt)
 
         own = self._statement_names(stmt)
         for label, condition, body in arms:
@@ -761,18 +817,7 @@ class BusinessRuleExtractor:
                 (rule, arm),
             )
 
-        inputs = {name for name, role in own if role in _INPUT_ROLES}
-        outputs = {name for name, role in own if role in _OUTPUT_ROLES}
-        tested = set(inputs)
-        for branch in rule.branches:
-            for action in branch.actions:
-                if action.rule is not None:
-                    continue
-                for name, role in self._action_names(action):
-                    if role in _INPUT_ROLES:
-                        inputs.add(name)
-                    if role in _OUTPUT_ROLES:
-                        outputs.add(name)
+        inputs, outputs, tested = self._collect_decision_io(rule, own)
         self._finish(rule, inputs, outputs)
 
         if (
@@ -865,30 +910,43 @@ class BusinessRuleExtractor:
                     reasons.append(reason)
         return reasons
 
+    @staticmethod
+    def _error_target(targets: list[str]) -> str | None:
+        for target in targets:
+            if _words(target.split("(")[0]) & _ERROR_NAME_WORDS:
+                return target.upper()
+        return None
+
+    @classmethod
+    def _move_error_signal(cls, stmt: MoveStatement, label: str) -> str | None:
+        source = stmt.source or ""
+        if source[:1] in ("'", '"') and _ERROR_LITERAL_RE.search(source):
+            return f"validation: {label} moves an error message ({source})"
+        target = cls._error_target(stmt.targets)
+        if target is not None:
+            return f"validation: {label} writes {target}"
+        return None
+
     def _error_signal(self, action: RuleAction, label: str) -> str | None:
         stmt = action.node
         if stmt is None:
             return None
         if isinstance(stmt, MoveStatement):
-            source = stmt.source or ""
-            if source[:1] in ("'", '"') and _ERROR_LITERAL_RE.search(source):
-                return f"validation: {label} moves an error message ({source})"
-            for target in stmt.targets:
-                if _words(target.split("(")[0]) & _ERROR_NAME_WORDS:
-                    return f"validation: {label} writes {target.upper()}"
+            return self._move_error_signal(stmt, label)
         if isinstance(stmt, SetStatement):
-            for target in stmt.targets:
-                if _words(target.split("(")[0]) & _ERROR_NAME_WORDS:
-                    return f"validation: {label} sets {target.upper()}"
+            target = self._error_target(stmt.targets)
+            return f"validation: {label} sets {target}" if target is not None else None
         if isinstance(stmt, (PerformStatement, GoStatement)):
             procedure = self._invoked_procedure(stmt)
             if procedure and _words(procedure) & _ERROR_PROCEDURE_WORDS:
                 verb = "performs" if isinstance(stmt, PerformStatement) else "goes to"
                 return f"validation: {label} {verb} {procedure}"
+            return None
         if isinstance(stmt, CallStatement):
             program = (stmt.called_program or "").strip("'\"").upper()
             if program in _ABEND_PROGRAMS or is_abend_program(program):
                 return f"validation: {label} calls {program}"
+            return None
         if isinstance(stmt, DisplayStatement):
             for item in stmt.display_items:
                 if item[:1] in ("'", '"') and _ERROR_LITERAL_RE.search(item):
@@ -1131,7 +1189,7 @@ class BusinessRuleExtractor:
     def _statement_text(self, stmt: CobolStatement) -> str:
         return _tidy(self._raw_statement_text(stmt))
 
-    def _raw_statement_text(self, stmt: CobolStatement) -> str:
+    def _format_data_statement_text(self, stmt: CobolStatement) -> str | None:
         if isinstance(stmt, MoveStatement):
             corr = "CORRESPONDING " if stmt.is_corresponding else ""
             return f"MOVE {corr}{stmt.source or ''} TO {', '.join(stmt.targets)}"
@@ -1141,6 +1199,30 @@ class BusinessRuleExtractor:
             return _arithmetic_cobol_text(stmt)
         if isinstance(stmt, SetStatement):
             return _set_text(stmt)
+        if isinstance(stmt, DisplayStatement):
+            return f"DISPLAY {' '.join(stmt.display_items)}"
+        if isinstance(stmt, StringStatement):
+            # A literal source arrives quoted, as DISPLAY's items do.
+            return f"STRING {' '.join(stmt.operands)} INTO {stmt.into_target or ''}"
+        if isinstance(stmt, UnstringStatement):
+            receivers = [str(t.get("target", "")) for t in stmt.into_targets]
+            return f"UNSTRING {stmt.source_operand or ''} INTO {' '.join(receivers)}"
+        return None
+
+    @staticmethod
+    def _format_call_text(stmt: CallStatement) -> str:
+        program = stmt.called_program or ""
+        if not stmt.is_dynamic and program[:1] not in ("'", '"'):
+            program = f"'{program}'"
+        text = f"CALL {program}"
+        names = [p.name for p in stmt.using_parameters if p.name]
+        if names:
+            text += f" USING {', '.join(names)}"
+        if stmt.returning_parameter:
+            text += f" RETURNING {stmt.returning_parameter}"
+        return text
+
+    def _format_control_statement_text(self, stmt: CobolStatement) -> str | None:
         if isinstance(stmt, IfStatement):
             return f"IF {render_condition_text(stmt.condition)}"
         if isinstance(stmt, EvaluateStatement):
@@ -1157,27 +1239,14 @@ class BusinessRuleExtractor:
                 text += f" DEPENDING ON {stmt.depending_on_variable}"
             return text
         if isinstance(stmt, CallStatement):
-            program = stmt.called_program or ""
-            if not stmt.is_dynamic and program[:1] not in ("'", '"'):
-                program = f"'{program}'"
-            text = f"CALL {program}"
-            names = [p.name for p in stmt.using_parameters if p.name]
-            if names:
-                text += f" USING {', '.join(names)}"
-            if stmt.returning_parameter:
-                text += f" RETURNING {stmt.returning_parameter}"
-            return text
-        if isinstance(stmt, DisplayStatement):
-            return f"DISPLAY {' '.join(stmt.display_items)}"
+            return self._format_call_text(stmt)
         if isinstance(stmt, StopStatement):
             stop_type = getattr(stmt, "stop_type", None) or ""
             return f"STOP {stop_type}"
-        if isinstance(stmt, StringStatement):
-            # A literal source arrives quoted, as DISPLAY's items do.
-            return f"STRING {' '.join(stmt.operands)} INTO {stmt.into_target or ''}"
-        if isinstance(stmt, UnstringStatement):
-            receivers = [str(t.get("target", "")) for t in stmt.into_targets]
-            return f"UNSTRING {stmt.source_operand or ''} INTO {' '.join(receivers)}"
+        return None
+
+    @staticmethod
+    def _format_exec_or_fallback_text(stmt: CobolStatement) -> str:
         sql_text = getattr(stmt, "sql_text", None)
         if isinstance(sql_text, str) and sql_text.strip():
             return f"EXEC SQL {sql_text}"
@@ -1192,6 +1261,15 @@ class BusinessRuleExtractor:
             return f"EXEC DLI {stmt.ims_command}"
         operands = " ".join(str(op) for op in stmt.operands)
         return f"{stmt.statement_type.replace('_', ' ')} {operands}"
+
+    def _raw_statement_text(self, stmt: CobolStatement) -> str:
+        data_text = self._format_data_statement_text(stmt)
+        if data_text is not None:
+            return data_text
+        control_text = self._format_control_statement_text(stmt)
+        if control_text is not None:
+            return control_text
+        return self._format_exec_or_fallback_text(stmt)
 
     def _formula(self, stmt: CobolStatement) -> str:
         if isinstance(stmt, ComputeStatement):

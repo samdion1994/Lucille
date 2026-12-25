@@ -295,6 +295,97 @@ def _checked_runs(suite: MockTestSuite, key: str) -> list[tuple[str, MockTestCas
     return runs
 
 
+def _unsupported_site_reason(where: str, site: BoundarySite) -> RefusalReason:
+    if site.label in _UNSUPPORTED_SITE_CODES:
+        code = _UNSUPPORTED_SITE_CODES[site.label][0]
+    elif site.label == "dynamic CALL":
+        code = "DYNAMIC_CALL"
+    else:
+        code = "UNSUPPORTED_SORT_MERGE"
+    return RefusalReason(
+        code=code,
+        message=(
+            f"{where} line {site.line} (paragraph "
+            f"'{site.paragraph_name}'): {site.label} has no "
+            f"mock category, so the program cannot run in "
+            f"a test"
+        ),
+    )
+
+
+def _site_layout_reason(where: str, site: BoundarySite) -> RefusalReason | None:
+    if site.nested and site.span is None:
+        return RefusalReason(
+            code="UNSUPPORTED_NESTED_MOCK_TARGET",
+            message=(
+                f"{where} line {site.line}: the {site.label} is "
+                f"nested where it cannot be spliced"
+                + (f" ({site.unspliceable_reason})" if site.unspliceable_reason else "")
+            ),
+        )
+    if not site.nested and site.unspliceable_reason:
+        return RefusalReason(
+            code="UNSUPPORTED_MOCK_TARGET_LAYOUT",
+            message=(
+                f"{where} line {site.line}: the {site.label} "
+                f"{site.unspliceable_reason} -- put the statement "
+                f"on its own line(s)"
+            ),
+        )
+    return None
+
+
+def _check_real_site(
+    where: str,
+    label: str,
+    case: MockTestCase,
+    site: BoundarySite,
+    prepared: PreparedReal,
+    suggest_fix: FixSuggester | None,
+    reported: set[tuple[str, int]],
+) -> RefusalReason | None:
+    matches = matching_directives(case.mocks, site)
+    if site.category is None:
+        # CANCEL, STOP RUN, GOBACK, EXIT PROGRAM run as written in a
+        # real program (STOP RUN is warned about in prepare); the
+        # rest has no mock category, so the program cannot run.
+        if site.label in _RUNS_AS_WRITTEN or (site.label, site.line) in reported:
+            return None
+        reported.add((site.label, site.line))
+        return _unsupported_site_reason(where, site)
+    if len(matches) > 1:
+        return RefusalReason(
+            code="AMBIGUOUS_MOCK",
+            message=(
+                f"{label}: {where} line {site.line} "
+                f"is matched by " + ", ".join(d.describe() for d in matches)
+            ),
+        )
+    if not matches:
+        snippet = (
+            suggest_fix(site, prepared.surface, prepared.file_status_fields)
+            if suggest_fix is not None
+            else None
+        )
+        code = _UNMOCKED_CODES.get(site.category, _UNMOCKED_FILE_OP_CODE)
+        return RefusalReason(
+            code=code,
+            message=(
+                f"{label} runs the {where}, but "
+                f"its {site.label} at line {site.line} (paragraph "
+                f"'{site.paragraph_name}') is not mocked -- a real "
+                f"program runs only with every boundary it has "
+                f"answered"
+            ),
+            suggested_fix=snippet,
+        )
+    if all(d.real_file is not None for d in matches):
+        # USE REAL FILE: the statement runs as written, nothing is
+        # spliced, so its layout does not matter.
+        return None
+    return _site_layout_reason(where, site)
+
+
 def check_real_program(
     prepared: PreparedReal,
     suite: MockTestSuite,
@@ -309,95 +400,11 @@ def check_real_program(
     reported: set[tuple[str, int]] = set()
     for label, case in _checked_runs(suite, prepared.spec.key):
         for site in prepared.surface.boundary_sites:
-            matches = matching_directives(case.mocks, site)
-            if site.category is None:
-                # CANCEL, STOP RUN, GOBACK, EXIT PROGRAM run as written in a
-                # real program (STOP RUN is warned about in prepare); the
-                # rest has no mock category, so the program cannot run.
-                if site.label in _RUNS_AS_WRITTEN:
-                    continue
-                if (site.label, site.line) not in reported:
-                    reported.add((site.label, site.line))
-                    if site.label in _UNSUPPORTED_SITE_CODES:
-                        code = _UNSUPPORTED_SITE_CODES[site.label][0]
-                    elif site.label == "dynamic CALL":
-                        code = "DYNAMIC_CALL"
-                    else:
-                        code = "UNSUPPORTED_SORT_MERGE"
-                    reasons.append(
-                        RefusalReason(
-                            code=code,
-                            message=(
-                                f"{where} line {site.line} (paragraph "
-                                f"'{site.paragraph_name}'): {site.label} has no "
-                                f"mock category, so the program cannot run in "
-                                f"a test"
-                            ),
-                        )
-                    )
-                continue
-            if len(matches) > 1:
-                reasons.append(
-                    RefusalReason(
-                        code="AMBIGUOUS_MOCK",
-                        message=(
-                            f"{label}: {where} line {site.line} "
-                            f"is matched by " + ", ".join(d.describe() for d in matches)
-                        ),
-                    )
-                )
-                continue
-            if not matches:
-                snippet = (
-                    suggest_fix(site, prepared.surface, prepared.file_status_fields)
-                    if suggest_fix is not None
-                    else None
-                )
-                code = _UNMOCKED_CODES.get(site.category, _UNMOCKED_FILE_OP_CODE)
-                reasons.append(
-                    RefusalReason(
-                        code=code,
-                        message=(
-                            f"{label} runs the {where}, but "
-                            f"its {site.label} at line {site.line} (paragraph "
-                            f"'{site.paragraph_name}') is not mocked -- a real "
-                            f"program runs only with every boundary it has "
-                            f"answered"
-                        ),
-                        suggested_fix=snippet,
-                    )
-                )
-                continue
-            if all(d.real_file is not None for d in matches):
-                # USE REAL FILE: the statement runs as written, nothing is
-                # spliced, so its layout does not matter.
-                continue
-            if site.nested and site.span is None:
-                reasons.append(
-                    RefusalReason(
-                        code="UNSUPPORTED_NESTED_MOCK_TARGET",
-                        message=(
-                            f"{where} line {site.line}: the {site.label} is "
-                            f"nested where it cannot be spliced"
-                            + (
-                                f" ({site.unspliceable_reason})"
-                                if site.unspliceable_reason
-                                else ""
-                            )
-                        ),
-                    )
-                )
-            elif not site.nested and site.unspliceable_reason:
-                reasons.append(
-                    RefusalReason(
-                        code="UNSUPPORTED_MOCK_TARGET_LAYOUT",
-                        message=(
-                            f"{where} line {site.line}: the {site.label} "
-                            f"{site.unspliceable_reason} -- put the statement "
-                            f"on its own line(s)"
-                        ),
-                    )
-                )
+            reason = _check_real_site(
+                where, label, case, site, prepared, suggest_fix, reported
+            )
+            if reason is not None:
+                reasons.append(reason)
     return _dedupe(reasons)
 
 

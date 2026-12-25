@@ -193,18 +193,21 @@ def test_setup_help_documents_rebuild_flag(capsys):
     help_text = " ".join(setup_parser.format_help().split())
     assert "--rebuild" in help_text
     assert "force a fresh image build" in help_text
-    # Nothing is downloaded: the help names what to install instead.
-    assert "download GnuCOBOL" not in help_text
-    assert "superbol.eu/en/resources/windows-aio-40" in help_text
+    assert "re-downloading the pinned native GnuCOBOL tree" in help_text
+    assert "Linux x64/arm64" in help_text
+    assert "Windows" in help_text
+    assert "brew install gnucobol" in help_text
+    assert "Nothing is downloaded" not in help_text
 
 
 def test_top_level_help_groups_commands(capsys):
     from lucille.mock.cli.main import build_parser
 
     help_text = build_parser().format_help()
-    assert "Everyday:" in help_text
-    assert "Diagnosing a failure:" in help_text
-    assert "Advanced:" in help_text
+    assert "commands:" in help_text
+    assert "More: generate, lint" in help_text
+    assert "Quick start:" in help_text
+    assert "none yet" not in help_text
 
 
 def test_per_pair_report_path_keeps_same_stem_suites_apart(tmp_path):

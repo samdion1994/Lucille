@@ -877,6 +877,46 @@ class PerformStatementParser(IStatementParser):
                 by_implied=by_implied,
             )
 
+    @staticmethod
+    def _is_until_condition_boundary(
+        stream: ITokenStream,
+        token: Token,
+        *,
+        for_varying: bool,
+        stop_on_stmt_keywords: bool,
+        verb_column: int | None,
+    ) -> bool:
+        """True when *token* terminates an UNTIL condition without being consumed."""
+        # Any scope terminator (END-IF, END-EVALUATE, END-PERFORM, ...) closes
+        # an enclosing statement, never the condition.
+        # keyword_upper: UNTIL X = "END-IF" compares against a literal.
+        word = keyword_upper(token)
+        if word in SCOPE_TERMINATORS:
+            return True
+        # AFTER starts the next dimension of a PERFORM VARYING ... AFTER
+        # loop — stop without consuming so the whole AFTER phrase isn't
+        # absorbed into the condition string. Only applies in the
+        # VARYING context (for_varying=True): a plain PERFORM UNTIL has
+        # no AFTER clause of its own, so gating this on for_varying
+        # avoids truncating a condition that happens to reference an
+        # AFTER-named identifier or reserved word elsewhere.
+        if for_varying and word == "AFTER":
+            return True
+        if token.type in STATEMENT_TOKEN_TYPES:
+            return True
+        if ends_at_paragraph_header(stream, verb_column):
+            return True
+        if starts_negative_handler_phrase(stream):
+            # An enclosing READ's ``NOT AT END`` (CALL's ``NOT ON
+            # EXCEPTION``, ...) ends this PERFORM, not the condition.
+            return True
+        return bool(
+            stop_on_stmt_keywords
+            and token.type == TokenType.IDENTIFIER
+            and token.value
+            and token.value.upper() in STATEMENT_KEYWORDS
+        )
+
     def _collect_until_condition_tokens(
         self,
         stream: ITokenStream,
@@ -896,48 +936,24 @@ class PerformStatementParser(IStatementParser):
             token = stream.peek()
             if not token:
                 break
-            if token.type in _UNTIL_LAYOUT_TOKEN_TYPES:
+            if token.type in _UNTIL_LAYOUT_TOKEN_TYPES or is_bare_separator(
+                token, paren_depth
+            ):
+                # A separator comma/semicolon is a space (#386).
                 stream.consume()
                 continue
-            # A separator comma/semicolon is a space (#386).
-            if is_bare_separator(token, paren_depth):
-                stream.consume()
-                continue
-            if token.type == TokenType.PERIOD:
-                break
-            if token.type == TokenType.END_PERFORM:
+            if token.type in (TokenType.PERIOD, TokenType.END_PERFORM):
                 break
             if not tokens and _is_until_exit(token):
                 tokens.append("EXIT")
                 stream.consume()
                 continue
-            # Any other scope terminator (END-IF, END-EVALUATE, ...) closes
-            # the statement this PERFORM is nested in, never the condition.
-            # keyword_upper: UNTIL X = "END-IF" compares against a literal.
-            word = keyword_upper(token)
-            if word in SCOPE_TERMINATORS:
-                break
-            # AFTER starts the next dimension of a PERFORM VARYING ... AFTER
-            # loop — stop without consuming so the whole AFTER phrase isn't
-            # absorbed into the condition string. Only applies in the
-            # VARYING context (for_varying=True): a plain PERFORM UNTIL has
-            # no AFTER clause of its own, so gating this on for_varying
-            # avoids truncating a condition that happens to reference an
-            # AFTER-named identifier or reserved word elsewhere.
-            if for_varying and word == "AFTER":
-                break
-            if token.type in STATEMENT_TOKEN_TYPES:
-                break
-            if ends_at_paragraph_header(stream, verb_column):
-                break
-            if starts_negative_handler_phrase(stream):
-                # An enclosing READ's ``NOT AT END`` (CALL's ``NOT ON
-                # EXCEPTION``, ...) ends this PERFORM, not the condition.
-                break
-            if for_varying and (
-                token.type == TokenType.IDENTIFIER
-                and token.value
-                and token.value.upper() in STATEMENT_KEYWORDS
+            if self._is_until_condition_boundary(
+                stream,
+                token,
+                for_varying=for_varying,
+                stop_on_stmt_keywords=for_varying,
+                verb_column=verb_column,
             ):
                 break
             paren_depth = paren_depth_after(token, paren_depth)
@@ -1008,15 +1024,15 @@ class PerformStatementParser(IStatementParser):
             # Parse condition (simplified)
             condition_tokens: list[str] = []
             paren_depth = 0
+            verb_column = _verb_column(stmt)
             while True:
                 token = stream.peek()
                 if not token:
                     break
-                if token.type in _UNTIL_LAYOUT_TOKEN_TYPES:
-                    stream.consume()
-                    continue
-                # A separator comma/semicolon is a space (#386).
-                if is_bare_separator(token, paren_depth):
+                if token.type in _UNTIL_LAYOUT_TOKEN_TYPES or is_bare_separator(
+                    token, paren_depth
+                ):
+                    # A separator comma/semicolon is a space (#386).
                     stream.consume()
                     continue
                 if token.type == TokenType.PERIOD:
@@ -1033,38 +1049,14 @@ class PerformStatementParser(IStatementParser):
                 # that IF arm / WHEN / inline PERFORM body -- a top-level
                 # STOP RUN after ``IF c PERFORM p UNTIL d END-IF`` read as
                 # conditional, so the flow graph invented a fall-through out
-                # of a paragraph that always stops. keyword_upper: a literal
-                # spelled like one (UNTIL X = "END-IF") is condition content.
-                if keyword_upper(token) in SCOPE_TERMINATORS:
-                    break
-                if (
-                    token.type == TokenType.IDENTIFIER
-                    and token.value
-                    and token.value.upper() == "END-PERFORM"
+                # of a paragraph that always stops.
+                if self._is_until_condition_boundary(
+                    stream,
+                    token,
+                    for_varying=False,
+                    stop_on_stmt_keywords=True,
+                    verb_column=verb_column,
                 ):
-                    stream.consume()
-                    break
-                # No trailing period / END-PERFORM before the next statement:
-                # stop rather than swallow it. Unlike _collect_until_condition_
-                # tokens (used by the inline PERFORM VARYING/UNTIL forms), this
-                # loop previously had no boundary check at all, so `PERFORM
-                # para UNTIL cond` with no trailing period consumed every
-                # remaining token in the program -- including unrelated
-                # statements -- into the condition string.
-                if token.type in STATEMENT_TOKEN_TYPES:
-                    break
-                if (
-                    token.type == TokenType.IDENTIFIER
-                    and token.value
-                    and token.value.upper() in STATEMENT_KEYWORDS
-                ):
-                    break
-                if ends_at_paragraph_header(stream, _verb_column(stmt)):
-                    break
-                if starts_negative_handler_phrase(stream):
-                    # ``READ ... AT END PERFORM p UNTIL c NOT AT END ...``:
-                    # the READ's handler phrase, not more condition. It was
-                    # read into the condition text and the handler was lost.
                     break
 
                 paren_depth = paren_depth_after(token, paren_depth)

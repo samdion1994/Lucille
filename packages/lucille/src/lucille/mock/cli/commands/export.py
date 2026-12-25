@@ -20,44 +20,8 @@ from lucille.mock.cli._common import (
 from lucille.mock.engine.build import BuildOptions, build_instrumented
 
 
-def _cmd_export(args: argparse.Namespace) -> int:
-    """Write the instrumented source to a file, adjusted for a real
-    fixed-format COBOL compile (e.g. z/OS) instead of GnuCOBOL-only. See
-    design/mock/2026-08-03-mainframe-export-command-design.md. Docker-free:
-    identical pre-splice pipeline to `run` (via run_static_checks),
-    stopping before compile_source/run_binary."""
-    from lucille.mock.engine.checks import (
-        run_static_checks,
-    )
-    from lucille.mock.engine.mainframe_export import (
-        SEQUENCE_AREA_WIDTH,
-        SourceAttribution,
-        build_provenance_header,
-        fit_within_columns,
-        insert_provenance_header,
-        restore_fixed_format_columns,
-    )
-
-    pair = _resolve_program_and_cut("lu mock export", args)
-    if pair is None:
-        return FINDINGS
-    source_path, cut_path = pair
-    _apply_config_to_args(args, source_path)
-
-    checked = run_static_checks(
-        source_path,
-        cut_path,
-        args.copybook_path,
-        case_names=args.case,
-        tag_names=args.tag,
-        preserve_compiler_directives=True,
-        model_rebinds=False,
-    )
-    if checked.real_programs:
-        from lucille.mock.engine.checks import REAL_CALL_UNSUPPORTED
-
-        print(f"lu mock export: {REAL_CALL_UNSUPPORTED}")
-        return FINDINGS
+def _print_export_checks(checked: Any) -> bool:
+    """Print export notes, warnings, and problems; return True if any problem."""
     for note in checked.notes:
         print(f"lu mock export: {note}")
     if checked.unmodelled_rebinds:
@@ -84,6 +48,49 @@ def _cmd_export(args: argparse.Namespace) -> int:
                 print(problem)
             else:
                 print(f"lu mock export: {problem}")
+        return True
+    return False
+
+
+def _cmd_export(args: argparse.Namespace) -> int:
+    """Write the instrumented source to a file, adjusted for a real
+    fixed-format COBOL compile (e.g. z/OS) instead of GnuCOBOL-only. See
+    design/mock/2026-08-03-mainframe-export-command-design.md. Docker-free:
+    identical pre-splice pipeline to `run` (via run_static_checks),
+    stopping before compile_source/run_binary."""
+    from lucille.mock.engine.checks import (
+        run_static_checks,
+        unsupported_real_features,
+    )
+    from lucille.mock.engine.mainframe_export import (
+        SEQUENCE_AREA_WIDTH,
+        SourceAttribution,
+        build_provenance_header,
+        fit_within_columns,
+        insert_provenance_header,
+        restore_fixed_format_columns,
+    )
+
+    pair = _resolve_program_and_cut("lu mock export", args)
+    if pair is None:
+        return FINDINGS
+    source_path, cut_path = pair
+    _apply_config_to_args(args, source_path)
+
+    checked = run_static_checks(
+        source_path,
+        cut_path,
+        args.copybook_path,
+        case_names=args.case,
+        tag_names=args.tag,
+        preserve_compiler_directives=True,
+        model_rebinds=False,
+    )
+    unsupported = unsupported_real_features(checked, "export")
+    if unsupported is not None:
+        print(f"lu mock export: {unsupported}")
+        return FINDINGS
+    if _print_export_checks(checked):
         return FINDINGS
 
     result = checked.parse_result
@@ -133,7 +140,10 @@ def _cmd_export(args: argparse.Namespace) -> int:
         return FINDINGS
 
     header = build_provenance_header(
-        str(source_path), str(cut_path), checked.unmodelled_rebinds
+        str(source_path),
+        str(cut_path),
+        checked.unmodelled_rebinds,
+        has_fd_records=bool(surface.data_layout and surface.data_layout.file_records),
     )
     instrumented = insert_provenance_header(instrumented, header)
 

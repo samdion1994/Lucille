@@ -139,7 +139,7 @@ from .bug_patterns import (
 )
 from .context import ProgramContext
 from .program_flow import ProgramFlowReport
-from .unused_variables import collect_declared_items
+from .unused_variables import inherited_data_records
 
 logger = logging.getLogger(__name__)
 
@@ -273,6 +273,7 @@ _UNDECLARED_SECTIONS = frozenset({"SCREEN", "REPORT", "COMMUNICATION"})
 _NUMERIC_LITERAL_RE = re.compile(r"^([+-]?)(\d*)(?:[.,](\d*))?$")
 _QUOTED_RE = re.compile(r"""^(['"])(.*)\1$""", re.DOTALL)
 _HEX_RE = re.compile(r"""^[Xx](['"])([0-9A-Fa-f]*)\1$""")
+_NULL_TERM_RE = re.compile(r"""^[Zz](['"])(.*)\1$""", re.DOTALL)
 _ZERO_LITERAL_RE = re.compile(r"^[+-]?0*(?:[.,]0*)?$")
 _BARE_ZERO_DENOM_RE = re.compile(
     r"^(?:[+-]?0+(?:[.,]0*)?(?![\w.,-])|(?:ZERO|ZEROS|ZEROES)(?![A-Za-z0-9-]))",
@@ -371,13 +372,19 @@ def _quoted(text: str) -> str | None:
 
 
 def _literal_length(text: str) -> int | None:
-    """Bytes a quoted or X'..' literal occupies, None for anything else."""
-    inner = _quoted(text)
+    """Bytes a quoted, X'..' or null-terminated Z'..' literal occupies, None
+    for anything else."""
+    stripped = text.strip()
+    inner = _quoted(stripped)
     if inner is not None:
         return len(inner)
-    match = _HEX_RE.match(text.strip())
+    match = _HEX_RE.match(stripped)
     if match and len(match.group(2)) % 2 == 0:
         return len(match.group(2)) // 2
+    zmatch = _NULL_TERM_RE.match(stripped)
+    if zmatch:
+        quote = zmatch.group(1)
+        return len(zmatch.group(2).replace(quote * 2, quote)) + 1
     return None
 
 
@@ -409,6 +416,30 @@ def _descendants(item: CobolDataItem) -> Iterator[CobolDataItem]:
             yield from _descendants(child)
 
 
+_EXPRESSION_CHILD_ATTRS: tuple[str, ...] = (
+    "condition_tree",
+    "left_condition",
+    "right_condition",
+    "left_operand",
+    "right_operand",
+)
+
+
+def _comparison_children(value: Any) -> Iterator[Any]:
+    if isinstance(value, CobolExpression):
+        for attr in _EXPRESSION_CHILD_ATTRS:
+            yield getattr(value, attr, None)
+        yield from value.children
+    elif isinstance(value, dict):
+        yield from value.values()
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            if not isinstance(item, CobolStatement):
+                yield item
+    elif hasattr(value, "condition_trees") and not isinstance(value, CobolStatement):
+        yield value.condition_trees
+
+
 def _comparisons(value: Any, seen: set[int], depth: int = 0) -> Iterator[Any]:
     """Every relational ConditionalExpression reachable from *value*."""
     if depth > 12 or id(value) in seen:
@@ -419,25 +450,8 @@ def _comparisons(value: Any, seen: set[int], depth: int = 0) -> Iterator[Any]:
             yield value
     if isinstance(value, CobolExpression):
         seen.add(id(value))
-        for attr in (
-            "condition_tree",
-            "left_condition",
-            "right_condition",
-            "left_operand",
-            "right_operand",
-        ):
-            yield from _comparisons(getattr(value, attr, None), seen, depth + 1)
-        for child in value.children:
-            yield from _comparisons(child, seen, depth + 1)
-    elif isinstance(value, dict):
-        for item in value.values():
-            yield from _comparisons(item, seen, depth + 1)
-    elif isinstance(value, (list, tuple)):
-        for item in value:
-            if not isinstance(item, CobolStatement):
-                yield from _comparisons(item, seen, depth + 1)
-    elif hasattr(value, "condition_trees") and not isinstance(value, CobolStatement):
-        yield from _comparisons(value.condition_trees, seen, depth + 1)
+    for child in _comparison_children(value):
+        yield from _comparisons(child, seen, depth + 1)
 
 
 class CompilerCheckAnalyzer:
@@ -606,14 +620,24 @@ class CompilerChecks:
 
     def _enclosing_names(self) -> set[str]:
         """Data and file names declared in the programs that contain this
-        one: a contained program sees their GLOBAL items."""
+        one: a contained program sees their GLOBAL items (and OO methods
+        see their FACTORY / OBJECT data)."""
 
         names: set[str] = set()
-        outer = self.ast.enclosing_program
-        while outer is not None:
-            names.update(i.name.upper() for i in collect_declared_items(outer))
-            names.update(_file_names(outer))
-            outer = outer.enclosing_program
+        for _owner, _section, record in inherited_data_records(self.ast):
+            for item in [record, *record.get_all_children()]:
+                if not item.is_filler:
+                    names.add(item.name.upper())
+                for child in item.children:
+                    if isinstance(child, ConditionNameItem):
+                        names.add(child.name.upper())
+                occurs = item.occurs_clause
+                if occurs and occurs.indexed_by:
+                    for idx in occurs.indexed_by:
+                        names.add(str(idx).upper())
+            fd = record.get_metadata("fd_file_name")
+            if fd:
+                names.add(str(fd).upper())
         return names
 
     # -- value-clause --------------------------------------------------------
@@ -788,7 +812,7 @@ class CompilerChecks:
                     ]
                 length = (
                     _literal_length(value)
-                    if value[:2].upper() in ("X'", 'X"')
+                    if value[:2].upper() in ("X'", 'X"', "Z'", 'Z"')
                     else len(value)
                 )
                 if size is not None and length is not None and length > size:
@@ -1145,70 +1169,89 @@ class CompilerChecks:
                         findings.append(finding)
         return findings
 
+    @staticmethod
+    def _extract_subscript_and_refmod(after: str) -> tuple[str | None, str | None]:
+        groups = _paren_groups(after)
+        subscript = next((g for g in groups if ":" not in g), None)
+        refmod = next((g for g in groups if ":" in g), None)
+        if groups and groups[0] is not subscript and subscript is not None:
+            # ``X(1:2)(3)`` is not a subscript; only the leading group is.
+            subscript = None
+        if subscript is not None and groups and groups[0] != subscript:
+            subscript = None
+        return subscript, refmod
+
+    @staticmethod
+    def _check_subscript_finding(
+        item: CobolDataItem, subscript: str, dims: list[int], stmt: Any
+    ) -> BugFinding | None:
+        count = _subscript_count(subscript)
+        if not dims:
+            return _finding(
+                "subscript-usage",
+                "SUBSCRIPT_NOT_A_TABLE",
+                f"{item.name}({subscript.strip()}) has a subscript, but "
+                f"{item.name} is not in a table (no OCCURS)",
+                stmt.location,
+                item.name,
+            )
+        if count is not None and count != len(dims):
+            return _finding(
+                "subscript-usage",
+                "SUBSCRIPT_COUNT",
+                f"{item.name}({subscript.strip()}) has {count} "
+                f"subscript(s); {item.name} is in {len(dims)} OCCURS "
+                "level(s)",
+                stmt.location,
+                item.name,
+            )
+        return None
+
+    def _check_reference_match(
+        self, stmt: Any, text: str, match: re.Match[str], subscripted: set[str]
+    ) -> Iterator[BugFinding]:
+        name = match.group(0).upper()
+        if _QUALIFIER_BEFORE_RE.search(text[: match.start()]):
+            return  # a qualifier: any subscript belongs to the name before
+        candidates = self.context.data.by_name.get(name, [])
+        if len(candidates) != 1:
+            return
+        item = candidates[0]
+        rest = text[match.end() :]
+        qualifiers = re.match(rf"(?:{_QUALIFIER_RE.pattern})*", rest, re.IGNORECASE)
+        after = rest[qualifiers.end() if qualifiers else 0 :]
+        subscript, refmod = self._extract_subscript_and_refmod(after)
+        dims = self.context._dimensions(item)
+        if dims is None:
+            return
+        if subscript is None and dims:
+            before = text[: match.start()]
+            if name in subscripted or _UNSUBSCRIPTED_CONTEXT_RE.search(before):
+                return
+            if refmod is None and not after.lstrip().startswith("("):
+                yield _finding(
+                    "subscript-usage",
+                    "SUBSCRIPT_MISSING",
+                    f"{item.name} is an element of a table (OCCURS) and is "
+                    "used here without a subscript",
+                    stmt.location,
+                    item.name,
+                )
+            return
+        if subscript is not None:
+            finding = self._check_subscript_finding(item, subscript, dims, stmt)
+            if finding is not None:
+                yield finding
+        if refmod is not None:
+            finding = self._refmod(item, refmod, stmt)
+            if finding is not None:
+                yield finding
+
     def _references(
         self, stmt: Any, text: str, subscripted: set[str]
     ) -> Iterator[BugFinding]:
         for match in _WORD_RE.finditer(text):
-            name = match.group(0).upper()
-            if _QUALIFIER_BEFORE_RE.search(text[: match.start()]):
-                continue  # a qualifier: any subscript belongs to the name before
-            candidates = self.context.data.by_name.get(name, [])
-            if len(candidates) != 1:
-                continue
-            item = candidates[0]
-            rest = text[match.end() :]
-            qualifiers = re.match(rf"(?:{_QUALIFIER_RE.pattern})*", rest, re.IGNORECASE)
-            after = rest[qualifiers.end() if qualifiers else 0 :]
-            groups = _paren_groups(after)
-            dims = self.context._dimensions(item)
-            subscript = next((g for g in groups if ":" not in g), None)
-            refmod = next((g for g in groups if ":" in g), None)
-            if groups and groups[0] is not subscript and subscript is not None:
-                # ``X(1:2)(3)`` is not a subscript; only the leading group is.
-                subscript = None
-            if subscript is not None and groups and groups[0] != subscript:
-                subscript = None
-            if dims is None:
-                continue
-            if subscript is None and dims:
-                before = text[: match.start()]
-                if name in subscripted or _UNSUBSCRIPTED_CONTEXT_RE.search(before):
-                    continue
-                if refmod is None and not after.lstrip().startswith("("):
-                    yield _finding(
-                        "subscript-usage",
-                        "SUBSCRIPT_MISSING",
-                        f"{item.name} is an element of a table (OCCURS) and is "
-                        "used here without a subscript",
-                        stmt.location,
-                        item.name,
-                    )
-                continue
-            if subscript is not None:
-                count = _subscript_count(subscript)
-                if not dims:
-                    yield _finding(
-                        "subscript-usage",
-                        "SUBSCRIPT_NOT_A_TABLE",
-                        f"{item.name}({subscript.strip()}) has a subscript, but "
-                        f"{item.name} is not in a table (no OCCURS)",
-                        stmt.location,
-                        item.name,
-                    )
-                elif count is not None and count != len(dims):
-                    yield _finding(
-                        "subscript-usage",
-                        "SUBSCRIPT_COUNT",
-                        f"{item.name}({subscript.strip()}) has {count} "
-                        f"subscript(s); {item.name} is in {len(dims)} OCCURS "
-                        "level(s)",
-                        stmt.location,
-                        item.name,
-                    )
-            if refmod is not None:
-                finding = self._refmod(item, refmod, stmt)
-                if finding is not None:
-                    yield finding
+            yield from self._check_reference_match(stmt, text, match, subscripted)
 
     def _refmod(self, item: CobolDataItem, refmod: str, stmt: Any) -> BugFinding | None:
         start_text, _, length_text = refmod.partition(":")
@@ -1327,7 +1370,8 @@ class CompilerChecks:
         for stmt in self.context.statements():
             if not getattr(stmt, "is_corresponding", False):
                 continue
-            if isinstance(stmt, MoveStatement):
+            is_move = isinstance(stmt, MoveStatement)
+            if is_move:
                 sources = [stmt.source]
             else:
                 sources = list(getattr(stmt, "source_operands", None) or [])
@@ -1337,12 +1381,16 @@ class CompilerChecks:
             source = self._item(sources[0])
             if source is None or _is_elementary(source):
                 continue
-            source_names = _corresponding_names(source)
+            source_paths = _corresponding_paths(source)
             for target_text in targets:
                 target = self._item(target_text)
                 if target is None or _is_elementary(target):
                     continue
-                if source_names & _corresponding_names(target):
+                if _has_corresponding_pair(
+                    source_paths,
+                    _corresponding_paths(target),
+                    require_both_elementary=not is_move,
+                ):
                     continue
                 findings.append(
                     _finding(
@@ -1540,23 +1588,45 @@ def _subscript_count(text: str) -> int | None:
     return len(parts) or None
 
 
-def _corresponding_names(group: CobolDataItem) -> set[str]:
-    """Names CORRESPONDING can pair under *group*: subordinate items that
-    are not FILLER, REDEFINES, RENAMES or tables (nor under one)."""
-    names: set[str] = set()
+def _corresponding_paths(group: CobolDataItem) -> dict[tuple[str, ...], bool]:
+    """Relative qualification paths CORRESPONDING can pair under *group*,
+    mapped to whether an eligible item at that path is elementary. Subordinate
+    FILLER, REDEFINES, RENAMES, level-88 or OCCURS items (and anything under
+    them) are excluded."""
+    paths: dict[tuple[str, ...], bool] = {}
 
-    def walk(node: CobolDataItem) -> None:
+    def walk(node: CobolDataItem, prefix: tuple[str, ...]) -> None:
         for child in node.children:
             if not isinstance(child, CobolDataItem) or child.level in (66, 88):
                 continue
-            if child.redefines or child.occurs_clause is not None:
+            if child.is_filler or child.redefines or child.occurs_clause is not None:
                 continue
-            if not child.is_filler:
-                names.add(child.name.upper())
-            walk(child)
+            path = (*prefix, child.name.upper())
+            paths[path] = paths.get(path, False) or _is_elementary(child)
+            walk(child, path)
 
-    walk(group)
-    return names
+    walk(group, ())
+    return paths
+
+
+def _has_corresponding_pair(
+    source_paths: dict[tuple[str, ...], bool],
+    target_paths: dict[tuple[str, ...], bool],
+    *,
+    require_both_elementary: bool,
+) -> bool:
+    """Whether *source_paths* and *target_paths* share at least one relative
+    qualification path that satisfies the COBOL CORRESPONDING elementary rule
+    (both elementary for ADD/SUBTRACT, at least one elementary for MOVE)."""
+    for path in source_paths.keys() & target_paths.keys():
+        s_elem = source_paths[path]
+        t_elem = target_paths[path]
+        if require_both_elementary:
+            if s_elem and t_elem:
+                return True
+        elif s_elem or t_elem:
+            return True
+    return False
 
 
 def _compute_names(expression: str) -> list[str]:

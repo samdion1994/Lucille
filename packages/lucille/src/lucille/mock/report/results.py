@@ -240,37 +240,28 @@ def _case_fact(line: str, by_id: dict[str, TestResult]) -> bool:
     return False
 
 
-def parse_stdout(stdout: str) -> TestSuiteResult:
-    """Parse a compiled test binary's captured stdout into a TestSuiteResult.
+class _Parser:
+    """The state `parse_stdout` carries from one marker line to the next."""
 
-    A FAIL or RECORD marker that DISPLAYs a raw field value is followed by
-    a VALUE-END marker (issue #285, 2026-08-12 audit Finding 11): a value
-    holding byte X'0A' splits its marker across physical lines, and the
-    lines between the marker and VALUE-END are rejoined to it with LF, so
-    neither a recorded golden nor a failure reason is cut at the byte.
-    Without a VALUE-END (an older binary), the continuation is dropped as
-    before."""
-    suite = TestSuiteResult(suite_name="")
-    by_id: dict[str, TestResult] = {}
-    # Where the last raw-value marker's value lives -- (list, index), the
-    # value being a str or the second item of a tuple -- and the lines
-    # seen since it, pending a VALUE-END.
-    pending: tuple[list[Any], int] | None = None
-    continuation: list[str] = []
-    # MOCK: carries no case id, so it belongs to the case whose START was
-    # seen and whose END was not; between cases (BEFORE-ALL/AFTER-ALL) it
-    # belongs to no case at all (issue #334).
-    open_case: TestResult | None = None
-    site_hook_phase = False
-    output = _OutputCap()
+    def __init__(self, token: str | None) -> None:
+        self.suite = TestSuiteResult(suite_name="")
+        self.by_id: dict[str, TestResult] = {}
+        # Where the last raw-value marker's value lives -- (list, index), the
+        # value being a str or the second item of a tuple -- and the lines
+        # seen since it, pending a VALUE-END.
+        self.pending: tuple[list[Any], int] | None = None
+        self.continuation: list[str] = []
+        # MOCK: carries no case id, so it belongs to the case whose START was
+        # seen and whose END was not; between cases (BEFORE-ALL/AFTER-ALL) it
+        # belongs to no case at all (issue #334).
+        self.open_case: TestResult | None = None
+        self.site_hook_phase = False
+        self.output = _OutputCap()
+        # With a framing token only `__LUCILLE__[token] ` starts a marker:
+        # an unframed `__LUCILLE__ ` line is the program's own DISPLAY.
+        self.marker = f"__LUCILLE__[{token}] " if token else _MARKER
 
-    # Split on LF only (dropping a CRLF's CR), never `str.splitlines()`:
-    # that also breaks on form feed, VT, \x1c-\x1e, NEL and U+2028 -- bytes
-    # a PIC X field can legitimately hold (X'0C' is common in data), and a
-    # DISPLAY writes them raw. A FAIL/RECORD marker carrying one was cut
-    # there and the rest silently dropped: a truncated failure reason, and
-    # a --record-expectations golden that fails the very next run.
-    for line in _lines(stdout):
+    def feed(self, line: str) -> None:
         if line.endswith("\r"):
             line = line[:-1]
         # A marker need not start its physical line: a program's own
@@ -280,90 +271,163 @@ def parse_stdout(stdout: str) -> TestSuiteResult:
         # a failing case reported PASS, a passing one CRASH (issue #139) --
         # so parse from the first marker on the line; whatever precedes it
         # is the program's output.
-        marker_at = line.find(_MARKER)
+        marker_at = line.find(self.marker)
         if marker_at < 0:
-            if pending is not None:
-                continuation.append(line)
-            elif open_case is not None:
-                output.add(open_case, line)
-            continue
-        if marker_at > 0:
-            if pending is None and open_case is not None:
-                output.add(open_case, line[:marker_at])
-            line = line[marker_at:]
+            self._program_line(line)
+            return
+        before = line[:marker_at]
+        line = _MARKER + line[marker_at + len(self.marker) :]
         if _VALUE_END_RE.match(line) is not None:
-            if pending is not None and continuation:
-                _append_continuation(pending, continuation)
-            pending, continuation = None, []
-            continue
-        pending, continuation = None, []
+            # A value ending without a newline leaves its last chunk before
+            # the VALUE-END marker on the same physical line.
+            if before:
+                self.continuation.append(before)
+            self._close_value()
+            return
+        if before and self.pending is None and self.open_case is not None:
+            self.output.add(self.open_case, before)
+        self.pending, self.continuation = None, []
+        self._marker(line)
+
+    def _program_line(self, line: str) -> None:
+        if self.pending is not None:
+            self.continuation.append(line)
+        elif self.open_case is not None:
+            self.output.add(self.open_case, line)
+
+    def _close_value(self) -> None:
+        if self.pending is not None and self.continuation:
+            _append_continuation(self.pending, self.continuation)
+        self.pending, self.continuation = None, []
+
+    def _marker(self, line: str) -> None:
+        for handler in (
+            self._case_marker,
+            self._hit_marker,
+            self._record_marker,
+            self._suite_marker,
+        ):
+            if handler(line):
+                return
+
+    def _suite_marker(self, line: str) -> bool:
         if (m := _TESTSUITE_RE.match(line)) is not None:
-            suite.suite_name = m.group("name")
-        elif (m := _CASE_START_RE.match(line)) is not None:
-            case_id = m.group("id")
-            case_name = m.group("name")
-            existing = by_id.get(case_id)
-            if existing is not None:
-                suite.duplicate_case_starts.append(
-                    (case_id, existing.case_name, case_name)
-                )
-            result = TestResult(case_id=case_id, case_name=case_name)
-            by_id[case_id] = result
-            suite.results.append(result)
-            open_case = result
-            site_hook_phase = False
+            self.suite.suite_name = m.group("name")
+        elif (m := _SUMMARY_RE.match(line)) is not None:
+            self.suite.tests_run = int(m.group("run"))
+            self.suite.failures = int(m.group("failures"))
+        else:
+            return _case_fact(line, self.by_id)
+        return True
+
+    def _case_marker(self, line: str) -> bool:
+        if (m := _CASE_START_RE.match(line)) is not None:
+            self._start(m.group("id"), m.group("name"))
         elif (m := _CASE_FAIL_RE.match(line)) is not None:
-            target = by_id.get(m.group("id"))
-            if target is not None:
-                target.failure_reasons.append(m.group("reason"))
-                pending = (target.failure_reasons, len(target.failure_reasons) - 1)
-            else:
-                suite.orphan_failures.append((m.group("id"), m.group("reason")))
-                pending = (suite.orphan_failures, len(suite.orphan_failures) - 1)
-        elif (m := _MOCK_RE.match(line)) is not None:
-            if open_case is not None:
-                open_case.mock_hits.append(m.group("label"))
+            self._fail(m.group("id"), m.group("reason"))
+        elif (m := _CASE_END_RE.match(line)) is not None:
+            self._end(m.group("id"))
+        else:
+            return False
+        return True
+
+    def _start(self, case_id: str, case_name: str) -> None:
+        existing = self.by_id.get(case_id)
+        if existing is not None:
+            self.suite.duplicate_case_starts.append(
+                (case_id, existing.case_name, case_name)
+            )
+        result = TestResult(case_id=case_id, case_name=case_name)
+        self.by_id[case_id] = result
+        self.suite.results.append(result)
+        self.open_case = result
+        self.site_hook_phase = False
+
+    def _fail(self, case_id: str, reason: str) -> None:
+        target = self.by_id.get(case_id)
+        if target is not None:
+            target.failure_reasons.append(reason)
+            self.pending = (target.failure_reasons, len(target.failure_reasons) - 1)
+        else:
+            orphans = self.suite.orphan_failures
+            orphans.append((case_id, reason))
+            self.pending = (orphans, len(orphans) - 1)
+
+    def _end(self, case_id: str) -> None:
+        target = self.by_id.get(case_id)
+        if target is None:
+            self.suite.orphan_ends.append(case_id)
+            return
+        target.ended = True
+        if target is self.open_case:
+            self.open_case = None
+
+    def _hit_marker(self, line: str) -> bool:
+        case = self.open_case
+        if (m := _SITE_PHASE_RE.match(line)) is not None:
+            self.site_hook_phase = m.group("phase") == "HOOK"
+            return True
+        if (m := _MOCK_RE.match(line)) is not None:
+            if case is not None:
+                case.mock_hits.append(m.group("label"))
         elif (m := _SITE_RE.match(line)) is not None:
-            if open_case is not None:
-                open_case.site_hits.append(int(m.group("line")))
-                if not site_hook_phase:
-                    open_case.own_site_hits.append(int(m.group("line")))
-        elif (m := _SITE_PHASE_RE.match(line)) is not None:
-            site_hook_phase = m.group("phase") == "HOOK"
+            if case is not None:
+                case.site_hits.append(int(m.group("line")))
+                if not self.site_hook_phase:
+                    case.own_site_hits.append(int(m.group("line")))
         elif (m := _EVENT_RE.match(line)) is not None:
-            if open_case is not None:
-                open_case.events.append(BehaviourEvent(label=m.group("label")))
+            if case is not None:
+                case.events.append(BehaviourEvent(label=m.group("label")))
         elif (m := _DATA_RE.match(line)) is not None:
-            if open_case is not None and open_case.events:
-                open_case.events[-1].data.append(m.group("hex"))
-        elif _case_fact(line, by_id):
-            pass
-        elif (m := _RECORD_RE.match(line)) is not None:
-            target = by_id.get(m.group("id"))
+            if case is not None and case.events:
+                case.events[-1].data.append(m.group("hex"))
+        else:
+            return False
+        return True
+
+    def _record_marker(self, line: str) -> bool:
+        if (m := _RECORD_RE.match(line)) is not None:
+            name, value = m.group("name"), m.group("value")
+            target = self.by_id.get(m.group("id"))
             if target is not None:
-                target.recorded.append((m.group("name"), m.group("value")))
-                pending = (target.recorded, len(target.recorded) - 1)
+                target.recorded.append((name, value))
+                self.pending = (target.recorded, len(target.recorded) - 1)
             else:
-                suite.orphan_records.append(
-                    (m.group("id"), m.group("name"), m.group("value"))
-                )
-                pending = (suite.orphan_records, len(suite.orphan_records) - 1)
-        elif (m := _UNREACHED_RE.match(line)) is not None:
-            target = by_id.get(m.group("id"))
+                orphans = self.suite.orphan_records
+                orphans.append((m.group("id"), name, value))
+                self.pending = (orphans, len(orphans) - 1)
+            return True
+        if (m := _UNREACHED_RE.match(line)) is not None:
+            target = self.by_id.get(m.group("id"))
             if target is not None:
                 target.recorded.append((m.group("name"), None))
-        elif (m := _SUMMARY_RE.match(line)) is not None:
-            suite.tests_run = int(m.group("run"))
-            suite.failures = int(m.group("failures"))
-        elif (m := _CASE_END_RE.match(line)) is not None:
-            case_id = m.group("id")
-            target = by_id.get(case_id)
-            if target is not None:
-                target.ended = True
-                if target is open_case:
-                    open_case = None
-            else:
-                suite.orphan_ends.append(case_id)
+            return True
+        return False
 
-    output.finish()
-    return suite
+
+def parse_stdout(stdout: str, token: str | None = None) -> TestSuiteResult:
+    """Parse a compiled test binary's captured stdout into a TestSuiteResult.
+
+    A FAIL or RECORD marker that DISPLAYs a raw field value is followed by
+    a VALUE-END marker (issue #285, 2026-08-12 audit Finding 11): a value
+    holding byte X'0A' splits its marker across physical lines, and the
+    lines between the marker and VALUE-END are rejoined to it with LF, so
+    neither a recorded golden nor a failure reason is cut at the byte.
+    Without a VALUE-END (an older binary), the continuation is dropped as
+    before.
+
+    `token` is the framing token the driver was built with
+    (`build_driver(token=...)`): only `__LUCILLE__[token] ` lines are then
+    markers, so a program DISPLAYing `__LUCILLE__ CASE ... FAIL` cannot
+    spoof a result."""
+    parser = _Parser(token)
+    # Split on LF only (dropping a CRLF's CR), never `str.splitlines()`:
+    # that also breaks on form feed, VT, \x1c-\x1e, NEL and U+2028 -- bytes
+    # a PIC X field can legitimately hold (X'0C' is common in data), and a
+    # DISPLAY writes them raw. A FAIL/RECORD marker carrying one was cut
+    # there and the rest silently dropped: a truncated failure reason, and
+    # a --record-expectations golden that fails the very next run.
+    for line in _lines(stdout):
+        parser.feed(line)
+    parser.output.finish()
+    return parser.suite

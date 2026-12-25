@@ -71,35 +71,71 @@ class CallStatementParser:
 KEYWORD_TYPES = frozenset(_KEYWORDS.values())
 
 
+def _skip_subscript(tokens: list[Token], pos: int) -> int | None:
+    """If *pos* starts a balanced ``(...)`` subscript, return index after ``)``."""
+    if pos >= len(tokens) or tokens[pos].type != TokenType.LPAREN:
+        return None
+    depth = 0
+    while pos < len(tokens):
+        kind = tokens[pos].type
+        if kind == TokenType.LPAREN:
+            depth += 1
+        elif kind == TokenType.RPAREN:
+            depth -= 1
+            if depth == 0:
+                return pos + 1
+        elif kind in (TokenType.SEMICOLON, TokenType.EOF):
+            return None
+        pos += 1
+    return None
+
+
+def _match_qualifier(tokens: list[Token], pos: int) -> tuple[str, int] | None:
+    """Match a ``->name`` or ``.name`` qualifier starting at *pos*."""
+    if pos >= len(tokens):
+        return None
+    tok = tokens[pos]
+    if (
+        tok.type == TokenType.UNKNOWN
+        and tok.value == "-"
+        and pos + 2 < len(tokens)
+        and tokens[pos + 1].type == TokenType.UNKNOWN
+        and tokens[pos + 1].value == ">"
+        and _is_name(tokens[pos + 2])
+    ):
+        return "->" + tokens[pos + 2].value.upper(), pos + 3
+    if (
+        tok.type == TokenType.UNKNOWN
+        and tok.value == "."
+        and pos + 1 < len(tokens)
+        and _is_name(tokens[pos + 1])
+    ):
+        return "." + tokens[pos + 1].value.upper(), pos + 2
+    return None
+
+
 def _qualified_tail(tokens: list[Token], pos: int) -> tuple[str, int]:
-    """Consume ``->name`` / ``.name`` qualifiers after a CALL target.
+    """Consume ``->name`` / ``.name`` qualifiers after a CALL target, including
+    subscripts before a qualifier (``ARR(1).FN``).
 
     The lexer has no token for ``-``, ``>`` or ``.``; each is an UNKNOWN
-    token. Subscripts between qualifiers (``A(1).B``) are not consumed.
+    token.
     """
     parts: list[str] = []
     while pos < len(tokens):
-        tok = tokens[pos]
-        if (
-            tok.type == TokenType.UNKNOWN
-            and tok.value == "-"
-            and pos + 2 < len(tokens)
-            and tokens[pos + 1].type == TokenType.UNKNOWN
-            and tokens[pos + 1].value == ">"
-            and _is_name(tokens[pos + 2])
-        ):
-            parts.append("->" + tokens[pos + 2].value.upper())
-            pos += 3
-        elif (
-            tok.type == TokenType.UNKNOWN
-            and tok.value == "."
-            and pos + 1 < len(tokens)
-            and _is_name(tokens[pos + 1])
-        ):
-            parts.append("." + tokens[pos + 1].value.upper())
-            pos += 2
-        else:
-            break
+        qual = _match_qualifier(tokens, pos)
+        if qual is not None:
+            parts.append(qual[0])
+            pos = qual[1]
+            continue
+        after_sub = _skip_subscript(tokens, pos)
+        if after_sub is not None:
+            qual = _match_qualifier(tokens, after_sub)
+            if qual is not None:
+                parts.append(qual[0])
+                pos = qual[1]
+                continue
+        break
     return "".join(parts), pos
 
 

@@ -12,9 +12,9 @@ import pytest
 from lucille.mock.analysis.assertion_labels import summarize_assertion_quality
 from lucille.mock.analysis.dependencies import _file_real_reason
 from lucille.mock.analysis.io_copy import DataLayout, into_move
-from lucille.mock.cli.commands.run import _not_optional, _takes, indexed_fixture_notes
 from lucille.mock.dsl.parser import parse_cut
 from lucille.mock.engine.profiles import apply_profiles
+from lucille.mock.engine.run_suite import _not_optional, _takes, indexed_fixture_notes
 from lucille.mock.project.config import MockProfile, load_config
 from lucille.mock.runtime.db2_sqlite import Db2SqliteEngine, expand_host_structures
 from lucille.mock.splicer.real_files import (
@@ -188,7 +188,7 @@ def test_profile_before_each_real_sql_reaches_the_cases(tmp_path: Path) -> None:
 
 
 def test_a_profile_real_file_may_leave_the_suite_folder(tmp_path: Path) -> None:
-    from lucille.mock.cli.commands.run import _collect_real_file_fixtures
+    from lucille.mock.engine.run_suite import _collect_real_file_fixtures
     from lucille.mock.model import RealFile
 
     (tmp_path / "p").mkdir()
@@ -321,6 +321,7 @@ def test_docker_compile_passes_the_mock_dialect(tmp_path, monkeypatch):
         seen.append(list(cmd))
         return _subprocess.CompletedProcess(cmd, 1, "", "")
 
+    monkeypatch.setenv("LUCILLE_MOCK_BINARY_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setattr(docker_toolchain, "WORK_ROOT", work)
     monkeypatch.setattr(docker_toolchain, "_docker_program", lambda: "docker")
     monkeypatch.setattr(docker_toolchain.subprocess, "run", fake_run)
@@ -329,8 +330,8 @@ def test_docker_compile_passes_the_mock_dialect(tmp_path, monkeypatch):
     (cmd,) = seen
     assert "-fdefault-colseq=EBCDIC" in cmd
     assert "-febcdic-table=default" in cmd
-    assert "-farithmetic-osvs" in cmd
-    assert "-fno-arithmetic-osvs" not in cmd
+    assert "-farithmetic-osvs" not in cmd
+    assert "-fno-arithmetic-osvs" in cmd
 
 
 INVALID_KEY_PROGRAM = """\

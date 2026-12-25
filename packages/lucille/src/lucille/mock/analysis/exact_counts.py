@@ -423,24 +423,39 @@ def _exact_paragraphs(
     return exact
 
 
-def _before_first_conditional_stop(
-    start: list[str],
-    exact: set[str],
-    by_name: dict[str, Any],
-    members: Any,
-    loops_exact: bool,
-) -> set[int]:
-    """Ids of the straight-path statements that run before the first one
-    that may end the run on some pass (see the module docstring), in
-    execution order: the entry's statements, each straight PERFORM's
-    target expanded in place."""
-    stops_cache: dict[str, bool] = {}
+class _ConditionalStopWalker:
+    """Walk straight-path statements up to the first one that may end the run."""
 
-    def may_stop_in(name: str, visiting: frozenset[str]) -> bool:
+    def __init__(
+        self,
+        exact: set[str],
+        by_name: dict[str, Any],
+        members: Any,
+        loops_exact: bool,
+    ) -> None:
+        self.exact = exact
+        self.by_name = by_name
+        self.members = members
+        self.loops_exact = loops_exact
+        self.stops_cache: dict[str, bool] = {}
+        self.kept: set[int] = set()
+        # None until the first statement that may end the run; then the
+        # paragraphs whose statements still count (see may_stop).
+        self.rescue: set[str] | None = None
+
+    def _perform_targets(self, statement: PerformStatement) -> list[str]:
+        names: list[str] | None = self.members(
+            statement.target_paragraph, statement.thru_paragraph
+        )
+        if names:
+            return names
+        return [statement.target_paragraph] if statement.target_paragraph else []
+
+    def may_stop_in(self, name: str, visiting: frozenset[str]) -> bool:
         """Whether running `name` can reach a terminator at all."""
-        if name in stops_cache:
-            return stops_cache[name]
-        paragraph = by_name.get(name)
+        if name in self.stops_cache:
+            return self.stops_cache[name]
+        paragraph = self.by_name.get(name)
         if paragraph is None or name in visiting:
             return False
         found = False
@@ -448,17 +463,45 @@ def _before_first_conditional_stop(
             if _stops_run(statement):
                 found = True
             elif isinstance(statement, PerformStatement) and statement.target_paragraph:
-                names = members(statement.target_paragraph, statement.thru_paragraph)
                 found = any(
-                    may_stop_in(t, visiting | {name})
-                    for t in names or [statement.target_paragraph]
+                    self.may_stop_in(t, visiting | {name})
+                    for t in self._perform_targets(statement)
                 )
             if found:
                 break
-        stops_cache[name] = found
+        self.stops_cache[name] = found
         return found
 
-    def may_stop(statement: Any, straight_targets: list[str]) -> set[str] | None:
+    def _rescued_before_stop(self, nested: list[Any], top_stop: int) -> set[str]:
+        return {
+            t
+            for inner in nested[:top_stop]
+            if isinstance(inner, PerformStatement)
+            and inner.target_paragraph
+            and not inner.inline_statements
+            and not _is_loop(inner)
+            for t in self.members(inner.target_paragraph, inner.thru_paragraph) or []
+        }
+
+    def _has_nested_stop(self, nested: list[Any]) -> bool:
+        for inner in _walk(nested):
+            # A GO TO in a branch (`READ ... AT END GO TO P-END`) skips
+            # the rest of the straight path just as a STOP RUN does
+            # (NIST RW301M's empty input never reached its OPEN).
+            if _stops_run(inner) or isinstance(inner, GoStatement):
+                return True
+            if (
+                isinstance(inner, PerformStatement)
+                and inner.target_paragraph
+                and any(
+                    self.may_stop_in(t, frozenset())
+                    for t in self._perform_targets(inner)
+                )
+            ):
+                return True
+        return False
+
+    def may_stop(self, statement: Any, straight_targets: list[str]) -> set[str] | None:
         """None when `statement` cannot end the run other than through a
         straight PERFORM (walked in place instead). Otherwise the
         paragraphs every stopping branch PERFORMs at its top level before
@@ -473,89 +516,70 @@ def _before_first_conditional_stop(
             )
             if top_stop is not None:
                 stops = True
-                ran = {
-                    t
-                    for inner in nested[:top_stop]
-                    if isinstance(inner, PerformStatement)
-                    and inner.target_paragraph
-                    and not inner.inline_statements
-                    and not _is_loop(inner)
-                    for t in members(inner.target_paragraph, inner.thru_paragraph) or []
-                }
+                ran = self._rescued_before_stop(nested, top_stop)
                 rescued = ran if rescued is None else rescued & ran
                 nested = nested[:top_stop]
-            for inner in _walk(nested):
-                # A GO TO in a branch (`READ ... AT END GO TO P-END`) skips
-                # the rest of the straight path just as a STOP RUN does
-                # (NIST RW301M's empty input never reached its OPEN).
-                if (
-                    _stops_run(inner)
-                    or isinstance(inner, GoStatement)
-                    or (
-                        isinstance(inner, PerformStatement)
-                        and inner.target_paragraph
-                        and any(
-                            may_stop_in(t, frozenset())
-                            for t in members(
-                                inner.target_paragraph, inner.thru_paragraph
-                            )
-                            or [inner.target_paragraph]
-                        )
-                    )
-                ):
-                    return set()
+            if self._has_nested_stop(nested):
+                return set()
         if (
             isinstance(statement, PerformStatement)
             and statement.target_paragraph
             and not straight_targets
             and any(
-                may_stop_in(t, frozenset())
-                for t in members(statement.target_paragraph, statement.thru_paragraph)
-                or [statement.target_paragraph]
+                self.may_stop_in(t, frozenset())
+                for t in self._perform_targets(statement)
             )
         ):
             return set()
         return (rescued or set()) if stops else None
 
-    kept: set[int] = set()
-    # None until the first statement that may end the run; then the
-    # paragraphs whose statements still count (see may_stop).
-    rescue: set[str] | None = None
+    def _straight_targets(self, statement: Any) -> list[str]:
+        if not (
+            isinstance(statement, PerformStatement)
+            and statement.target_paragraph
+            and not statement.inline_statements
+            and (self.loops_exact or not _is_loop(statement))
+        ):
+            return []
+        return [
+            t
+            for t in self.members(statement.target_paragraph, statement.thru_paragraph)
+            or []
+            if t in self.exact
+        ]
 
-    def visit(name: str, path: frozenset[str]) -> None:
-        nonlocal rescue
-        paragraph = by_name.get(name)
+    def visit(self, name: str, path: frozenset[str]) -> None:
+        paragraph = self.by_name.get(name)
         if paragraph is None or name in path:
             return
-        for statement in _unconditional(paragraph.statements, loops_exact):
-            if rescue is None or name in rescue:
-                kept.add(id(statement))
-            straight_targets: list[str] = []
-            if (
-                isinstance(statement, PerformStatement)
-                and statement.target_paragraph
-                and not statement.inline_statements
-                and (loops_exact or not _is_loop(statement))
-            ):
-                straight_targets = [
-                    t
-                    for t in members(
-                        statement.target_paragraph, statement.thru_paragraph
-                    )
-                    or []
-                    if t in exact
-                ]
-            if rescue is None:
-                rescued = may_stop(statement, straight_targets)
+        for statement in _unconditional(paragraph.statements, self.loops_exact):
+            if self.rescue is None or name in self.rescue:
+                self.kept.add(id(statement))
+            straight_targets = self._straight_targets(statement)
+            if self.rescue is None:
+                rescued = self.may_stop(statement, straight_targets)
                 if rescued is not None:
-                    rescue = rescued
+                    self.rescue = rescued
             for target in straight_targets:
-                visit(target, path | {name})
+                self.visit(target, path | {name})
 
+
+def _before_first_conditional_stop(
+    start: list[str],
+    exact: set[str],
+    by_name: dict[str, Any],
+    members: Any,
+    loops_exact: bool,
+) -> set[int]:
+    """Ids of the straight-path statements that run before the first one
+    that may end the run on some pass (see the module docstring), in
+    execution order: the entry's statements, each straight PERFORM's
+    target expanded in place."""
+    walker = _ConditionalStopWalker(exact, by_name, members, loops_exact)
     for name in start:
         if name in exact:
-            visit(name, frozenset())
-    return kept
+            walker.visit(name, frozenset())
+    return walker.kept
 
 
 def _go_targets(statement: Any, neutralized_goto: Any, single_target: Any) -> set[str]:

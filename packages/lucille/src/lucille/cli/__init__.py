@@ -12,10 +12,11 @@ The language imports sit inside each branch, to keep start-up fast.
 from __future__ import annotations
 
 import sys
+import textwrap
 from collections.abc import Sequence
 
 from lucille import __version__
-from lucille.core import closed_stdout, interrupt, selfexec
+from lucille.core import closed_stdout, interrupt, selfexec, tracing
 
 #: Each language command and its one-line description, in help order.
 GROUPS: dict[str, str] = {
@@ -223,6 +224,11 @@ def _print_group_help(group: str) -> None:
     print(f"usage: lu {group} <verb> [options]\n")
     print(GROUPS[group] + "\n")
     print(_lines(list(command_help(group).items())))
+    if group == "mock":
+        from lucille.mock import api as mock_api
+
+        more = ", ".join(mock_api.more_commands())
+        print("\n" + textwrap.fill(f"More: {more}.", 79, subsequent_indent="  "))
     print(f"\nRun `lu {group} <verb> --help` for a verb's flags.")
 
 
@@ -334,4 +340,6 @@ def run() -> None:
     Ctrl+C, 128 + the signal after SIGTERM or SIGHUP: ``lucille.core.interrupt``)."""
     # the standalone binary started as a child of itself (core.selfexec)
     selfexec.run_module_if_asked()
+    # a child command of ``lu scan -v`` logs where it is on stderr (#203)
+    tracing.from_env()
     sys.exit(interrupt.guard(lambda: closed_stdout.guard(main)))

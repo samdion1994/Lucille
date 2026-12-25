@@ -13,7 +13,7 @@ lu mock skills mode
 It prints the active mode, where it came from (a project config file, or
 the built-in default), and the same contract this file describes.
 `lu mock setup --check` reports it too, on the `AI assistant mode` line -- so
-if you're already running `doctor` in step 0, you have it.
+if you're already running `setup --check` in step 0, you have it.
 
 `lu mock skills mode --json` is the machine-readable form, if you'd
 rather parse it than read it.
@@ -38,8 +38,8 @@ production-critical, or they're learning lu mock by watching.
 
 - **Before every command and every edit**: say what it is, which
   paragraph it's for, and what you expect to learn. Then wait.
-- **Read-only commands are free.** `analyze`, `fixtures`, `collect`,
-  `lint`, `explain`, `doctor` change nothing -- run them without asking.
+- **Read-only commands are free.** `fixtures`, `suites`, `dependencies`,
+  `lint`, `explain`, `setup --check` change nothing -- run them without asking.
   Everything that writes a file (`generate`, `init`, `run
   --record-expectations`, your own `.cut` edits) or executes the program
   (`run`, `debug`, `mutate`) waits for a yes.

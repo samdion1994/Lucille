@@ -97,12 +97,55 @@ class SuiteRun:
     #: its END, and at least one other case passed. A baseline like that
     #: is scored against its passing cases (see `run_mutation`).
     failing_cases: tuple[str, ...] = ()
+    #: True when the pass stopped in `checks` because the suite uses a
+    #: `USE REAL *` feature that `mutate` does not support.
+    unsupported_real: bool = False
+    #: Cached `StaticCheckResult` from `checks` so the baseline pass can be
+    #: reused by fallback runs, equivalence proof, and zero-baseline hints.
+    checked: Any = field(default=None, repr=False, compare=False)
 
 
 #: Detail recorded on a mutant the baseline's own coverage decided.
 NOT_COMPILED_DETAIL = (
     "line never executed by the suite (baseline coverage); not compiled"
 )
+
+
+def _resolve_checked(
+    checked: Any,
+    source_path: Path,
+    cut_path: Path,
+    copybook_paths: list[str] | None,
+    source_origin: Path | None,
+    cut_origin: Path | None = None,
+) -> Any:
+    if checked is not None:
+        return checked
+    from lucille.mock.engine.checks import run_static_checks
+
+    extra: dict[str, Any] = {"cut_origin": cut_origin} if cut_origin is not None else {}
+    return run_static_checks(
+        source_path,
+        cut_path,
+        copybook_paths,
+        source_origin=source_origin,
+        **extra,
+    )
+
+
+def _compile_with_options(
+    toolchain: Any,
+    instrumented_path: Path,
+    *,
+    coverage: bool,
+    mainframe_signs: bool,
+) -> Any:
+    """Compile *instrumented_path*, passing ``mainframe_signs`` only when set."""
+    if mainframe_signs:
+        return toolchain.compile_source(
+            instrumented_path, coverage=coverage, mainframe_signs=True
+        )
+    return toolchain.compile_source(instrumented_path, coverage=coverage)
 
 
 def _run_suite_once(
@@ -116,6 +159,9 @@ def _run_suite_once(
     excluded_cases: tuple[str, ...] = (),
     expected_cases: tuple[str, ...] = (),
     source_origin: Path | None = None,
+    cut_origin: Path | None = None,
+    checked: Any = None,
+    mainframe_signs: bool = False,
 ) -> SuiteRun:
     """Run one full splice/compile/run pass over `source_text` and reduce
     it to a `SuiteRun`.
@@ -130,10 +176,7 @@ def _run_suite_once(
     failures are in them, and which reported every one of
     `expected_cases`, is "passed".
     """
-    from lucille.mock.engine.checks import (
-        REAL_CALL_UNSUPPORTED,
-        run_static_checks,
-    )
+    from lucille.mock.engine.checks import unsupported_real_features
     from lucille.mock.report.coverage import map_coverage_to_original, parse_gcov
     from lucille.mock.report.results import parse_stdout
     from lucille.mock.runtime.executor import TIMEOUT_EXIT_CODE
@@ -146,16 +189,22 @@ def _run_suite_once(
         source_path = tmp / source_name
         source_path.write_text(source_text, encoding="utf-8", newline="\n")
 
-        checked = run_static_checks(
-            source_path,
-            cut_path,
-            copybook_paths,
-            source_origin=source_origin,
+        checked = _resolve_checked(
+            checked, source_path, cut_path, copybook_paths, source_origin, cut_origin
         )
         if checked.problems:
-            return SuiteRun("stillborn", checked.problems[0], phase="checks")
-        if checked.real_programs:
-            return SuiteRun("stillborn", REAL_CALL_UNSUPPORTED, phase="checks")
+            return SuiteRun(
+                "stillborn", checked.problems[0], phase="checks", checked=checked
+            )
+        unsupported = unsupported_real_features(checked, "mutate")
+        if unsupported is not None:
+            return SuiteRun(
+                "stillborn",
+                unsupported,
+                phase="checks",
+                unsupported_real=True,
+                checked=checked,
+            )
         notes = list(checked.notes)
 
         result = checked.parse_result
@@ -183,18 +232,22 @@ def _run_suite_once(
             "\n".join(instrumented) + "\n", encoding="utf-8", newline="\n"
         )
         identity = toolchain.container_identity()
-        compiled = toolchain.compile_source(
-            instrumented_path, coverage=collect_coverage
+        compiled = _compile_with_options(
+            toolchain,
+            instrumented_path,
+            coverage=collect_coverage,
+            mainframe_signs=mainframe_signs,
         )
         if not compiled.success:
             fault = _toolchain_fault(compiled.stderr or "")
             if fault is not None:
-                return SuiteRun("error", fault, notes, phase="compile")
+                return SuiteRun("error", fault, notes, phase="compile", checked=checked)
             return SuiteRun(
                 "stillborn",
                 _compile_error_detail(compiled.stderr or compiled.stdout),
                 notes,
                 phase="compile",
+                checked=checked,
             )
         assert compiled.binary_path is not None  # implied by compiled.success
 
@@ -207,7 +260,7 @@ def _run_suite_once(
         if not _verdict_is_the_programs(execution, suite_result):
             fault = _run_fault(execution, identity, elapsed, timeout_seconds)
             if fault is not None:
-                return SuiteRun("error", fault, notes)
+                return SuiteRun("error", fault, notes, checked=checked)
         if execution.exit_code == TIMEOUT_EXIT_CODE or (
             execution.exit_code == SIGKILL_EXIT_CODE
             and not _verdict_is_the_programs(execution, suite_result)
@@ -215,7 +268,9 @@ def _run_suite_once(
             # 137 past the deadline is `timeout -k` escalating to SIGKILL
             # on a binary that ignored the SIGTERM: still a timeout (the
             # early 137 was ruled out by _run_fault above).
-            return SuiteRun("timeout", f"no exit within {timeout_seconds}s", notes)
+            return SuiteRun(
+                "timeout", f"no exit within {timeout_seconds}s", notes, checked=checked
+            )
         status, detail = _classify_execution(execution, suite_result)
         if status == "failed" and excluded_cases:
             status, detail = _classify_without(
@@ -252,6 +307,7 @@ def _run_suite_once(
             coverage,
             case_names=case_names,
             failing_cases=failing,
+            checked=checked,
         )
 
 
@@ -449,6 +505,164 @@ def default_jobs() -> int:
     return max(1, min(4, os.cpu_count() or 1))
 
 
+def _run_baseline(
+    source_path: Path,
+    original_text: str,
+    cut_path: Path,
+    copybook_paths: list[str] | None,
+    timeout_seconds: int,
+    coverage_gate: bool,
+    *,
+    mainframe_signs: bool = False,
+) -> SuiteRun:
+    """Run the unmutated baseline, falling back to a plain build if --coverage fails."""
+    baseline = _run_suite_once(
+        original_text,
+        source_path.name,
+        cut_path,
+        copybook_paths,
+        timeout_seconds,
+        collect_coverage=coverage_gate,
+        source_origin=source_path,
+        mainframe_signs=mainframe_signs,
+    )
+    if coverage_gate and _coverage_build_could_be_to_blame(baseline):
+        # A `--coverage` build is a different compile, and a slower
+        # binary, than the one `lu mock run` performs, so it must never
+        # be the reason a green suite is reported red. Re-run the baseline
+        # exactly as `run` would before believing it.
+        plain = _run_suite_once(
+            original_text,
+            source_path.name,
+            cut_path,
+            copybook_paths,
+            timeout_seconds,
+            source_origin=source_path,
+            checked=baseline.checked,
+            mainframe_signs=mainframe_signs,
+        )
+        # A plain run that reaches its cases (green, or red in some of
+        # them, which is scored without those) is the baseline: a cobc
+        # without --coverage (GnuCOBOL 3.1) left the partly red suite
+        # refused as "stillborn" before.
+        if plain.status == "passed" or (
+            plain.status == "failed" and plain.failing_cases
+        ):
+            baseline = replace(
+                plain,
+                notes=[
+                    *plain.notes,
+                    "baseline coverage unavailable (the --coverage build did "
+                    f"not come back green: {baseline.detail or baseline.status})"
+                    " -- every mutant will be compiled and run",
+                ],
+            )
+    return baseline
+
+
+def _validate_baseline(
+    baseline: SuiteRun, merge_notes: Callable[[list[str]], None]
+) -> tuple[list[str], tuple[str, ...]]:
+    """Return ``(problems, excluded_cases)`` for a completed baseline run."""
+    if baseline.status == "error":
+        return (
+            [
+                f"the baseline run could not be evaluated ({baseline.detail}) "
+                "-- the Docker toolchain failed, not the suite; check Docker "
+                "and re-run"
+            ],
+            (),
+        )
+    if _is_unsupported_real_baseline(baseline):
+        # Not a red suite: mutate cannot run USE REAL * suites yet.
+        # Saying "baseline is not green ... fix the suite first" sent people
+        # to fix a suite that passes (cobol-test run on PAYMAIN, 2026-11-06).
+        return ([baseline.detail], ())
+    if baseline.status == "failed" and baseline.failing_cases:
+        # A suite with a known-failing case is still worth scoring: the
+        # cases that pass are tested against every mutant, and only they
+        # can kill one. Leaving the whole suite unscored for one red case
+        # is what the field run hit (RECFMT, 2026-10-25).
+        excluded = baseline.failing_cases
+        merge_notes(
+            [
+                f"scored without {len(excluded)} case(s) that fail on the "
+                "unmutated program: "
+                + ", ".join(repr(name) for name in excluded)
+                + " -- only the other "
+                + f"{len(baseline.case_names) - len(excluded)} case(s) can "
+                "kill a mutant"
+            ]
+        )
+        return ([], excluded)
+    if baseline.status != "passed":
+        return (
+            [
+                f"baseline run is not green ({baseline.status}"
+                + (f": {baseline.detail}" if baseline.detail else "")
+                + ") -- mutation scoring is only meaningful against a passing "
+                "suite; fix the suite first"
+            ],
+            (),
+        )
+    return ([], ())
+
+
+def _preclassify_mutants(
+    mutants: list[Mutant],
+    original_lines: list[str],
+    source_path: Path,
+    cut_path: Path,
+    copybook_paths: list[str] | None,
+    baseline: SuiteRun,
+    coverage_gate: bool,
+    merge_notes: Callable[[list[str]], None],
+) -> dict[int, MutantResult]:
+    """Classify statically equivalent, declared equivalent, and uncovered mutants."""
+    # Belt and braces: `collect_coverage=False` already means no coverage
+    # comes back, but the gate must be off because the caller turned it
+    # off, not because a downstream detail happened to agree.
+    coverage = baseline.coverage if coverage_gate else None
+    # False, not falsy: a line absent from the map is unknown (it did not
+    # remap unambiguously), and unknown must always be compiled.
+    # Provably equivalent mutants (issue #349) are never built: no test can
+    # kill them, so they are reported, with why, and left out of the score.
+    decided = _equivalent_mutants(
+        mutants,
+        original_lines,
+        source_path,
+        cut_path,
+        copybook_paths,
+        checked=baseline.checked,
+    )
+    decided.update(_declared_equivalents(mutants, cut_path, decided, merge_notes))
+    decided.update(
+        {
+            index: MutantResult(
+                mutant=mutant,
+                status="survived",
+                detail=NOT_COMPILED_DETAIL,
+                ran=False,
+            )
+            for index, mutant in enumerate(mutants)
+            if index not in decided
+            and coverage is not None
+            and coverage.get(mutant.line) is False
+        }
+    )
+    return decided
+
+
+def _select_mutants(
+    original_lines: list[str],
+    mutant_filter: Callable[[list[Mutant]], list[Mutant]] | None,
+) -> tuple[list[Mutant], int]:
+    """Generate mutants and apply *mutant_filter* when given."""
+    mutants = generate_mutants(original_lines)
+    selected = mutant_filter(mutants) if mutant_filter is not None else mutants
+    return selected, len(mutants)
+
+
 def run_mutation(
     source_path: Path,
     cut_path: Path,
@@ -457,6 +671,9 @@ def run_mutation(
     on_progress: Callable[[MutantResult], None] | None = None,
     jobs: int = 1,
     coverage_gate: bool = True,
+    *,
+    mainframe_signs: bool = False,
+    mutant_filter: Callable[[list[Mutant]], list[Mutant]] | None = None,
 ) -> tuple[list[str], MutationOutcome | None, list[str]]:
     """Baseline-check the suite, then run every generated mutant.
 
@@ -496,128 +713,44 @@ def run_mutation(
                 all_notes.append(note)
 
     original_text = read_utf8_source(source_path)
-    baseline = _run_suite_once(
+    baseline = _run_baseline(
+        source_path,
         original_text,
-        source_path.name,
         cut_path,
         copybook_paths,
         timeout_seconds,
-        collect_coverage=coverage_gate,
-        source_origin=source_path,
+        coverage_gate,
+        mainframe_signs=mainframe_signs,
     )
-    if coverage_gate and _coverage_build_could_be_to_blame(baseline):
-        # A `--coverage` build is a different compile, and a slower
-        # binary, than the one `lu mock run` performs, so it must never
-        # be the reason a green suite is reported red. Re-run the baseline
-        # exactly as `run` would before believing it.
-        plain = _run_suite_once(
-            original_text,
-            source_path.name,
-            cut_path,
-            copybook_paths,
-            timeout_seconds,
-            source_origin=source_path,
-        )
-        # A plain run that reaches its cases (green, or red in some of
-        # them, which is scored without those) is the baseline: a cobc
-        # without --coverage (GnuCOBOL 3.1) left the partly red suite
-        # refused as "stillborn" before.
-        if plain.status == "passed" or (
-            plain.status == "failed" and plain.failing_cases
-        ):
-            baseline = replace(
-                plain,
-                notes=[
-                    *plain.notes,
-                    "baseline coverage unavailable (the --coverage build did "
-                    f"not come back green: {baseline.detail or baseline.status})"
-                    " -- every mutant will be compiled and run",
-                ],
-            )
     _merge_notes(baseline.notes)
-    if baseline.status == "error":
-        return (
-            [
-                f"the baseline run could not be evaluated ({baseline.detail}) "
-                "-- the Docker toolchain failed, not the suite; check Docker "
-                "and re-run"
-            ],
-            None,
-            all_notes,
-        )
-    from lucille.mock.engine.checks import REAL_CALL_UNSUPPORTED
-
-    if baseline.phase == "checks" and baseline.detail == REAL_CALL_UNSUPPORTED:
-        # Not a red suite: mutate cannot link USE REAL CALL programs yet.
-        # Saying "baseline is not green ... fix the suite first" sent people
-        # to fix a suite that passes (cobol-test run on PAYMAIN, 2026-11-06).
-        return ([REAL_CALL_UNSUPPORTED], None, all_notes)
-    excluded: tuple[str, ...] = ()
-    if baseline.status == "failed" and baseline.failing_cases:
-        # A suite with a known-failing case is still worth scoring: the
-        # cases that pass are tested against every mutant, and only they
-        # can kill one. Leaving the whole suite unscored for one red case
-        # is what the field run hit (RECFMT, 2026-10-25).
-        excluded = baseline.failing_cases
-        _merge_notes(
-            [
-                f"scored without {len(excluded)} case(s) that fail on the "
-                "unmutated program: "
-                + ", ".join(repr(name) for name in excluded)
-                + " -- only the other "
-                + f"{len(baseline.case_names) - len(excluded)} case(s) can "
-                "kill a mutant"
-            ]
-        )
-    elif baseline.status != "passed":
-        return (
-            [
-                f"baseline run is not green ({baseline.status}"
-                + (f": {baseline.detail}" if baseline.detail else "")
-                + ") -- mutation scoring is only meaningful against a passing "
-                "suite; fix the suite first"
-            ],
-            None,
-            all_notes,
-        )
+    problems, excluded = _validate_baseline(baseline, _merge_notes)
+    if problems:
+        return problems, None, all_notes
 
     original_lines = split_source_lines(original_text)
-    mutants = generate_mutants(original_lines)
+    mutants, total_generated = _select_mutants(original_lines, mutant_filter)
     if not mutants:
-        return (
-            [
+        if mutant_filter is not None and total_generated > 0:
+            msg = (
+                f"no mutants matched the active filter "
+                f"({total_generated} generated before filtering)"
+            )
+        else:
+            msg = (
                 "no mutable statements found (every PROCEDURE DIVISION line is "
                 "a boundary/terminator statement or matched no operator)"
-            ],
-            None,
-            all_notes,
-        )
-
-    # Belt and braces: `collect_coverage=False` already means no coverage
-    # comes back, but the gate must be off because the caller turned it
-    # off, not because a downstream detail happened to agree.
-    coverage = baseline.coverage if coverage_gate else None
-    # False, not falsy: a line absent from the map is unknown (it did not
-    # remap unambiguously), and unknown must always be compiled.
-    # Provably equivalent mutants (issue #349) are never built: no test can
-    # kill them, so they are reported, with why, and left out of the score.
-    decided = _equivalent_mutants(
-        mutants, original_lines, source_path, cut_path, copybook_paths
-    )
-    decided.update(_declared_equivalents(mutants, cut_path, decided, _merge_notes))
-    decided.update(
-        {
-            index: MutantResult(
-                mutant=mutant,
-                status="survived",
-                detail=NOT_COMPILED_DETAIL,
-                ran=False,
             )
-            for index, mutant in enumerate(mutants)
-            if index not in decided
-            and coverage is not None
-            and coverage.get(mutant.line) is False
-        }
+        return [msg], None, all_notes
+
+    decided = _preclassify_mutants(
+        mutants,
+        original_lines,
+        source_path,
+        cut_path,
+        copybook_paths,
+        baseline,
+        coverage_gate,
+        _merge_notes,
     )
     to_run = [(index, m) for index, m in enumerate(mutants) if index not in decided]
 
@@ -635,6 +768,7 @@ def run_mutation(
             jobs,
             excluded,
             baseline.case_names if excluded else (),
+            mainframe_signs=mainframe_signs,
         )
     except Exception as exc:  # noqa: BLE001 -- worker pool failure, surfaced as-is
         return (
@@ -655,6 +789,7 @@ def run_mutation(
         source_path,
         cut_path,
         copybook_paths,
+        checked=baseline.checked,
     )
     for index in range(len(mutants)):
         outcome.results.append(by_index[index])
@@ -663,12 +798,22 @@ def run_mutation(
     return [], outcome, all_notes
 
 
+def _is_unsupported_real_baseline(baseline: SuiteRun) -> bool:
+    from lucille.mock.engine.checks import REAL_CALL_UNSUPPORTED
+
+    return baseline.phase == "checks" and (
+        baseline.unsupported_real or baseline.detail == REAL_CALL_UNSUPPORTED
+    )
+
+
 def _equivalent_mutants(
     mutants: list[Mutant],
     original_lines: list[str],
     source_path: Path,
     cut_path: Path,
     copybook_paths: list[str] | None,
+    *,
+    checked: Any = None,
 ) -> dict[int, MutantResult]:
     """Index -> `equivalent` result for every mutant
     `equivalence.equivalence_reason` proves cannot change the program.
@@ -684,11 +829,12 @@ def _equivalent_mutants(
     from lucille.mock.engine.checks import run_static_checks
     from lucille.mock.mutation.equivalence import equivalence_reason
 
-    try:
-        checked = run_static_checks(source_path, cut_path, copybook_paths)
-    except Exception:  # noqa: BLE001 -- no facts, no proof
-        logger.debug("static checks failed; no equivalent mutants", exc_info=True)
-        return {}
+    if checked is None:
+        try:
+            checked = run_static_checks(source_path, cut_path, copybook_paths)
+        except Exception:  # noqa: BLE001 -- no facts, no proof
+            logger.debug("static checks failed; no equivalent mutants", exc_info=True)
+            return {}
     if checked.parse_result is None:
         return {}
     decided: dict[int, MutantResult] = {}
@@ -738,6 +884,8 @@ def _attach_zero_baseline_hints(
     source_path: Path,
     cut_path: Path,
     copybook_paths: list[str] | None,
+    *,
+    checked: Any = None,
 ) -> None:
     """Set `hint` on each survivor `zero_baseline_hint` explains. Survivors
     the baseline's coverage decided are left alone: they sit on lines no
@@ -750,11 +898,12 @@ def _attach_zero_baseline_hints(
     from lucille.mock.engine.checks import run_static_checks
     from lucille.mock.mutation.zero_baseline import zero_baseline_hint
 
-    try:
-        checked = run_static_checks(source_path, cut_path, copybook_paths)
-    except Exception:  # noqa: BLE001 -- hints are advisory
-        logger.debug("static checks failed; no zero-baseline hints", exc_info=True)
-        return
+    if checked is None:
+        try:
+            checked = run_static_checks(source_path, cut_path, copybook_paths)
+        except Exception:  # noqa: BLE001 -- hints are advisory
+            logger.debug("static checks failed; no zero-baseline hints", exc_info=True)
+            return
     if checked.parse_result is None or checked.suite is None:
         return
     for result in candidates:
@@ -776,6 +925,8 @@ def _run_mutants(
     jobs: int,
     excluded_cases: tuple[str, ...] = (),
     expected_cases: tuple[str, ...] = (),
+    *,
+    mainframe_signs: bool = False,
 ) -> list[tuple[MutantResult, list[str]]]:
     """Run every mutant and return its (result, notes) pair in the same
     order. Serial below two workers or two mutants; otherwise isolated
@@ -783,6 +934,7 @@ def _run_mutants(
     so the resulting report does not depend on which mutant happened to
     finish first."""
     if jobs <= 1 or len(mutants) <= 1:
+        extra: dict[str, Any] = {"mainframe_signs": True} if mainframe_signs else {}
         return [
             _run_one_mutant(
                 mutant,
@@ -793,6 +945,7 @@ def _run_mutants(
                 timeout_seconds,
                 excluded_cases,
                 expected_cases,
+                **extra,
             )
             for mutant in mutants
         ]
@@ -826,6 +979,7 @@ def _run_mutants(
             timeout_seconds,
             excluded_cases,
             expected_cases,
+            mainframe_signs,
         ),
     )
 
@@ -843,6 +997,7 @@ def _init_worker(
     timeout_seconds: int,
     excluded_cases: tuple[str, ...] = (),
     expected_cases: tuple[str, ...] = (),
+    mainframe_signs: bool = False,
 ) -> None:
     _WORKER_ARGS.update(
         excluded_cases=excluded_cases,
@@ -852,6 +1007,7 @@ def _init_worker(
         cut_path=cut_path,
         copybook_paths=copybook_paths,
         timeout_seconds=timeout_seconds,
+        mainframe_signs=mainframe_signs,
     )
 
 
@@ -865,6 +1021,7 @@ def _run_one_mutant_in_worker(mutant: Mutant) -> tuple[MutantResult, list[str]]:
         _WORKER_ARGS["timeout_seconds"],  # type: ignore[arg-type]
         _WORKER_ARGS["excluded_cases"],  # type: ignore[arg-type]
         _WORKER_ARGS["expected_cases"],  # type: ignore[arg-type]
+        mainframe_signs=bool(_WORKER_ARGS.get("mainframe_signs", False)),
     )
 
 
@@ -877,6 +1034,10 @@ def _run_one_mutant(
     timeout_seconds: int,
     excluded_cases: tuple[str, ...] = (),
     expected_cases: tuple[str, ...] = (),
+    *,
+    mainframe_signs: bool = False,
+    source_origin: Path | None = None,
+    cut_origin: Path | None = None,
 ) -> tuple[MutantResult, list[str]]:
     """Same (result, notes) shape as _run_suite_once, since a mutation can
     in principle change which paragraphs are reachable (a stmt-delete
@@ -894,6 +1055,9 @@ def _run_one_mutant(
         timeout_seconds,
         excluded_cases=excluded_cases,
         expected_cases=expected_cases,
+        source_origin=source_origin,
+        cut_origin=cut_origin,
+        mainframe_signs=mainframe_signs,
     )
     if run.status == "error" and _restart_toolchain():
         # One retry once the container is back: a container that died
@@ -907,6 +1071,9 @@ def _run_one_mutant(
             timeout_seconds,
             excluded_cases=excluded_cases,
             expected_cases=expected_cases,
+            source_origin=source_origin,
+            cut_origin=cut_origin,
+            mainframe_signs=mainframe_signs,
         )
     if run.status == "error":
         # Never scored as anything: a mutant the toolchain failed under was

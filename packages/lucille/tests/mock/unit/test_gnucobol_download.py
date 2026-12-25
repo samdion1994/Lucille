@@ -193,6 +193,27 @@ def test_fetch_writes_the_url_body(tmp_path):
     assert target.read_bytes() == b"payload"
 
 
+def test_fetch_refuses_a_body_over_the_limit(tmp_path):
+    source = tmp_path / "big.tar.gz"
+    source.write_bytes(b"x" * 1000)
+    target = tmp_path / "out"
+    with pytest.raises(dl.DownloadError, match="refusing it"):
+        dl._fetch(source.as_uri(), target, timeout=5, limit=999)
+    dl._fetch(source.as_uri(), target, timeout=5, limit=1000)
+    assert target.stat().st_size == 1000
+
+
+def test_fetch_refuses_a_long_content_length_before_reading(tmp_path):
+    class Response:
+        headers = {"Content-Length": "2000"}
+
+        def read(self, _size):
+            raise AssertionError("the body must not be read")
+
+    with pytest.raises(dl.DownloadError, match="2000 bytes"):
+        dl._copy_capped(Response(), io.BytesIO(), "https://example.invalid/x", 1000)
+
+
 def test_fetch_failure_is_a_download_error(tmp_path):
     with pytest.raises(dl.DownloadError, match="could not download"):
         dl._fetch((tmp_path / "missing").as_uri(), tmp_path / "t", timeout=5)
@@ -1096,3 +1117,20 @@ def test_an_unusable_tree_next_to_a_whole_aside_one_restores_it(release, monkeyp
     assert (home / "bin" / f"cobc{_EXE}").read_bytes() == b"cobc"
     assert not list(root.glob(".old-*"))
     assert not list(root.glob(".stale-*"))
+
+
+@pytest.mark.parametrize(
+    ("system", "machine", "key"),
+    [
+        ("linux", "x86_64", "linux-x64"),
+        ("linux", "aarch64", "linux-arm64"),
+        ("win32", "AMD64", "win32-x64"),
+        ("win32", "ARM64", "win32-x64"),
+    ],
+)
+def test_linux_and_windows_machines_each_have_a_tree(monkeypatch, system, machine, key):
+    monkeypatch.setattr(dl.sys, "platform", system)
+    monkeypatch.setattr(dl.platform, "machine", lambda: machine)
+    assert dl.platform_key() == key
+    assert key in dl.ASSETS
+    assert dl.asset() == dl.ASSETS[key]

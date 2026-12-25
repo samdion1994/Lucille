@@ -16,6 +16,7 @@ from typing import Any
 
 from lucille.cobol.api import code_area
 from lucille.core.lines import split_source_lines
+from lucille.mock._lines import split_inline_comment
 
 COLUMN_LIMIT = 72
 
@@ -65,7 +66,11 @@ def restore_fixed_format_columns(lines: list[str]) -> list[str]:
 
 
 def build_provenance_header(
-    program_path: str, cut_path: str, unmodelled_rebinds: list[str] | None = None
+    program_path: str,
+    cut_path: str,
+    unmodelled_rebinds: list[str] | None = None,
+    *,
+    has_fd_records: bool = False,
 ) -> list[str]:
     """A comment block (real column-7 `*>` inline-comment markers, like
     splicer/sqlca.py's own generated comments) stating this build is
@@ -124,6 +129,14 @@ def build_provenance_header(
             "      *> storage; a case relying on the rebind may fail here",
             "      *> although it passes under `lu mock run`:",
             *(f"      *>   {name}" for name in unmodelled_rebinds),
+        ]
+    if has_fd_records:
+        lines += [
+            "      *>",
+            "      *> FILE SECTION CAVEAT (z/OS): UT-RESET-WORKING-STORAGE",
+            "      *> resets FD record areas while OPEN is mocked; on z/OS",
+            "      *> accessing an unopened FD buffer can S0C4 unless the",
+            "      *> file is allocated/opened or read via WORKING-STORAGE.",
         ]
     lines.append("")
     # Defensive: every line above is verified under 72 chars by
@@ -307,6 +320,116 @@ def _column_overflow_hint(max_col: int) -> str:
     )
 
 
+def _peel_display_tail(units: list[str], final_budget: int) -> tuple[list[str], str]:
+    """Peel whole atomic units off the end of *units* that fit within *final_budget*."""
+    tail_units: list[str] = []
+    tail_len = 0
+    for unit in reversed(units):
+        if tail_len + _width(unit) > final_budget:
+            break
+        tail_units.insert(0, unit)
+        tail_len += _width(unit)
+    head_units = units[: len(units) - len(tail_units)]
+    return head_units, "".join(tail_units)
+
+
+def _wrap_single_display_line(
+    line: str, line_no: int, match: re.Match[str], max_col: int
+) -> tuple[list[str], str | None]:
+    """Wrap one matched over-long DISPLAY line; return ``(lines, problem)``."""
+    indent = match.group("indent")
+    rest = match.group("rest")
+    trailing_period = rest.endswith(".")
+    if trailing_period:
+        rest = rest[:-1]
+    parsed = _parse_display_args(rest)
+    if parsed is None:
+        return [line], (
+            f"line {line_no} exceeds column {max_col} and its DISPLAY "
+            f"arguments aren't a recognized literal[+expr] shape: "
+            f"{line!r}{_column_overflow_hint(max_col)}"
+        )
+    literal_text, trailing_expr = parsed
+    escaped = literal_text.replace('"', '""')
+
+    final_suffix = (f" {trailing_expr}" if trailing_expr else "") + (
+        "." if trailing_period else ""
+    )
+    final_overhead = _width(indent) + len('DISPLAY "') + len('"') + _width(final_suffix)
+    final_budget = max_col - final_overhead
+    # final_budget < len(escaped) always holds at this point: `line`
+    # is already known to exceed max_col, and final_overhead +
+    # len(escaped) is exactly what an unwrapped DISPLAY of this shape
+    # measures -- so there is no "it already fits, skip wrapping"
+    # case to special-case here (confirmed by a 20,000-case randomized
+    # search during design: 0 hits).
+
+    if final_budget <= 0:
+        return [line], (
+            f"line {line_no}: trailing expression {trailing_expr!r} "
+            f"alone leaves no room on the final fragment: {line!r}"
+        )
+
+    upon = _upon_clause(trailing_expr)
+    mid_overhead = _width(indent) + _width(f'DISPLAY ""{upon} WITH NO ADVANCING')
+    mid_budget = max_col - mid_overhead
+    if mid_budget <= 0:
+        return [line], (
+            f"line {line_no}: indentation alone leaves no room to wrap: {line!r}"
+        )
+
+    # Peel whole units off the END, greedily, until adding one more
+    # would exceed final_budget -- those become the final fragment's
+    # literal; everything before them gets chunked into WITH NO
+    # ADVANCING fragments. Unit-based (never bisects a doubled-quote
+    # escape pair) regardless of how many cluster near the split.
+    head_units, tail = _peel_display_tail(_atomic_units(escaped), final_budget)
+
+    fragments = [
+        f'{indent}DISPLAY "{chunk}"{upon} WITH NO ADVANCING'
+        for chunk in _chunk_units(head_units, mid_budget)
+    ]
+    fragments.append(f'{indent}DISPLAY "{tail}"{final_suffix}')
+    # Final safety net: _chunk_units's oversized-unit fallback (see
+    # its docstring) can, in the same deep-indentation edge case,
+    # produce one fragment a character or two over max_col. Refusing
+    # here instead of shipping it is what "fail closed, never
+    # silently wrong" means for this function -- verified against
+    # 20,000 adversarial cases (heavy escaped-quote density,
+    # indentation to 50 columns) during design: this path fires only
+    # there, never on any real lucille-mock-generated shape.
+    #
+    # `not tail` (a zero-length final literal) is a second, narrower
+    # net catching what a length-only check can't see by construction:
+    # the tail-peeling loop above finding no unit small enough to keep,
+    # which the `oversized` length check above has no way to notice
+    # (an empty tail produces a fragment that is often well UNDER
+    # max_col, just semantically wrong -- all literal content silently
+    # relocated into WITH NO ADVANCING fragments instead).
+    #
+    # Provably unreachable TODAY, given the two gates above already in
+    # this function: an empty `escaped` forces final_budget <= 0
+    # (refused earlier, above that code) since final_overhead then
+    # equals the whole line's length; and a single oversized final
+    # unit needs final_budget == 1, which requires
+    # `indent == max_col - 11`, while the earlier `mid_budget > 0` gate
+    # requires `indent < max_col - 29` -- mutually exclusive for any
+    # max_col. This guard is kept anyway as cheap insurance against
+    # either gate being loosened later (e.g. making the unconditional
+    # `mid_budget <= 0` refusal above conditional on `head_units` being
+    # non-empty, a plausible future simplification that would reopen
+    # the second route) -- not dead code, a tripwire for a regression
+    # that hasn't happened yet.
+    oversized = [f for f in fragments if _width(f) > max_col]
+    if oversized or not tail:
+        return [line], (
+            f"line {line_no}: could not wrap under column {max_col} "
+            f"-- clustered escaped quotes near the split point left "
+            f"no valid cut: {line!r}"
+        )
+    return fragments, None
+
+
 def wrap_long_display_lines(
     lines: list[str], max_col: int = COLUMN_LIMIT
 ) -> tuple[list[str], list[str]]:
@@ -341,10 +464,7 @@ def wrap_long_display_lines(
     new_lines: list[str] = []
     problems: list[str] = []
     for line_no, line in enumerate(lines, start=1):
-        if _width(line) <= max_col:
-            new_lines.append(line)
-            continue
-        if line.lstrip().startswith("*>"):
+        if _width(line) <= max_col or line.lstrip().startswith("*>"):
             new_lines.append(line)
             continue
         match = _DISPLAY_RE.match(line)
@@ -356,118 +476,10 @@ def wrap_long_display_lines(
             )
             new_lines.append(line)
             continue
-        indent = match.group("indent")
-        rest = match.group("rest")
-        trailing_period = rest.endswith(".")
-        if trailing_period:
-            rest = rest[:-1]
-        parsed = _parse_display_args(rest)
-        if parsed is None:
-            problems.append(
-                f"line {line_no} exceeds column {max_col} and its DISPLAY "
-                f"arguments aren't a recognized literal[+expr] shape: "
-                f"{line!r}{_column_overflow_hint(max_col)}"
-            )
-            new_lines.append(line)
-            continue
-        literal_text, trailing_expr = parsed
-        escaped = literal_text.replace('"', '""')
-
-        final_suffix = ""
-        if trailing_expr:
-            final_suffix += " " + trailing_expr
-        if trailing_period:
-            final_suffix += "."
-        final_overhead = (
-            _width(indent) + len('DISPLAY "') + len('"') + _width(final_suffix)
-        )
-        final_budget = max_col - final_overhead
-        # final_budget < len(escaped) always holds at this point: `line`
-        # is already known to exceed max_col, and final_overhead +
-        # len(escaped) is exactly what an unwrapped DISPLAY of this shape
-        # measures -- so there is no "it already fits, skip wrapping"
-        # case to special-case here (confirmed by a 20,000-case randomized
-        # search during design: 0 hits).
-
-        if final_budget <= 0:
-            problems.append(
-                f"line {line_no}: trailing expression {trailing_expr!r} "
-                f"alone leaves no room on the final fragment: {line!r}"
-            )
-            new_lines.append(line)
-            continue
-
-        upon = _upon_clause(trailing_expr)
-        mid_overhead = _width(indent) + _width(f'DISPLAY ""{upon} WITH NO ADVANCING')
-        mid_budget = max_col - mid_overhead
-        if mid_budget <= 0:
-            problems.append(
-                f"line {line_no}: indentation alone leaves no room to wrap: {line!r}"
-            )
-            new_lines.append(line)
-            continue
-
-        # Peel whole units off the END, greedily, until adding one more
-        # would exceed final_budget -- those become the final fragment's
-        # literal; everything before them gets chunked into WITH NO
-        # ADVANCING fragments. Unit-based (never bisects a doubled-quote
-        # escape pair) regardless of how many cluster near the split.
-        units = _atomic_units(escaped)
-        tail_units: list[str] = []
-        tail_len = 0
-        for unit in reversed(units):
-            if tail_len + _width(unit) > final_budget:
-                break
-            tail_units.insert(0, unit)
-            tail_len += _width(unit)
-        head_units = units[: len(units) - len(tail_units)]
-        tail = "".join(tail_units)
-
-        fragments = [
-            f'{indent}DISPLAY "{chunk}"{upon} WITH NO ADVANCING'
-            for chunk in _chunk_units(head_units, mid_budget)
-        ]
-        fragments.append(f'{indent}DISPLAY "{tail}"{final_suffix}')
-        # Final safety net: _chunk_units's oversized-unit fallback (see
-        # its docstring) can, in the same deep-indentation edge case,
-        # produce one fragment a character or two over max_col. Refusing
-        # here instead of shipping it is what "fail closed, never
-        # silently wrong" means for this function -- verified against
-        # 20,000 adversarial cases (heavy escaped-quote density,
-        # indentation to 50 columns) during design: this path fires only
-        # there, never on any real lucille-mock-generated shape.
-        #
-        # `not tail` (a zero-length final literal) is a second, narrower
-        # net catching what a length-only check can't see by construction:
-        # the tail-peeling loop above finding no unit small enough to keep,
-        # which the `oversized` length check above has no way to notice
-        # (an empty tail produces a fragment that is often well UNDER
-        # max_col, just semantically wrong -- all literal content silently
-        # relocated into WITH NO ADVANCING fragments instead).
-        #
-        # Provably unreachable TODAY, given the two gates above already in
-        # this function: an empty `escaped` forces final_budget <= 0
-        # (refused earlier, above that code) since final_overhead then
-        # equals the whole line's length; and a single oversized final
-        # unit needs final_budget == 1, which requires
-        # `indent == max_col - 11`, while the earlier `mid_budget > 0` gate
-        # requires `indent < max_col - 29` -- mutually exclusive for any
-        # max_col. This guard is kept anyway as cheap insurance against
-        # either gate being loosened later (e.g. making the unconditional
-        # `mid_budget <= 0` refusal above conditional on `head_units` being
-        # non-empty, a plausible future simplification that would reopen
-        # the second route) -- not dead code, a tripwire for a regression
-        # that hasn't happened yet.
-        oversized = [f for f in fragments if _width(f) > max_col]
-        if oversized or not tail:
-            problems.append(
-                f"line {line_no}: could not wrap under column {max_col} "
-                f"-- clustered escaped quotes near the split point left "
-                f"no valid cut: {line!r}"
-            )
-            new_lines.append(line)
-            continue
-        new_lines.extend(fragments)
+        emitted, problem = _wrap_single_display_line(line, line_no, match, max_col)
+        new_lines.extend(emitted)
+        if problem is not None:
+            problems.append(problem)
     return new_lines, problems
 
 
@@ -891,17 +903,10 @@ def _reset_move_target(stripped: str) -> str | None:
 def _split_inline_comment(line: str) -> tuple[str, str] | None:
     """(code, comment) around a floating `*>` comment that follows code on
     `line` (outside any quoted literal), or None when there is none."""
-    quote: str | None = None
-    for index, char in enumerate(line):
-        if quote is not None:
-            if char == quote:
-                quote = None
-        elif char in ('"', "'"):
-            quote = char
-        elif line.startswith("*>", index):
-            code = line[:index].rstrip()
-            return (code, line[index:]) if code.strip() else None
-    return None
+    code, marker, comment = split_inline_comment(line)
+    if not marker or not code.strip():
+        return None
+    return code.rstrip(), marker + comment
 
 
 def _fitting_candidates(lines: list[str], max_col: int) -> Any:

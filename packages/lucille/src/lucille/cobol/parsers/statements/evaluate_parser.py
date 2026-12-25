@@ -152,6 +152,94 @@ class EvaluateStatementParser(IStatementParser):
     def matches(self, token_stream: ITokenStream) -> bool:
         return matches_keyword(token_stream, TokenType.EVALUATE, "EVALUATE")
 
+    def _parse_when_other_clause(
+        self,
+        token_stream: ITokenStream,
+        stmt: EvaluateStatement,
+        context: Any,
+        when_location: SourceLocation,
+        found_when_other: bool,
+    ) -> bool:
+        """Parse a ``WHEN OTHER`` clause; return True if period-terminated."""
+        token_stream.consume()
+        if found_when_other and stmt.default_when is not None:
+            report_parse_error(
+                context,
+                "Multiple WHEN OTHER clauses not allowed",
+                when_location,
+            )
+            # Malformed input: reuse the existing default clause
+            # instead of attaching a second one. set_default_when
+            # always calls add_child, so a fresh clause each time
+            # would leave orphaned WhenClause children that the
+            # tree-walk APIs surface but default_when / to_dict()
+            # (which reference only the last) do not.
+            default_clause = stmt.default_when
+        else:
+            default_clause = WhenClause([], when_location)
+            # Use set_default_when (not direct assignment) so the
+            # clause is registered as an AST child and its nested
+            # statements are reachable via find_all_by_type /
+            # traverse_depth_first.
+            stmt.set_default_when(default_clause)
+        statements, period_terminated = self._skip_clause_statements(token_stream)
+        if statements:
+            for nested_statement in statements:
+                default_clause.add_statement(nested_statement)
+        if period_terminated:
+            return True
+        lookahead = token_stream.peek()
+        if lookahead and lookahead.value and lookahead.value.upper() == "WHEN":
+            report_parse_error(
+                context,
+                "WHEN OTHER must be the last WHEN clause",
+                when_location,
+            )
+        return False
+
+    def _parse_when_selector_clause(
+        self,
+        token_stream: ITokenStream,
+        stmt: EvaluateStatement,
+        context: Any,
+        when_location: SourceLocation,
+        subject_count: int,
+    ) -> bool:
+        """Parse a regular ``WHEN <selectors>`` clause; return True if period-terminated."""
+        selectors, selector_count, issues = self._parse_selectors(token_stream)
+        for issue in issues:
+            report_parse_error(context, issue, when_location)
+
+        if selector_count == 0:
+            report_parse_error(
+                context,
+                "WHEN clause must have at least one selector",
+                when_location,
+            )
+
+        if subject_count > 0 and selector_count > 0 and selector_count != subject_count:
+            report_parse_error(
+                context,
+                f"Selector count mismatch: expected {subject_count} selectors, got {selector_count}",
+                when_location,
+            )
+
+        trees = [
+            _selector_tree(selector, when_location, context) for selector in selectors
+        ]
+        when_clause = WhenClause(selectors, when_location)
+        when_clause.condition_trees = trees
+        # Use add_when_clause (not direct list append) so the clause is
+        # registered as an AST child and its nested statements are
+        # reachable via find_all_by_type / traverse_depth_first.
+        stmt.add_when_clause(when_clause)
+        when_clause.stacked = self._at_stacked_when(token_stream, when_location.line)
+        statements, period_terminated = self._skip_clause_statements(token_stream)
+        if statements:
+            for nested_statement in statements:
+                when_clause.add_statement(nested_statement)
+        return period_terminated
+
     def parse(
         self, token_stream: ITokenStream, context: Any | None = None
     ) -> EvaluateStatement:
@@ -219,91 +307,14 @@ class EvaluateStatementParser(IStatementParser):
                     and next_token.value
                     and next_token.value.upper() == "OTHER"
                 ):
-                    token_stream.consume()
-                    if found_when_other and stmt.default_when is not None:
-                        report_parse_error(
-                            context,
-                            "Multiple WHEN OTHER clauses not allowed",
-                            when_location,
-                        )
-                        # Malformed input: reuse the existing default clause
-                        # instead of attaching a second one. set_default_when
-                        # always calls add_child, so a fresh clause each time
-                        # would leave orphaned WhenClause children that the
-                        # tree-walk APIs surface but default_when / to_dict()
-                        # (which reference only the last) do not.
-                        default_clause = stmt.default_when
-                    else:
-                        default_clause = WhenClause([], when_location)
-                        # Use set_default_when (not direct assignment) so the
-                        # clause is registered as an AST child and its nested
-                        # statements are reachable via find_all_by_type /
-                        # traverse_depth_first.
-                        stmt.set_default_when(default_clause)
+                    period_terminated = self._parse_when_other_clause(
+                        token_stream, stmt, context, when_location, found_when_other
+                    )
                     found_when_other = True
-                    statements, period_terminated = self._skip_clause_statements(
-                        token_stream
+                else:
+                    period_terminated = self._parse_when_selector_clause(
+                        token_stream, stmt, context, when_location, subject_count
                     )
-                    if statements:
-                        for nested_statement in statements:
-                            default_clause.add_statement(nested_statement)
-                    if period_terminated:
-                        found_end_evaluate = True
-                        break
-                    lookahead = token_stream.peek()
-                    if (
-                        lookahead
-                        and lookahead.value
-                        and lookahead.value.upper() == "WHEN"
-                    ):
-                        report_parse_error(
-                            context,
-                            "WHEN OTHER must be the last WHEN clause",
-                            when_location,
-                        )
-                    continue
-
-                selectors, selector_count, issues = self._parse_selectors(token_stream)
-                for issue in issues:
-                    report_parse_error(context, issue, when_location)
-
-                if selector_count == 0:
-                    report_parse_error(
-                        context,
-                        "WHEN clause must have at least one selector",
-                        when_location,
-                    )
-
-                if (
-                    subject_count > 0
-                    and selector_count > 0
-                    and selector_count != subject_count
-                ):
-                    report_parse_error(
-                        context,
-                        f"Selector count mismatch: expected {subject_count} selectors, got {selector_count}",
-                        when_location,
-                    )
-
-                trees = [
-                    _selector_tree(selector, when_location, context)
-                    for selector in selectors
-                ]
-                when_clause = WhenClause(selectors, when_location)
-                when_clause.condition_trees = trees
-                # Use add_when_clause (not direct list append) so the clause is
-                # registered as an AST child and its nested statements are
-                # reachable via find_all_by_type / traverse_depth_first.
-                stmt.add_when_clause(when_clause)
-                when_clause.stacked = self._at_stacked_when(
-                    token_stream, when_location.line
-                )
-                statements, period_terminated = self._skip_clause_statements(
-                    token_stream
-                )
-                if statements:
-                    for nested_statement in statements:
-                        when_clause.add_statement(nested_statement)
                 if period_terminated:
                     found_end_evaluate = True
                     break
@@ -386,17 +397,68 @@ class EvaluateStatementParser(IStatementParser):
         add_current()
         return len(stmt.subjects)
 
+    @staticmethod
+    def _selector_token_pair(token: Any) -> tuple[str, str]:
+        """Format one selector token into ``(value, text)``."""
+        value = token.value if token.value else ""
+        # The lexer strips quotes off string literals, so a blank
+        # literal (WHEN '  ' — the IMS DL/I "call succeeded" status
+        # idiom) arrives as whitespace-only text that _build_selector
+        # would filter out as an empty artifact, collapsing the WHEN
+        # to zero selectors. Re-quote it so the value survives.
+        # Non-blank literals keep their unquoted representation —
+        # the selector-dict shape is pinned by
+        # tests/regression/test_evaluate_space_literal_when.py.
+        if token.type == TokenType.STRING_LITERAL and not value.strip():
+            value = f"'{value}'"
+        # A typed literal keeps its prefix (#331): ``WHEN X'00'`` is
+        # one byte, not the two characters ``00``.
+        if typed_literal_prefix(token):
+            value = condition_token_text(token)
+        text = (
+            condition_token_text(token)
+            if token.type == TokenType.STRING_LITERAL
+            else value
+        )
+        return value, text
+
+    def _flush_selector(
+        self,
+        selectors: list[dict[str, Any]],
+        current_selector: list[str],
+        current_types: list[TokenType],
+        current_texts: list[str],
+    ) -> int:
+        """Build and append a buffered selector; return 1 if added else 0."""
+        selector = self._build_selector(current_selector, current_types, current_texts)
+        if selector:
+            selectors.append(selector)
+            return 1
+        return 0
+
+    def _stops_selector_scan(
+        self, token: Any, token_val_upper: str, paren_depth: int
+    ) -> bool:
+        """True when *token* ends a WHEN selector list."""
+        if token_val_upper in ("WHEN", "END-EVALUATE"):
+            return True
+        return (
+            token.type not in LITERAL_TOKEN_TYPES
+            and not is_parenthesized_name(token, paren_depth)
+            and self._is_statement_keyword(token_val_upper)
+        )
+
     def _parse_selectors(
         self, token_stream: ITokenStream
     ) -> tuple[list[Any], int, list[str]]:
         """Parse selector list for a WHEN clause, including validation issues."""
-        selectors = []
+        selectors: list[dict[str, Any]] = []
         current_selector: list[str] = []
         current_types: list[TokenType] = []
         # The same tokens as written (string literals re-quoted), for a
         # Condition selector's ``text``.
         current_texts: list[str] = []
-        issues = []
+        issues: list[str] = []
         selector_count = 0
         expecting_selector = True
         saw_separator = False
@@ -413,14 +475,7 @@ class EvaluateStatementParser(IStatementParser):
 
             # Stop at WHEN, END-EVALUATE, or statement keywords (a literal
             # spelled like a verb -- ``WHEN "IF"`` -- is a selector value)
-            if token_val_upper in ("WHEN", "END-EVALUATE"):
-                break
-
-            if (
-                token.type not in LITERAL_TOKEN_TYPES
-                and not is_parenthesized_name(token, paren_depth)
-                and self._is_statement_keyword(token_val_upper)
-            ):
+            if self._stops_selector_scan(token, token_val_upper, paren_depth):
                 break
 
             # Handle ALSO separator (move to next selector)
@@ -428,12 +483,9 @@ class EvaluateStatementParser(IStatementParser):
                 if expecting_selector:
                     issues.append("Consecutive ALSO keywords without selector")
                 elif current_selector:
-                    selector = self._build_selector(
-                        current_selector, current_types, current_texts
+                    selector_count += self._flush_selector(
+                        selectors, current_selector, current_types, current_texts
                     )
-                    if selector:
-                        selectors.append(selector)
-                        selector_count += 1
                     current_selector = []
                     current_types = []
                     current_texts = []
@@ -448,40 +500,19 @@ class EvaluateStatementParser(IStatementParser):
                 token, paren_depth
             ):
                 paren_depth = paren_depth_after(token, paren_depth)
-                value = token.value if token.value else ""
-                # The lexer strips quotes off string literals, so a blank
-                # literal (WHEN '  ' — the IMS DL/I "call succeeded" status
-                # idiom) arrives as whitespace-only text that _build_selector
-                # would filter out as an empty artifact, collapsing the WHEN
-                # to zero selectors. Re-quote it so the value survives.
-                # Non-blank literals keep their unquoted representation —
-                # the selector-dict shape is pinned by
-                # tests/regression/test_evaluate_space_literal_when.py.
-                if token.type == TokenType.STRING_LITERAL and not value.strip():
-                    value = f"'{value}'"
-                # A typed literal keeps its prefix (#331): ``WHEN X'00'`` is
-                # one byte, not the two characters ``00``.
-                if typed_literal_prefix(token):
-                    value = condition_token_text(token)
+                value, text = self._selector_token_pair(token)
                 current_selector.append(value)
                 current_types.append(token.type)
-                current_texts.append(
-                    condition_token_text(token)
-                    if token.type == TokenType.STRING_LITERAL
-                    else value
-                )
+                current_texts.append(text)
                 expecting_selector = False
                 saw_separator = False
             token_stream.consume()
 
         # Save final selector if any
         if current_selector:
-            selector = self._build_selector(
-                current_selector, current_types, current_texts
+            selector_count += self._flush_selector(
+                selectors, current_selector, current_types, current_texts
             )
-            if selector:
-                selectors.append(selector)
-                selector_count += 1
         elif saw_separator:
             issues.append("Consecutive ALSO keywords without selector")
 
@@ -491,6 +522,82 @@ class EvaluateStatementParser(IStatementParser):
                 issues.append("THRU/THROUGH range is incomplete - missing end value")
 
         return selectors, selector_count, issues
+
+    @staticmethod
+    def _build_range_selector(
+        kept: list[tuple[str, TokenType | None, str]],
+        words: list[list[str]],
+        condition_text: str,
+        index: int,
+    ) -> dict[str, Any]:
+        """Build a Range (or negated range Condition) selector split at *index*."""
+        negated = words[0] == ["NOT"] and index > 1
+        first = 1 if negated else 0
+        start_value = _selector_value(kept[first:index])
+        end_value = _selector_value(kept[index + 1 :])
+        if negated:
+            # ``WHEN NOT 1 THRU 5`` selects everything *outside* the
+            # range. As a plain Range it read as ``start="NOT 1"``,
+            # which a consumer takes for the range itself -- the
+            # opposite arm. A negated selector is a Condition, as
+            # ``WHEN NOT 'Y'`` already is; the bounds stay readable.
+            return {
+                "type": "Condition",
+                "text": condition_text,
+                "negated": True,
+                "start": start_value,
+                "end": end_value,
+            }
+        range_selector: dict[str, Any] = {
+            "type": "Range",
+            "start": start_value,
+            "end": end_value,
+        }
+        # The same additive marker a plain Literal carries: the
+        # lexer strips the quotes, so ``'a' THRU 'c'`` and
+        # ``A THRU C`` would otherwise read alike (#391).
+        for key, bound in (
+            ("start_quoted", kept[first:index]),
+            ("end_quoted", kept[index + 1 :]),
+        ):
+            if (
+                len(bound) == 1
+                and bound[0][1] == TokenType.STRING_LITERAL
+                and bound[0][2][:1] in ("'", '"')
+            ):
+                # Not for a typed bound (``X'00'``, #331): its value
+                # already is its quoted source spelling.
+                range_selector[key] = True
+        return range_selector
+
+    @staticmethod
+    def _build_literal_selector(
+        selector_text: str,
+        pairs: list[tuple[str, TokenType | None]],
+        types_known: bool,
+        single_type: TokenType | None,
+        texts: list[str],
+    ) -> dict[str, Any]:
+        """Build a Literal selector dict with its additive token-kind marker."""
+        literal: dict[str, Any] = {"type": "Literal", "value": selector_text}
+        if types_known and _is_expression_selector(pairs):
+            # ``WHEN WS-N + 1`` / ``WHEN WS-B (1:2)``: a value only the
+            # running program knows, not the literal text ``WS-N + 1`` (#333).
+            literal["expression"] = True
+        elif single_type == TokenType.IDENTIFIER:
+            literal["identifier"] = True
+        elif single_type == TokenType.FIGURATIVE_CONSTANT:
+            literal["figurative"] = True
+        elif single_type == TokenType.STRING_LITERAL:
+            if texts[0][:1] in ("'", '"'):
+                literal["quoted"] = True
+            else:
+                # A typed literal (#331): ``value`` is its source spelling,
+                # prefix and quotes included (``X'00'``), since its content
+                # alone (``00``) means something else -- so not ``quoted``,
+                # which says ``value`` is the content with quotes stripped.
+                literal["typed"] = True
+        return literal
 
     def _build_selector(
         self,
@@ -542,8 +649,6 @@ class EvaluateStatementParser(IStatementParser):
             else None
         )
 
-        selector_text = _selector_value(kept)
-
         # Keywords and operators are recognized only as *words*: the lexer
         # strips a string literal's quotes, so WHEN "ANY" / "THRU" / "AND"
         # / "<" -- a COBOL tokenizer's operator table -- would otherwise
@@ -560,44 +665,7 @@ class EvaluateStatementParser(IStatementParser):
 
         for index, token_words in enumerate(words):
             if token_words[:1] in (["THRU"], ["THROUGH"]):
-                negated = words[0] == ["NOT"] and index > 1
-                first = 1 if negated else 0
-                start_value = _selector_value(kept[first:index])
-                end_value = _selector_value(kept[index + 1 :])
-                if negated:
-                    # ``WHEN NOT 1 THRU 5`` selects everything *outside* the
-                    # range. As a plain Range it read as ``start="NOT 1"``,
-                    # which a consumer takes for the range itself -- the
-                    # opposite arm. A negated selector is a Condition, as
-                    # ``WHEN NOT 'Y'`` already is; the bounds stay readable.
-                    return {
-                        "type": "Condition",
-                        "text": condition_text,
-                        "negated": True,
-                        "start": start_value,
-                        "end": end_value,
-                    }
-                range_selector: dict[str, Any] = {
-                    "type": "Range",
-                    "start": start_value,
-                    "end": end_value,
-                }
-                # The same additive marker a plain Literal carries: the
-                # lexer strips the quotes, so ``'a' THRU 'c'`` and
-                # ``A THRU C`` would otherwise read alike (#391).
-                for key, bound in (
-                    ("start_quoted", kept[first:index]),
-                    ("end_quoted", kept[index + 1 :]),
-                ):
-                    if (
-                        len(bound) == 1
-                        and bound[0][1] == TokenType.STRING_LITERAL
-                        and bound[0][2][:1] in ("'", '"')
-                    ):
-                        # Not for a typed bound (``X'00'``, #331): its value
-                        # already is its quoted source spelling.
-                        range_selector[key] = True
-                return range_selector
+                return self._build_range_selector(kept, words, condition_text, index)
 
         if _is_condition_phrase(flat_words):
             selector: dict[str, Any] = {"type": "Condition", "text": condition_text}
@@ -612,25 +680,9 @@ class EvaluateStatementParser(IStatementParser):
                 selector["operator"] = "AND"
             return selector
 
-        literal: dict[str, Any] = {"type": "Literal", "value": selector_text}
-        if types_known and _is_expression_selector(pairs):
-            # ``WHEN WS-N + 1`` / ``WHEN WS-B (1:2)``: a value only the
-            # running program knows, not the literal text ``WS-N + 1`` (#333).
-            literal["expression"] = True
-        elif single_type == TokenType.IDENTIFIER:
-            literal["identifier"] = True
-        elif single_type == TokenType.FIGURATIVE_CONSTANT:
-            literal["figurative"] = True
-        elif single_type == TokenType.STRING_LITERAL:
-            if texts[0][:1] in ("'", '"'):
-                literal["quoted"] = True
-            else:
-                # A typed literal (#331): ``value`` is its source spelling,
-                # prefix and quotes included (``X'00'``), since its content
-                # alone (``00``) means something else -- so not ``quoted``,
-                # which says ``value`` is the content with quotes stripped.
-                literal["typed"] = True
-        return literal
+        return self._build_literal_selector(
+            _selector_value(kept), pairs, types_known, single_type, texts
+        )
 
     def _skip_clause_statements(
         self, token_stream: ITokenStream

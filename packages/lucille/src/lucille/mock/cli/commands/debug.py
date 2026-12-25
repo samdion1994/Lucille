@@ -18,6 +18,83 @@ from lucille.mock.cli._common import (
 from lucille.mock.engine.build import BuildOptions, build_instrumented
 
 
+def _print_debug_checks(checked: Any) -> bool:
+    """Print static-check notes, diagnostics, and problems; return True if any problem."""
+    for note in checked.notes:
+        print(f"lu mock debug: {note}")
+    if checked.linkage is not None:
+        _print_linkage_neutralization(
+            "debug",
+            checked.linkage,
+            applied=True,
+            address_of=checked.linkage_address_of,
+        )
+    if checked.cics_eib is not None:
+        _print_cics_eib_synthesis("debug", checked.cics_eib, applied=True)
+    if checked.problems:
+        for problem in checked.problems:
+            if problem.startswith("  "):
+                print(problem)
+            else:
+                print(f"lu mock debug: {problem}")
+        return True
+    return False
+
+
+def _launch_debug_session(
+    toolchain: Any,
+    instrumented_path: Any,
+    instrumented: list[str],
+    normalized_lines: list[str],
+    original_lines: list[str],
+    result: Any,
+    source_path: Any,
+) -> Any:
+    """Compile the instrumented source with -g and start a GDB-backed DebugSession."""
+    from lucille.mock.debug.adapter import DebugSession
+    from lucille.mock.debug.call_stack import ParagraphIndex, build_generated_c_line_map
+    from lucille.mock.debug.gdb_session import GdbSession
+    from lucille.mock.debug.line_map import LineMap
+    from lucille.mock.debug.variable_map import (
+        buffer_layouts,
+        declared_data_names,
+        parse_local_header,
+        unavailable_names,
+    )
+    from lucille.mock.report.coverage import build_original_line_map
+
+    compiled = toolchain.compile_source(instrumented_path, debug=True)
+    if not compiled.success:
+        raise RuntimeError(f"compile failed:\n{compiled.stderr}")
+    assert compiled.binary_path is not None  # implied by compiled.success
+
+    variable_table = parse_local_header(
+        instrumented_path.with_suffix(".c.l.h").read_text(encoding="utf-8")
+    )
+    generated_c_lines = build_generated_c_line_map(
+        instrumented_path.with_suffix(".c").read_text(encoding="utf-8")
+    )
+    line_map = LineMap.build(instrumented, normalized_lines, original_lines)
+    paragraph_index = ParagraphIndex.build(
+        result.ast,
+        build_original_line_map(normalized_lines, normalized_lines, original_lines),
+    )
+    gdb = GdbSession(toolchain.start_gdb_session(compiled.binary_path))
+    return DebugSession(
+        gdb=gdb,
+        line_map=line_map,
+        variable_table=variable_table,
+        generated_c_lines=generated_c_lines,
+        paragraph_index=paragraph_index,
+        instrumented_file=instrumented_path.name,
+        original_file=str(source_path),
+        buffer_layouts=buffer_layouts(result.ast),
+        unavailable=tuple(
+            unavailable_names(declared_data_names(result.ast), variable_table)
+        ),
+    )
+
+
 def _cmd_debug(args: argparse.Namespace) -> int:
     """Splices and compiles exactly like `_cmd_run` (with `-g` instead of
     `--coverage`/`-ftraceall`), then instead of calling `run_binary` hands
@@ -28,20 +105,11 @@ def _cmd_debug(args: argparse.Namespace) -> int:
 
     import sys
 
-    from lucille.mock.debug.adapter import DapAdapter, DebugSession
-    from lucille.mock.debug.call_stack import ParagraphIndex, build_generated_c_line_map
-    from lucille.mock.debug.gdb_session import GdbSession
-    from lucille.mock.debug.line_map import LineMap
-    from lucille.mock.debug.variable_map import (
-        buffer_layouts,
-        declared_data_names,
-        parse_local_header,
-        unavailable_names,
-    )
+    from lucille.mock.debug.adapter import DapAdapter
     from lucille.mock.engine.checks import (
         run_static_checks,
+        unsupported_real_features,
     )
-    from lucille.mock.report.coverage import build_original_line_map
     from lucille.mock.runtime.sandbox import sandbox_dir_maybe_kept
     from lucille.mock.runtime.toolchain import active as active_toolchain
 
@@ -76,28 +144,11 @@ def _cmd_debug(args: argparse.Namespace) -> int:
     checked = run_static_checks(
         source_path, cut_path, args.copybook_path, case_names=args.case
     )
-    if checked.real_programs:
-        from lucille.mock.engine.checks import REAL_CALL_UNSUPPORTED
-
-        print(f"lu mock debug: {REAL_CALL_UNSUPPORTED}")
+    unsupported = unsupported_real_features(checked, "debug")
+    if unsupported is not None:
+        print(f"lu mock debug: {unsupported}")
         return FINDINGS
-    for note in checked.notes:
-        print(f"lu mock debug: {note}")
-    if checked.linkage is not None:
-        _print_linkage_neutralization(
-            "debug",
-            checked.linkage,
-            applied=True,
-            address_of=checked.linkage_address_of,
-        )
-    if checked.cics_eib is not None:
-        _print_cics_eib_synthesis("debug", checked.cics_eib, applied=True)
-    if checked.problems:
-        for problem in checked.problems:
-            if problem.startswith("  "):
-                print(problem)
-            else:
-                print(f"lu mock debug: {problem}")
+    if _print_debug_checks(checked):
         return FINDINGS
 
     try:
@@ -136,38 +187,15 @@ def _cmd_debug(args: argparse.Namespace) -> int:
             "\n".join(instrumented) + "\n", encoding="utf-8", newline="\n"
         )
 
-        def launch_session(_dap_arguments: dict[str, Any]) -> DebugSession:
-            compiled = toolchain.compile_source(instrumented_path, debug=True)
-            if not compiled.success:
-                raise RuntimeError(f"compile failed:\n{compiled.stderr}")
-            assert compiled.binary_path is not None  # implied by compiled.success
-
-            variable_table = parse_local_header(
-                instrumented_path.with_suffix(".c.l.h").read_text(encoding="utf-8")
-            )
-            generated_c_lines = build_generated_c_line_map(
-                instrumented_path.with_suffix(".c").read_text(encoding="utf-8")
-            )
-            line_map = LineMap.build(instrumented, normalized_lines, original_lines)
-            paragraph_index = ParagraphIndex.build(
-                result.ast,
-                build_original_line_map(
-                    normalized_lines, normalized_lines, original_lines
-                ),
-            )
-            gdb = GdbSession(toolchain.start_gdb_session(compiled.binary_path))
-            return DebugSession(
-                gdb=gdb,
-                line_map=line_map,
-                variable_table=variable_table,
-                generated_c_lines=generated_c_lines,
-                paragraph_index=paragraph_index,
-                instrumented_file=instrumented_path.name,
-                original_file=str(source_path),
-                buffer_layouts=buffer_layouts(result.ast),
-                unavailable=tuple(
-                    unavailable_names(declared_data_names(result.ast), variable_table)
-                ),
+        def launch_session(_dap_arguments: dict[str, Any]) -> Any:
+            return _launch_debug_session(
+                toolchain,
+                instrumented_path,
+                instrumented,
+                normalized_lines,
+                original_lines,
+                result,
+                source_path,
             )
 
         adapter = DapAdapter(sys.stdin.buffer, sys.stdout.buffer, launch_session)

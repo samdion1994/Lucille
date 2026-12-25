@@ -13,6 +13,12 @@ from typing import IO, Any
 TOKEN_HEADER = "X-Runner-Token"
 #: Path of the runner API under the backend's base URL.
 API_PREFIX = "/api/v1/runner"
+#: Largest pack the runner downloads or unpacks (compressed and uncompressed).
+MAX_PACK_BYTES = 200 * 1024 * 1024
+#: Chunk size used when streaming HTTP pack downloads.
+_DOWNLOAD_CHUNK_BYTES = 64 * 1024
+#: Maximum error-body bytes read from an HTTPError response.
+_ERROR_BODY_BYTES = 2048
 
 
 class RunnerClientError(Exception):
@@ -92,6 +98,46 @@ class _BackendRedirectsOnly(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def _check_content_length(
+    response: Any, *, method: str, url: str, max_bytes: int
+) -> None:
+    headers = getattr(response, "headers", None)
+    raw_length = headers.get("Content-Length") if headers is not None else None
+    if raw_length is None:
+        return
+    try:
+        content_length = int(str(raw_length).strip())
+    except ValueError:
+        return
+    if content_length > max_bytes:
+        raise RunnerClientError(
+            f"{method} {url}: pack is {content_length} bytes, over {max_bytes}"
+        )
+
+
+def _read_response(
+    response: Any, *, method: str, url: str, max_bytes: int | None
+) -> bytes:
+    if max_bytes is None:
+        return bytes(response.read())
+    _check_content_length(response, method=method, url=url, max_bytes=max_bytes)
+    chunks = bytearray()
+    while True:
+        to_read = min(_DOWNLOAD_CHUNK_BYTES, max_bytes - len(chunks) + 1)
+        chunk = response.read(to_read)
+        if not chunk:
+            break
+        if len(chunks) + len(chunk) > max_bytes:
+            raise RunnerClientError(f"{method} {url}: pack exceeds {max_bytes} bytes")
+        chunks.extend(chunk)
+    remaining = getattr(response, "length", None)
+    if isinstance(remaining, int) and remaining > 0:
+        raise RunnerClientError(
+            f"{method} {url}: incomplete response ({remaining} bytes remaining)"
+        )
+    return bytes(chunks)
+
+
 class RunnerClient:
     """Claims jobs, downloads packs and reports results."""
 
@@ -102,7 +148,12 @@ class RunnerClient:
         self._opener = urllib.request.build_opener(_BackendRedirectsOnly(self.base_url))
 
     def _request(
-        self, method: str, path: str, payload: dict[str, Any] | None = None
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        max_bytes: int | None = None,
     ) -> tuple[int, bytes]:
         if not path.startswith("/"):
             # The token goes with every request: never follow a URL the
@@ -116,14 +167,16 @@ class RunnerClient:
             request.add_header("Content-Type", "application/json")
         try:
             with self._opener.open(request, timeout=self.timeout) as response:
-                return response.status, response.read()
+                return int(response.status), _read_response(
+                    response, method=method, url=url, max_bytes=max_bytes
+                )
         except urllib.error.HTTPError as exc:
             with exc:
-                body = exc.read().decode("utf-8", "replace")[:500]
+                body = exc.read(_ERROR_BODY_BYTES).decode("utf-8", "replace")[:500]
             raise RunnerClientError(
                 f"{method} {url}: HTTP {exc.code} {body}", status=exc.code
             ) from exc
-        except (urllib.error.URLError, OSError) as exc:
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
             raise RunnerClientError(f"{method} {url}: {exc}") from exc
 
     def claim(self, runner_name: str) -> dict[str, Any] | None:
@@ -140,10 +193,14 @@ class RunnerClient:
             )
         return job
 
-    def download_pack(self, job: dict[str, Any]) -> bytes:
-        """The zip of ``job``."""
+    def download_pack(
+        self, job: dict[str, Any], *, max_bytes: int | None = None
+    ) -> bytes:
+        """The zip of ``job``, refusing packs larger than *max_bytes*
+        (defaults to :data:`MAX_PACK_BYTES`)."""
         path = str(job.get("pack_url") or f"{API_PREFIX}/jobs/{job['id']}/pack")
-        _, body = self._request("GET", path)
+        limit = MAX_PACK_BYTES if max_bytes is None else max_bytes
+        _, body = self._request("GET", path, max_bytes=limit)
         return body
 
     def report(self, job_id: str, payload: dict[str, Any]) -> dict[str, Any]:

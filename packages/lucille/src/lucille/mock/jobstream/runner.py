@@ -48,13 +48,35 @@ from lucille.core.discovery import iter_sources
 from lucille.core.paths import is_within_directory
 from lucille.core.source_io import read_source
 from lucille.jcl.api import IMS_LAUNCHERS, TSO_LAUNCHERS, effective_disposition
+from lucille.mock.engine.generate_suite import GenerateSuiteRequest
+from lucille.mock.engine.run_suite import RunSuiteRequest, RunSuiteResult
+from lucille.mock.engine.suite_engine import SuiteEngine
 from lucille.mock.jobstream.conditions import ConditionError, step_runs
+from lucille.mock.jobstream.db_state import (
+    CARRY_DB2_FILE,
+    JobDbState,
+    StepDbContext,
+    ims_step_info,
+    is_ims_mock_header,
+    is_sql_mock_header,
+)
+from lucille.mock.jobstream.gdg import GdgGenerations, Generation, split_generation
 from lucille.mock.jobstream.idcams import (
     IDCAMS_PROGRAMS,
     Idcams,
     VsamCluster,
 )
-from lucille.mock.jobstream.signs import MAINFRAME, NATIVE, to_mainframe
+from lucille.mock.jobstream.signs import MAINFRAME, to_mainframe
+from lucille.mock.jobstream.sort_tasks import (
+    generate_records,
+    iebgener_plan,
+    join_plan,
+    join_records,
+    main_task,
+    outfil_names,
+    outfil_plan,
+    sort_outputs,
+)
 from lucille.mock.jobstream.utilities import (
     COPY_PROGRAMS,
     NOOP_PROGRAMS,
@@ -184,11 +206,10 @@ class JobOptions:
     #: scenario records for the program itself, so a guard in a later stage
     #: sees values the module's own data flow may never hand it).
     probes: dict[str, dict[str, Path]] = field(default_factory=dict)
-    #: The `lu mock` command line, run in-process for each COBOL step
-    #: (`generate`, then `run`): a job step IS a `lu mock run`. The CLI
-    #: passes its own `main`; passing it in keeps this package from
-    #: importing the CLI above it (tests/unit/test_layering.py).
-    command: Callable[[list[str]], int] | None = None
+    #: What scaffolds and runs each COBOL step's suite, in process: a job
+    #: step IS a `lu mock run`. `engine.suite_engine.ENGINE` is the real
+    #: one; None runs no COBOL step (a job that has one is refused).
+    engine: SuiteEngine | None = None
     #: Pre-built PROGRAM-ID -> source path index (avoids re-scanning
     #: large source trees once per job in run_application).
     source_index: dict[str, Path] | None = None
@@ -196,9 +217,24 @@ class JobOptions:
     #: through on unsupported SORT/IEBGENER control cards while downgrading
     #: `trust_verdict` to `"degraded"` and naming every degraded step.
     allow_degraded: bool = False
+    #: DB2 DDL files or folders (`.sql`/`.ddl`) for real SQLite-backed DB2.
+    ddl: list[Path] = field(default_factory=list)
+    #: DB2 initial seed files or folders (`.json`/`.csv`).
+    db_seed: list[Path] = field(default_factory=list)
+    #: IMS DBD files or folders (`.dbd`) for real DL/I batch execution.
+    dbd: list[Path] = field(default_factory=list)
+    #: IMS PSB files or folders (`.psb`) for real DL/I batch execution.
+    psb: list[Path] = field(default_factory=list)
+    #: IMS initial database segment files or folders (`.seg`).
+    ims_data: list[Path] = field(default_factory=list)
 
 
 _GDG_RE = re.compile(r"^(?P<base>[^(]+)\((?P<generation>[+-]?\d+)\)$")
+
+
+def _coded_lrecl(cards: list[Any]) -> int | None:
+    """The LRECL a DD (or the first of a concatenation coding one) codes."""
+    return next((dd.record_length for dd in cards if dd.record_length), None)
 
 
 def gdg_generation(dsn: str) -> int | None:
@@ -274,6 +310,11 @@ class JobRun:
         #: was none, or its records could not be read) once a step wrote
         #: (+1): a later `(0)` read says so instead of reading the new one.
         self.gdg_unavailable: dict[str, str] = {}
+        #: The other generations: the data folder's BASE(-n) files and each
+        #: (+n) this job wrote (`jobstream.gdg`).
+        self.gdg = GdgGenerations()
+        #: Bases whose job-start generation is kept as one unsplit record.
+        self.gdg_previous_unsplit: set[str] = set()
         self.rcs: dict[str, int | None] = {}
         #: Steps a condition bypassed: a COND test naming one is ignored.
         self.bypassed: set[str] = set()
@@ -288,6 +329,8 @@ class JobRun:
         #: Dataset -> whether its records are newline-framed, when the step
         #: that last wrote it knew (absent: tell from the data).
         self.layouts: dict[str, bool] = {}
+        #: Dataset -> whether its records are variable-length RDW-framed (RECFM=V*).
+        self.variable_datasets: dict[str, bool] = {}
         #: Dataset -> the LRECL a DD that wrote it coded.
         self.lrecls: dict[str, int] = {}
         #: Dataset -> byte-complete FieldSpec tuple of the writing COBOL FD.
@@ -306,6 +349,8 @@ class JobRun:
             else self._index_sources()
         )
         self.job_name = ""
+        #: Shared persistent DB2 SQLite + IMS DL/I state across the job's steps.
+        self.db_state: JobDbState | None = None
 
     # -- sources ---------------------------------------------------------
 
@@ -324,10 +369,43 @@ class JobRun:
             if path.name == CARRY_LAYOUTS:
                 self._load_layouts(path)
                 continue
+            if path.name == CARRY_DB2_FILE:
+                continue
             if path.is_file():
                 target = self.datasets_dir / _safe(path.name)
                 shutil.copyfile(path, target)
                 self.datasets[path.name.upper()] = target
+                self._note_given_generation(path.name, target)
+
+    def _open_db_state(self) -> bool:
+        """Open shared DB2/IMS state when configured; True if init gapped."""
+        opts = self.options
+        if not (opts.ddl or opts.db_seed or opts.dbd or opts.psb or opts.ims_data):
+            return False
+        self.db_state = JobDbState.open(
+            self.work,
+            opts.data,
+            ddl_paths=opts.ddl,
+            db_seed_paths=opts.db_seed,
+            dbd_paths=opts.dbd,
+            psb_paths=opts.psb,
+            ims_data_paths=opts.ims_data,
+        )
+        if self.db_state.gaps:
+            self.gaps.extend(self.db_state.gaps)
+            return True
+        return False
+
+    def _note_given_generation(self, name: str, target: Path) -> None:
+        """A data-folder file named `BASE(0)` is the GDG's current
+        generation, read under the base name too when no `BASE` file was
+        given (it sorts first); `BASE(-n)` files are kept for `(-n)`."""
+        parsed = self.gdg.note_given(name, target)
+        if parsed is None or parsed[1] != 0 or parsed[0] in self.datasets:
+            return
+        current = self.datasets_dir / _safe(parsed[0])
+        shutil.copyfile(target, current)
+        self.datasets[parsed[0]] = current
 
     def _load_layouts(self, path: Path) -> None:
         """What an earlier job of the application knew of each dataset it
@@ -343,6 +421,8 @@ class JobRun:
                 continue
             if isinstance(entry.get("line_sequential"), bool):
                 self.layouts[key] = entry["line_sequential"]
+            if isinstance(entry.get("variable"), bool):
+                self.variable_datasets[key] = entry["variable"]
             if isinstance(entry.get("lrecl"), int):
                 self.lrecls[key] = entry["lrecl"]
             if isinstance(entry.get("vsam"), dict):
@@ -383,8 +463,108 @@ class JobRun:
         try:
             return self._run()
         finally:
+            if self.db_state is not None:
+                self.db_state.close()
             if not self.options.keep:
                 shutil.rmtree(self.work, ignore_errors=True)
+
+    def _require_engine_for_cobol(self, job: Any) -> None:
+        if self.options.engine is not None:
+            return
+        cobol = [
+            launched_program(step)
+            for step in job.steps
+            if step.program
+            and launched_program(step)
+            not in NOOP_PROGRAMS | COPY_PROGRAMS | SORT_PROGRAMS
+            and self.source_of(launched_program(step)) is not None
+        ]
+        if cobol:
+            # Before any step runs, not in the middle of the job.
+            raise ValueError(
+                f"JobOptions.engine is required to run COBOL step program {cobol[0]}"
+            )
+
+    def _evaluate_step_conditions(
+        self, name: str, step: Any
+    ) -> tuple[bool, StepResult | None, bool]:
+        """Evaluate COND/IF for *step*; return ``(runs, early_result, stopped)``."""
+        runs = True
+        deciding = step.condition
+        try:
+            for deciding in _conditions(step):
+                runs = step_runs(
+                    deciding,
+                    self.rcs,
+                    self.abended,
+                    bypassed=self.bypassed,
+                    step=name,
+                )
+                if not runs:
+                    break
+        except ConditionError as exc:
+            self.gaps.append(f"step {name}: condition {deciding!r}: {exc}")
+            return (
+                False,
+                StepResult(name, step.program, "none", "gap", detail=str(exc)),
+                True,
+            )
+        if not runs:
+            self.bypassed.add(name)
+            return (
+                False,
+                StepResult(
+                    name,
+                    step.program,
+                    "none",
+                    "bypassed",
+                    detail=f"condition {deciding} bypasses it",
+                ),
+                False,
+            )
+        return True, None, False
+
+    def _execute_job_steps(self, job: Any, stopped: bool) -> list[StepResult]:
+        steps: list[StepResult] = []
+        for index, step in enumerate(job.steps):
+            if step.program is None:
+                if not _expanded_after(job.steps, index):
+                    # A PROC that was not found: its steps would silently
+                    # vanish and the job "pass" with nothing run.
+                    name = (step.name or f"STEP{len(steps) + 1}").upper()
+                    detail = f"PROC {step.procedure} was not found, so its steps cannot run (pass --proclib)"
+                    steps.append(StepResult(name, None, "none", "gap", detail=detail))
+                    self.gaps.append(f"step {name}: {detail}")
+                    stopped = True
+                continue  # an EXEC PROC: its expanded steps follow
+            name = (step.name or f"STEP{len(steps) + 1}").upper()
+            if stopped:
+                steps.append(
+                    StepResult(
+                        name,
+                        step.program,
+                        "none",
+                        "bypassed",
+                        detail="the job stopped earlier",
+                    )
+                )
+                continue
+            runs, early, stopped = self._evaluate_step_conditions(name, step)
+            if not runs:
+                assert early is not None
+                steps.append(early)
+                continue
+            result = self._run_step(name, step)
+            steps.append(result)
+            if result.status == "gap":
+                self.gaps.append(f"step {name} ({step.program}): {result.detail}")
+                stopped = True
+            elif result.status in ("abended", "failed"):
+                self.rcs[name] = None
+                self.abended = True
+            else:
+                self.rcs[name] = result.rc
+        return steps
 
     def _run(self) -> dict[str, Any]:
         from lucille.cobol.api import parse_jcl
@@ -426,88 +606,10 @@ class JobRun:
             self.notes.append(
                 f"{len(parsed.jobs)} jobs in the deck: only {job.name} runs"
             )
-        if self.options.command is None:
-            cobol = [
-                launched_program(step)
-                for step in job.steps
-                if step.program
-                and launched_program(step)
-                not in NOOP_PROGRAMS | COPY_PROGRAMS | SORT_PROGRAMS
-                and self.source_of(launched_program(step)) is not None
-            ]
-            if cobol:
-                # Before any step runs, not in the middle of the job.
-                raise ValueError(
-                    f"JobOptions.command is required to run COBOL step program {cobol[0]}"
-                )
+        self._require_engine_for_cobol(job)
         self._load_inputs()
-        steps: list[StepResult] = []
-        stopped = False
-        for index, step in enumerate(job.steps):
-            if step.program is None:
-                if not _expanded_after(job.steps, index):
-                    # A PROC that was not found: its steps would silently
-                    # vanish and the job "pass" with nothing run.
-                    name = (step.name or f"STEP{len(steps) + 1}").upper()
-                    detail = f"PROC {step.procedure} was not found, so its steps cannot run (pass --proclib)"
-                    steps.append(StepResult(name, None, "none", "gap", detail=detail))
-                    self.gaps.append(f"step {name}: {detail}")
-                    stopped = True
-                continue  # an EXEC PROC: its expanded steps follow
-            name = (step.name or f"STEP{len(steps) + 1}").upper()
-            if stopped:
-                steps.append(
-                    StepResult(
-                        name,
-                        step.program,
-                        "none",
-                        "bypassed",
-                        detail="the job stopped earlier",
-                    )
-                )
-                continue
-            runs = True
-            deciding = step.condition
-            try:
-                for deciding in _conditions(step):
-                    runs = step_runs(
-                        deciding,
-                        self.rcs,
-                        self.abended,
-                        bypassed=self.bypassed,
-                        step=name,
-                    )
-                    if not runs:
-                        break
-            except ConditionError as exc:
-                self.gaps.append(f"step {name}: condition {deciding!r}: {exc}")
-                steps.append(
-                    StepResult(name, step.program, "none", "gap", detail=str(exc))
-                )
-                stopped = True
-                continue
-            if not runs:
-                self.bypassed.add(name)
-                steps.append(
-                    StepResult(
-                        name,
-                        step.program,
-                        "none",
-                        "bypassed",
-                        detail=f"condition {deciding} bypasses it",
-                    )
-                )
-                continue
-            result = self._run_step(name, step)
-            steps.append(result)
-            if result.status == "gap":
-                self.gaps.append(f"step {name} ({step.program}): {result.detail}")
-                stopped = True
-            elif result.status in ("abended", "failed"):
-                self.rcs[name] = None
-                self.abended = True
-            else:
-                self.rcs[name] = result.rc
+        stopped = self._open_db_state()
+        steps = self._execute_job_steps(job, stopped)
         report["steps"] = [s.to_dict() for s in steps]
         report["datasets"] = [d.to_dict() for d in self._finish()]
         if self.options.carry is not None:
@@ -592,6 +694,12 @@ class JobRun:
                 parts.append(kept)
                 names.append(dd.dataset)
                 continue
+            gen = gdg_generation(dd.dataset)
+            if gen is not None and gen > 0:
+                return (
+                    None,
+                    f"{dd.dataset}: generation (+{gen}) was not written in this job",
+                )
             path = self.datasets.get(key)
             if path is None or not path.exists() or key in self.deleted:
                 return None, f"input dataset {dd.dataset} (DD {ddname}) does not exist"
@@ -719,6 +827,7 @@ class JobRun:
         self.deleted.discard(key)
         self.lrecls.pop(key, None)
         self.layouts.pop(key, None)
+        self.variable_datasets.pop(key, None)
         self.field_specs.pop(key, None)
         self.vsam.pop(key, None)
         if record_length:
@@ -737,7 +846,21 @@ class JobRun:
                     continue
                 key = dataset_key(card.dataset)
                 if allocate_empty:
-                    self._allocate_empty_dataset(key, card.record_length)
+                    gen = gdg_generation(card.dataset)
+                    if gen is not None and gen > 0:
+                        base_key = self.base_of(key)
+                        self._keep_previous_generation(
+                            card.dataset,
+                            base_key,
+                            self._dataset_path(base_key),
+                            card.record_length,
+                        )
+                        self._allocate_empty_dataset(base_key, card.record_length)
+                        self._keep_written_generation(
+                            card.dataset, base_key, card.record_length
+                        )
+                    else:
+                        self._allocate_empty_dataset(key, card.record_length)
                     continue
                 if key in self.deleted or _is_temporary(card.dataset):
                     existing = self.datasets.get(key)
@@ -746,6 +869,7 @@ class JobRun:
                     self.deleted.discard(key)
                     self.lrecls.pop(key, None)
                     self.layouts.pop(key, None)
+                    self.variable_datasets.pop(key, None)
                     self.field_specs.pop(key, None)
 
     def _clear_unwritten_new_temps(self, step: Any, written: set[str]) -> None:
@@ -764,6 +888,7 @@ class JobRun:
                 self.deleted.discard(key)
                 self.lrecls.pop(key, None)
                 self.layouts.pop(key, None)
+                self.variable_datasets.pop(key, None)
                 self.field_specs.pop(key, None)
 
     def _run_step(self, name: str, step: Any) -> StepResult:
@@ -862,6 +987,7 @@ class JobRun:
             data,
             line_sequential=layouts.pop() if len(layouts) == 1 else None,
             lrecl=self._sortin_lrecl(bindings[source_dd]),
+            variable=self._cards_variable(bindings[source_dd]),
         )
         self._apply_dispositions(step, True)
         self.degraded_steps.append({"step": name, "program": program, "reason": reason})
@@ -890,6 +1016,15 @@ class JobRun:
             if not dd.is_dummy
         }
 
+    def _cards_variable(self, cards: list[Any]) -> bool | None:
+        """Whether every non-dummy dataset in *cards* is known to be VB/RDW."""
+        values = {
+            self.variable_datasets.get(dataset_key(dd.dataset)) if dd.dataset else False
+            for dd in cards
+            if not dd.is_dummy
+        }
+        return values.pop() if len(values) == 1 else None
+
     def _layout_of(self, dataset: str) -> tuple[bool | None, int | None]:
         """``(framing, LRECL)`` of the dataset a DD names: for the job-start
         generation of a GDG this job wrote anew, the layout that generation
@@ -897,6 +1032,9 @@ class JobRun:
         :meth:`previous_generation` reads it), not the new generation's."""
         key = dataset_key(dataset)
         generation = gdg_generation(dataset)
+        written = self.gdg.written_generation(key, generation or 0)
+        if generation is not None and generation > 0 and written is not None:
+            return written.layout
         if generation is not None and generation <= 0 and key in self.gdg_previous:
             lines, lrecl = self.gdg_previous_layout.get(key, (None, None))
             if lines is None and lrecl is None:
@@ -914,6 +1052,7 @@ class JobRun:
         holds_existing: bool = False,
         line_sequential: bool | None = None,
         lrecl: int | None = None,
+        variable: bool | None = None,
     ) -> str | None:
         """Store what a step wrote through DD `ddname`; the dataset name (or
         None for DUMMY). `holds_existing`: `data` already starts with the
@@ -933,30 +1072,79 @@ class JobRun:
             return None
         path = self._dataset_path(key)
         status = _disposition(dd)[0] if dd.dataset else "NEW"
-        if (
-            status == "MOD"
-            and not holds_existing
-            and path.exists()
-            and key not in self.deleted
-        ):
-            data = path.read_bytes() + data
-        self._keep_previous_generation(dd.dataset, key, path)
-        path.write_bytes(data)
-        self.deleted.discard(key)
-        self.written[key] = None
-        # Whoever writes the dataset sets its layout: a COBOL step names it
-        # again after this call, a utility (a SORT with OUTREC) cannot.
-        self.field_specs.pop(key, None)
-        self._record_output_metadata(
-            key, status, dd.record_length, lrecl, line_sequential
+        gen = gdg_generation(dd.dataset or "")
+        if status == "MOD" and not holds_existing:
+            if gen is not None and gen > 0:
+                prev_gen = self.gdg.written_generation(key, gen)
+                if prev_gen is not None:
+                    data = (
+                        prev_gen.framed(
+                            bool(line_sequential), lrecl or dd.record_length
+                        )
+                        + data
+                    )
+            elif path.exists() and key not in self.deleted:
+                data = path.read_bytes() + data
+        self._keep_previous_generation(dd.dataset, key, path, dd.record_length)
+        written_gens = self.gdg.written.get(key, {})
+        is_newest_gen = (
+            gen is None or gen <= 0 or not written_gens or gen >= max(written_gens)
         )
+        if is_newest_gen:
+            path.write_bytes(data)
+            self.deleted.discard(key)
+            self.written[key] = None
+            # Whoever writes the dataset sets its layout: a COBOL step names it
+            # again after this call, a utility (a SORT with OUTREC) cannot.
+            self.field_specs.pop(key, None)
+            self._record_output_metadata(
+                key,
+                status,
+                dd.record_length,
+                lrecl,
+                line_sequential,
+                _resolve_variable(dd, variable),
+            )
+            self._keep_written_generation(dd.dataset, key, dd.record_length)
+        else:
+            assert gen is not None
+            eff_lrecl = dd.record_length or lrecl or self.lrecls.get(key)
+            try:
+                recs = [
+                    r[:-1] if r.endswith(b"\n") else r
+                    for r in split_records(data, eff_lrecl)
+                ]
+                kept = Generation(recs, (line_sequential, eff_lrecl))
+            except UtilityGap:
+                kept = Generation.unsplit(data)
+            self.gdg.note_written(key, gen, kept)
         return key
 
+    def _keep_written_generation(
+        self, dataset: str | None, key: str, lrecl: int | None
+    ) -> None:
+        """Keep generation `(+n)` as written: a later `(+m)` replaces what
+        the base name holds, and `(+n)` must still read its own records."""
+        generation = gdg_generation(dataset or "")
+        if generation is None or generation <= 0:
+            return
+        try:
+            kept = Generation(
+                self.records_of(key, lrecl),
+                (self.layouts.get(key), self.lrecls.get(key)),
+            )
+        except UtilityGap:
+            logger.debug("generation (+%d) of %s kept unsplit", generation, key)
+            kept = Generation.unsplit(self.datasets[key].read_bytes())
+        self.gdg.note_written(key, generation, kept)
+
     def _keep_previous_generation(
-        self, dataset: str | None, key: str, path: Path
+        self, dataset: str | None, key: str, path: Path, lrecl: int | None = None
     ) -> None:
         """Before a step writes a new generation (`G.H(+1)`) of a GDG that
-        has one, keep the old one for the rest of the job (`gdg_previous`)."""
+        has one, keep the old one for the rest of the job (`gdg_previous`).
+        `lrecl`: the writing DD's, which a generation of no known record
+        length is cut by (a GDG's generations share their DCB)."""
         generation = gdg_generation(dataset or "")
         if (
             generation is None
@@ -969,40 +1157,74 @@ class JobRun:
             self.gdg_unavailable[key] = "the GDG had no generation when the job started"
             return
         try:
-            self.gdg_previous[key] = self.records_of(key)
-        except UtilityGap as gap:
-            logger.debug("generation 0 of %s not kept", key, exc_info=True)
-            self.gdg_unavailable[key] = f"its records could not be kept ({gap})"
+            self.gdg_previous[key] = self.records_of(key, lrecl)
+        except UtilityGap:
+            # No record length fits (the generation's DCB is not the new
+            # one's): keep its bytes whole, read as they are.
+            logger.debug("generation 0 of %s kept unsplit", key, exc_info=True)
+            self.gdg_previous[key] = [path.read_bytes()]
+            self.gdg_previous_unsplit.add(key)
+            self.gdg_previous_layout[key] = (
+                self.layouts.get(key),
+                self.lrecls.get(key),
+            )
             return
-        self.gdg_previous_layout[key] = (self.layouts.get(key), self.lrecls.get(key))
+        prev_layout = self.layouts.get(key)
+        if prev_layout is None and lrecl:
+            prev_layout = line_framed(path.read_bytes(), lrecl)
+        self.gdg_previous_layout[key] = (prev_layout, self.lrecls.get(key) or lrecl)
 
     def previous_generation(
         self, dataset: str, key: str, record_length: int | None, line_sequential: bool
     ) -> bytes | None:
-        """What a step reading *dataset* (as coded) reads when it names the
-        job-start generation (`(0)`, `(-n)`) of a GDG a step of this job
-        wrote a new generation of; None otherwise."""
+        """What a step reading *dataset* (as coded) reads when it names a
+        generation other than the one the base name holds: a `(+n)` this
+        job wrote before a later one, the job-start `(0)` once a new one was
+        written, or a `(-n)` the data folder gave as a `BASE(-n)` file.
+        None: the base name's records are the ones."""
         generation = gdg_generation(dataset)
-        records = self.gdg_previous.get(key)
-        if generation is None or generation > 0 or records is None:
+        if generation is None:
             return None
-        if not line_sequential and not record_length:
-            # the reader says nothing (a utility): the generation's own layout
-            kept_lines, kept_lrecl = self.gdg_previous_layout.get(key, (None, None))
-            line_sequential, record_length = bool(kept_lines), kept_lrecl
-            if kept_lines is None and kept_lrecl is None:
-                line_sequential = True  # framing unknown: keep record ends
-        if line_sequential:
-            return b"".join(r + b"\n" for r in records)
-        if record_length:
-            return b"".join(r[:record_length].ljust(record_length) for r in records)
-        return b"".join(records)
+        if generation > 0:
+            kept = self.gdg.written_generation(key, generation)
+            return None if kept is None else kept.framed(line_sequential, record_length)
+        older = self.gdg.given_file(key, generation) if generation < 0 else None
+        if older is not None:
+            return self._given_generation(older, record_length, line_sequential)
+        kept = self._job_start_generation(key)
+        return None if kept is None else kept.framed(line_sequential, record_length)
+
+    def _job_start_generation(self, key: str) -> Generation | None:
+        """The generation that was `(0)` when the job started, once a step
+        wrote a new one; None before that."""
+        records = self.gdg_previous.get(key)
+        if records is None:
+            return None
+        if key in self.gdg_previous_unsplit:
+            return Generation.unsplit(b"".join(records))
+        return Generation(records, self.gdg_previous_layout.get(key, (None, None)))
+
+    @staticmethod
+    def _given_generation(
+        path: Path, record_length: int | None, line_sequential: bool
+    ) -> bytes:
+        """An older generation's file, its newline-framed records cut to
+        the reader's fixed length when the reader has one."""
+        data = path.read_bytes()
+        if not line_sequential and record_length and line_framed(data, record_length):
+            return b"".join(
+                line.ljust(record_length)[:record_length]
+                for line in data[:-1].split(b"\n")
+            )
+        return data
 
     def previous_generation_gap(self, dataset: str, key: str) -> str | None:
         """Why the job-start generation *dataset* names cannot be read, or
         None: a step wrote (+1) and generation 0 was absent or unreadable."""
         generation = gdg_generation(dataset)
         if generation is None or generation > 0 or key in self.gdg_previous:
+            return None
+        if generation < 0 and self.gdg.given_file(key, generation) is not None:
             return None
         why = self.gdg_unavailable.get(key)
         return f"{dataset}: {why}" if why else None
@@ -1014,12 +1236,17 @@ class JobRun:
         dd_lrecl: int | None,
         lrecl: int | None,
         line_sequential: bool | None,
+        variable: bool | None = None,
     ) -> None:
         if line_sequential is None:
             self.layouts.pop(key, None)
             self.field_specs.pop(key, None)
         else:
             self.layouts[key] = line_sequential
+        if variable is None:
+            self.variable_datasets.pop(key, None)
+        else:
+            self.variable_datasets[key] = variable
         if dd_lrecl:
             self.lrecls[key] = dd_lrecl
         elif lrecl:
@@ -1033,64 +1260,64 @@ class JobRun:
         self, name: str, program: str, step: Any, bindings: dict[str, list[Any]]
     ) -> StepResult:
         if program in COPY_PROGRAMS:
-            source_dd, target_dd = "SYSUT1", "SYSUT2"
-            sysin = bindings.get("SYSIN")
-            if sysin and any(
-                not dd.is_dummy and (dd.instream_lines or dd.dataset) for dd in sysin
-            ):
-                lines = [text for dd in sysin for text in (dd.instream_lines or [])]
-                if any(text.strip() for text in lines) or any(
-                    dd.dataset for dd in sysin
-                ):
-                    raise UtilityGap(
-                        "IEBGENER with SYSIN control statements is not emulated"
-                    )
+            return self._run_copy(name, program, step, bindings)
+        # Control statements in-stream or in a dataset (a control-library
+        # member), DFSORT symbols from SYMNAMES replaced first.
+        lines = self._control_lines(name, bindings)
+        if "SYMNAMES" in bindings:
+            lines = apply_symnames(
+                lines, self._control_lines(name, bindings, "SYMNAMES")
+            )
+        statements = control_statements(lines)
+        joined = self._joined_input(name, bindings, statements)
+        in_lrecl: int | None
+        if joined is not None:
+            data, in_lrecl, reads = joined
+            statements = main_task(statements)
+            input_dds: list[Any] = []
         else:
-            source_dd, target_dd = "SORTIN", "SORTOUT"
-        if source_dd not in bindings or target_dd not in bindings:
-            raise UtilityGap(f"{program} needs DD {source_dd} and DD {target_dd}")
-        source, why = self._input_file(name, source_dd, bindings[source_dd], False)
-        if source is None:
-            raise UtilityGap(why or f"cannot stage DD {source_dd}")
-        data = source.read_bytes()
+            if "SORTIN" not in bindings:
+                raise UtilityGap(f"{program} needs DD SORTIN and DD SORTOUT")
+            data, in_lrecl, reads = self._staged(name, "SORTIN", bindings)
+            input_dds = bindings["SORTIN"]
+        if outfil_names(statements):
+            return self._run_outfil(
+                name,
+                program,
+                step,
+                bindings,
+                (data, in_lrecl, reads, input_dds),
+                statements,
+            )
+        if "SORTOUT" not in bindings:
+            raise UtilityGap(f"{program} needs DD SORTIN and DD SORTOUT")
+        out_lrecl = _coded_lrecl(bindings["SORTOUT"])
         read_bytes = len(data)
         out_written: int | None = None
-        if program in SORT_PROGRAMS:
-            # Control statements in-stream or in a dataset (a control-library
-            # member), DFSORT symbols from SYMNAMES replaced first.
-            lines = self._control_lines(name, bindings)
-            if "SYMNAMES" in bindings:
-                lines = apply_symnames(
-                    lines, self._control_lines(name, bindings, "SYMNAMES")
-                )
-            statements = control_statements(lines)
-            in_lrecl = self._sortin_lrecl(bindings[source_dd])
-            out_lrecl = next(
-                (dd.record_length for dd in bindings[target_dd] if dd.record_length),
-                None,
-            )
-            # SORTIN's records are split by SORTIN's own length, then fitted
-            # to SORTOUT's (DFSORT's PAD=RC0 / TRUNC=RC0 defaults), not
-            # re-split by SORTOUT's LRECL (#460). An OUTREC builds records
-            # of their own length, fitted to SORTOUT's LRECL there.
-            if outrec_plan(statements) is not None:
-                data = sort_data(data, statements, in_lrecl or out_lrecl, out_lrecl)
-                out_written = out_lrecl or outrec_width(statements)
-            else:
-                data = sort_data(data, statements, in_lrecl or out_lrecl)
-                if in_lrecl and out_lrecl and in_lrecl != out_lrecl:
-                    data = refit_records(data, in_lrecl, out_lrecl)
-        reads = [dd.dataset for dd in bindings[source_dd] if dd.dataset]
-        # A copy or a sort keeps its input's framing.
-        layouts = self._framings(bindings[source_dd])
+        # SORTIN's records are split by SORTIN's own length, then fitted
+        # to SORTOUT's (DFSORT's PAD=RC0 / TRUNC=RC0 defaults), not
+        # re-split by SORTOUT's LRECL (#460). An OUTREC builds records
+        # of their own length, fitted to SORTOUT's LRECL there.
+        if outrec_plan(statements) is not None:
+            data = sort_data(data, statements, in_lrecl or out_lrecl, out_lrecl)
+            out_written = out_lrecl or outrec_width(statements)
+        else:
+            inrec_w = outrec_width(statements, "INREC")
+            data = sort_data(data, statements, in_lrecl or out_lrecl)
+            src_lrecl = inrec_w or in_lrecl
+            if src_lrecl and out_lrecl and src_lrecl != out_lrecl:
+                data = refit_records(data, src_lrecl, out_lrecl)
+            out_written = out_lrecl or inrec_w
+        # A copy or a sort keeps its input's framing (a join's is fixed).
+        layouts = self._framings(input_dds) if input_dds else {False}
         self._reset_recreated_datasets(step)
         written = self._write_output(
             name,
-            target_dd,
-            bindings[target_dd],
+            "SORTOUT",
+            bindings["SORTOUT"],
             data,
             line_sequential=layouts.pop() if len(layouts) == 1 else None,
-            lrecl=out_written or self._sortin_lrecl(bindings[source_dd]),
+            lrecl=out_written or in_lrecl,
         )
         self._note_sort_empty(name, program, bindings, read_bytes, written, data)
         return StepResult(
@@ -1101,6 +1328,133 @@ class JobRun:
             rc=0,
             reads=reads,
             writes=[written] if written else [],
+        )
+
+    def _staged(
+        self, name: str, ddname: str, bindings: dict[str, list[Any]]
+    ) -> tuple[bytes, int | None, list[str]]:
+        """An input DD's bytes, record length and dataset names."""
+        source, why = self._input_file(name, ddname, bindings[ddname], False)
+        if source is None:
+            raise UtilityGap(why or f"cannot stage DD {ddname}")
+        reads = [dd.dataset for dd in bindings[ddname] if dd.dataset]
+        return source.read_bytes(), self._sortin_lrecl(bindings[ddname]), reads
+
+    def _run_copy(
+        self, name: str, program: str, step: Any, bindings: dict[str, list[Any]]
+    ) -> StepResult:
+        """IEBGENER: SYSUT1 copied to SYSUT2, or rebuilt record by record
+        by its `RECORD FIELD=` control statements (`sort_tasks`)."""
+        if "SYSUT1" not in bindings or "SYSUT2" not in bindings:
+            raise UtilityGap(f"{program} needs DD SYSUT1 and DD SYSUT2")
+        fields = iebgener_plan(self._control_lines(name, bindings))
+        data, in_lrecl, reads = self._staged(name, "SYSUT1", bindings)
+        out_lrecl = _coded_lrecl(bindings["SYSUT2"])
+        layouts = self._framings(bindings["SYSUT1"])
+        lrecl = in_lrecl
+        variable = self._cards_variable(bindings["SYSUT1"])
+        if fields is not None:
+            data = generate_records(fields, data, in_lrecl, out_lrecl)
+            layouts = {False}
+            lrecl = out_lrecl or max(f.output - 1 + f.length for f in fields)
+            variable = False
+        self._reset_recreated_datasets(step)
+        written = self._write_output(
+            name,
+            "SYSUT2",
+            bindings["SYSUT2"],
+            data,
+            line_sequential=layouts.pop() if len(layouts) == 1 else None,
+            lrecl=lrecl,
+            variable=variable,
+        )
+        return StepResult(
+            name,
+            program,
+            "utility",
+            "ran",
+            rc=0,
+            reads=reads,
+            writes=[written] if written else [],
+        )
+
+    def _joined_input(
+        self,
+        name: str,
+        bindings: dict[str, list[Any]],
+        statements: list[tuple[str, str]],
+    ) -> tuple[bytes, int, list[str]] | None:
+        """A JOINKEYS application's joined records (what the main task
+        reads), their length and the datasets read; None without one."""
+        plan = join_plan(statements)
+        if plan is None:
+            return None
+        sides: list[tuple[bytes, int | None, list[str]]] = []
+        for side in ("F1", "F2"):
+            ddname = plan.ddnames[side]
+            if ddname not in bindings:
+                raise UtilityGap(f"JOINKEYS {side} needs DD {ddname}")
+            sides.append(self._staged(name, ddname, bindings))
+        data = join_records(plan, sides[0][0], sides[1][0], (sides[0][1], sides[1][1]))
+        return data, plan.width, sides[0][2] + sides[1][2]
+
+    def _run_outfil(
+        self,
+        name: str,
+        program: str,
+        step: Any,
+        bindings: dict[str, list[Any]],
+        staged: tuple[bytes, int | None, list[str], list[Any]],
+        statements: list[tuple[str, str]],
+    ) -> StepResult:
+        """A sort whose OUTFIL statements write several DDs."""
+        data, in_lrecl, reads, input_dds = staged
+        names = outfil_names(statements)
+        missing = [dd for dd in names if dd not in bindings]
+        if missing:
+            raise UtilityGap(f"OUTFIL names DD {', '.join(missing)}, not in the step")
+        lengths = {dd: _coded_lrecl(bindings[dd]) for dd in names}
+        outputs = sort_outputs(data, statements, in_lrecl, lengths)
+        main_width = outrec_width(statements) or outrec_width(statements, "INREC")
+        outfil_widths: dict[str, int] = {}
+        for spec in outfil_plan(statements):
+            if spec.width is not None:
+                for dd in spec.fnames:
+                    outfil_widths[dd] = spec.width
+        if "SORTOUT" in bindings and "SORTOUT" not in outputs:
+            # SORTOUT no OUTFIL names still gets the main task's records.
+            sortout_lrecl = _coded_lrecl(bindings["SORTOUT"])
+            lengths["SORTOUT"] = sortout_lrecl
+            if outrec_plan(statements) is not None:
+                sortout_data = sort_data(
+                    data, statements, in_lrecl or sortout_lrecl, sortout_lrecl
+                )
+            else:
+                sortout_data = sort_data(data, statements, in_lrecl or sortout_lrecl)
+                src_lrecl = main_width or in_lrecl
+                if src_lrecl and sortout_lrecl and src_lrecl != sortout_lrecl:
+                    sortout_data = refit_records(sortout_data, src_lrecl, sortout_lrecl)
+            outputs = {"SORTOUT": sortout_data, **outputs}
+        layouts = self._framings(input_dds) if input_dds else {False}
+        framed = layouts.pop() if len(layouts) == 1 else None
+        self._reset_recreated_datasets(step)
+        writes: list[str] = []
+        for ddname, records in outputs.items():
+            eff_lrecl = (
+                lengths[ddname] or outfil_widths.get(ddname) or main_width or in_lrecl
+            )
+            written = self._write_output(
+                name,
+                ddname,
+                bindings[ddname],
+                records,
+                line_sequential=framed,
+                lrecl=eff_lrecl,
+            )
+            if written:
+                writes.append(written)
+        return StepResult(
+            name, program, "utility", "ran", rc=0, reads=reads, writes=writes
         )
 
     def _note_sort_empty(
@@ -1236,6 +1590,65 @@ class JobRun:
         elif dd.dataset:
             on_mutate(self.base_of(dataset_key(dd.dataset)))
 
+    def _stage_stub_inputs(
+        self,
+        name: str,
+        bindings: dict[str, list[Any]],
+        outputs: dict[str, str],
+        result: StepResult,
+    ) -> tuple[dict[str, bytes], dict[str, str]]:
+        staged: dict[str, bytes] = {}
+        unread: dict[str, str] = {}
+        for ddname, cards in bindings.items():
+            if ddname in outputs or not is_input_dd(cards[0]):
+                continue
+            path, why = self._input_file(name, ddname, cards, False)
+            if path is not None:
+                staged[ddname] = path.read_bytes()
+                result.reads.extend(dd.dataset for dd in cards if dd.dataset)
+            elif why:
+                unread[ddname] = why
+        return staged, unread
+
+    def _resolve_stub_output_data(
+        self,
+        program: str,
+        ddname: str,
+        action: str | None,
+        verb: str,
+        argument: str,
+        staged: dict[str, bytes],
+        unread: dict[str, str],
+    ) -> tuple[bytes | None, str | None]:
+        """Resolve bytes for one stub output action; return ``(data, gap_detail)``."""
+        if verb == "copy":
+            sources = argument.upper().split()
+            missing = [dd for dd in sources if dd not in staged]
+            if not sources or missing:
+                detail = f"stub {program}: {ddname} = copy {argument}: " + (
+                    "; ".join(
+                        unread.get(dd, f"the step has no input DD {dd}")
+                        for dd in missing
+                    )
+                    or "no DD named"
+                )
+                return None, detail
+            return b"".join(staged[dd] for dd in sources), None
+        if verb == "file":
+            path = Path(argument)
+            if not path.is_file():
+                return (
+                    None,
+                    f"stub {program}: {ddname} = file {argument}: no such file",
+                )
+            return path.read_bytes(), None
+        if verb == "empty":
+            return b"", None
+        return (
+            None,
+            f"stub {program}: {ddname} = {action!r} (use copy DD, empty or file PATH)",
+        )
+
     def _run_stub(
         self,
         name: str,
@@ -1251,17 +1664,7 @@ class JobRun:
             name, program, "stub", "ran", rc=stub.rc, detail="stubbed (no source)"
         )
         outputs = {dd.upper(): action for dd, action in stub.outputs.items()}
-        staged: dict[str, bytes] = {}
-        unread: dict[str, str] = {}
-        for ddname, cards in bindings.items():
-            if ddname in outputs or not is_input_dd(cards[0]):
-                continue
-            path, why = self._input_file(name, ddname, cards, False)
-            if path is not None:
-                staged[ddname] = path.read_bytes()
-                result.reads.extend(dd.dataset for dd in cards if dd.dataset)
-            elif why:
-                unread[ddname] = why
+        staged, unread = self._stage_stub_inputs(name, bindings, outputs, result)
         for ddname, cards in bindings.items():
             action = outputs.get(ddname)
             if action is None and (
@@ -1270,48 +1673,11 @@ class JobRun:
                 continue
             verb, _, argument = (action or "empty").strip().partition(" ")
             verb, argument = verb.lower(), argument.strip()
-            if verb == "copy":
-                sources = argument.upper().split()
-                missing = [dd for dd in sources if dd not in staged]
-                if not sources or missing:
-                    return StepResult(
-                        name,
-                        program,
-                        "stub",
-                        "gap",
-                        detail=(
-                            f"stub {program}: {ddname} = copy {argument}: "
-                            + (
-                                "; ".join(
-                                    unread.get(dd, f"the step has no input DD {dd}")
-                                    for dd in missing
-                                )
-                                or "no DD named"
-                            )
-                        ),
-                    )
-                data = b"".join(staged[dd] for dd in sources)
-            elif verb == "file":
-                path = Path(argument)
-                if not path.is_file():
-                    return StepResult(
-                        name,
-                        program,
-                        "stub",
-                        "gap",
-                        detail=f"stub {program}: {ddname} = file {argument}: no such file",
-                    )
-                data = path.read_bytes()
-            elif verb == "empty":
-                data = b""
-            else:
-                return StepResult(
-                    name,
-                    program,
-                    "stub",
-                    "gap",
-                    detail=f"stub {program}: {ddname} = {action!r} (use copy DD, empty or file PATH)",
-                )
+            data, gap_detail = self._resolve_stub_output_data(
+                program, ddname, action, verb, argument, staged, unread
+            )
+            if data is None:
+                return StepResult(name, program, "stub", "gap", detail=gap_detail)
             self._backup_output_target(on_mutate, name, ddname, cards)
             written = self._write_output(name, ddname, cards, data)
             if written:
@@ -1345,6 +1711,8 @@ class JobRun:
     def _parm(self, source: Path, step: Any) -> list[str] | None:
         """The MOVEs passing the step's `PARM=` to `source`, when it takes
         the one record z/OS passes a main program (`parm_moves`)."""
+        if ims_step_info(step) is not None:
+            return None
         from lucille.mock.dsl.entry_parameters import entry_parameter_fields
 
         fields = entry_parameter_fields(
@@ -1355,6 +1723,41 @@ class JobRun:
         parm = getattr(step, "parm", None)
         return parm_moves(fields, None if parm is None else str(parm))
 
+    def _plan_step_db(self, name: str, step: Any, raw_cut: str) -> StepDbContext:
+        if self.db_state is None:
+            return StepDbContext()
+        return self.db_state.plan_step(name, step, raw_cut)
+
+    def _apply_step_overrides(
+        self,
+        name: str,
+        program: str,
+        text: str,
+        db_ctx: StepDbContext,
+    ) -> str:
+        """Apply explicit `app.toml` mocks, injecting SQL/IMS overrides into real steps."""
+        overrides = self.options.mocks.get(program.upper())
+        if not overrides:
+            return text
+        injected: list[tuple[str, list[str]]] = []
+        remaining: dict[str, list[str]] = {}
+        for header, body in overrides.items():
+            if (db_ctx.use_db2 and is_sql_mock_header(header)) or (
+                db_ctx.use_ims and is_ims_mock_header(header)
+            ):
+                injected.append((header, body))
+            else:
+                remaining[header] = body
+        if injected:
+            text = _inject_case_mocks(text, injected)
+        if remaining:
+            text, unused = apply_mocks(text, remaining)
+            self.notes.extend(
+                f"step {name}: mock {header} is not in {program}'s generated suite; not used"
+                for header in unused
+            )
+        return text
+
     def _run_cobol(
         self,
         name: str,
@@ -1363,31 +1766,27 @@ class JobRun:
         step: Any,
         bindings: dict[str, list[Any]],
     ) -> StepResult:
-        command = self.options.command
-        if command is None:
-            raise ValueError("JobOptions.command is required to run a COBOL step")
+        engine = self.options.engine
+        if engine is None:
+            raise ValueError("JobOptions.engine is required to run a COBOL step")
 
         step_dir = self.steps_dir / name
         step_dir.mkdir(parents=True, exist_ok=True)
         cut = step_dir / f"{program}.cut"
         log = io.StringIO()
         reals = self._real_subprograms(source)
-        generate = [
-            "generate",
-            str(source),
-            "-o",
-            str(cut),
-            "--force",
-            "--seed",
-            str(self.options.seed),
-        ]
-        for path in self.options.copybook_paths:
-            generate += ["--copybook-path", str(path)]
-        for real in reals:
-            generate += ["--real", str(real)]
-        with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
-            code = _quiet(command, generate)
-        if code != 0 or not cut.is_file():
+        generated = engine.generate(
+            GenerateSuiteRequest(
+                program=str(source),
+                output=str(cut),
+                force=True,
+                seed=self.options.seed,
+                copybook_path=[str(path) for path in self.options.copybook_paths],
+                real=[str(real) for real in reals],
+            ),
+            out=log,
+        )
+        if generated.exit_code != 0 or not cut.is_file():
             return StepResult(
                 name,
                 program,
@@ -1401,38 +1800,29 @@ class JobRun:
             return StepResult(
                 name, program, "cobol", "gap", detail=problem, log=log.getvalue()
             )
+        raw_cut = cut.read_text(encoding="utf-8")
+        db_ctx = self._plan_step_db(name, step, raw_cut)
+        if db_ctx.gap is not None:
+            return StepResult(
+                name, program, "cobol", "gap", detail=db_ctx.gap, log=log.getvalue()
+            )
         staged_files = _stage_step_inputs(step_dir, files)
         text = step_suite(
-            cut.read_text(encoding="utf-8"),
+            raw_cut,
             staged_files,
             name,
             self._parm(source, step),
+            real_sql=db_ctx.use_db2,
+            real_ims=db_ctx.use_ims,
         )
-        overrides = self.options.mocks.get(program.upper())
-        if overrides:
-            text, unused = apply_mocks(text, overrides)
-            self.notes.extend(
-                f"step {name}: mock {header} is not in {program}'s generated suite; not used"
-                for header in unused
-            )
+        text = self._apply_step_overrides(name, program, text, db_ctx)
         atomic_write.write_text(cut, text, newline="\n")
-        report_path = step_dir / "report.json"
-        run = [
-            "run",
-            str(source),
-            "--cut",
-            str(cut),
-            "--json-report",
-            str(report_path),
-            "--timeout",
-            str(self.options.timeout),
-        ]
-        for path in self.options.copybook_paths:
-            run += ["--copybook-path", str(path)]
         trace, coverage = self._trace_files(name, program)
-        run += _trace_flags(name, trace, coverage) + _sign_flags(self.options.signs)
-        with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
-            _quiet(command, run)
+        request = _step_run_request(source, cut, self.options, name, (trace, coverage))
+        if (db_ctx.use_db2 or db_ctx.use_ims) and self.db_state is not None:
+            request.real_ims = db_ctx.use_ims
+            request.prepare_broker = self.db_state.make_prepare_broker(program, db_ctx)
+        ran = engine.run(request, out=log)
         result = StepResult(
             name, program, "cobol", "ran", log=_without_trace(log.getvalue())
         )
@@ -1440,39 +1830,75 @@ class JobRun:
         result.reads = sorted(
             {dd.dataset for f in files if f.reads for dd in f.cards if dd.dataset}
         )
-        try:
-            report = json.loads(report_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        return self._step_outcome(
+            name, step, step_dir, files, source, result, ran, db_ctx
+        )
+
+    def _step_outcome(
+        self,
+        name: str,
+        step: Any,
+        step_dir: Path,
+        files: list[Any],
+        source: Path,
+        result: StepResult,
+        ran: RunSuiteResult,
+        db_ctx: StepDbContext | None = None,
+    ) -> StepResult:
+        """The step's status from its suite's one case: abended, failed
+        (a check of the program's own failed), or ran with its return
+        code, its outputs saved."""
+        outcome = self._classify_step_outcome(name, result, ran, db_ctx)
+        if (
+            self.db_state is not None
+            and db_ctx is not None
+            and (db_ctx.use_db2 or db_ctx.use_ims)
+        ):
+            self.db_state.finalize_step(db_ctx, outcome)
+        if outcome.status == "ran":
+            self._save_cobol_outputs(name, step, step_dir, files, source, outcome)
+        return outcome
+
+    def _classify_step_outcome(
+        self,
+        name: str,
+        result: StepResult,
+        ran: RunSuiteResult,
+        db_ctx: StepDbContext | None,
+    ) -> StepResult:
+        ims_task = db_ctx.ims_task if db_ctx is not None else None
+        if ims_task is not None and ims_task.abend_code:
+            result.status = "abended"
+            detail = f"IMS abend {ims_task.abend_code}"
+            if ims_task.abend_detail:
+                detail += f" ({ims_task.abend_detail})"
+            result.detail = detail
+            return result
+        cases = (ran.report or {}).get("cases") or []
+        if ran.report is None:
             result.status = "gap"
-            result.detail = (
+            result.detail = _refusal_detail(result.log) or (
                 "the step's suite did not run (refused or did not compile; see its log)"
             )
             return result
-        cases = report.get("cases") or []
-        if not cases:
+        if not cases or not ran.cases:
             result.status = "gap"
             result.detail = "the step's suite has no case"
             return result
         case = cases[0]
-        status = case.get("status")
-        if status == "crashed":
+        if case.get("status") == "crashed":
             result.status = "abended"
             result.detail = str(
                 case.get("crashDetail") or "the program ended abnormally"
             )
             return result
-        result.rc = _return_code(case)
-        unexpected = [
-            f.get("message")
-            for f in case.get("failures") or []
-            if "RETURN-CODE" not in str(f.get("message") or "")
-        ]
-        if unexpected:
+        result.rc = _return_code(ran.cases[0].return_code)
+        failures = [f.get("message") for f in case.get("failures") or []]
+        if failures:
             result.status = "failed"
-            result.detail = "; ".join(str(m) for m in unexpected)[:500]
+            result.detail = "; ".join(str(m) for m in failures)[:500]
             return result
         result.log = _log_with_return_code(result.log, name, result.rc)
-        self._save_cobol_outputs(name, step, step_dir, files, source, result)
         return result
 
     def _save_cobol_outputs(
@@ -1508,6 +1934,7 @@ class JobRun:
                 holds_existing=spec.holds_existing,
                 line_sequential=spec.line_sequential,
                 lrecl=spec.record_length,
+                variable=spec.variable,
             )
             if key:
                 result.writes.append(key)
@@ -1616,10 +2043,13 @@ class JobRun:
                 line_sequential=plan.line_sequential,
                 record_length=_record_length(plan),
                 keyed=plan.keyed,
+                variable=plan.variable,
                 # A file with several 01 records or a REDEFINES is planned on
                 # its largest record; a difference is named by field only
-                # where the record has one layout.
-                specs=diff_specs(layouts, plan.file, _record_length(plan)),
+                # where the record has one fixed layout.
+                specs=()
+                if plan.variable
+                else diff_specs(layouts, plan.file, _record_length(plan)),
             )
             problem = self._stage_step_file(name, program, plan, spec)
             if problem is not None:
@@ -1747,25 +2177,26 @@ class JobRun:
                     )
                 )
                 continue
-            from lucille.mock.splicer.real_files import FileLayout, compare_file
+            from lucille.mock.splicer.real_files import compare_file
 
-            specs = self.field_specs.get(key, ())
             difference = compare_file(
                 data,
                 golden.read_bytes(),
-                (
-                    FileLayout("LINE SEQUENTIAL", None, specs=specs)
-                    if self.layouts.get(key, line_framed(data, self.lrecls.get(key)))
-                    else FileLayout("SEQUENTIAL", self.lrecls.get(key), specs=specs)
-                ),
+                self._compare_layout(key, data),
             )
             results.append(
                 DatasetResult(
                     key, "same" if difference is None else "differs", detail=difference
                 )
             )
+        if self.db_state is not None:
+            results.extend(
+                self.db_state.finish_snapshots(
+                    expected, self.options.record, DatasetResult
+                )
+            )
         if expected is not None and expected.is_dir() and not self.options.record:
-            produced = {r.name for r in results}
+            produced = {r.name.upper() for r in results}
             for golden in sorted(expected.iterdir()):
                 if golden.is_file() and golden.name.upper() not in produced:
                     results.append(
@@ -1777,6 +2208,17 @@ class JobRun:
                     )
         return results
 
+    def _compare_layout(self, key: str, data: bytes) -> Any:
+        """The :class:`FileLayout` for comparing output dataset *key*."""
+        from lucille.mock.splicer.real_files import FileLayout
+
+        if self.variable_datasets.get(key) and not self.layouts.get(key):
+            return FileLayout("SEQUENTIAL", self.lrecls.get(key), variable=True)
+        specs = self.field_specs.get(key, ())
+        if self.layouts.get(key, line_framed(data, self.lrecls.get(key))):
+            return FileLayout("LINE SEQUENTIAL", None, specs=specs)
+        return FileLayout("SEQUENTIAL", self.lrecls.get(key), specs=specs)
+
     def _carry(self, folder: Path) -> None:
         """Write the job's datasets back to `folder` (see `JobOptions.carry`)."""
         folder.mkdir(parents=True, exist_ok=True)
@@ -1786,9 +2228,13 @@ class JobRun:
         if meta.is_file():
             with contextlib.suppress(ValueError, OSError):
                 layouts = json.loads(meta.read_text(encoding="utf-8"))
+        rolled = self._carry_generations(folder, existing)
         for key, path in self.datasets.items():
             if _is_temporary(key) or key.startswith("SYSOUT."):
                 continue
+            parsed = split_generation(key)
+            if parsed is not None and parsed[0] in rolled:
+                continue  # written above, moved down a generation
             known = existing.get(key)
             target = known if known is not None else self._folder_file(folder, key)
             if target is None:
@@ -1804,6 +2250,23 @@ class JobRun:
             self._update_carried_layout(layouts, key)
         _carry_paths(layouts, self.paths)
         meta.write_text(json.dumps(layouts, indent=1, sort_keys=True), encoding="utf-8")
+        if self.db_state is not None:
+            self.db_state.carry(folder)
+
+    def _carry_generations(self, folder: Path, existing: dict[str, Path]) -> set[str]:
+        """For every GDG this job wrote a generation of, write its
+        generations to `folder` as the next job numbers them (`BASE(0)`
+        the newest, `BASE(-1)` the one before, ...); the GDG bases done."""
+        rolled: set[str] = set()
+        for base in self.gdg.written:
+            start = self._job_start_generation(base)
+            job_start = None if start is None else start.framed(False, None)
+            for name, data in self.gdg.carry_files(base, job_start).items():
+                target = existing.get(name) or self._folder_file(folder, name)
+                if target is not None:
+                    target.write_bytes(data)
+            rolled.add(base)
+        return rolled
 
     def _update_carried_layout(self, layouts: dict[str, Any], key: str) -> None:
         if key not in self.written and key not in self._metadata_dirty:
@@ -1811,6 +2274,8 @@ class JobRun:
         entry: dict[str, Any] = {}
         if key in self.layouts:
             entry["line_sequential"] = self.layouts[key]
+        if key in self.variable_datasets:
+            entry["variable"] = self.variable_datasets[key]
         if key in self.lrecls:
             entry["lrecl"] = self.lrecls[key]
         if key in self.vsam:
@@ -1854,6 +2319,7 @@ class _CatalogSnapshot:
         self._written = dict(run.written)
         self._deleted = set(run.deleted)
         self._layouts = dict(run.layouts)
+        self._variable_datasets = dict(getattr(run, "variable_datasets", {}))
         self._lrecls = dict(run.lrecls)
         self._field_specs = dict(run.field_specs)
         self._vsam = dict(run.vsam)
@@ -1899,6 +2365,7 @@ class _CatalogSnapshot:
         self._run.written = self._written
         self._run.deleted = self._deleted
         self._run.layouts = self._layouts
+        self._run.variable_datasets = self._variable_datasets
         self._run.lrecls = self._lrecls
         self._run.field_specs = self._field_specs
         self._run.vsam = self._vsam
@@ -1982,6 +2449,7 @@ class _StepCatalog:
         self.run.deleted.discard(key)
         # the records are no longer the COBOL writer's: compare them by bytes
         self.run.field_specs.pop(key, None)
+        self.run.variable_datasets.pop(key, None)
         self.run.vsam[key] = cluster
         self.run.layouts[key] = False
         if cluster.lrecl:
@@ -2050,11 +2518,37 @@ class _StepCatalog:
             data = b"".join(r.rstrip(b" ") + b"\n" for r in records)
             framed = True
         key = self.run._write_output(
-            self.step, ddname.upper(), cards, data, line_sequential=framed, lrecl=lrecl
+            self.step,
+            ddname.upper(),
+            cards,
+            data,
+            line_sequential=framed,
+            lrecl=lrecl,
+            variable=False,
         )
         if key:
             self.writes.add(key)
         return key or ""
+
+
+def _dd_recfm_variable(dd: Any) -> bool | None:
+    """True when *dd* codes ``RECFM=V*`` (VB/V/VBA/VBS/...), False for
+    ``F*``/``U*``, None when no RECFM is coded."""
+    dcb = getattr(dd, "dcb", None)
+    recfm = getattr(dcb, "recfm", None) if dcb is not None else None
+    if not recfm:
+        return None
+    text = str(recfm).strip().upper()
+    if text.startswith("V"):
+        return True
+    if text.startswith(("F", "U")):
+        return False
+    return None
+
+
+def _resolve_variable(dd: Any, variable: bool | None) -> bool | None:
+    """Trust writer-reported *variable*, falling back to *dd*'s ``RECFM``."""
+    return variable if variable is not None else _dd_recfm_variable(dd)
 
 
 def _is_new_dataset_dd(cards: list[Any]) -> bool:
@@ -2191,6 +2685,8 @@ class StepFile:
     #: An INDEXED file on a VSAM dataset: staged and saved whole, as
     #: fixed-length records in key order.
     keyed: bool = False
+    #: A variable-length sequential (VB/RDW) FD.
+    variable: bool = False
     #: Byte-complete FieldSpec layout of the file's record (for semantic diffs).
     specs: tuple[Any, ...] = ()
 
@@ -2279,13 +2775,117 @@ def _stage_step_inputs(step_dir: Path, files: list[StepFile]) -> list[StepFile]:
     return staged
 
 
+def _drop_generated_mock(stripped: str, real_sql: bool, real_ims: bool) -> bool:
+    """Whether a generated non-file MOCK block is replaced by real DB2 or IMS."""
+    header = stripped[len("MOCK ") :].strip()
+    return (real_sql and is_sql_mock_header(header)) or (
+        real_ims and is_ims_mock_header(header)
+    )
+
+
+def _perform_directives(
+    files: list[StepFile],
+    parm: list[str] | None,
+    perform_line: str,
+    real_sql: bool,
+) -> list[str]:
+    """Emit PARM moves, USE REAL SQL/FILE, PERFORM, and SAVE FILE lines."""
+    block: list[str] = list(parm or [])
+    if real_sql:
+        block.append("    USE REAL SQL")
+    for spec in files:
+        if spec.source is not None:
+            block.append(
+                f'    USE REAL FILE {spec.file} FROM "{spec.source.as_posix()}"'
+            )
+        else:
+            block.append(f"    USE REAL FILE {spec.file}")
+    block.append(perform_line)
+    for spec in files:
+        if spec.writes:
+            block.append(f'    SAVE FILE {spec.file} TO "out/{spec.file}"')
+    return block
+
+
+def _inject_case_mocks(cut_text: str, mocks: list[tuple[str, list[str]]]) -> str:
+    """Insert explicit `MOCK <header> ... END-MOCK` blocks into the step's case
+    right before its first `PERFORM` (so hybrid SQL/IMS overrides win)."""
+    block: list[str] = []
+    for header, body in mocks:
+        block.append(f"    MOCK {mock_header(header)}")
+        block.extend(f"        {line}" for line in body)
+        block.append("    END-MOCK")
+    out: list[str] = []
+    inserted = False
+    for line in cut_text.split("\n"):
+        if not inserted and line.strip().upper().startswith("PERFORM "):
+            out.extend(block)
+            inserted = True
+        out.append(line)
+    if not inserted:
+        out.extend(block)
+    return "\n".join(out)
+
+
+def _refusal_detail(log: str) -> str | None:
+    """First `refused (...)` diagnostic in a step suite log, if any."""
+    for line in log.split("\n"):
+        stripped = line.strip()
+        if "refused (" in stripped:
+            return stripped[:500]
+    return None
+
+
+def _step_suite_mock_open(
+    stripped: str,
+    names: set[str],
+    real_sql: bool,
+    real_ims: bool,
+    mock_re: re.Pattern[str],
+) -> tuple[bool, bool]:
+    """Return ``(opened_mock, should_skip)`` for *stripped*."""
+    match = mock_re.match(stripped)
+    if match is not None:
+        return True, match.group("key").upper() in names
+    if stripped.upper().startswith("MOCK "):
+        return True, _drop_generated_mock(stripped, real_sql, real_ims)
+    return False, False
+
+
+def _step_suite_in_mock(
+    line: str,
+    stripped: str,
+    in_case: int,
+    skipping: bool,
+    end_mock_re: re.Pattern[str],
+    out: list[str],
+) -> tuple[bool, bool]:
+    """Process one line while inside a MOCK block; return ``(in_mock, skipping)``."""
+    in_mock = True
+    if end_mock_re.match(stripped):
+        in_mock = False
+        if skipping:
+            return False, False
+    if not skipping and in_case <= 1:
+        out.append(line)
+    return in_mock, skipping
+
+
 def step_suite(
-    cut_text: str, files: list[StepFile], step: str, parm: list[str] | None = None
+    cut_text: str,
+    files: list[StepFile],
+    step: str,
+    parm: list[str] | None = None,
+    *,
+    real_sql: bool = False,
+    real_ims: bool = False,
 ) -> str:
     """The generated suite reduced to the step's run: its first case, the
     mocks of its non-file boundaries kept, every real file declared, the
     outputs saved, and the RETURN-CODE read back through an EXPECT. `parm`
-    (`parm_moves`) replaces the generated values of the USING record."""
+    (`parm_moves`) replaces the generated values of the USING record.
+    When *real_sql* or *real_ims* is True, generated placeholder SQL or
+    IMS CALL mocks are dropped and `USE REAL SQL` is emitted when needed."""
     from lucille.mock.dsl.real_file_suite import _END_MOCK_RE, _MOCK_RE, _TESTCASE_RE
 
     names = {name for f in files for name in (f.names or {f.file})}
@@ -2298,34 +2898,24 @@ def step_suite(
     for line in cut_text.split("\n"):
         stripped = line.strip()
         if in_mock:
-            if _END_MOCK_RE.match(stripped):
-                in_mock = False
-                if skipping:
-                    skipping = False
-                    continue
-            if not skipping and in_case <= 1:
-                out.append(line)
+            in_mock, skipping = _step_suite_in_mock(
+                line, stripped, in_case, skipping, _END_MOCK_RE, out
+            )
             continue
         if _TESTCASE_RE.match(stripped):
             in_case += 1
-            if in_case > 1:
-                continue
-            out.append(f'TESTCASE "step {step}"')
+            if in_case == 1:
+                out.append(f'TESTCASE "step {step}"')
             continue
         if in_case > 1:
             continue
-        match = _MOCK_RE.match(stripped)
-        if match is not None:
-            in_mock = True
-            key = match.group("key").upper()
-            skipping = key in names
-            if skipping:
-                continue
-            out.append(line)
-            continue
-        if stripped.startswith("MOCK "):
-            in_mock = True
-            out.append(line)
+        opened, skip_mock = _step_suite_mock_open(
+            stripped, names, real_sql, real_ims, _MOCK_RE
+        )
+        if opened:
+            in_mock, skipping = True, skip_mock
+            if not skipping:
+                out.append(line)
             continue
         if _left_out(line, None if perform_seen or in_case != 1 else parm):
             continue
@@ -2335,19 +2925,7 @@ def step_suite(
             and not perform_seen
         ):
             perform_seen = True
-            out.extend(parm or [])
-            for spec in files:
-                if spec.source is not None:
-                    out.append(
-                        f'    USE REAL FILE {spec.file} FROM "{spec.source.as_posix()}"'
-                    )
-                else:
-                    out.append(f"    USE REAL FILE {spec.file}")
-            out.append(line)
-            out.append("    EXPECT RETURN-CODE TO BE 0")
-            for spec in files:
-                if spec.writes:
-                    out.append(f'    SAVE FILE {spec.file} TO "out/{spec.file}"')
+            out.extend(_perform_directives(files, parm, line, real_sql))
             continue
         out.append(line)
     return "\n".join(out).rstrip("\n") + "\n"
@@ -2399,61 +2977,67 @@ def real_subprograms(source: Path, index: dict[str, Path]) -> list[Path]:
     return list(found.values())
 
 
-def _return_code(case: dict[str, Any]) -> int:
-    for failure in case.get("failures") or []:
-        if "RETURN-CODE" in str(failure.get("message") or ""):
-            actual = str(failure.get("actual") or "")
-            digits = re.sub(r"[^0-9-]", "", actual)
-            try:
-                return int(digits) if digits not in ("", "-") else 0
-            except ValueError:
-                return 0
-    return 0
+def _return_code(displayed: str | None) -> int:
+    """The step's return code from its case's `RC` marker (the
+    RETURN-CODE as DISPLAYed, e.g. `+000000004`); 0 when it printed
+    none."""
+    digits = re.sub(r"[^0-9-]", "", displayed or "")
+    try:
+        return int(digits) if digits not in ("", "-") else 0
+    except ValueError:
+        return 0
 
 
 def _log_with_return_code(log: str, step: str, rc: int | None) -> str:
-    """The step's log saying what return code the program ended with. The
-    suite reads it through `EXPECT RETURN-CODE TO BE 0` (`step_suite`), so
-    a program that ends with 4 shows there as a failed case, which it is
-    not: the job's COND and IF decide what a return code means."""
+    """The step's log saying what return code the program ended with, in
+    place of its suite's pass line: the job's COND and IF decide what a
+    return code means, so 4 is neither a pass nor a failure."""
     if not rc:
         return log
+    case_line = re.compile(rf"^\[(PASS|FAIL)\] step {re.escape(step)}(\s|$)")
     out: list[str] = []
     for line in log.split("\n"):
         stripped = line.strip()
-        if stripped == f"[FAIL] step {step}":
+        if case_line.match(stripped):
             out.append(f"  [RC {rc}] step {step}")
         elif stripped.startswith("expected RETURN-CODE = 0, got"):
             continue
-        elif stripped == "1 run, 1 failed":
+        elif re.match(r"^1 run, [01] failed\b", stripped):
             out.append(f"1 run, return code {rc}")
         else:
             out.append(line)
     return "\n".join(out)
 
 
-def _trace_flags(name: str, trace: Path | None, coverage: Path | None) -> list[str]:
-    """What `--trace` adds to a step's `lu mock run`. The step's suite has
-    one case (`step_suite`), which is what `--trace-json` asks for."""
-    if trace is None or coverage is None:
-        return []
-    return [
-        "--case",
-        f"step {name}",
-        "--trace-json",
-        str(trace),
-        "--branch-coverage",
-        str(coverage),
-    ]
+def _step_run_request(
+    source: Path,
+    cut: Path,
+    options: JobOptions,
+    name: str,
+    traced: tuple[Path | None, Path | None],
+) -> RunSuiteRequest:
+    """The `lu mock run` a COBOL step is: its one case (`step_suite`),
+    its return code reported, and with `--trace` that case's trace and
+    branch coverage written to `traced`."""
+    trace, coverage = traced
+    request = RunSuiteRequest(
+        program=str(source),
+        cut=str(cut),
+        timeout=options.timeout,
+        copybook_path=[str(path) for path in options.copybook_paths],
+        signs=options.signs,
+        return_codes=True,
+    )
+    if trace is not None and coverage is not None:
+        request.case = [f"step {name}"]
+        request.trace_json = str(trace)
+        request.branch_coverage = str(coverage)
+    return request
 
 
 def _whole_records(data: bytes, length: int) -> bool:
     """Whether `data` is unframed records of `length` bytes."""
     return bool(data) and b"\n" not in data and len(data) % length == 0
-
-
-def _sign_flags(signs: str) -> list[str]:
-    return [] if signs == NATIVE else ["--signs", signs]
 
 
 def _note_trace(result: StepResult, trace: Path | None, coverage: Path | None) -> None:
@@ -2471,13 +3055,6 @@ def _without_trace(log: str) -> str:
     prints: the file holds it, and the log keeps its last lines only."""
     at = log.find(_TRACE_HEADING)
     return log if at < 0 else log[:at] + "(execution trace: see the trace file)\n"
-
-
-def _quiet(command: Any, argv: list[str]) -> int:
-    try:
-        return int(command(argv) or 0)
-    except SystemExit as exc:  # argparse
-        return int(exc.code or 0) if isinstance(exc.code, int) else 2
 
 
 def _program_id(path: Path) -> str | None:

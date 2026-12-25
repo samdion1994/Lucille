@@ -932,7 +932,7 @@ def test_a_crashed_case_keeps_its_count_comments():
     assert recorded_counts(scan, suite, result) == []
 
 
-def test_a_value_with_control_bytes_is_skipped_not_quoted():
+def _control_byte_report(raw: str, picture: str | None = "X(3)"):
     from lucille.mock.dsl.stub_expectations import StubExpectation, StubScanResult
     from lucille.mock.report.record_rewrite import build_recording_report
     from lucille.mock.report.results import parse_stdout
@@ -940,9 +940,34 @@ def test_a_value_with_control_bytes_is_skipped_not_quoted():
     scan = StubScanResult(stubs=[StubExpectation(5, "ERRMSGO", None, 1)], skipped=[])
     result = parse_stdout(
         "__LUCILLE__ TESTSUITE: S\n__LUCILLE__ CASE 001 START: c\n"
-        "__LUCILLE__ RECORD 001 ERRMSGO: \x00\x00\x00\n__LUCILLE__ VALUE-END\n"
+        f"__LUCILLE__ RECORD 001 ERRMSGO: {raw}\n__LUCILLE__ VALUE-END\n"
         "__LUCILLE__ CASE 001 END\n"
     )
-    report = build_recording_report(scan, result)
+    pictures = {"ERRMSGO": picture} if picture else None
+    return build_recording_report(scan, result, pictures=pictures)
+
+
+def test_a_value_with_control_bytes_is_skipped_not_quoted():
+    report = _control_byte_report("AB\x00\x00")
     assert report.recorded == []
     assert "LOW-VALUES" in report.skipped[0].reason
+
+
+def test_a_value_of_only_low_values_is_recorded_as_low_values():
+    from lucille.mock.report.record_rewrite import rewrite_cut_text
+
+    report = _control_byte_report("\x00\x00\x00")
+    assert report.skipped == []
+    assert [r.rendered for r in report.recorded] == ["LOW-VALUES"]
+    text = "\n".join(f"*> line {n}" for n in range(1, 5))
+    text += '\n    *> STUB EXPECT ERRMSGO -- sent by CICS "SEND MAP"\n'
+    rewritten = rewrite_cut_text(text, report, label=False)
+    assert rewritten is not None
+    assert "    EXPECT ERRMSGO TO BE LOW-VALUES" in rewritten
+
+
+def test_low_values_in_a_numeric_or_unknown_field_stay_skipped():
+    for picture in ("S9(4)", None):
+        report = _control_byte_report("\x00\x00", picture)
+        assert report.recorded == [], picture
+        assert "LOW-VALUES" in report.skipped[0].reason

@@ -256,8 +256,9 @@ def _auxiliary_up_to_date(
     recorded: dict[str, list[int]],
     stored_suites: set[str],
 ) -> bool:
-    """Whether ``lucille.toml``, ``.cut`` suites, and mock artifact
-    directories/JSON files match the snapshot recorded by the last scan."""
+    """Whether ``lucille.toml``, ``.cut`` suites, mock artifact
+    directories/JSON files, and JCL control-card members match the snapshot
+    recorded by the last scan."""
     from lucille.scan.mock_results import auxiliary_stamps
 
     if any(not (root / rel).is_file() for rel in stored_suites):
@@ -281,9 +282,10 @@ def _same_extractor(detail_json: str | None) -> bool:
 
 def _up_to_date(path: Path | str, root: Path) -> bool:
     """Whether the database at *path* already describes *root* as it is:
-    written by this lucille, with the same files, test suites, mock artifacts
-    and config at the same modification times. Then there is nothing to scan
-    (the scan would rewrite the whole database to say the same)."""
+    written by this lucille, with the same files, control members, test
+    suites, mock artifacts and config at the same modification times. Then
+    there is nothing to scan (the scan would rewrite the whole database to
+    say the same)."""
     from lucille import __version__
     from lucille.scan import store
     from lucille.scan.discover import discover
@@ -388,6 +390,8 @@ def _open(db: str | None, repo: str) -> ScanGraph | str:
     named = db is not None
     target = resolve_db(db, repo, default_dir=".")
     shown = redact_db_url(target)
+    if not is_postgres_url(target) and Path(target).is_dir():
+        return f"database path {shown} is a directory, not a scan database file"
     try:
         exists = scan_db.db_exists(target)
     except PostgresUnavailableError as exc:

@@ -220,39 +220,17 @@ def condition_token_text(token: Token) -> str:
     return token.value or str(token.type)
 
 
-def build_condition_expression(
-    tokens: list[str],
-    location: SourceLocation,
-    *,
-    subject: ConditionalExpression | None = None,
-    symbols: ConditionSymbols | None = None,
-) -> CobolExpression | None:
-    """Convert a flat list of condition token strings into an expression tree.
+def _normalize_condition_tokens(tokens: list[str]) -> list[str]:
+    """Normalize multi-word and split symbolic relational operators.
 
-    Handles simple comparisons (LHS op RHS), NOT-prefixed operators,
-    compound conditions joined by AND / OR, and -- structurally since M12 --
-    class conditions (``A IS NUMERIC``), sign conditions (``A IS
-    POSITIVE``), and bare condition-names.
-
-    *subject* is the relation an abbreviated combined condition would
-    repeat the subject (and operator) of: the relation to the left of the
-    AND/OR this leg follows. It is threaded through the recursion so a leg
-    nested under a further AND/OR, or inside parentheses, still expands --
-    ``A = 1 OR 2 AND 3`` is ``A = 1 OR (A = 2 AND A = 3)``, and ``A = 1 OR
-    (2 AND 3)`` the same; expanding only the whole right-hand leg left both
-    with two operand-less COMPARISON nodes.
-
-    *symbols* (from the parsed DATA DIVISION) lets a bare data-name leg
-    expand like a literal one: ``A = B OR C`` is ``A = B OR A = C`` when C
-    is a plain data item, not a level-88 condition-name (#562).
+    Normalise multi-word operators ("NOT LESS", "NOT EQUAL", etc.) and
+    two-character symbolic operators the lexer emits as separate
+    single-character tokens (">=", "<=", "<>" -- confirmed empirically:
+    the lexer never produces a combined ">=" token, so without this pass
+    the scan below saw a bare ">" and silently swallowed the trailing "="
+    into the right-hand operand text instead of recognising
+    GREATER_OR_EQUAL/LESS_OR_EQUAL/NOT_EQUAL).
     """
-    # Normalise multi-word operators ("NOT LESS", "NOT EQUAL", etc.) and
-    # two-character symbolic operators the lexer emits as separate
-    # single-character tokens (">=", "<=", "<>" -- confirmed empirically:
-    # the lexer never produces a combined ">=" token, so without this pass
-    # the scan below saw a bare ">" and silently swallowed the trailing "="
-    # into the right-hand operand text instead of recognising
-    # GREATER_OR_EQUAL/LESS_OR_EQUAL/NOT_EQUAL).
     cleaned: list[str] = []
     i = 0
     while i < len(tokens):
@@ -299,18 +277,26 @@ def build_condition_expression(
                 op, i = matched
                 cleaned.append(_NEGATED_RELATIONAL[op])
                 continue
-        if i + 1 < len(tokens):
-            pair = tok + tokens[i + 1].upper()
-            if pair in _COMPOUND_SYMBOL_OPS:
-                cleaned.append(pair)
-                i += 2
-                continue
+        if (
+            i + 1 < len(tokens)
+            and (tok + tokens[i + 1].upper()) in _COMPOUND_SYMBOL_OPS
+        ):
+            cleaned.append(tok + tokens[i + 1].upper())
+            i += 2
+            continue
         cleaned.append(tokens[i])
         i += 1
+    return cleaned
 
-    # Drop a fully-enclosing pair of parentheses so ( X ) recurses as X.
-    cleaned = strip_enclosing_parens(cleaned)
 
+def _split_logical_condition(
+    cleaned: list[str],
+    location: SourceLocation,
+    *,
+    subject: ConditionalExpression | None,
+    symbols: ConditionSymbols | None,
+) -> CobolExpression | None:
+    """Split on top-level OR then AND and fold legs left-associatively."""
     # Split on the lowest-precedence logical operator at the top paren
     # level. COBOL binds AND tighter than OR, so OR is split first (it
     # becomes the tree root) and AND stays nested beneath it. Every
@@ -341,6 +327,74 @@ def build_condition_expression(
             legs.append(leg)
         else:
             return _fold_logical(logical_op, legs, location)
+    return None
+
+
+def _build_comparison_condition(
+    cleaned: list[str], location: SourceLocation
+) -> ConditionalExpression | None:
+    """Build a simple binary comparison expression if *cleaned* has an operator."""
+    upper_cleaned = [t.upper() for t in cleaned]
+    op_idx: int | None = None
+    resolved_op: str | None = None
+    for idx, tok in enumerate(upper_cleaned):
+        if tok in COMPARISON_OPS:
+            op_idx = idx
+            resolved_op = COMPARISON_OPS[tok]
+            break
+        if tok in ("NOT_EQUAL", "GREATER_OR_EQUAL", "LESS_OR_EQUAL"):
+            op_idx = idx
+            resolved_op = tok
+            break
+
+    if op_idx is None or not resolved_op:
+        return None
+    left_parts = [t for t in cleaned[:op_idx] if t.upper() != "IS"]
+    right_parts = cleaned[op_idx + 1 :]
+    lhs = join_operand(left_parts) if left_parts else None
+    rhs = join_operand(right_parts) if right_parts else None
+    if not lhs:
+        return None
+    expr = ConditionalExpression(resolved_op, location)
+    expr.set_left_operand(lhs)
+    if rhs:
+        expr.set_right_operand(rhs)
+    return expr
+
+
+def build_condition_expression(
+    tokens: list[str],
+    location: SourceLocation,
+    *,
+    subject: ConditionalExpression | None = None,
+    symbols: ConditionSymbols | None = None,
+) -> CobolExpression | None:
+    """Convert a flat list of condition token strings into an expression tree.
+
+    Handles simple comparisons (LHS op RHS), NOT-prefixed operators,
+    compound conditions joined by AND / OR, and -- structurally since M12 --
+    class conditions (``A IS NUMERIC``), sign conditions (``A IS
+    POSITIVE``), and bare condition-names.
+
+    *subject* is the relation an abbreviated combined condition would
+    repeat the subject (and operator) of: the relation to the left of the
+    AND/OR this leg follows. It is threaded through the recursion so a leg
+    nested under a further AND/OR, or inside parentheses, still expands --
+    ``A = 1 OR 2 AND 3`` is ``A = 1 OR (A = 2 AND A = 3)``, and ``A = 1 OR
+    (2 AND 3)`` the same; expanding only the whole right-hand leg left both
+    with two operand-less COMPARISON nodes.
+
+    *symbols* (from the parsed DATA DIVISION) lets a bare data-name leg
+    expand like a literal one: ``A = B OR C`` is ``A = B OR A = C`` when C
+    is a plain data item, not a level-88 condition-name (#562).
+    """
+    cleaned = strip_enclosing_parens(_normalize_condition_tokens(tokens))
+
+    logical = _split_logical_condition(
+        cleaned, location, subject=subject, symbols=symbols
+    )
+    if logical is not None:
+        return logical
 
     # A leaf under an AND/OR: expand the abbreviated forms (a leg that
     # starts with a relational operator, a bare literal, ``NOT literal``)
@@ -360,31 +414,9 @@ def build_condition_expression(
         if inner is not None and not _is_raw_fallback(inner):
             return _negate_condition(inner, location)
 
-    # Simple comparison: find the first comparison operator token
-    upper_cleaned = [t.upper() for t in cleaned]
-    op_idx = None
-    resolved_op = None
-    for idx, tok in enumerate(upper_cleaned):
-        if tok in COMPARISON_OPS:
-            op_idx = idx
-            resolved_op = COMPARISON_OPS[tok]
-            break
-        if tok in ("NOT_EQUAL", "GREATER_OR_EQUAL", "LESS_OR_EQUAL"):
-            op_idx = idx
-            resolved_op = tok
-            break
-
-    if op_idx is not None and resolved_op:
-        left_parts = [t for t in cleaned[:op_idx] if t.upper() != "IS"]
-        right_parts = cleaned[op_idx + 1 :]
-        lhs = join_operand(left_parts) if left_parts else None
-        rhs = join_operand(right_parts) if right_parts else None
-        if lhs:
-            expr = ConditionalExpression(resolved_op, location)
-            expr.set_left_operand(lhs)
-            if rhs:
-                expr.set_right_operand(rhs)
-            return expr
+    comparison = _build_comparison_condition(cleaned, location)
+    if comparison is not None:
+        return comparison
 
     # M12: class conditions, sign conditions, and bare condition-names get
     # a structured node. metadata.raw_condition is still populated exactly

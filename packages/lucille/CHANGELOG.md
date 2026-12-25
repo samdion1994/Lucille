@@ -4,6 +4,39 @@ All notable changes to lucille are recorded here. From 1.0.0 on, release-please
 writes each entry from the Conventional Commits merged since the previous
 release (see `.github/workflows/release-please.yml`).
 
+## [2.7.0](https://github.com/samdion1994/Lucille/compare/v2.6.0...v2.7.0) (2026-12-22)
+
+
+### Features
+
+* **mock:** `lu mock --help` describes six commands and names the rest ([#205](https://github.com/samdion1994/Lucille/issues/205)) ([beb9600](https://github.com/samdion1994/Lucille/commit/beb96000e686d5125e9a4d82ae71ab9df671c7b7))
+* **mock:** 18 lu mock MCP tools (11 new: lint, generate, dependencies, suites, mutate, report, carve, explain, setup check, app diff, screens); MCP surface version 6 ([#200](https://github.com/samdion1994/Lucille/issues/200)) ([f8eabe8](https://github.com/samdion1994/Lucille/commit/f8eabe895186d6c152ad1a11360b61dbfc7680ac))
+* **mock:** DFSORT PD/ZD/FI/FL keys, SUM FIELDS=NONE, INREC/OUTREC BUILD, OUTFIL, JOINKEYS; IEBGENER GENERATE; relative GDG generations in job streams ([#200](https://github.com/samdion1994/Lucille/issues/200)) ([f8eabe8](https://github.com/samdion1994/Lucille/commit/f8eabe895186d6c152ad1a11360b61dbfc7680ac))
+* **mock:** generated suites check more and fill less ([#207](https://github.com/samdion1994/Lucille/issues/207)) ([e3d5be2](https://github.com/samdion1994/Lucille/commit/e3d5be22718c7d1832c9c1f2d547a281c457dc37))
+* **mock:** lu mock setup downloads GnuCOBOL 3.2 (Linux x64/arm64, Windows) ([#206](https://github.com/samdion1994/Lucille/issues/206)) ([c1ddcce](https://github.com/samdion1994/Lucille/commit/c1ddcce08f9822affa2dd375411f765292fdc0f5))
+* **mock:** real persistent DB2 and IMS/DL/I in lu mock job and app ([#227](https://github.com/samdion1994/Lucille/issues/227)) ([23364b7](https://github.com/samdion1994/Lucille/commit/23364b7a56f5514dbbc08353fdabb38c9d18aafb))
+* **mock:** run, generate and report run in process; branch coverage counts AT END, INVALID KEY, ON SIZE ERROR, inline PERFORM UNTIL and SEARCH ([#200](https://github.com/samdion1994/Lucille/issues/200)) ([f8eabe8](https://github.com/samdion1994/Lucille/commit/f8eabe895186d6c152ad1a11360b61dbfc7680ac))
+* **mock:** test paragraphs two SECTIONs share; count arms that start on the ELSE line ([#208](https://github.com/samdion1994/Lucille/issues/208)) ([cc79913](https://github.com/samdion1994/Lucille/commit/cc799130352dad15ee759c869469361938752785))
+* **scan:** say where a hanging scan is; run each preprocessor once per file ([#203](https://github.com/samdion1994/Lucille/issues/203)) ([#216](https://github.com/samdion1994/Lucille/issues/216)) ([68793a3](https://github.com/samdion1994/Lucille/commit/68793a3f013011d0b9d2f96cc0384f3f0a5ae3e4))
+
+
+### Bug Fixes
+
+* **cobol,core,scan:** add active bug-hunting suites and fix 6 uncovered bugs ([#221](https://github.com/samdion1994/Lucille/issues/221)) ([20e4d62](https://github.com/samdion1994/Lucille/commit/20e4d62fe3d3abc60caad82ffea46ea504042081))
+* **cobol,mock,scan:** the 2026-12-17 bug hunt findings ([#218](https://github.com/samdion1994/Lucille/issues/218)) ([37c273c](https://github.com/samdion1994/Lucille/commit/37c273cf3852743b184666fb123b683c3bcc2491))
+* **mock:** agent tools refuse values starting with "-" and pass no secrets to child processes ([#200](https://github.com/samdion1994/Lucille/issues/200)) ([f8eabe8](https://github.com/samdion1994/Lucille/commit/f8eabe895186d6c152ad1a11360b61dbfc7680ac))
+* **mock:** harden boilerplate fidelity and fail-closed semantics guards ([#220](https://github.com/samdion1994/Lucille/issues/220)) ([e47e851](https://github.com/samdion1994/Lucille/commit/e47e8510e0fe5963c726f45650892585df1b491e))
+* **mock:** harden runtime, emulators, splicer, analysis, DSL and engine (M1–M3) ([f8eabe8](https://github.com/samdion1994/Lucille/commit/f8eabe895186d6c152ad1a11360b61dbfc7680ac))
+* **scan:** one program the results commands cannot finish no longer holds `lu scan` ([#217](https://github.com/samdion1994/Lucille/issues/217)) ([fb31a36](https://github.com/samdion1994/Lucille/commit/fb31a36c8513666e929ac829397e05dc83bacf70))
+
+
+### Documentation
+
+* import AGENTS.md in CLAUDE.md and drop subpackage CLAUDE.md stubs ([#226](https://github.com/samdion1994/Lucille/issues/226)) ([cf0e370](https://github.com/samdion1994/Lucille/commit/cf0e370f5ac4dd146be56493a6425ab520e91134))
+* **mock:** mutation scores of generated suites on CardDemo ([#209](https://github.com/samdion1994/Lucille/issues/209)) ([ae4cc52](https://github.com/samdion1994/Lucille/commit/ae4cc52eaaa1618e9318f8c39264c28772f74fba))
+* review and refresh documentation across repository ([#219](https://github.com/samdion1994/Lucille/issues/219)) ([8fd1cc6](https://github.com/samdion1994/Lucille/commit/8fd1cc6d73ee8d0597d740ffc55420acff09a053))
+* standardize AGENTS.md, split OKF bundles, and extend okf_check ([#222](https://github.com/samdion1994/Lucille/issues/222)) ([d9fb0d9](https://github.com/samdion1994/Lucille/commit/d9fb0d93eb3ded4dfea2c9c33ab083546258f1aa))
+
 ## [2.6.0](https://github.com/samdion1994/Lucille/compare/v2.5.0...v2.6.0) (2026-12-15)
 
 

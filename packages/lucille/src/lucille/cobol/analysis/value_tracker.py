@@ -210,13 +210,10 @@ class DynamicCallAnalyzer:
             len(self._incomplete_variables),
         )
 
-    def _mark_externally_supplied(self, ast: CobolProgram) -> None:
-        """Mark incomplete every item whose storage overlaps one the program
-        does not write itself: a LINKAGE item (the caller supplies it), a
-        record of a file the program READs or RETURNs, an EXEC SQL ``INTO``
-        (or ``SET :hv =``, or ``CALL`` argument) host variable, and an EXEC
-        CICS ``INTO`` / ``SET`` receiver."""
-        nodes = self._walk(ast)
+    def _collect_external_receivers(
+        self, nodes: list[ASTNode]
+    ) -> tuple[set[str], set[str]]:
+        """Collect externally written item names and READ/RETURN file names."""
         supplied: set[str] = set()
         read_files: set[str] = set()
         for node in nodes:
@@ -227,6 +224,14 @@ class DynamicCallAnalyzer:
                 supplied.update(self._cics_receivers(node))
             elif isinstance(getattr(node, "sql_text", None), str):
                 supplied.update(self._sql_receivers(node))
+        return supplied, read_files
+
+    @staticmethod
+    def _collect_linkage_and_read_items(
+        ast: CobolProgram, read_files: set[str]
+    ) -> set[str]:
+        """Collect LINKAGE items and FD/SD records belonging to *read_files*."""
+        supplied: set[str] = set()
         data_division = getattr(ast, "data_division", None)
         sections = (
             data_division.sections if isinstance(data_division, CobolDivision) else []
@@ -241,6 +246,17 @@ class DynamicCallAnalyzer:
                 fd_file = item.get_metadata("fd_file_name")
                 if linkage or (fd_file and str(fd_file).upper() in read_files):
                     supplied.add(item.name.upper())
+        return supplied
+
+    def _mark_externally_supplied(self, ast: CobolProgram) -> None:
+        """Mark incomplete every item whose storage overlaps one the program
+        does not write itself: a LINKAGE item (the caller supplies it), a
+        record of a file the program READs or RETURNs, an EXEC SQL ``INTO``
+        (or ``SET :hv =``, or ``CALL`` argument) host variable, and an EXEC
+        CICS ``INTO`` / ``SET`` receiver."""
+        nodes = self._walk(ast)
+        supplied, read_files = self._collect_external_receivers(nodes)
+        supplied.update(self._collect_linkage_and_read_items(ast, read_files))
         if not supplied:
             return
         overlapping = self._overlapping_names(
@@ -584,67 +600,75 @@ class DynamicCallAnalyzer:
             return literal.zfill(length) if len(literal) <= length else None
         return None
 
+    def _propagate_known_source(self, source_upper: str, targets: list[str]) -> None:
+        source_values = self._variable_values[source_upper]
+        source_incomplete = source_upper in self._incomplete_variables
+        for target in targets:
+            target_name = base_data_name(target).upper()
+            if target_name not in self._variable_values:
+                self._variable_values[target_name] = set()
+            self._variable_values[target_name].update(source_values)
+            if source_incomplete:
+                self._incomplete_variables.add(target_name)
+
+    def _propagate_literal_source(
+        self, node: MoveStatement, source: str, targets: list[str]
+    ) -> None:
+        # A quoted string, numeric literal, or figurative
+        # constant: an actual value, safe to record.
+        source_value = self._extract_literal_value(source)
+        if source_value:
+            for target in targets:
+                target_name = base_data_name(target).upper()
+                if target_name not in self._variable_values:
+                    self._variable_values[target_name] = set()
+                self._variable_values[target_name].add(source_value)
+        # A group receiver: each tracked subordinate gets its
+        # own slice of the literal (#511).
+        for name, value in self._group_slices.get(id(node), {}).items():
+            self._variable_values.setdefault(name, set()).add(value)
+
+    def _track_move_statement(self, node: MoveStatement) -> None:
+        source = node.source
+        targets = node.targets
+
+        # A reference-modified receiver (``WS-PROG(1:4)``) only
+        # overwrites part of the item: the MOVE's value is not the
+        # item's value, and what the rest holds is not known here.
+        for target in targets:
+            if ":" in target:
+                self._incomplete_variables.add(base_data_name(target).upper())
+        targets = [t for t in targets if ":" not in t]
+        if not (source and targets):
+            return
+
+        # A qualified/subscripted reference string ("WS-PROG OF
+        # GRP-1") is keyed by its base data name -- a later bare
+        # `CALL WS-PROG` looks the variable up by that bare name,
+        # so keying the folded string would silently miss it.
+        source_upper = base_data_name(source).upper()
+        if source_upper in self._variable_values:
+            self._propagate_known_source(source_upper, targets)
+        elif self._is_definite_literal(source):
+            self._propagate_literal_source(node, source, targets)
+        else:
+            # Identifier-shaped source with no tracked values: the
+            # target now holds a value this analyzer cannot know.
+            # Recording the source's NAME as a value would pollute
+            # the set (`MOVE WS-INPUT-PROG TO WS-TARGET` is not a
+            # MOVE of the literal "WS-INPUT-PROG") -- instead the
+            # target's value set is marked incomplete, surfaced on
+            # dynamic CALL nodes via the
+            # "possible_values_incomplete" metadata flag.
+            for target in targets:
+                self._incomplete_variables.add(base_data_name(target).upper())
+
     def _track_move_statements(self, node: ASTNode) -> None:
         """Track MOVE statements to collect possible values for variables."""
         if self._is_other_unit(node):
             return
         if isinstance(node, MoveStatement):
-            # Get source and target(s)
-            source = node.source
-            targets = node.targets
-
-            # A reference-modified receiver (``WS-PROG(1:4)``) only
-            # overwrites part of the item: the MOVE's value is not the
-            # item's value, and what the rest holds is not known here.
-            partial = [t for t in targets if ":" in t]
-            for target in partial:
-                self._incomplete_variables.add(base_data_name(target).upper())
-            targets = [t for t in targets if ":" not in t]
-
-            if source and targets:
-                # A qualified/subscripted reference string ("WS-PROG OF
-                # GRP-1") is keyed by its base data name -- a later bare
-                # `CALL WS-PROG` looks the variable up by that bare name,
-                # so keying the folded string would silently miss it.
-                source_upper = base_data_name(source).upper()
-
-                # Check if source is a known variable (propagate its values)
-                if source_upper in self._variable_values:
-                    source_values = self._variable_values[source_upper]
-                    source_incomplete = source_upper in self._incomplete_variables
-                    for target in targets:
-                        target_name = base_data_name(target).upper()
-                        if target_name not in self._variable_values:
-                            self._variable_values[target_name] = set()
-                        self._variable_values[target_name].update(source_values)
-                        if source_incomplete:
-                            self._incomplete_variables.add(target_name)
-                elif self._is_definite_literal(source):
-                    # A quoted string, numeric literal, or figurative
-                    # constant: an actual value, safe to record.
-                    source_value = self._extract_literal_value(source)
-
-                    if source_value:
-                        for target in targets:
-                            target_name = base_data_name(target).upper()
-                            if target_name not in self._variable_values:
-                                self._variable_values[target_name] = set()
-                            self._variable_values[target_name].add(source_value)
-                    # A group receiver: each tracked subordinate gets its
-                    # own slice of the literal (#511).
-                    for name, value in self._group_slices.get(id(node), {}).items():
-                        self._variable_values.setdefault(name, set()).add(value)
-                else:
-                    # Identifier-shaped source with no tracked values: the
-                    # target now holds a value this analyzer cannot know.
-                    # Recording the source's NAME as a value would pollute
-                    # the set (`MOVE WS-INPUT-PROG TO WS-TARGET` is not a
-                    # MOVE of the literal "WS-INPUT-PROG") -- instead the
-                    # target's value set is marked incomplete, surfaced on
-                    # dynamic CALL nodes via the
-                    # "possible_values_incomplete" metadata flag.
-                    for target in targets:
-                        self._incomplete_variables.add(base_data_name(target).upper())
+            self._track_move_statement(node)
         elif isinstance(node, SetStatement):
             self._track_condition_set(node)
             self._track_pointer_set(node)
@@ -760,6 +784,41 @@ class DynamicCallAnalyzer:
             and not DynamicCallAnalyzer._is_null(value)
         ]
 
+    def _track_pointer_set_group(
+        self,
+        targets: list[str],
+        set_type: str | None,
+        value: str | None,
+        address_of: bool,
+        is_entry: bool,
+    ) -> None:
+        if set_type in ("TRUE", "FALSE"):
+            return
+        names = [base_data_name(t).upper() for t in targets]
+        if set_type != "TO" or not value or address_of:
+            self._incomplete_variables.update(names)
+        elif self._is_definite_literal(value):
+            literal = self._extract_literal_value(value) if is_entry else None
+            if literal:
+                for name in names:
+                    self._variable_values.setdefault(name, set()).add(literal)
+            else:
+                self._incomplete_variables.update(names)
+        elif self._is_null(value):
+            return
+        else:
+            source = base_data_name(value).upper()
+            if source in self._variable_values:
+                for name in names:
+                    self._variable_values.setdefault(name, set()).update(
+                        self._variable_values[source]
+                    )
+            if (
+                source not in self._variable_values
+                or source in self._incomplete_variables
+            ):
+                self._incomplete_variables.update(names)
+
     def _track_pointer_set(self, stmt: SetStatement) -> None:
         """``SET p TO ENTRY 'NAME'`` gives ``p`` the value ``NAME`` (the
         program a later ``CALL p`` reaches); ``SET p TO [ENTRY] identifier``
@@ -774,32 +833,9 @@ class DynamicCallAnalyzer:
                     self._incomplete_variables.add(base_data_name(target).upper())
             return
         for targets, set_type, value, address_of, is_entry in groups:
-            if set_type in ("TRUE", "FALSE"):
-                continue
-            names = [base_data_name(t).upper() for t in targets]
-            if set_type != "TO" or not value or address_of:
-                self._incomplete_variables.update(names)
-            elif self._is_definite_literal(value):
-                literal = self._extract_literal_value(value) if is_entry else None
-                if literal:
-                    for name in names:
-                        self._variable_values.setdefault(name, set()).add(literal)
-                else:
-                    self._incomplete_variables.update(names)
-            elif self._is_null(value):
-                continue
-            else:
-                source = base_data_name(value).upper()
-                if source in self._variable_values:
-                    for name in names:
-                        self._variable_values.setdefault(name, set()).update(
-                            self._variable_values[source]
-                        )
-                if (
-                    source not in self._variable_values
-                    or source in self._incomplete_variables
-                ):
-                    self._incomplete_variables.update(names)
+            self._track_pointer_set_group(
+                targets, set_type, value, address_of, is_entry
+            )
 
     @staticmethod
     def _identifier_moves(nodes: list[ASTNode]) -> list[tuple[str, list[str]]]:
@@ -863,6 +899,37 @@ class DynamicCallAnalyzer:
                         self._incomplete_variables.add(name)
                         changed = True
 
+    def _collect_target_group_slices(
+        self,
+        move: MoveStatement,
+        target: str,
+        text: str,
+        figurative: bool,
+        items: dict[str, list[CobolDataItem]],
+        tracked: set[str],
+        layouts: dict[int, dict[str, Any]],
+        slices: dict[int, dict[str, str]],
+    ) -> None:
+        declared = items.get(base_data_name(target).upper(), [])
+        if ":" in target or len(declared) != 1:
+            return
+        group = declared[0]
+        for sub in self._walk(group)[1:]:
+            if not isinstance(sub, CobolDataItem) or not sub.name:
+                continue
+            name = sub.name.upper()
+            if name not in tracked or len(items.get(name, [])) != 1:
+                continue
+            if not self._exact_bytes(group, sub):
+                continue
+            value = (
+                text
+                if figurative
+                else self._slice_of(group, sub, text, layouts, compute_record_layout)
+            )
+            if value is not None:
+                slices.setdefault(id(move), {})[name] = value
+
     def _literal_group_slices(self, nodes: list[ASTNode]) -> dict[int, dict[str, str]]:
         """id(MoveStatement) -> {subordinate: value} for every literal MOVE
         to a group with a tracked subordinate whose bytes are known.
@@ -896,27 +963,9 @@ class DynamicCallAnalyzer:
             )
             text = self._extract_literal_value(source) or ""
             for target in move.targets:
-                declared = items.get(base_data_name(target).upper(), [])
-                if ":" in target or len(declared) != 1:
-                    continue
-                group = declared[0]
-                for sub in self._walk(group)[1:]:
-                    if not isinstance(sub, CobolDataItem) or not sub.name:
-                        continue
-                    name = sub.name.upper()
-                    if name not in tracked or len(items.get(name, [])) != 1:
-                        continue
-                    if not self._exact_bytes(group, sub):
-                        continue
-                    value = (
-                        text
-                        if figurative
-                        else self._slice_of(
-                            group, sub, text, layouts, compute_record_layout
-                        )
-                    )
-                    if value is not None:
-                        slices.setdefault(id(move), {})[name] = value
+                self._collect_target_group_slices(
+                    move, target, text, figurative, items, tracked, layouts, slices
+                )
         return slices
 
     @staticmethod
@@ -966,29 +1015,23 @@ class DynamicCallAnalyzer:
         padded = text.ljust(whole.byte_length)[: whole.byte_length]
         return padded[start : start + part.byte_length].rstrip() or " "
 
-    def _mark_untracked_writes(self, ast: CobolProgram) -> None:
-        """Mark a dynamic CALL variable incomplete when anything but a MOVE
-        to the item itself writes its storage."""
-        nodes = self._walk(ast)
-        # The CALL variables and every item MOVEd into one (#511): an
-        # untracked write to a MOVE source reaches the CALL just the same.
-        call_vars = self._value_sources(nodes)
-        if not call_vars:
-            return
-        # Imported here: xref imports the analysis package's siblings.
-
-        overlapping = self._overlapping_names(
-            [node for node in nodes if isinstance(node, CobolDataItem)]
-        )
+    def _mark_xref_untracked_writes(
+        self,
+        ast: CobolProgram,
+        call_vars: set[str],
+        overlapping: dict[str, set[str]],
+    ) -> None:
         # The cross-reference needs a parsed PROCEDURE DIVISION to walk; a
         # hand-built node tree without one has only the MOVEs below.
         has_procedure = isinstance(
             getattr(ast, "procedure_division", None), CobolDivision
         )
-        report = XrefAnalyzer().analyze(ast) if has_procedure else None
+        if not has_procedure:
+            return
+        report = XrefAnalyzer().analyze(ast)
         for var in call_vars:
             for name in {var} | overlapping.get(var, set()):
-                entry = report.entry_for(name) if report is not None else None
+                entry = report.entry_for(name)
                 if entry is None:
                     continue
                 for ref in entry.references:
@@ -1004,6 +1047,13 @@ class DynamicCallAnalyzer:
                         # incomplete) by _track_pointer_set (#593).
                         continue
                     self._incomplete_variables.add(var)
+
+    def _mark_overlapping_move_writes(
+        self,
+        nodes: list[ASTNode],
+        call_vars: set[str],
+        overlapping: dict[str, set[str]],
+    ) -> None:
         for move in nodes:
             if not isinstance(move, MoveStatement):
                 continue
@@ -1017,6 +1067,13 @@ class DynamicCallAnalyzer:
                         continue
                     if written in overlapping.get(var, ()):
                         self._incomplete_variables.add(var)
+
+    def _mark_condition_set_writes(
+        self,
+        nodes: list[ASTNode],
+        call_vars: set[str],
+        overlapping: dict[str, set[str]],
+    ) -> None:
         # SET cond TO TRUE | FALSE writes the condition's parent item: a
         # parent sharing storage with a tracked item (its group, a
         # subordinate, a REDEFINES) is a write not tracked as a value.
@@ -1032,6 +1089,24 @@ class DynamicCallAnalyzer:
                     for var in call_vars:
                         if written in overlapping.get(var, ()):
                             self._incomplete_variables.add(var)
+
+    def _mark_untracked_writes(self, ast: CobolProgram) -> None:
+        """Mark a dynamic CALL variable incomplete when anything but a MOVE
+        to the item itself writes its storage."""
+        nodes = self._walk(ast)
+        # The CALL variables and every item MOVEd into one (#511): an
+        # untracked write to a MOVE source reaches the CALL just the same.
+        call_vars = self._value_sources(nodes)
+        if not call_vars:
+            return
+        # Imported here: xref imports the analysis package's siblings.
+
+        overlapping = self._overlapping_names(
+            [node for node in nodes if isinstance(node, CobolDataItem)]
+        )
+        self._mark_xref_untracked_writes(ast, call_vars, overlapping)
+        self._mark_overlapping_move_writes(nodes, call_vars, overlapping)
+        self._mark_condition_set_writes(nodes, call_vars, overlapping)
 
     @staticmethod
     def _walk(root: ASTNode) -> list[ASTNode]:
@@ -1049,42 +1124,49 @@ class DynamicCallAnalyzer:
         return found
 
     @staticmethod
-    def _overlapping_names(items: list[CobolDataItem]) -> dict[str, set[str]]:
-        """Item name -> names of the items sharing its storage: its group
-        ancestors and subordinate items, and every item on either side of a
-        ``REDEFINES`` it (or an ancestor) takes part in."""
-        overlapping: dict[str, set[str]] = {}
+    def _record_hierarchy_overlaps(
+        item: CobolDataItem,
+        ancestors: list[str],
+        overlapping: dict[str, set[str]],
+    ) -> None:
+        name = (item.name or "").upper()
+        next_ancestors = [*ancestors, name] if name else ancestors
+        for child in item.children:
+            if isinstance(child, CobolDataItem):
+                DynamicCallAnalyzer._record_hierarchy_overlaps(
+                    child, next_ancestors, overlapping
+                )
+        if not name:
+            return
+        overlapping.setdefault(name, set()).update(ancestors)
+        for ancestor in ancestors:
+            overlapping.setdefault(ancestor, set()).add(name)
 
-        def walk(item: CobolDataItem, ancestors: list[str]) -> None:
-            name = (item.name or "").upper()
-            for child in item.children:
-                if isinstance(child, CobolDataItem):
-                    walk(child, [*ancestors, name] if name else ancestors)
-            if not name:
-                return
-            related = overlapping.setdefault(name, set())
-            related.update(ancestors)
-            for ancestor in ancestors:
-                overlapping.setdefault(ancestor, set()).add(name)
+    @staticmethod
+    def _subtree_names(item: CobolDataItem) -> set[str]:
+        names: set[str] = set()
+        stack = [item]
+        while stack:
+            node = stack.pop()
+            if node.name:
+                names.add(node.name.upper())
+            stack.extend(c for c in node.children if isinstance(c, CobolDataItem))
+        return names
 
-        for item in items:
-            if item.level in (1, 77):
-                walk(item, [])
+    @staticmethod
+    def _uf_find(parent: dict[int, int], key: int) -> int:
+        while parent.get(key, key) != key:
+            key = parent[key]
+        return key
 
+    @classmethod
+    def _add_redefines_overlaps(
+        cls, items: list[CobolDataItem], overlapping: dict[str, set[str]]
+    ) -> None:
         # REDEFINES: the redefining item and the item it redefines share
         # bytes, and so does every subordinate on either side. Byte-range
         # precision is not attempted -- like the hierarchy rule above, any
         # write to the overlay counts as a write to every item in it.
-        def subtree(item: CobolDataItem) -> set[str]:
-            names: set[str] = set()
-            stack = [item]
-            while stack:
-                node = stack.pop()
-                if node.name:
-                    names.add(node.name.upper())
-                stack.extend(c for c in node.children if isinstance(c, CobolDataItem))
-            return names
-
         by_name: dict[tuple[str, int], list[CobolDataItem]] = {}
         for item in items:
             if item.name:
@@ -1092,12 +1174,6 @@ class DynamicCallAnalyzer:
         # Union-find over items, so every redefinition of one area (and a
         # REDEFINES of a REDEFINES) lands in a single storage cluster.
         parent: dict[int, int] = {}
-
-        def find(key: int) -> int:
-            while parent.get(key, key) != key:
-                key = parent[key]
-            return key
-
         members: dict[int, CobolDataItem] = {}
         for item in items:
             if not item.redefines:
@@ -1105,14 +1181,28 @@ class DynamicCallAnalyzer:
             for target in by_name.get((item.redefines.upper(), item.level), []):
                 members[id(item)] = item
                 members[id(target)] = target
-                parent[find(id(item))] = find(id(target))
+                parent[cls._uf_find(parent, id(item))] = cls._uf_find(
+                    parent, id(target)
+                )
         clusters: dict[int, set[str]] = {}
         for key, item in members.items():
-            clusters.setdefault(find(key), set()).update(subtree(item))
+            clusters.setdefault(cls._uf_find(parent, key), set()).update(
+                cls._subtree_names(item)
+            )
         for names in clusters.values():
             for name in names:
                 overlapping.setdefault(name, set()).update(names)
 
+    @classmethod
+    def _overlapping_names(cls, items: list[CobolDataItem]) -> dict[str, set[str]]:
+        """Item name -> names of the items sharing its storage: its group
+        ancestors and subordinate items, and every item on either side of a
+        ``REDEFINES`` it (or an ancestor) takes part in."""
+        overlapping: dict[str, set[str]] = {}
+        for item in items:
+            if item.level in (1, 77):
+                cls._record_hierarchy_overlaps(item, [], overlapping)
+        cls._add_redefines_overlaps(items, overlapping)
         for name, related in overlapping.items():
             related.discard(name)
         return overlapping

@@ -772,7 +772,8 @@ def test_filler_groups_are_transparent_to_the_reset():
     assert 'MOVE "N" TO WS-EOF' in lines
     assert "MOVE 5 TO WS-CNT" in lines
     assert 'MOVE "DD" TO WS-DEEP' in lines
-    assert not any("WS-TAB" in line for line in lines)
+    assert "PERFORM VARYING UT-RST-IDX FROM 1 BY 1 UNTIL UT-RST-IDX > 3" in lines
+    assert "    MOVE SPACES TO WS-TAB(UT-RST-IDX)" in lines
     assert 'MOVE "ABC" TO WS-X OF WS-AREA' in lines
     assert "MOVE 7 TO WS-N OF WS-AREA" in lines
     assert not any("FILLER" in line for line in lines if "MOVE" in line)
@@ -781,7 +782,17 @@ def test_filler_groups_are_transparent_to_the_reset():
 def test_snapshot_saves_the_named_children_of_a_filler_group():
     from lucille.mock.splicer.snapshot import plan_snapshot
 
-    result = parse(FILLER_GROUP_SOURCE, recovery=FAIL_FAST, filename="fg.cbl")
+    # A 01 FILLER group holding an OCCURS table cannot be byte-copied as one
+    # group, so plan_snapshot fails closed instead of silently dropping it.
+    with_tab = parse(FILLER_GROUP_SOURCE, recovery=FAIL_FAST, filename="fg.cbl")
+    _, tab_problems = plan_snapshot(with_tab.ast)
+    assert any("WS-TAB" in p for p in tab_problems)
+
+    # Without an OCCURS table under 01 FILLER, every named child is saved.
+    no_tab_source = "\n".join(
+        line for line in FILLER_GROUP_SOURCE.splitlines() if "WS-TAB" not in line
+    )
+    result = parse(no_tab_source, recovery=FAIL_FAST, filename="fg.cbl")
     snapshot, problems = plan_snapshot(result.ast)
     assert problems == []
     targets = [line.rsplit(" TO ", 1)[1] for line in snapshot.restore_lines]
@@ -1121,3 +1132,54 @@ def test_picless_binary_and_float_usages_are_reset_issue_333():
 
 def test_an_index_item_inside_a_table_is_reported_not_skipped_silently_issue_333():
     assert unreset_items(_ast_2()) == ["WS-TAB-IX"]
+
+
+def test_internal_odo_counter_with_value_restores_all_occurs_values() -> None:
+    """When an ODO counter inside a group has its own VALUE (< max),
+    `INITIALIZE <grp> ALL TO VALUE` sets the counter to its VALUE before
+    walking the table, wiping occurrences (VALUE+1)..max. A loop reset
+    with the counter at max restores all 1..max occurrences before the
+    counter is restored to its VALUE."""
+    from lucille.mock.splicer.reset import needs_reset_index
+
+    src = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. ODOVAL.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WS-INT-TBL.
+           05  WS-INT-CNT       PIC 9(2) VALUE 2.
+           05  WS-INT-EL        PIC X(2) VALUE "HI" OCCURS 1 TO 5
+                                DEPENDING ON WS-INT-CNT.
+       01  WS-GRP-TBL.
+           05  WS-GRP-CNT       PIC 9(2) VALUE 1.
+           05  WS-GRP-ROW       OCCURS 1 TO 3 DEPENDING ON WS-GRP-CNT.
+               10  WS-ROW-A     PIC X(2) VALUE "OK".
+               10  WS-ROW-B     PIC 9(2).
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           GOBACK.
+"""
+    ast = parse(src, recovery=FAIL_FAST, filename="odoval.cbl").ast
+    assert needs_reset_index(ast) is True
+    lines = reset_move_lines(ast)
+    assert lines == [
+        "MOVE 5 TO WS-INT-CNT OF WS-INT-TBL",
+        "INITIALIZE WS-INT-TBL",
+        "MOVE 5 TO WS-INT-CNT OF WS-INT-TBL",
+        "INITIALIZE WS-INT-TBL ALL TO VALUE",
+        "MOVE 5 TO WS-INT-CNT OF WS-INT-TBL",
+        "PERFORM VARYING UT-RST-IDX FROM 1 BY 1 UNTIL UT-RST-IDX > 5",
+        '    MOVE "HI" TO WS-INT-EL OF WS-INT-TBL(UT-RST-IDX)',
+        "END-PERFORM",
+        "MOVE 2 TO WS-INT-CNT OF WS-INT-TBL",
+        "MOVE 3 TO WS-GRP-CNT OF WS-GRP-TBL",
+        "INITIALIZE WS-GRP-TBL",
+        "MOVE 3 TO WS-GRP-CNT OF WS-GRP-TBL",
+        "INITIALIZE WS-GRP-TBL ALL TO VALUE",
+        "MOVE 3 TO WS-GRP-CNT OF WS-GRP-TBL",
+        "PERFORM VARYING UT-RST-IDX FROM 1 BY 1 UNTIL UT-RST-IDX > 3",
+        "    INITIALIZE WS-GRP-ROW OF WS-GRP-TBL(UT-RST-IDX) ALL TO VALUE THEN TO DEFAULT",
+        "END-PERFORM",
+        "MOVE 1 TO WS-GRP-CNT OF WS-GRP-TBL",
+    ]

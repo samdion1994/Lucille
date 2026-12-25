@@ -5,7 +5,8 @@
 Lucille runs locally on your machine with no telemetry, external servers, or cloud services. Security-sensitive surfaces include:
 
 - Parsing untrusted COBOL, JCL, PL/I, or HLASM inputs (e.g., denial of service, path traversal via copybook/include resolution)
-- The `lu mock` GnuCOBOL compilation/execution harness and toolchain downloader (`lu mock setup`)
+- The `lu mock` GnuCOBOL compilation/execution harness and Docker toolchain setup (`lu mock setup`)
+- Project-configured preprocessor modules (`[preprocess]` in `lucille.toml`), which execute user-supplied Python in the checkout
 - The optional local HTTP server (`lu floorplan serve`) and MCP server (`lu mcp`)
 - Generated HTML reports and interactive floorplan views (XSS from source identifiers or comments)
 

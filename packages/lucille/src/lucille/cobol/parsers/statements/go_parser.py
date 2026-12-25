@@ -10,6 +10,7 @@ from lucille.cobol.parsers.statements._utils import (
     get_parse_context,
     is_procedure_name_token,
     matches_keyword,
+    peek_past_noise,
     report_parse_error,
     skip_whitespace,
 )
@@ -125,73 +126,7 @@ class GoStatementParser(IStatementParser):
         if qualifier:
             stmt.set_metadata("target_qualifier", qualifier)
 
-        # Computed GO TO: several targets before DEPENDING ON. Historically
-        # only the first target was kept and the rest — including the
-        # DEPENDING ON variable — were silently skipped, turning a jump
-        # table into an unconditional branch to the first label.
-        #
-        # Scan ahead WITHOUT consuming: additional identifiers are only
-        # targets if a DEPENDING follows; otherwise they belong to the next
-        # sentence (e.g. a paragraph name after a missing period) and must
-        # be left in the stream.
-        extra_targets: list[str] = []
-        found_depending = False
-        idx = 0
-        while True:
-            look = token_stream.peek(idx)
-            if look is None:
-                break
-            if look.type.name in ("NEWLINE", "WHITESPACE", "COMMENT"):
-                idx += 1
-                continue
-            if look.type in SEPARATOR_TOKEN_TYPES:
-                # A comma between targets (`GO TO A, B DEPENDING ON X`) is a
-                # separator, not a terminator -- keep scanning for DEPENDING,
-                # mirroring the MOVE/SET parsers' comma handling.
-                idx += 1
-                continue
-            look_upper = (look.value or "").upper()
-            if look_upper == "DEPENDING":
-                found_depending = True
-                break
-            if (
-                not look.value
-                or look_upper == "."
-                or look_upper in STATEMENT_KEYWORDS
-                or not is_procedure_name_token(look)
-            ):
-                break
-            extra_targets.append(look.value)
-            idx += 1
-
-        if found_depending:
-            consumed_targets = 0
-            while consumed_targets < len(extra_targets):
-                next_token = token_stream.peek()
-                if next_token is None:
-                    break
-                if next_token.type.name in ("NEWLINE", "WHITESPACE", "COMMENT"):
-                    token_stream.consume()
-                    continue
-                if next_token.type in SEPARATOR_TOKEN_TYPES:
-                    # Separator between targets -- consume without counting
-                    # it as (or recording it as) a target.
-                    token_stream.consume()
-                    continue
-                stmt.add_target_paragraph(next_token.value)
-                token_stream.consume()
-                consumed_targets += 1
-            # Position at the DEPENDING keyword (skip layout tokens and any
-            # trailing separator comma)
-            while not token_stream.is_empty():
-                next_token = token_stream.peek()
-                if next_token and (
-                    next_token.type.name in ("NEWLINE", "WHITESPACE", "COMMENT")
-                    or next_token.type in SEPARATOR_TOKEN_TYPES
-                ):
-                    token_stream.consume()
-                    continue
-                break
+        self._parse_computed_targets(token_stream, stmt, qualifier)
 
         # Check for DEPENDING ON clause
         self._parse_depending_on_clause(token_stream, stmt)
@@ -203,6 +138,61 @@ class GoStatementParser(IStatementParser):
 
         return stmt
 
+    def _parse_computed_targets(
+        self, token_stream: ITokenStream, stmt: GoStatement, qualifier: str | None
+    ) -> None:
+        """The targets after the first of a computed GO TO, up to DEPENDING,
+        and the section each is qualified by (`qualifier`: the first's)."""
+        # Computed GO TO: several targets before DEPENDING ON. Historically
+        # only the first target was kept and the rest — including the
+        # DEPENDING ON variable — were silently skipped, turning a jump
+        # table into an unconditional branch to the first label.
+        extra_targets, qualifiers = _scan_computed_targets(token_stream, qualifier)
+        if extra_targets is None:
+            return
+        consumed_targets = 0
+        while consumed_targets < len(extra_targets):
+            next_token = token_stream.peek()
+            if next_token is None:
+                break
+            if (
+                next_token.type.name in ("NEWLINE", "WHITESPACE", "COMMENT")
+                or next_token.type in SEPARATOR_TOKEN_TYPES
+            ):
+                # Layout, or a separator between targets -- consume without
+                # counting it as (or recording it as) a target.
+                token_stream.consume()
+                continue
+            stmt.add_target_paragraph(next_token.value)
+            token_stream.consume()
+            consumed_targets += 1
+            # Its OF / IN section, already recorded in `qualifiers`.
+            consume_procedure_qualifier(token_stream)
+        if any(qualifiers):
+            stmt.set_metadata("target_qualifiers", qualifiers)
+        # Position at the DEPENDING keyword (skip layout tokens and any
+        # trailing separator comma)
+        while not token_stream.is_empty():
+            next_token = token_stream.peek()
+            if next_token and (
+                next_token.type.name in ("NEWLINE", "WHITESPACE", "COMMENT")
+                or next_token.type in SEPARATOR_TOKEN_TYPES
+            ):
+                token_stream.consume()
+                continue
+            break
+
+    @staticmethod
+    def _peek_after_layout(token_stream: ITokenStream) -> Any:
+        """Consume layout tokens and return the next token (or None)."""
+        while not token_stream.is_empty():
+            tok = token_stream.peek()
+            if tok and tok.type.name in ("NEWLINE", "WHITESPACE", "COMMENT"):
+                token_stream.consume()
+                continue
+            return tok
+        return None
+
     def _parse_depending_on_clause(
         self, token_stream: ITokenStream, stmt: GoStatement
     ) -> None:
@@ -212,21 +202,8 @@ class GoStatementParser(IStatementParser):
             token_stream: Token stream positioned after target paragraph
             stmt: GoStatement to populate with DEPENDING ON variable
         """
-
-        def _skip_layout() -> None:
-            while not token_stream.is_empty():
-                tok = token_stream.peek()
-                if tok and tok.type.name in ("NEWLINE", "WHITESPACE", "COMMENT"):
-                    token_stream.consume()
-                    continue
-                break
-
         # Check for DEPENDING keyword
-        _skip_layout()
-        if token_stream.is_empty():
-            return
-
-        next_token = token_stream.peek()
+        next_token = self._peek_after_layout(token_stream)
         if not next_token or not next_token.value:
             return
         if next_token.value.upper() != "DEPENDING":
@@ -239,22 +216,14 @@ class GoStatementParser(IStatementParser):
         # here when it was absent left the variable in the stream, where it
         # was re-parsed as a phantom paragraph and the jump table read as an
         # unconditional GO TO its first target.
-        _skip_layout()
-        if token_stream.is_empty():
-            return
-
-        next_token = token_stream.peek()
-        if next_token and next_token.value and next_token.value.upper() == "ON":
-            token_stream.consume()  # consume optional ON
-
-        # Parse variable name
-        _skip_layout()
-        if token_stream.is_empty():
-            return
-
-        next_token = token_stream.peek()
+        next_token = self._peek_after_layout(token_stream)
         if not next_token:
             return
+        if next_token.value and next_token.value.upper() == "ON":
+            token_stream.consume()  # consume optional ON
+            next_token = self._peek_after_layout(token_stream)
+            if not next_token:
+                return
 
         var_name = next_token.value
         if var_name and var_name != ".":
@@ -264,3 +233,48 @@ class GoStatementParser(IStatementParser):
                 # subscript / qualifier chain in rather than stranding it.
                 var_name = consume_optional_qualifiers(token_stream, var_name)
             stmt.set_depending_on_variable(var_name)
+
+
+def _scan_computed_targets(
+    token_stream: ITokenStream, qualifier: str | None
+) -> tuple[list[str] | None, list[str | None]]:
+    """Look ahead WITHOUT consuming for a computed GO TO's further targets:
+    (their names, the section each target is qualified by -- the first
+    target's `qualifier`, then one per name, None when bare), or (None, [])
+    when no DEPENDING follows. Without DEPENDING the identifiers belong to
+    the next sentence (e.g. a paragraph name after a missing period) and
+    must be left in the stream. `GO TO A OF S1 B IN S2 DEPENDING ON X`
+    qualifies its targets positionally."""
+    extra_targets: list[str] = []
+    qualifiers: list[str | None] = [qualifier]
+    idx = 0
+    while (look := token_stream.peek(idx)) is not None:
+        if look.type.name in ("NEWLINE", "WHITESPACE", "COMMENT") or (
+            look.type in SEPARATOR_TOKEN_TYPES
+        ):
+            # A comma between targets (`GO TO A, B DEPENDING ON X`) is a
+            # separator, not a terminator -- keep scanning for DEPENDING,
+            # mirroring the MOVE/SET parsers' comma handling.
+            idx += 1
+            continue
+        if look.type in (TokenType.OF, TokenType.IN) and extra_targets:
+            name, name_idx = peek_past_noise(token_stream, idx + 1)
+            if not (name and name.type == TokenType.IDENTIFIER and name.value):
+                break
+            qualifiers[-1] = name.value
+            idx = name_idx + 1
+            continue
+        look_upper = (look.value or "").upper()
+        if look_upper == "DEPENDING":
+            return extra_targets, qualifiers
+        if (
+            not look.value
+            or look_upper == "."
+            or look_upper in STATEMENT_KEYWORDS
+            or not is_procedure_name_token(look)
+        ):
+            break
+        extra_targets.append(look.value)
+        qualifiers.append(None)
+        idx += 1
+    return None, []

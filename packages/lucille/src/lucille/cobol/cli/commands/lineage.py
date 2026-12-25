@@ -503,6 +503,35 @@ def _check_field_impact_limits(args: argparse.Namespace) -> None:
         _fail("--depth must be >= 0")
 
 
+def _emit_field_impact_output(
+    args: argparse.Namespace,
+    result: Any,
+    graph: Any,
+    relationships: list[Any],
+    all_problems: list[str],
+) -> None:
+    """Format and print field-impact output in text or JSON format."""
+    if args.output_format == "text":
+        text = result.to_text()
+        if relationships:
+            text += "\nKey relationships:\n" + "".join(
+                f"  {k.source} -> {k.key}  ({k.program} line {k.line})\n"
+                for k in relationships
+            )
+        if graph.unjoined:
+            text += "\nUnjoined:\n" + "".join(f"  - {u}\n" for u in graph.unjoined)
+        if all_problems:
+            text += "\nProblems:\n" + "".join(f"  - {p}\n" for p in all_problems)
+        _text_out(text, getattr(args, "output", None))
+        return
+    output = result.to_dict()
+    output["graph"] = graph.to_dict()
+    output["problems"] = all_problems
+    if args.key_relationships:
+        output["key_relationships"] = [k.to_dict() for k in relationships]
+    _json_out(output, args.compact, getattr(args, "output", None))
+
+
 def _cmd_field_impact(args: argparse.Namespace) -> None:
     from ...analysis.lineage_graph import LineageGraph
 
@@ -534,26 +563,9 @@ def _cmd_field_impact(args: argparse.Namespace) -> None:
     result.caveats.extend(getattr(args, "_scan_parse_caveats", None) or [])
 
     relationships = graph.key_relationships() if args.key_relationships else []
-    all_problems = problems + jcl_problems
-    if args.output_format == "text":
-        text = result.to_text()
-        if relationships:
-            text += "\nKey relationships:\n" + "".join(
-                f"  {k.source} -> {k.key}  ({k.program} line {k.line})\n"
-                for k in relationships
-            )
-        if graph.unjoined:
-            text += "\nUnjoined:\n" + "".join(f"  - {u}\n" for u in graph.unjoined)
-        if all_problems:
-            text += "\nProblems:\n" + "".join(f"  - {p}\n" for p in all_problems)
-        _text_out(text, getattr(args, "output", None))
-    else:
-        output = result.to_dict()
-        output["graph"] = graph.to_dict()
-        output["problems"] = all_problems
-        if args.key_relationships:
-            output["key_relationships"] = [k.to_dict() for k in relationships]
-        _json_out(output, args.compact, getattr(args, "output", None))
+    _emit_field_impact_output(
+        args, result, graph, relationships, problems + jcl_problems
+    )
     if not result.start_found:
         # The report above says so too; the exit code is for scripts.
         _fail(

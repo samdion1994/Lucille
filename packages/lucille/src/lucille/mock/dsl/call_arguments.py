@@ -204,12 +204,7 @@ def _call_arguments(
     return index, arguments
 
 
-def argument_fields(index: Any, text: str) -> list[Any] | None:
-    """The lu cobol `FieldSpec`s a mock sets for CALL argument `text`,
-    with `column` the reference a MOVE writes and `qualified_name` the
-    item's full path; None when the argument cannot be laid out exactly."""
-    from lucille.cobol.api import DataGeneratorOptions, flatten_record
-
+def _parse_argument_reference(text: str) -> tuple[list[str], str | None] | None:
     reference = text.strip()
     subscript: str | None = None
     match = _SUBSCRIPT_RE.match(reference)
@@ -225,15 +220,14 @@ def argument_fields(index: Any, text: str) -> list[Any] | None:
     parts = [part.strip().upper() for part in _QUALIFIER_RE.split(reference)]
     if not all(_WORD_RE.match(part) for part in parts):
         return None
-    found = _find_item(index.ast, parts[0], parts[1:])
-    if found is None:
-        return None
-    item, ancestors = found
-    if any(_occurs(a) for a in ancestors):
-        return None  # needs more subscripts than one
-    if (subscript is not None) != _occurs(item):
-        return None
-    prefix = tuple(str(a.name).upper() for a in ancestors)
+    return parts, subscript
+
+
+def _flatten_argument_specs(
+    item: Any, prefix: tuple[str, ...], subscript: str | None
+) -> list[Any] | None:
+    from lucille.cobol.api import DataGeneratorOptions, flatten_record
+
     specs = []
     # The argument names this item, so its own REDEFINES does not hide it
     # (#254); a REDEFINES nested inside it still does.
@@ -253,6 +247,26 @@ def argument_fields(index: Any, text: str) -> list[Any] | None:
         if opaque is not None:
             specs.append(opaque)
     return specs
+
+
+def argument_fields(index: Any, text: str) -> list[Any] | None:
+    """The lu cobol `FieldSpec`s a mock sets for CALL argument `text`,
+    with `column` the reference a MOVE writes and `qualified_name` the
+    item's full path; None when the argument cannot be laid out exactly."""
+    parsed = _parse_argument_reference(text)
+    if parsed is None:
+        return None
+    parts, subscript = parsed
+    found = _find_item(index.ast, parts[0], parts[1:])
+    if found is None:
+        return None
+    item, ancestors = found
+    if any(_occurs(a) for a in ancestors):
+        return None  # needs more subscripts than one
+    if (subscript is not None) != _occurs(item):
+        return None
+    prefix = tuple(str(a.name).upper() for a in ancestors)
+    return _flatten_argument_specs(item, prefix, subscript)
 
 
 #: The FILLER fields an opaque group spec stands for (`_opaque_group_spec`),

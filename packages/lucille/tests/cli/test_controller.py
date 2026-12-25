@@ -176,9 +176,20 @@ def test_mock_help_is_mock_s_own_list() -> None:
     from lucille.mock import api as mock_api
 
     listed = controller.command_help("mock")
-    own = mock_api.command_help()
-    assert set(own) - set(listed) == {"doctor", "collect"}
-    assert listed == {name: text for name, text in own.items() if name in listed}
+    assert listed == mock_api.command_help()
+    assert list(listed) == ["setup", "init", "run", "report", "app", "screens"]
+
+
+def test_mock_help_names_the_other_commands_on_one_line(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from lucille.mock import api as mock_api
+
+    assert main(["mock", "--help"]) == 0
+    out = " ".join(capsys.readouterr().out.split())
+    assert "More: " + ", ".join(mock_api.more_commands()) + "." in out
+    for hidden in ("fixtures", "debug", "journal", "runner", "doctor", "collect"):
+        assert hidden not in out
 
 
 def test_unknown_command_and_verb(capsys: pytest.CaptureFixture[str]) -> None:

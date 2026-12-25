@@ -308,7 +308,10 @@ are separate programs. Read as a chain, the N-th saw all N - 1 before it and
 analysis grew as N squared (#197). A unit an `END PROGRAM` closed keeps its
 enclosing program, and so does every object-oriented unit (class, factory,
 object, method). A fail-fast stop settles the nesting the same way
-(`_partial`) before it returns the units parsed so far. Dropping everything after the first program would silently lose most of
+(`_partial`) before it returns the units parsed so far. Internally,
+`_collect_compilation_units` splits unit-header inspection, `END` marker
+consumption, and nested-unit walking into `_extract_unit_header`,
+`_consume_end_marker`, and `_collect_nested_units`. Dropping everything after the first program would silently lose most of
 a member (NIST `IC228A`).
 
 **Header-less units.** COBOL 2002, GnuCOBOL and Micro Focus let a unit start at

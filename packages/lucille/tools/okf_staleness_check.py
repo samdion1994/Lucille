@@ -8,7 +8,7 @@ source prefixes, and how a change is matched:
 
 * ``MATCH = "all"`` (cobol, pl1, asm): every matching prefix contributes, and
   each matched page must change with the source.
-* ``MATCH = "first"`` (jcl, defs, mock, scan, workspace): the first matching prefix wins, and the change is
+* ``MATCH = "first"`` (jcl, defs, mock, scan, workspace, cli): the first matching prefix wins, and the change is
   covered when ANY of its pages changes with it.
 
 A bundle's ``log.md`` and ``history/`` are archives of what *was* true: a
@@ -41,7 +41,18 @@ from pathlib import Path
 from types import ModuleType
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
-LANGUAGES = ("jcl", "cobol", "pl1", "asm", "defs", "core", "mock", "scan", "workspace")
+LANGUAGES = (
+    "jcl",
+    "cobol",
+    "pl1",
+    "asm",
+    "defs",
+    "core",
+    "mock",
+    "scan",
+    "workspace",
+    "cli",
+)
 
 if str(PACKAGE_ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT / "tools"))
@@ -63,12 +74,17 @@ def _language_of(rel_path: str) -> str | None:
     return None
 
 
+_NON_SOURCE_DOCS = frozenset({"AGENTS.md", "CLAUDE.md", "README.md"})
+
+
 def get_okf_files(rel_path: str) -> list[str]:
     """Pages that cover *rel_path* (empty when it is not OKF-covered).
 
     With ``MATCH = "first"`` a map's ``OKF_LOG``, if set, is appended as an
     alternative; every map sets it to ``None`` (the logs are closed archives).
     """
+    if Path(rel_path).name in _NON_SOURCE_DOCS:
+        return []
     lang = _language_of(rel_path)
     if lang is None:
         return []

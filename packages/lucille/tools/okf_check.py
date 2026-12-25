@@ -1,38 +1,42 @@
 #!/usr/bin/env python3
-"""OKF content checker -- the cobol bundle's claims, tested against the code.
+"""OKF content checker -- every bundle's claims, tested against the code.
 
-It reads ``.okf/cobol/`` and the cobol docs listed in ``EXTRA_FILES`` with
-every check below. The other bundles (``.okf/<lang>/``, ``.okf/index.md``)
-get the two checks that need no language knowledge: **paths** and **links**.
+It reads every ``.okf/<lang>/`` bundle (and ``.okf/index.md``) with the
+language-independent and multi-language checks below, and adds the cobol-specific
+checks (generated spans, bare counts, symbols, CLI subcommand table) on
+``.okf/cobol/`` and the cobol docs listed in ``EXTRA_FILES``.
 
 ``okf_staleness_check.py`` can only ask *whether* an OKF file was touched when
 its source changed; appending a dated paragraph satisfies it, and that is how
 the topic files drifted while the hook stayed green.  This script checks what
 the files *say*:
 
-* **imports** -- every ``from lucille.cobol... import A, B`` written anywhere in
-  a topic file (code block or prose) must run;
-* **dotted names** -- every backticked ``lucille.cobol.module.Name[.attr]`` must
-  resolve;
+* **imports** -- every ``from lucille... import A, B`` written anywhere in a
+  live topic file (code block or prose) must run;
+* **dotted names** -- every backticked ``lucille.<pkg>.module[.Name[.attr]]``
+  must resolve;
 * **paths** -- every backticked repo path (``src/lucille/...``, ``tests/...``,
   ``scripts/...``, ``docs/...``, ``design/...``, ``tools/...``) must exist;
 * **links** -- every relative markdown link must point at an existing file,
   and every ``#anchor`` at a real heading;
-* **generated spans** -- text between ``<!-- okf:gen NAME -->`` and
+* **page size** -- every live topic page under ``.okf/`` must stay within
+  ``MAX_PAGE_LINES`` (or its ratcheted limit in ``okf-size-baseline.txt``);
+* **generated spans** (cobol) -- text between ``<!-- okf:gen NAME -->`` and
   ``<!-- /okf:gen -->`` must equal what generator ``NAME`` produces from the
   code right now (counts, enum members, the CLI subcommand table, ...).
   ``--write`` regenerates them in place;
-* **bare counts** -- a number stated next to a counted noun this script can
-  generate (``244 TokenType values``, ``33 analysis modules``) must sit inside
-  a generated span, so the next change to the code cannot leave it stale.
+* **bare counts** (cobol) -- a number stated next to a counted noun this script
+  can generate (``244 TokenType values``, ``33 analysis modules``) must sit
+  inside a generated span, so the next change to the code cannot leave it stale.
 
 Archives (a bundle's ``history/`` and ``log.md``) record what *was* true, so
 they are checked for links only.
 
 Usage::
 
-    python tools/okf_check.py            # check, exit 1 on any problem
-    python tools/okf_check.py --write    # regenerate generated spans first
+    python tools/okf_check.py                         # check, exit 1 on any problem
+    python tools/okf_check.py --write                 # regenerate generated spans first
+    python tools/okf_check.py --update-size-baseline  # tighten okf-size-baseline.txt
 """
 
 from __future__ import annotations
@@ -49,9 +53,15 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OKF_ROOT = REPO_ROOT / ".okf"
 OKF_DIR = OKF_ROOT / "cobol"
+_SRC_LUCILLE = REPO_ROOT / "src" / "lucille"
+
+MAX_PAGE_LINES = 500
+SIZE_BASELINE = REPO_ROOT / "okf-size-baseline.txt"
+_SIZE_LINE_RE = re.compile(r"^(?P<path>\S+)\s+(?P<lines>\d+)$")
+
 # Files outside .okf/cobol/ that carry the same claims and are checked the same way.
 EXTRA_FILES = [
-    REPO_ROOT / "src/lucille/cobol/CLAUDE.md",
+    REPO_ROOT / "src/lucille/cobol/AGENTS.md",
     REPO_ROOT / "src/lucille/cobol/README.md",
     REPO_ROOT / "design/cobol/interface-contract.md",
     REPO_ROOT / "design/cobol" / "README.md",
@@ -63,8 +73,26 @@ EXTRA_FILES = [
     REPO_ROOT / "design/cobol" / "public-api.md",
 ]
 
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+for _extra_path in (REPO_ROOT, REPO_ROOT / "src"):
+    if str(_extra_path) not in sys.path:
+        sys.path.insert(0, str(_extra_path))
+
+
+def _discover_subpackages(src_lucille: Path = _SRC_LUCILLE) -> tuple[str, ...]:
+    """Every top-level subpackage and public module directly under ``src/lucille``."""
+    names: set[str] = set()
+    if src_lucille.is_dir():
+        for entry in src_lucille.iterdir():
+            if entry.name.startswith("_"):
+                continue
+            if entry.is_dir():
+                names.add(entry.name)
+            elif entry.suffix == ".py":
+                names.add(entry.stem)
+    return tuple(sorted(names))
+
+
+SUBPACKAGES: tuple[str, ...] = _discover_subpackages()
 
 
 # --------------------------------------------------------------------------
@@ -274,6 +302,13 @@ BARE_COUNT_PATTERNS = [
 # --------------------------------------------------------------------------
 
 
+def _rel_posix(path: Path) -> str:
+    try:
+        return path.relative_to(REPO_ROOT).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
 @dataclasses.dataclass
 class Problem:
     path: Path
@@ -282,8 +317,7 @@ class Problem:
     message: str
 
     def __str__(self) -> str:
-        rel = self.path.relative_to(REPO_ROOT)
-        return f"{rel}:{self.line}: [{self.kind}] {self.message}"
+        return f"{_rel_posix(self.path)}:{self.line}: [{self.kind}] {self.message}"
 
 
 def _line_of(text: str, offset: int) -> int:
@@ -291,8 +325,11 @@ def _line_of(text: str, offset: int) -> int:
 
 
 def _is_archive(path: Path) -> bool:
-    rel = path.relative_to(REPO_ROOT).as_posix()
-    return rel.startswith(".okf/") and ("/history/" in rel or rel.endswith("/log.md"))
+    try:
+        rel = path.relative_to(OKF_ROOT).as_posix()
+    except ValueError:
+        return False
+    return "/history/" in f"/{rel}" or rel.endswith("/log.md")
 
 
 def okf_files() -> list[Path]:
@@ -301,7 +338,7 @@ def okf_files() -> list[Path]:
 
 
 def other_bundle_files() -> list[Path]:
-    """Every other OKF page (and the root index): paths and links only."""
+    """Every other OKF page (and the root index)."""
     return sorted(p for p in OKF_ROOT.rglob("*.md") if not p.is_relative_to(OKF_DIR))
 
 
@@ -363,7 +400,7 @@ def check_bare_counts(path: Path, text: str) -> list[Problem]:
 
 
 IMPORT_RE = re.compile(
-    r"from\s+(lucille.cobol[\w.]*)\s+import\s+(\([^)]*\)|[\w, ]+(?:\\\n[\w, ]+)*)"
+    r"from\s+(lucille(?:\.[A-Za-z_]\w*)*)\s+import\s+(\([^)]*\)|[\w, ]+(?:\\\n[\w, ]+)*)"
 )
 
 
@@ -405,7 +442,11 @@ def check_imports(path: Path, text: str) -> list[Problem]:
     return problems
 
 
-DOTTED_RE = re.compile(r"`(lucille.cobol(?:\.[A-Za-z_]\w*)+)`")
+DOTTED_RE = re.compile(
+    r"`(lucille\.(?:"
+    + "|".join(re.escape(pkg) for pkg in SUBPACKAGES)
+    + r")(?:\.[A-Za-z_]\w*)+)`"
+)
 
 
 def _has_attribute(obj: object, name: str) -> bool:
@@ -432,12 +473,16 @@ def resolve_dotted(dotted: str) -> str | None:
     module = None
     index = 0
     for i in range(len(parts), 0, -1):
+        candidate = ".".join(parts[:i])
         try:
-            module = importlib.import_module(".".join(parts[:i]))
-        except ModuleNotFoundError:
-            continue
+            module = importlib.import_module(candidate)
+        except ModuleNotFoundError as exc:
+            missing = exc.name or ""
+            if missing == candidate or candidate.startswith(f"{missing}."):
+                continue
+            return f"importing {candidate} raised {exc!r}"
         except Exception as exc:  # noqa: BLE001
-            return f"importing {'.'.join(parts[:i])} raised {exc!r}"
+            return f"importing {candidate} raised {exc!r}"
         index = i
         break
     if module is None:
@@ -766,56 +811,175 @@ def check_cli_table(path: Path, text: str) -> list[Problem]:
     return problems
 
 
-CONTENT_CHECKS: list[Callable[[Path, str], list[Problem]]] = [
-    check_generated,
-    check_bare_counts,
+def read_size_baseline(baseline_path: Path | None = None) -> dict[str, int]:
+    """Read ``okf-size-baseline.txt`` (``rel_path max_lines`` per line)."""
+    target = SIZE_BASELINE if baseline_path is None else baseline_path
+    if not target.is_file():
+        return {}
+    limits: dict[str, int] = {}
+    for raw in target.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = _SIZE_LINE_RE.match(line)
+        if m:
+            limits[m.group("path")] = int(m.group("lines"))
+    return limits
+
+
+def _live_okf_pages() -> list[Path]:
+    return sorted(
+        p for p in OKF_ROOT.rglob("*.md") if p.is_file() and not _is_archive(p)
+    )
+
+
+def write_size_baseline(
+    baseline_path: Path | None = None, *, max_lines: int | None = None
+) -> dict[str, int]:
+    """Write ``okf-size-baseline.txt`` with every live OKF page over *max_lines*."""
+    target = SIZE_BASELINE if baseline_path is None else baseline_path
+    cap = MAX_PAGE_LINES if max_lines is None else max_lines
+    entries: dict[str, int] = {}
+    for path in _live_okf_pages():
+        count = len(path.read_text(encoding="utf-8").splitlines())
+        if count > cap:
+            entries[_rel_posix(path)] = count
+    header = (
+        f"# Grandfathered OKF topic pages over {cap} lines (ratchet baseline).\n"
+        "# Pages here may not grow; shrink or remove entries with:\n"
+        "#   python tools/okf_check.py --update-size-baseline\n"
+    )
+    body = "".join(f"{rel} {lines}\n" for rel, lines in sorted(entries.items()))
+    target.write_text(header + body if entries else "", encoding="utf-8")
+    return entries
+
+
+def check_page_size(
+    path: Path,
+    text: str,
+    *,
+    max_lines: int | None = None,
+    baseline: dict[str, int] | None = None,
+) -> list[Problem]:
+    """Fail when a live OKF topic page exceeds *max_lines* or its baseline."""
+    cap = MAX_PAGE_LINES if max_lines is None else max_lines
+    limits = read_size_baseline() if baseline is None else baseline
+    rel = _rel_posix(path)
+    limit = limits.get(rel, cap)
+    lines = len(text.splitlines())
+    if lines <= limit:
+        return []
+    if rel in limits:
+        msg = (
+            f"{lines} lines exceeds baselined budget of {limit} "
+            f"(target <= {cap}; split or distill this page)"
+        )
+    else:
+        msg = (
+            f"{lines} lines exceeds topic-page budget of {cap} "
+            f"(split into sub-pages or distill)"
+        )
+    return [Problem(path, limit + 1, "size", msg)]
+
+
+COMMON_CONTENT_CHECKS: list[Callable[[Path, str], list[Problem]]] = [
     check_imports,
     check_dotted_names,
     check_paths,
+]
+
+COBOL_CONTENT_CHECKS: list[Callable[[Path, str], list[Problem]]] = [
+    check_generated,
+    check_bare_counts,
+    *COMMON_CONTENT_CHECKS,
     check_symbols,
     check_cli_table,
 ]
 
+CONTENT_CHECKS: list[Callable[[Path, str], list[Problem]]] = COBOL_CONTENT_CHECKS
 
-def check_file(path: Path, cache: dict[Path, set[str]] | None = None) -> list[Problem]:
+
+def agent_doc_files() -> list[Path]:
+    """Non-cobol subpackage ``AGENTS.md`` files (checked with common checks)."""
+    src_lucille = REPO_ROOT / "src" / "lucille"
+    if not src_lucille.is_dir():
+        return []
+    cobol_agents = (src_lucille / "cobol" / "AGENTS.md").resolve()
+    return sorted(
+        p for p in src_lucille.glob("*/AGENTS.md") if p.resolve() != cobol_agents
+    )
+
+
+def _is_cobol_doc(path: Path) -> bool:
+    if path.is_relative_to(OKF_DIR):
+        return True
+    resolved = path.resolve()
+    return any(resolved == extra.resolve() for extra in EXTRA_FILES)
+
+
+def check_file(
+    path: Path,
+    cache: dict[Path, set[str]] | None = None,
+    *,
+    size_baseline: dict[str, int] | None = None,
+) -> list[Problem]:
     text = path.read_text(encoding="utf-8")
     problems = check_links(path, text, cache)
-    if not _is_archive(path):
-        if path.is_relative_to(OKF_ROOT) and not path.is_relative_to(OKF_DIR):
-            problems.extend(check_paths(path, text))
-        else:
-            for check in CONTENT_CHECKS:
-                problems.extend(check(path, text))
+    if _is_archive(path):
+        return problems
+    checks = COBOL_CONTENT_CHECKS if _is_cobol_doc(path) else COMMON_CONTENT_CHECKS
+    for check in checks:
+        problems.extend(check(path, text))
+    if path.is_relative_to(OKF_ROOT):
+        problems.extend(check_page_size(path, text, baseline=size_baseline))
     return problems
 
 
 def all_files() -> list[Path]:
-    return okf_files() + other_bundle_files()
+    return okf_files() + other_bundle_files() + agent_doc_files()
 
 
-def check_all(paths: Iterable[Path] | None = None) -> list[Problem]:
+def check_all(
+    paths: Iterable[Path] | None = None,
+    *,
+    size_baseline: dict[str, int] | None = None,
+) -> list[Problem]:
     cache: dict[Path, set[str]] = {}
+    limits = read_size_baseline() if size_baseline is None else size_baseline
     problems: list[Problem] = []
     for path in paths if paths is not None else all_files():
-        problems.extend(check_file(path, cache))
+        problems.extend(check_file(path, cache, size_baseline=limits))
     return problems
 
 
+def _rewrite_generated(paths: Iterable[Path]) -> None:
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        new = write_generated(text)
+        if new != text:
+            path.write_text(new, encoding="utf-8")
+            print(f"regenerated {_rel_posix(path)}")
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    description = (__doc__ or "").split("\n\n")[0]
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument(
         "--write", action="store_true", help="regenerate okf:gen spans before checking"
+    )
+    parser.add_argument(
+        "--update-size-baseline",
+        action="store_true",
+        help="update okf-size-baseline.txt to current over-budget OKF pages",
     )
     parser.add_argument("files", nargs="*", type=Path, help="default: every OKF bundle")
     args = parser.parse_args(argv)
     paths = [p.resolve() for p in args.files] or all_files()
     if args.write:
-        for path in paths:
-            text = path.read_text(encoding="utf-8")
-            new = write_generated(text)
-            if new != text:
-                path.write_text(new, encoding="utf-8")
-                print(f"regenerated {path.relative_to(REPO_ROOT)}")
+        _rewrite_generated(paths)
+    if args.update_size_baseline:
+        entries = write_size_baseline()
+        print(f"updated {_rel_posix(SIZE_BASELINE)} ({len(entries)} entries)")
     problems = check_all(paths)
     for problem in problems:
         print(problem)

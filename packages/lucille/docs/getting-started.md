@@ -10,7 +10,7 @@ Lucille has a command-line interface, a Python API and can assist your favorite 
 
 ## Command line
 
-Every command is `lu <language> <verb>`. Run them from `packages/lucille/` to try the bundled samples.
+Language commands use `lu <language> <verb>`, and cross-language commands sit at the top level (`lu ask`, `lu scan`, `lu floorplan`, ...). Run these from `packages/lucille/` to try the bundled samples.
 
 ```bash
 # Parse a program and print its syntax tree as JSON
@@ -25,7 +25,7 @@ lu cobol analyze tests/cobol/samples/lineage/WRITER.cbl
 # Where does a field get its value? Ask in plain words across a checkout
 lu ask where does WS-FEE come from --root tests/cobol/samples/lineage
 
-# Map a whole checkout (COBOL, JCL, PL/I, HLASM, definitions) into SQLite
+# Map a whole checkout (COBOL, JCL, PL/I, HLASM, definitions) into SQLite (or PostgreSQL)
 lu scan examples/mock/oraclemix/src --db oraclemix.db --no-progress
 ```
 
@@ -38,7 +38,7 @@ Each language is importable. COBOL, for example:
 ```python
 from lucille.cobol.api import parse_cobol
 
-result = parse_cobol(open("WRITER.cbl").read())
+result = parse_cobol(open("tests/cobol/samples/lineage/WRITER.cbl").read())
 print(result)
 ```
 

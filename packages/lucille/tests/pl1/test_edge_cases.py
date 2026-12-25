@@ -577,3 +577,14 @@ class TestJSONRoundTrip:
         assert "IF" in types
         assert "DO" in types
         assert "WHEN" in types or "SELECT" in types
+
+
+class TestCollectConditionEdgeCases:
+    def test_truncated_tokens_ending_with_suffixed_literal(self):
+        from lucille.pl1.lexer import TokenType, tokenize_pl1
+        from lucille.pl1.parsers.statements._utils import collect_condition
+
+        tokens = [tok for tok in tokenize_pl1("A = '1'B") if tok.type != TokenType.EOF]
+        cond, pos = collect_condition(tokens, 0, TokenType.THEN)
+        assert cond == "A = '1'B"
+        assert pos == len(tokens)

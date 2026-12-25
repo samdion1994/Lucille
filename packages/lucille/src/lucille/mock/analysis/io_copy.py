@@ -108,6 +108,7 @@ def data_layout(program: Any) -> DataLayout:
     data = program.get_division("DATA") if program is not None else None
     if data is None:
         return layout
+    non_numeric: set[str] = set()
     for section in getattr(data, "sections", data.children):
         items = [
             item
@@ -124,12 +125,13 @@ def data_layout(program: Any) -> DataLayout:
             _collect_varchars(item, layout.varchars)
             _collect_shapes(item, layout.shapes)
             _collect_groups(item, layout)
-            names = _collect_subtree(item, layout.subtrees, layout.numeric)
+            names = _collect_subtree(item, layout.subtrees, layout.numeric, non_numeric)
             metadata = getattr(item, "_metadata", None) or {}
             file_name = str(metadata.get("fd_file_name") or "").upper()
             if file_name:
                 known = layout.file_names.get(file_name, frozenset())
                 layout.file_names[file_name] = known | names
+    layout.numeric -= non_numeric
     _varchar_shapes(layout)
     for name in [n for n, v in layout.shapes.items() if v == _AMBIGUOUS]:
         del layout.shapes[name]
@@ -185,21 +187,29 @@ def _collect_groups(item: Any, layout: DataLayout) -> None:
         _collect_groups(child, layout)
 
 
-def _collect_shapes(item: Any, shapes: dict[str, tuple[Any, ...]]) -> None:
+def _join_path(path: str, name: str) -> str:
+    if not name or name == "FILLER":
+        return path
+    return f"{path}.{name}" if path else name
+
+
+def _collect_shapes(
+    item: Any, shapes: dict[str, tuple[Any, ...]], path: str = ""
+) -> None:
     name = str(getattr(item, "name", "") or "").upper()
+    full = _join_path(path, name)
     # storage children only: an 88 condition name (or 66 RENAMES) under a
     # PIC 9(3) item leaves it elementary
-    children = [
-        c
-        for c in getattr(item, "children", [])
-        if getattr(c, "level", None) and getattr(c, "level", None) not in (66, 88)
-    ]
+    children = _storage_children(item)
     if name and name != "FILLER" and not children:
         shape = item_shape(item)
-        if shape is not None and shapes.setdefault(name, shape) != shape:
-            shapes[name] = _AMBIGUOUS
+        if shape is not None:
+            if "." in full and shapes.setdefault(full, shape) != shape:
+                shapes[full] = _AMBIGUOUS
+            if shapes.setdefault(name, shape) != shape:
+                shapes[name] = _AMBIGUOUS
     for child in children:
-        _collect_shapes(child, shapes)
+        _collect_shapes(child, shapes, full)
 
 
 def record_length(item: CobolDataItem) -> int:
@@ -245,6 +255,7 @@ def _collect_varchars(
     name = str(getattr(item, "name", "") or "").upper()
     if (
         name
+        and name != "FILLER"
         and len(children) == 2
         and all(getattr(child, "level", None) == 49 for child in children)
         and _holds_number(children[0])
@@ -252,25 +263,37 @@ def _collect_varchars(
     ):
         length, text = (str(getattr(c, "name", "") or "").upper() for c in children)
         if length and text:
-            varchars[f"{path}.{name}" if path else name] = (length, text)
+            varchars[_join_path(path, name)] = (length, text)
         return
-    inner = f"{path}.{name}" if path and name else name or path
+    inner = _join_path(path, name)
     for child in children:
         _collect_varchars(child, varchars, inner)
 
 
 def _collect_subtree(
-    item: Any, subtrees: dict[str, frozenset[str]], numeric: set[str] | None = None
+    item: Any,
+    subtrees: dict[str, frozenset[str]],
+    numeric: set[str] | None = None,
+    non_numeric: set[str] | None = None,
+    path: str = "",
 ) -> frozenset[str]:
     name = str(getattr(item, "name", "") or "").upper()
-    names = {name} if name and name != "FILLER" else set()
-    if numeric is not None and name and _holds_number(item):
-        numeric.add(name)
+    is_named = bool(name and name != "FILLER")
+    full = _join_path(path, name)
+    names = {name} if is_named else set()
+    level = getattr(item, "level", None)
+    if numeric is not None and is_named and level not in (66, 88):
+        if _holds_number(item):
+            numeric.add(full)
+            numeric.add(name)
+        elif non_numeric is not None:
+            non_numeric.add(full)
+            non_numeric.add(name)
     for child in getattr(item, "children", []):
         if getattr(child, "level", None) is not None:
-            names |= _collect_subtree(child, subtrees, numeric)
+            names |= _collect_subtree(child, subtrees, numeric, non_numeric, full)
     frozen = frozenset(names)
-    if name and name != "FILLER":
+    if is_named:
         # A name declared twice keeps the union: either may be meant.
         subtrees[name] = subtrees.get(name, frozenset()) | frozen
     return frozen

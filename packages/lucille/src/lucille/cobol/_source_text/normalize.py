@@ -57,7 +57,7 @@ from .columns import (
 #: The symbol may carry hyphens like any COBOL word (``>>DEFINE MAX-ROWS``);
 #: ``\w+`` alone rejected every such name as malformed.
 _DEFINE_RE = re.compile(
-    r">>DEFINE\s+([\w-]+)(?:\s+(?:AS\s+)?(?!OVERRIDE\s*$)(.+?))?(?:\s+OVERRIDE)?\s*$"
+    r">>DEFINE\s+([\w-]+)(?:\s+(?:AS\s+)?(?!OVERRIDE\s*$)(.+?))?(?:\s+(OVERRIDE))?\s*$"
 )
 #: A ``>>DEFINE ... AS`` operand that is one COBOL word (at least one letter,
 #: no quotes): a compilation-variable reference, never a literal.
@@ -467,6 +467,183 @@ _END_PROGRAM_LINE_RE = re.compile(r"END\s+PROGRAM\b", re.IGNORECASE)
 _PROGRAM_WORD_RE = re.compile(r"PROGRAM(?![\w-])", re.IGNORECASE)
 
 
+def _directive_line_layout(line_content: str) -> tuple[bool, int, int, str]:
+    """Return ``(has_sequence_area, text_start, indicator_pos, text_area)``."""
+    # Check if line has sequence area (columns 1-7 are typically spaces or sequence numbers)
+    # If line starts with non-space in first 7 positions, it's likely without sequence area
+    has_sequence_area = False
+    if len(line_content) >= TEXT_START_COL:
+        # Check if first 7 chars look like sequence area (spaces or digits)
+        first_seven = line_content[: TEXT_START_COL - 1]
+        # If first 7 chars are all spaces or digits, it's likely a sequence area
+        if first_seven.strip() == "" or first_seven.replace(" ", "").isdigit():
+            has_sequence_area = True
+
+    if has_sequence_area:
+        text_start = TEXT_START_COL - 1
+        indicator_pos = INDICATOR_COL - 1
+    else:
+        # No sequence area - text starts at beginning
+        text_start = 0
+        indicator_pos = 6 if len(line_content) > 6 else 0
+
+    text_area = (
+        line_content[text_start:].strip() if len(line_content) > text_start else ""
+    )
+    return has_sequence_area, text_start, indicator_pos, text_area
+
+
+def _is_id_division_header(text_area: str, line_content: str) -> bool:
+    """Return True if *line_content* marks the start of IDENTIFICATION DIVISION."""
+    # The header test does not rely on has_sequence_area: a change tag
+    # in columns 1-6 of the header record (``CHG001``) used to keep the
+    # directive section open for the whole file, blanking every later
+    # ``PROCESS SECTION.`` as an option card (#252).
+    text_upper = text_area.upper()
+    return (
+        text_upper.startswith("IDENTIFICATION")
+        or text_upper.startswith("ID ")
+        or ID_DIVISION_HEADER_RE.match(line_content) is not None
+    )
+
+
+def _is_option_card(text_area: str, *, after_end_program: bool) -> bool:
+    """Return True if *text_area* is a PROCESS/CBL compiler option card."""
+    text_upper = text_area.upper()
+    # Handle various formats: "PROCESS ", "PROCESS\t", "PROCESS", "CBL ", etc.
+    is_directive = text_upper in ("PROCESS", "CBL") or text_upper.startswith(
+        ("PROCESS ", "PROCESS\t", "CBL ", "CBL\t")
+    )
+    if is_directive and after_end_program and text_upper.endswith("."):
+        # ``END PROGRAM`` then ``PROCESS SECTION.`` / ``CBL-X.`` is
+        # code, not a card (option cards carry no period).
+        return False
+    return is_directive
+
+
+class _DirectiveStripper:
+    """Line-by-line state machine for :func:`strip_compiler_directives`."""
+
+    def __init__(self, *, preserve_line_numbers: bool) -> None:
+        self._preserve_line_numbers = preserve_line_numbers
+        self._result_lines: list[str] = []
+        self._in_directive_section = True  # We start in the directive section
+        self._in_continuation = False
+        # True while the directive section was reopened by END PROGRAM: there it
+        # closes at the first line that is neither a card nor a comment.
+        self._after_end_program = False
+        # The last code line was the single word ``END``.
+        self._pending_end = False
+        # ``END PROGRAM`` read, its name and period still to come (META-C19)
+        self._marker_open = False
+
+    def run(self, source: str) -> str:
+        for line in split_source_lines(source, keepends=True):
+            self._process_line(line)
+        return "".join(self._result_lines)
+
+    def _process_line(self, line: str) -> None:
+        # Preserve the original line ending
+        line_content = line.rstrip("\r\n")
+        line_ending = line[len(line_content) :]
+        has_sequence_area, text_start, indicator_pos, text_area = (
+            _directive_line_layout(line_content)
+        )
+        indicator = (
+            line_content[indicator_pos] if len(line_content) > indicator_pos else " "
+        )
+
+        # Check if we've reached IDENTIFICATION DIVISION
+        # This marks the end of the directive section
+        if (
+            self._in_directive_section
+            and text_area
+            and _is_id_division_header(text_area, line_content)
+        ):
+            self._in_directive_section = False
+            self._in_continuation = False
+            self._result_lines.append(line)
+            return
+
+        if not self._in_directive_section:
+            self._process_body_line(
+                line,
+                line_content,
+                has_sequence_area,
+                text_start,
+                text_area,
+                indicator,
+            )
+            return
+
+        self._process_directive_line(line, line_ending, text_area, indicator)
+
+    def _process_body_line(
+        self,
+        line: str,
+        line_content: str,
+        has_sequence_area: bool,
+        text_start: int,
+        text_area: str,
+        indicator: str,
+    ) -> None:
+        # If we're past the directive section, keep all lines
+        self._result_lines.append(line)
+        # In a batch compile the next program may carry its own option
+        # cards right after ``END PROGRAM`` (IBM: a CBL/PROCESS card
+        # must precede the unit it applies to). They used to reach the
+        # parser and end the parse at "No recognizable COBOL division".
+        # ``END`` may end one line and ``PROGRAM name.`` start the next
+        # (comment lines between); that is still the END PROGRAM marker.
+        if not text_area or indicator in "*/":
+            return
+        if (
+            self._marker_open
+            or _END_PROGRAM_LINE_RE.match(text_area)
+            or (self._pending_end and _PROGRAM_WORD_RE.match(text_area))
+        ):
+            # The marker ends at its period: ``END PROGRAM`` with the
+            # name on the next line is still one marker, and option
+            # cards may only follow once it is complete.
+            code = line_content[text_start:72] if has_sequence_area else text_area
+            self._marker_open = not code.split("*>")[0].rstrip().endswith(".")
+            if not self._marker_open:
+                self._in_directive_section = True
+                self._after_end_program = True
+                self._in_continuation = False
+        self._pending_end = text_area.upper() == "END"
+
+    def _process_directive_line(
+        self, line: str, line_ending: str, text_area: str, indicator: str
+    ) -> None:
+        # Check for continuation line
+        if indicator == "-":
+            if self._in_continuation:
+                # This is a continuation of a PROCESS/CBL directive
+                if self._preserve_line_numbers:
+                    self._result_lines.append(line_ending)  # Blank line
+            else:
+                # Continuation of something else (shouldn't happen before IDENTIFICATION)
+                self._result_lines.append(line)
+            return
+
+        # Not a continuation line - check if it's a PROCESS/CBL directive
+        if text_area and _is_option_card(
+            text_area, after_end_program=self._after_end_program
+        ):
+            self._in_continuation = True
+            if self._preserve_line_numbers:
+                self._result_lines.append(line_ending)  # Blank line
+            return
+
+        # Not a directive - keep the line
+        self._in_continuation = False
+        self._result_lines.append(line)
+        if self._after_end_program and text_area and indicator not in "*/":
+            self._in_directive_section = False
+            self._after_end_program = False
+
+
 def strip_compiler_directives(
     source: str, *, preserve_line_numbers: bool = True
 ) -> str:
@@ -501,154 +678,7 @@ def strip_compiler_directives(
         >>> 'IDENTIFICATION' in result
         True
     """
-    lines = split_source_lines(source, keepends=True)
-    result_lines = []
-    in_directive_section = True  # We start in the directive section
-    in_continuation = False
-    # True while the directive section was reopened by END PROGRAM: there it
-    # closes at the first line that is neither a card nor a comment.
-    after_end_program = False
-    # The last code line was the single word ``END``.
-    pending_end = False
-    # ``END PROGRAM`` read, its name and period still to come (META-C19)
-    marker_open = False
-
-    for line in lines:
-        # Preserve the original line ending
-        line_content = line.rstrip("\r\n")
-        line_ending = line[len(line_content) :]
-
-        # Determine where program text starts
-        # Check if line has sequence area (columns 1-7 are typically spaces or sequence numbers)
-        # If line starts with non-space in first 7 positions, it's likely without sequence area
-        has_sequence_area = False
-        if len(line_content) >= TEXT_START_COL:
-            # Check if first 7 chars look like sequence area (spaces or digits)
-            first_seven = line_content[: TEXT_START_COL - 1]
-            # If first 7 chars are all spaces or digits, it's likely a sequence area
-            if first_seven.strip() == "" or first_seven.replace(" ", "").isdigit():
-                has_sequence_area = True
-
-        if has_sequence_area:
-            text_start = TEXT_START_COL - 1
-            indicator_pos = INDICATOR_COL - 1
-        else:
-            # No sequence area - text starts at beginning
-            text_start = 0
-            indicator_pos = 6 if len(line_content) > 6 else 0
-
-        # Extract program text area
-        text_area = (
-            line_content[text_start:].strip() if len(line_content) > text_start else ""
-        )
-
-        # Check if we've reached IDENTIFICATION DIVISION
-        # This marks the end of the directive section
-        # The header test does not rely on has_sequence_area: a change tag
-        # in columns 1-6 of the header record (``CHG001``) used to keep the
-        # directive section open for the whole file, blanking every later
-        # ``PROCESS SECTION.`` as an option card (#252).
-        if in_directive_section and text_area:
-            text_upper = text_area.upper()
-            if (
-                text_upper.startswith("IDENTIFICATION")
-                or text_upper.startswith("ID ")
-                or ID_DIVISION_HEADER_RE.match(line_content)
-            ):
-                in_directive_section = False
-                in_continuation = False
-                result_lines.append(line)
-                continue
-
-        # If we're past the directive section, keep all lines
-        if not in_directive_section:
-            result_lines.append(line)
-            # In a batch compile the next program may carry its own option
-            # cards right after ``END PROGRAM`` (IBM: a CBL/PROCESS card
-            # must precede the unit it applies to). They used to reach the
-            # parser and end the parse at "No recognizable COBOL division".
-            # ``END`` may end one line and ``PROGRAM name.`` start the next
-            # (comment lines between); that is still the END PROGRAM marker.
-            indicator = (
-                line_content[indicator_pos]
-                if len(line_content) > indicator_pos
-                else " "
-            )
-            if not text_area or indicator in "*/":
-                continue
-            if (
-                marker_open
-                or _END_PROGRAM_LINE_RE.match(text_area)
-                or (pending_end and _PROGRAM_WORD_RE.match(text_area))
-            ):
-                # The marker ends at its period: ``END PROGRAM`` with the
-                # name on the next line is still one marker, and option
-                # cards may only follow once it is complete.
-                code = line_content[text_start:72] if has_sequence_area else text_area
-                marker_open = not code.split("*>")[0].rstrip().endswith(".")
-                if not marker_open:
-                    in_directive_section = True
-                    after_end_program = True
-                    in_continuation = False
-            pending_end = text_area.upper() == "END"
-            continue
-
-        # We're in the directive section - check for PROCESS/CBL
-        # Get the indicator column (column 7, or position 6 for short lines)
-        indicator = (
-            line_content[indicator_pos] if len(line_content) > indicator_pos else " "
-        )
-
-        # Check for continuation line
-        if indicator == "-":
-            if in_continuation:
-                # This is a continuation of a PROCESS/CBL directive
-                if preserve_line_numbers:
-                    result_lines.append(line_ending)  # Blank line
-                # else: skip entirely
-                continue
-            else:
-                # Continuation of something else (shouldn't happen before IDENTIFICATION)
-                result_lines.append(line)
-                continue
-
-        # Not a continuation line - check if it's a PROCESS/CBL directive
-        if text_area:
-            text_upper = text_area.upper()
-
-            # Check if line starts with PROCESS or CBL
-            # Handle various formats: "PROCESS ", "PROCESS\t", "PROCESS", "CBL ", etc.
-            is_directive = False
-            if text_upper == "PROCESS" or text_upper == "CBL":
-                is_directive = True
-            elif text_upper.startswith("PROCESS ") or text_upper.startswith(
-                "PROCESS\t"
-            ):
-                is_directive = True
-            elif text_upper.startswith("CBL ") or text_upper.startswith("CBL\t"):
-                is_directive = True
-
-            if is_directive and after_end_program and text_upper.endswith("."):
-                # ``END PROGRAM`` then ``PROCESS SECTION.`` / ``CBL-X.`` is
-                # code, not a card (option cards carry no period).
-                is_directive = False
-
-            if is_directive:
-                # This is a PROCESS/CBL directive
-                in_continuation = True
-                if preserve_line_numbers:
-                    result_lines.append(line_ending)  # Blank line
-                # else: skip entirely
-                continue
-
-        # Not a directive - keep the line
-        in_continuation = False
-        result_lines.append(line)
-        if after_end_program and text_area and indicator not in "*/":
-            in_directive_section = False
-            after_end_program = False
-
-    return "".join(result_lines)
+    return _DirectiveStripper(preserve_line_numbers=preserve_line_numbers).run(source)
 
 
 def expand_source_tabs(line: str) -> str:
@@ -1534,6 +1564,69 @@ _DEFINE_ARITH_TOKEN_RE = re.compile(r"\s*(?:([A-Za-z0-9][\w-]*)|([-+*/()]))")
 _ASCII_INTEGER_RE = re.compile(r"[+-]?[0-9]+")
 
 
+class _DefineArithParser:
+    """Recursive-descent integer evaluator for ``>>DEFINE ... AS`` expressions."""
+
+    def __init__(self, tokens: list[str], defined: Mapping[str, str]) -> None:
+        self._tokens = tokens
+        self._defined = defined
+        self._index = 0
+
+    def evaluate(self) -> int | None:
+        result = self._sum()
+        return result if self._index == len(self._tokens) else None
+
+    def _peek(self) -> str | None:
+        return self._tokens[self._index] if self._index < len(self._tokens) else None
+
+    def _next(self) -> str | None:
+        tok = self._peek()
+        self._index += 1
+        return tok
+
+    def _primary(self) -> int | None:
+        tok = self._next()
+        if tok is None:
+            return None
+        if tok in ("+", "-"):
+            value = self._primary()
+            return None if value is None else (value if tok == "+" else -value)
+        if tok == "(":
+            value = self._sum()
+            return value if self._next() == ")" else None
+        if _ASCII_INTEGER_RE.fullmatch(tok):
+            return int(tok)
+        symbol_value = self._defined.get(tok, "").strip()
+        if _ASCII_INTEGER_RE.fullmatch(symbol_value):
+            return int(symbol_value)
+        return None
+
+    def _product(self) -> int | None:
+        value = self._primary()
+        while value is not None and self._peek() in ("*", "/"):
+            op = self._next()
+            rhs = self._primary()
+            if rhs is None:
+                return None
+            if op == "*":
+                value *= rhs
+            elif rhs == 0 or value % rhs:
+                return None  # division by zero / inexact: do not guess
+            else:
+                value //= rhs
+        return value
+
+    def _sum(self) -> int | None:
+        value = self._product()
+        while value is not None and self._peek() in ("+", "-"):
+            op = self._next()
+            rhs = self._product()
+            if rhs is None:
+                return None
+            value = value + rhs if op == "+" else value - rhs
+        return value
+
+
 def _eval_define_arithmetic(text: str, defined: Mapping[str, str]) -> int | None:
     """Value of a ``>>DEFINE name AS arithmetic-expression`` operand.
 
@@ -1560,61 +1653,7 @@ def _eval_define_arithmetic(text: str, defined: Mapping[str, str]) -> int | None
         # ``>>IF B = 3`` silently FALSE, as ``AS A`` did (#567).
         return None
 
-    index = 0
-
-    def _peek() -> str | None:
-        return tokens[index] if index < len(tokens) else None
-
-    def _next() -> str | None:
-        nonlocal index
-        tok = _peek()
-        index += 1
-        return tok
-
-    def _primary() -> int | None:
-        tok = _next()
-        if tok is None:
-            return None
-        if tok in ("+", "-"):
-            value = _primary()
-            return None if value is None else (value if tok == "+" else -value)
-        if tok == "(":
-            value = _sum()
-            return value if _next() == ")" else None
-        if _ASCII_INTEGER_RE.fullmatch(tok):
-            return int(tok)
-        symbol_value = defined.get(tok, "").strip()
-        if _ASCII_INTEGER_RE.fullmatch(symbol_value):
-            return int(symbol_value)
-        return None
-
-    def _product() -> int | None:
-        value = _primary()
-        while value is not None and _peek() in ("*", "/"):
-            op = _next()
-            rhs = _primary()
-            if rhs is None:
-                return None
-            if op == "*":
-                value *= rhs
-            elif rhs == 0 or value % rhs:
-                return None  # division by zero / inexact: do not guess
-            else:
-                value //= rhs
-        return value
-
-    def _sum() -> int | None:
-        value = _product()
-        while value is not None and _peek() in ("+", "-"):
-            op = _next()
-            rhs = _product()
-            if rhs is None:
-                return None
-            value = value + rhs if op == "+" else value - rhs
-        return value
-
-    result = _sum()
-    return result if index == len(tokens) else None
+    return _DefineArithParser(tokens, defined).evaluate()
 
 
 #: A COBOL numeric literal (what a directive compares numerically). Plain
@@ -1802,6 +1841,49 @@ class _ConditionParser:
             return not self._parse_not()
         return self._parse_primary()
 
+    def _try_parse_paren_condition(self) -> tuple[bool, bool]:
+        """Try parsing a parenthesised condition; rewind if it is an arithmetic operand."""
+        start = self._pos
+        paren_error: _ConditionSyntaxError | _UndefinedSymbolError | None = None
+        try:
+            self._advance()
+            value = self._parse_or()
+            closing = self._peek()
+            if closing is None or closing[0] != "rparen":
+                raise _ConditionSyntaxError("missing closing parenthesis")
+            self._advance()
+            if not self._follows_operand():
+                return True, value
+        except (_ConditionSyntaxError, _UndefinedSymbolError) as exc:
+            paren_error = exc
+        # Not a parenthesized condition: an arithmetic operand such as
+        # ``(X + 1) * 2 = 16``. Re-read it as one.
+        self._pos = start
+        if paren_error is not None:
+            # If the text cannot be an operand either, it was a condition
+            # after all: report *its* error (``(FOO = 1)`` with FOO
+            # undefined says so), not "expected an operand, got '='".
+            try:
+                self._arith_parts()
+            except _ConditionSyntaxError:
+                raise paren_error from None
+            self._pos = start
+        return False, False
+
+    def _parse_defined_call(self) -> bool:
+        """Parse the ``DEFINED(symbol)`` function form."""
+        self._advance()  # DEFINED
+        self._advance()  # (
+        name_token = self._advance()
+        if name_token[0] != "word":
+            raise _ConditionSyntaxError(
+                f"expected symbol name in DEFINED(...), got {name_token[1]!r}"
+            )
+        closing = self._advance()
+        if closing[0] != "rparen":
+            raise _ConditionSyntaxError("missing ')' after DEFINED(symbol")
+        return name_token[1] in self._defined
+
     def _parse_primary(self) -> bool:
         token = self._peek()
         if token is None:
@@ -1809,47 +1891,15 @@ class _ConditionParser:
         kind, text = token
 
         if kind == "lparen":
-            start = self._pos
-            paren_error: _ConditionSyntaxError | _UndefinedSymbolError | None = None
-            try:
-                self._advance()
-                value = self._parse_or()
-                closing = self._peek()
-                if closing is None or closing[0] != "rparen":
-                    raise _ConditionSyntaxError("missing closing parenthesis")
-                self._advance()
-                if not self._follows_operand():
-                    return value
-            except (_ConditionSyntaxError, _UndefinedSymbolError) as exc:
-                paren_error = exc
-            # Not a parenthesized condition: an arithmetic operand such as
-            # ``(X + 1) * 2 = 16``. Re-read it as one.
-            self._pos = start
-            if paren_error is not None:
-                # If the text cannot be an operand either, it was a condition
-                # after all: report *its* error (``(FOO = 1)`` with FOO
-                # undefined says so), not "expected an operand, got '='".
-                try:
-                    self._arith_parts()
-                except _ConditionSyntaxError:
-                    raise paren_error from None
-                self._pos = start
+            matched, value = self._try_parse_paren_condition()
+            if matched:
+                return value
 
         # DEFINED(symbol) function form
         if kind == "word" and text == "DEFINED":
             after = self._peek(1)
             if after is not None and after[0] == "lparen":
-                self._advance()  # DEFINED
-                self._advance()  # (
-                name_token = self._advance()
-                if name_token[0] != "word":
-                    raise _ConditionSyntaxError(
-                        f"expected symbol name in DEFINED(...), got {name_token[1]!r}"
-                    )
-                closing = self._advance()
-                if closing[0] != "rparen":
-                    raise _ConditionSyntaxError("missing ')' after DEFINED(symbol")
-                return name_token[1] in self._defined
+                return self._parse_defined_call()
 
         operand = self._parse_operand()
 
@@ -2413,7 +2463,7 @@ class _ConditionalCompiler:
     # -- >>DEFINE --------------------------------------------------------
 
     def _define(self, line_no: int, line: str, stripped: str, rest: str) -> None:
-        # >>DEFINE symbol [AS value] — honored only in an active region.
+        # >>DEFINE symbol [AS value] [OVERRIDE] — honored only in an active region.
         match = _DEFINE_RE.match(stripped)
         if not match:
             self.warn(
@@ -2423,18 +2473,26 @@ class _ConditionalCompiler:
             return
         if not self.active():
             return
-        self._define_symbol(line_no, match.group(1), match.group(2))
+        self._define_symbol(
+            line_no, match.group(1), match.group(2), override=bool(match.group(3))
+        )
         if self.define_log is not None:
             self.define_log.append((line_no, dict(self.defined)))
 
-    def _define_symbol(self, line_no: int, symbol: str, raw_value: str | None) -> None:
+    def _define_symbol(
+        self,
+        line_no: int,
+        symbol: str,
+        raw_value: str | None,
+        *,
+        override: bool = False,
+    ) -> None:
         defined = self.defined
-        if raw_value is None:
-            defined[symbol] = "TRUE"
-        elif raw_value.upper() == "OFF":
+        if raw_value is not None and raw_value.upper() == "OFF":
             # IBM: ``>>DEFINE name [AS] OFF`` undefines it.
             defined.pop(symbol, None)
-        elif raw_value.upper() == "PARAMETER":
+            return
+        if raw_value is not None and raw_value.upper() == "PARAMETER":
             # IBM: the value comes from the DEFINE compiler
             # option -- here, the caller's defined_symbols.
             if symbol not in defined:
@@ -2444,31 +2502,48 @@ class _ConditionalCompiler:
                     "defined symbols, which do not define it — "
                     "left undefined"
                 )
-        elif _DEFINE_WORD_RE.fullmatch(
-            raw_value.strip()
-        ) and raw_value.strip().upper() not in ("TRUE", "FALSE"):
+            return
+        if symbol in defined and not override:
+            # IBM Enterprise COBOL 6.4: redefining an already-defined
+            # compilation variable without OVERRIDE is rejected; warn
+            # and keep the prior value.
+            self.warn(
+                f"Line {line_no}: >>DEFINE {symbol} without OVERRIDE "
+                f"ignored — '{symbol}' is already defined"
+            )
+            return
+        defined[symbol] = self._resolve_define_value(line_no, symbol, raw_value)
+
+    def _resolve_define_value(
+        self, line_no: int, symbol: str, raw_value: str | None
+    ) -> str:
+        if raw_value is None:
+            return "TRUE"
+        defined = self.defined
+        stripped = raw_value.strip()
+        if _DEFINE_WORD_RE.fullmatch(stripped) and stripped.upper() not in (
+            "TRUE",
+            "FALSE",
+        ):
             # ``AS A``: a lone compilation variable is an
             # arithmetic expression too, so B takes A's value --
             # storing the word "A" made every ``>>IF B = 3``
             # silently FALSE (#567).
-            word = raw_value.strip()
-            if word in defined:
-                defined[symbol] = defined[word]
-            else:
-                self.warn(
-                    f"Line {line_no}: >>DEFINE {symbol} AS {word}: "
-                    f"'{word}' is not a defined compilation "
-                    f"variable — {symbol} holds the text "
-                    f"'{word}'"
-                )
-                defined[symbol] = word
-        else:
-            arith_value = _eval_define_arithmetic(raw_value, defined)
-            defined[symbol] = (
-                str(arith_value)
-                if arith_value is not None
-                else _define_literal_value(raw_value)
+            if stripped in defined:
+                return defined[stripped]
+            self.warn(
+                f"Line {line_no}: >>DEFINE {symbol} AS {stripped}: "
+                f"'{stripped}' is not a defined compilation "
+                f"variable — {symbol} holds the text "
+                f"'{stripped}'"
             )
+            return stripped
+        arith_value = _eval_define_arithmetic(raw_value, defined)
+        return (
+            str(arith_value)
+            if arith_value is not None
+            else _define_literal_value(raw_value)
+        )
 
     # -- >>IF / >>ELSE / >>END-IF ----------------------------------------
 
@@ -2721,6 +2796,75 @@ def _control_byte_lines(content: str) -> dict[int, int]:
     return counts
 
 
+def _check_control_bytes(content: str, copybook_path: str) -> str | None:
+    """Return a warning for stray control bytes, or raise if content is binary."""
+    # NUL and other control bytes. A mainframe member often carries raw
+    # bytes typed into an alphanumeric literal (``VALUE '<X'00'>'``, a
+    # low-value or a printer control code) that survive the EBCDIC -> ASCII
+    # transfer as C0 control characters. IBM compiles them, and the lexer
+    # keeps them inside a literal and skips them (with a warning) anywhere
+    # else, so they are reported here and expansion goes on. Only content
+    # that is mostly control bytes -- an object module or other binary file
+    # saved under a copybook name -- is refused.
+    control_lines = _control_byte_lines(content)
+    if not control_lines:
+        return None
+    control_count = sum(control_lines.values())
+    non_blank = sum(1 for ch in content if not ch.isspace())
+    if control_count * 2 > non_blank:
+        raise CopybookSyntaxError(
+            copybook_path,
+            f"Binary content detected ({control_count} of {non_blank} "
+            "non-blank characters are NUL or control bytes)",
+        )
+    shown = ", ".join(str(n) for n in list(control_lines)[:10])
+    more = "" if len(control_lines) <= 10 else f" and {len(control_lines) - 10} more"
+    return (
+        f"Copybook '{copybook_path}' contains {control_count} NUL or control "
+        f"byte(s) on line(s) {shown}{more}; kept as written (inside a "
+        "literal they are part of its value, elsewhere the lexer skips them)"
+    )
+
+
+def _check_unbalanced_quotes(
+    content: str, copybook_path: str, indicator_position: int | None
+) -> list[str]:
+    """Return warnings for unbalanced single or double quotes in *content*."""
+    # Check for unbalanced quotes (simple check). Quotes are counted per
+    # line (escaped/doubled quotes discounted) while tracking a running
+    # parity so fixed-format string continuation can be recognised: a line
+    # with '-' in column 7 whose first significant character is a quote
+    # re-opens a literal left open on the previous line ('"AK' continued by
+    # '-    "BC".') and that re-opening quote must not count. The discount
+    # only applies while a literal of that quote kind is actually open —
+    # a continuation line may also legitimately start a brand-new literal
+    # (e.g. the previous line ends with VALUE), whose quotes all count.
+    effective_singles = 0
+    effective_doubles = 0
+    for line in split_source_lines(content):
+        line_doubles = line.count('"') - (line.count('""') * 2)
+        line_singles = line.count("'") - (line.count("''") * 2)
+        if (
+            indicator_position is not None
+            and len(line) > indicator_position + 1
+            and line[indicator_position] == "-"
+        ):
+            resumed = line[indicator_position + 1 : indicator_position + 66].lstrip()
+            if resumed.startswith('"') and effective_doubles % 2 == 1:
+                line_doubles -= 1
+            elif resumed.startswith("'") and effective_singles % 2 == 1:
+                line_singles -= 1
+        effective_doubles += line_doubles
+        effective_singles += line_singles
+
+    quote_warnings: list[str] = []
+    if effective_singles % 2 != 0:
+        quote_warnings.append(f"Possible unbalanced single quotes in '{copybook_path}'")
+    if effective_doubles % 2 != 0:
+        quote_warnings.append(f"Possible unbalanced double quotes in '{copybook_path}'")
+    return quote_warnings
+
+
 def validate_copybook_content(
     content: str,
     copybook_path: str,
@@ -2782,65 +2926,13 @@ def validate_copybook_content(
     if not lines:
         warnings.append(f"Copybook '{copybook_path}' contains only comments")
 
-    # NUL and other control bytes. A mainframe member often carries raw
-    # bytes typed into an alphanumeric literal (``VALUE '<X'00'>'``, a
-    # low-value or a printer control code) that survive the EBCDIC -> ASCII
-    # transfer as C0 control characters. IBM compiles them, and the lexer
-    # keeps them inside a literal and skips them (with a warning) anywhere
-    # else, so they are reported here and expansion goes on. Only content
-    # that is mostly control bytes -- an object module or other binary file
-    # saved under a copybook name -- is refused.
-    control_lines = _control_byte_lines(content)
-    if control_lines:
-        control_count = sum(control_lines.values())
-        non_blank = sum(1 for ch in content if not ch.isspace())
-        if control_count * 2 > non_blank:
-            raise CopybookSyntaxError(
-                copybook_path,
-                f"Binary content detected ({control_count} of {non_blank} "
-                "non-blank characters are NUL or control bytes)",
-            )
-        shown = ", ".join(str(n) for n in list(control_lines)[:10])
-        more = (
-            "" if len(control_lines) <= 10 else f" and {len(control_lines) - 10} more"
-        )
-        warnings.append(
-            f"Copybook '{copybook_path}' contains {control_count} NUL or control "
-            f"byte(s) on line(s) {shown}{more}; kept as written (inside a "
-            "literal they are part of its value, elsewhere the lexer skips them)"
-        )
+    control_warning = _check_control_bytes(content, copybook_path)
+    if control_warning is not None:
+        warnings.append(control_warning)
 
-    # Check for unbalanced quotes (simple check). Quotes are counted per
-    # line (escaped/doubled quotes discounted) while tracking a running
-    # parity so fixed-format string continuation can be recognised: a line
-    # with '-' in column 7 whose first significant character is a quote
-    # re-opens a literal left open on the previous line ('"AK' continued by
-    # '-    "BC".') and that re-opening quote must not count. The discount
-    # only applies while a literal of that quote kind is actually open —
-    # a continuation line may also legitimately start a brand-new literal
-    # (e.g. the previous line ends with VALUE), whose quotes all count.
-    effective_singles = 0
-    effective_doubles = 0
-    for line in split_source_lines(content):
-        line_doubles = line.count('"') - (line.count('""') * 2)
-        line_singles = line.count("'") - (line.count("''") * 2)
-        if (
-            indicator_position is not None
-            and len(line) > indicator_position + 1
-            and line[indicator_position] == "-"
-        ):
-            resumed = line[indicator_position + 1 : indicator_position + 66].lstrip()
-            if resumed.startswith('"') and effective_doubles % 2 == 1:
-                line_doubles -= 1
-            elif resumed.startswith("'") and effective_singles % 2 == 1:
-                line_singles -= 1
-        effective_doubles += line_doubles
-        effective_singles += line_singles
-
-    if effective_singles % 2 != 0:
-        warnings.append(f"Possible unbalanced single quotes in '{copybook_path}'")
-    if effective_doubles % 2 != 0:
-        warnings.append(f"Possible unbalanced double quotes in '{copybook_path}'")
+    warnings.extend(
+        _check_unbalanced_quotes(content, copybook_path, indicator_position)
+    )
 
     # Check for potential missing terminating period on data definitions
     for line_num in _unterminated_data_entries(content):

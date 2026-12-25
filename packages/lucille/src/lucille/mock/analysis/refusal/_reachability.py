@@ -44,6 +44,8 @@ See `.okf/analysis.md` for the full refusal-package overview.
 
 from __future__ import annotations
 
+import threading
+import weakref
 from bisect import bisect_left
 from typing import Any
 
@@ -66,6 +68,7 @@ from lucille.cobol.ast import (
 )
 from lucille.mock.analysis.cics_handle import all_handler_labels, handler_labels
 from lucille.mock.analysis.declaratives import use_procedures
+from lucille.mock.analysis.flow_targets import section_name_hint
 from lucille.mock.analysis.mock_surface import (
     _BOUNDARY_STATEMENT_TYPES,
     _FILE_OP_SPECS,
@@ -132,13 +135,42 @@ def _flattened(statements: list[Any]) -> list[Any]:
     return found
 
 
-#: The last program `_per_program` memoized for, and its results keyed by
-#: (function name, arguments). One program at a time: generate and run
-#: analyze one AST, so keeping only the latest bounds the memory and holds
-#: the AST alive only until the next program is analyzed.
-#: Swapped as one tuple, so a call always reads the results of its own
-#: program even if another thread analyzes a different one meanwhile.
-_PROGRAM_MEMO: list[tuple[object, dict[tuple[Any, ...], Any]]] = [(None, {})]
+#: Per-AST memo storage. When the AST has a `__dict__` (such as `CobolProgram`
+#: or `SimpleNamespace`), the memo dict is attached directly to the AST via
+#: `_PROGRAM_MEMO_ATTR` so cached values holding AST nodes (e.g. `_FlowTargets`
+#: -> `ProcedureIndex` -> `CobolParagraph.parent` -> `CobolProgram`) form only
+#: an isolated cycle that Python's cyclic GC collects immediately when the
+#: caller drops the AST. Slotted weakrefable objects without `__dict__` fall
+#: back to `_PROGRAM_MEMO` (`WeakKeyDictionary`), and non-weakrefable or
+#: unhashable objects fall back to uncached execution.
+_PROGRAM_MEMO_ATTR = "_lucille_program_memo"
+_PROGRAM_MEMO_LOCK = threading.Lock()
+_PROGRAM_MEMO: weakref.WeakKeyDictionary[Any, dict[tuple[Any, ...], Any]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _program_memo_bucket(program: Any) -> dict[tuple[Any, ...], Any] | None:
+    """Return the per-AST memo dict for `program`, or None if `program`
+    supports neither attribute storage nor weakref keying."""
+    with _PROGRAM_MEMO_LOCK:
+        existing = getattr(program, _PROGRAM_MEMO_ATTR, None)
+        if isinstance(existing, dict):
+            return existing
+        try:
+            results: dict[tuple[Any, ...], Any] = {}
+            setattr(program, _PROGRAM_MEMO_ATTR, results)
+            return results
+        except (AttributeError, TypeError):
+            pass
+        try:
+            cached = _PROGRAM_MEMO.get(program)
+            if cached is None:
+                cached = {}
+                _PROGRAM_MEMO[program] = cached
+            return cached
+        except TypeError:
+            return None
 
 
 def _per_program(function: Any) -> Any:
@@ -146,19 +178,28 @@ def _per_program(function: Any) -> Any:
     result depends only on the (never mutated) AST and its hashable
     arguments: `_reachable_paragraphs` runs once per paragraph in
     generate's exact-count pass and recomputed these each time (sweep
-    2026-10-29's 90 s timeouts). A set result is copied on the way out so
-    a caller that mutates it cannot poison the memo."""
+    2026-10-29's 90 s timeouts). Backed by a thread-safe `WeakKeyDictionary`
+    with uncached fallback for non-weakrefable or unhashable test doubles.
+    A set result is copied on the way out so a caller that mutates it cannot
+    poison the memo."""
 
     def wrapper(program: Any, *args: Any, **kwargs: Any) -> Any:
-        memo = _PROGRAM_MEMO[0]
-        if memo[0] is not program:
-            memo = (program, {})
-            _PROGRAM_MEMO[0] = memo
-        results = memo[1]
-        key = (function.__name__, args, tuple(sorted(kwargs.items())))
-        if key not in results:
-            results[key] = function(program, *args, **kwargs)
-        value = results[key]
+        results = _program_memo_bucket(program)
+        key = (
+            function.__name__,
+            id(function),
+            args,
+            tuple(sorted(kwargs.items())),
+        )
+        if results is not None:
+            with _PROGRAM_MEMO_LOCK:
+                if key in results:
+                    cached = results[key]
+                    return set(cached) if isinstance(cached, set) else cached
+        value = function(program, *args, **kwargs)
+        if results is not None:
+            with _PROGRAM_MEMO_LOCK:
+                results[key] = value
         return set(value) if isinstance(value, set) else value
 
     wrapper.__wrapped__ = function  # type: ignore[attr-defined]
@@ -234,11 +275,13 @@ class _FlowTargets:
     recorded, else the paragraph of that name in the referencing
     statement's own section, else the unique name; an ambiguous reference
     keeps every candidate. Each resolved procedure is then named as this
-    package keys it, by its bare name: the walk itself stays name-keyed, so
+    package keys it, by its name: the walk itself stays name-keyed, so
     resolution decides *whether* a reference names a procedure, not which
-    body runs. A paragraph name two SECTIONs share stays one name here and
-    `AMBIGUOUS_PARAGRAPH` refuses the case (`duplicated_paragraph_names`),
-    so qualification never narrows what the gates walk.
+    body runs. A paragraph name two SECTIONs share is already `X OF S` on
+    both the paragraph and every reference by now
+    (`flow_targets.qualify_shared_paragraphs`), so each body is its own
+    name; on a raw AST it stays one name and `AMBIGUOUS_PARAGRAPH` refuses
+    the case (`duplicated_paragraph_names`).
 
     Fail closed: a reference naming no procedure resolves to nothing (the
     caller refuses UNRESOLVED_FLOW_TARGET), and so does one spelled
@@ -341,6 +384,7 @@ def _expand_thru_range(
                 message=(
                     f"{origin}: PERFORM {start} THRU {thru} endpoint "
                     f"'{endpoint}' not found in PROCEDURE DIVISION"
+                    + section_name_hint(endpoint, names)
                 ),
             )
         if count > 1:
@@ -1126,6 +1170,162 @@ def _section_range(section: Any) -> list[Any]:
     return members
 
 
+def _collect_procedure_thru_ranges(
+    paragraph: Any, thru_ranges: list[tuple[str, str]]
+) -> None:
+    # A SORT/MERGE INPUT/OUTPUT PROCEDURE is an implicit PERFORM, run
+    # with no early-exit check after it: its members get no mode.
+    for statement in _find_sort_merge_statements(paragraph.statements):
+        for procedure_attr, thru_attr in (
+            ("input_procedure", "input_procedure_thru"),
+            ("output_procedure", "output_procedure_thru"),
+        ):
+            start = getattr(statement, procedure_attr, None)
+            if start is None:
+                continue
+            thru = getattr(statement, thru_attr, None) or start
+            thru_ranges.append((start, thru))
+    # So is an XML PARSE PROCESSING PROCEDURE.
+    for statement in _find_xml_parse_statements(paragraph.statements):
+        start = getattr(statement, "processing_procedure", None)
+        if start is None:
+            continue
+        thru = getattr(statement, "processing_procedure_thru", None) or start
+        thru_ranges.append((start, thru))
+
+
+def _collect_section_entry_refs(
+    procedure: Any,
+    sections: dict[str, Any],
+    paragraph_entries: frozenset[str] | set[str],
+    section_entries: frozenset[str] | set[str],
+) -> tuple[set[str], set[str], list[tuple[str, str]]]:
+    performed_names: set[str] = set(paragraph_entries)
+    entered_sections: set[str] = set(section_entries)
+    thru_ranges: list[tuple[str, str]] = []
+    for paragraph in _all_paragraphs(procedure):
+        for statement in _find_statements_of_type(
+            paragraph.statements, PerformStatement
+        ):
+            target = statement.target_paragraph
+            if not target:
+                continue
+            if statement.thru_paragraph:
+                thru_ranges.append((target, statement.thru_paragraph))
+            elif target in sections:
+                entered_sections.add(target)
+            else:
+                performed_names.add(target)
+        _collect_procedure_thru_ranges(paragraph, thru_ranges)
+    return performed_names, entered_sections, thru_ranges
+
+
+def _section_member_modes_fallback(
+    program: Any,
+    entered_sections: set[str],
+    paragraph_entries: frozenset[str] | set[str],
+    main_line_sections: set[str] | None,
+) -> dict[str, str]:
+    safe_entries = _safe_section_entry_points(program)
+    modes = {
+        first: "SECTION"
+        for section_name, first in safe_entries.items()
+        if section_name in entered_sections and first not in paragraph_entries
+    }
+    if main_line_sections is not None:
+        main_line_sections.update(
+            section_name
+            for section_name, first in safe_entries.items()
+            if section_name in entered_sections
+            and first not in paragraph_entries
+            and not (first or "").strip(".")
+        )
+    return modes
+
+
+def _expand_all_thru_members(
+    procedure: Any,
+    sections: dict[str, Any],
+    thru_ranges: list[tuple[str, str]],
+) -> set[str] | None:
+    in_thru: set[str] = set()
+    if not thru_ranges:
+        return in_thru
+    ordered = _source_ordered_paragraphs(procedure)
+    for start, thru in thru_ranges:
+        if start in sections:
+            start = sections[start].paragraphs[0].paragraph_name
+        if thru in sections:
+            thru = sections[thru].paragraphs[-1].paragraph_name
+        names, reason = _expand_thru_range(ordered, start, thru, "mode scan")
+        if reason is not None:
+            return None
+        in_thru.update(names)
+    return in_thru
+
+
+def _collect_section_mode_members(
+    sections: dict[str, Any],
+    entered_sections: set[str],
+    go_to_targets: set[str],
+    thru_endpoints: set[str],
+    main_line_sections: set[str] | None,
+) -> set[str]:
+    section_mode: set[str] = set()
+    for section_name in entered_sections & sections.keys():
+        if section_name in go_to_targets:
+            continue
+        for paragraph in _section_range(sections[section_name]):
+            section_mode.add(paragraph.paragraph_name)
+            if (
+                main_line_sections is not None
+                and not (paragraph.paragraph_name or "").strip(".")
+                and section_name not in thru_endpoints
+            ):
+                main_line_sections.add(section_name)
+    return section_mode
+
+
+def _classify_section_member(
+    name: str,
+    section_name: str,
+    section_mode: set[str],
+    performed_names: set[str],
+    duplicated: set[str],
+    go_to_targets: set[str],
+    in_thru: set[str],
+) -> tuple[str | None, str | None]:
+    by_section = name in section_mode
+    by_name = name in performed_names
+    if name in duplicated:
+        return None, "its name is defined in more than one SECTION"
+    if name in go_to_targets:
+        return None, "it is a GO TO target"
+    if section_name in go_to_targets:
+        return None, f"its SECTION '{section_name}' is a GO TO target"
+    if name in in_thru:
+        return (
+            None,
+            "it lies inside a PERFORM ... THRU range or a SORT/MERGE/"
+            "XML PARSE procedure, run with no early-exit check after it",
+        )
+    if by_section and not by_name:
+        return "SECTION", None
+    if by_name and not by_section:
+        return "PARAGRAPH", None
+    if by_name:
+        return (
+            None,
+            "it is entered both by its own name and as part of its "
+            "section's PERFORM range",
+        )
+    return (
+        None,
+        "it is never PERFORMed, by its own name or as part of a "
+        "PERFORMed section's range: control only falls into it",
+    )
+
+
 def _section_member_modes(
     program: Any,
     paragraph_entries: frozenset[str] | set[str] = frozenset(),
@@ -1173,86 +1373,21 @@ def _section_member_modes(
         return {}
     go_to_targets = _go_to_targets(program)
     duplicated = duplicated_paragraph_names(program)
-    performed_names: set[str] = set(paragraph_entries)
-    entered_sections: set[str] = set(section_entries)
-    thru_ranges: list[tuple[str, str]] = []
-    for paragraph in _all_paragraphs(procedure):
-        for statement in _find_statements_of_type(
-            paragraph.statements, PerformStatement
-        ):
-            target = statement.target_paragraph
-            if not target:
-                continue
-            if statement.thru_paragraph:
-                thru_ranges.append((target, statement.thru_paragraph))
-            elif target in sections:
-                entered_sections.add(target)
-            else:
-                performed_names.add(target)
-        # A SORT/MERGE INPUT/OUTPUT PROCEDURE is an implicit PERFORM, run
-        # with no early-exit check after it: its members get no mode.
-        for statement in _find_sort_merge_statements(paragraph.statements):
-            for procedure_attr, thru_attr in (
-                ("input_procedure", "input_procedure_thru"),
-                ("output_procedure", "output_procedure_thru"),
-            ):
-                start = getattr(statement, procedure_attr, None)
-                if start is None:
-                    continue
-                thru = getattr(statement, thru_attr, None) or start
-                thru_ranges.append((start, thru))
-        # So is an XML PARSE PROCESSING PROCEDURE.
-        for statement in _find_xml_parse_statements(paragraph.statements):
-            start = getattr(statement, "processing_procedure", None)
-            if start is None:
-                continue
-            thru = getattr(statement, "processing_procedure_thru", None) or start
-            thru_ranges.append((start, thru))
-
-    def fallback() -> dict[str, str]:
-        modes = {
-            first: "SECTION"
-            for section_name, first in _safe_section_entry_points(program).items()
-            if section_name in entered_sections and first not in paragraph_entries
-        }
-        if main_line_sections is not None:
-            main_line_sections.update(
-                section_name
-                for section_name, first in _safe_section_entry_points(program).items()
-                if section_name in entered_sections
-                and first not in paragraph_entries
-                and not (first or "").strip(".")
-            )
-        return modes
-
-    in_thru: set[str] = set()
-    if thru_ranges:
-        ordered = _source_ordered_paragraphs(procedure)
-        for start, thru in thru_ranges:
-            if start in sections:
-                start = sections[start].paragraphs[0].paragraph_name
-            if thru in sections:
-                thru = sections[thru].paragraphs[-1].paragraph_name
-            names, reason = _expand_thru_range(ordered, start, thru, "mode scan")
-            if reason is not None:
-                return fallback()
-            in_thru.update(names)
+    performed_names, entered_sections, thru_ranges = _collect_section_entry_refs(
+        procedure, sections, paragraph_entries, section_entries
+    )
+    in_thru = _expand_all_thru_members(procedure, sections, thru_ranges)
+    if in_thru is None:
+        return _section_member_modes_fallback(
+            program, entered_sections, paragraph_entries, main_line_sections
+        )
 
     # A section named as a THRU endpoint or a SORT/MERGE/XML PARSE
     # procedure also runs with no early-exit check after it.
     thru_endpoints = {name for pair in thru_ranges for name in pair}
-    section_mode: set[str] = set()
-    for section_name in entered_sections & sections.keys():
-        if section_name in go_to_targets:
-            continue
-        for paragraph in _section_range(sections[section_name]):
-            section_mode.add(paragraph.paragraph_name)
-            if (
-                main_line_sections is not None
-                and not (paragraph.paragraph_name or "").strip(".")
-                and section_name not in thru_endpoints
-            ):
-                main_line_sections.add(section_name)
+    section_mode = _collect_section_mode_members(
+        sections, entered_sections, go_to_targets, thru_endpoints, main_line_sections
+    )
 
     modes: dict[str, str] = {}
     for section_name, section in sections.items():
@@ -1264,36 +1399,18 @@ def _section_member_modes(
                 if name in section_mode:
                     modes[name] = "SECTION"
                 continue
-            by_section = name in section_mode
-            by_name = name in performed_names
-            if name in duplicated:
-                why = "its name is defined in more than one SECTION"
-            elif name in go_to_targets:
-                why = "it is a GO TO target"
-            elif section_name in go_to_targets:
-                why = f"its SECTION '{section_name}' is a GO TO target"
-            elif name in in_thru:
-                why = (
-                    "it lies inside a PERFORM ... THRU range or a SORT/MERGE/"
-                    "XML PARSE procedure, run with no early-exit check after it"
-                )
-            elif by_section and not by_name:
-                modes[name] = "SECTION"
-                continue
-            elif by_name and not by_section:
-                modes[name] = "PARAGRAPH"
-                continue
-            elif by_name:
-                why = (
-                    "it is entered both by its own name and as part of its "
-                    "section's PERFORM range"
-                )
-            else:
-                why = (
-                    "it is never PERFORMed, by its own name or as part of a "
-                    "PERFORMed section's range: control only falls into it"
-                )
-            if why_not is not None:
+            mode, why = _classify_section_member(
+                name,
+                section_name,
+                section_mode,
+                performed_names,
+                duplicated,
+                go_to_targets,
+                in_thru,
+            )
+            if mode is not None:
+                modes[name] = mode
+            elif why_not is not None and why is not None:
                 why_not[name] = why
     return modes
 
@@ -1366,9 +1483,10 @@ def _first_non_fallthrough(falls: list[bool]) -> list[int | None]:
 
 
 def duplicated_paragraph_names(program: Any, *, every: bool = False) -> set[str]:
-    """Paragraph names defined more than once in the PROCEDURE DIVISION
-    (one per SECTION, which COBOL allows: an unqualified reference
-    resolves to the current section's, `X IN S` names one explicitly).
+    """Paragraph names defined more than once in the PROCEDURE DIVISION.
+    Once `normalize_flow_targets` has run, a name two SECTIONs share is
+    `X OF S` on each, so what is left is a name defined twice in one
+    SECTION (or outside any), which nothing tells apart.
 
     Every analysis in this package keys paragraphs by bare name, so for
     such a name it walks one definition's body and matches boundary sites
@@ -1439,6 +1557,50 @@ def _inert_body(paragraph: Any) -> bool:
     )
 
 
+def _section_ownership_maps(
+    procedure: Any,
+) -> tuple[dict[str, str], dict[int, str | None]]:
+    section_of: dict[str, str] = {}
+    enclosing_of: dict[int, str | None] = {}
+    for section_name, section in getattr(procedure, "_sections", {}).items():
+        for paragraph in section.paragraphs:
+            enclosing_of[id(paragraph)] = section_name or None
+            if section_name:
+                section_of[paragraph.paragraph_name] = section_name
+    return section_of, enclosing_of
+
+
+def _go_statement_targets_list(statement: GoStatement) -> list[str]:
+    targets = list(statement.target_paragraphs) if statement.target_paragraphs else []
+    if not targets and statement.target_paragraph:
+        targets = [statement.target_paragraph]
+    return targets
+
+
+def _collect_external_section_entries(
+    procedure: Any,
+    section_of: dict[str, str],
+    enclosing_of: dict[int, str | None],
+) -> tuple[set[str], set[str]]:
+    external_go_to_targets: set[str] = set()
+    external_performed_names: set[str] = set()
+    for paragraph in _all_paragraphs(procedure):
+        enclosing_section = enclosing_of.get(
+            id(paragraph), section_of.get(paragraph.paragraph_name)
+        )
+        for statement in _find_statements_of_type(
+            paragraph.statements, PerformStatement
+        ):
+            for target in (statement.target_paragraph, statement.thru_paragraph):
+                if target and section_of.get(target) != enclosing_section:
+                    external_performed_names.add(target)
+        for statement in _find_statements_of_type(paragraph.statements, GoStatement):
+            for target in _go_statement_targets_list(statement):
+                if section_of.get(target) != enclosing_section:
+                    external_go_to_targets.add(target)
+    return external_go_to_targets, external_performed_names
+
+
 @_per_program
 def _fallthrough_safe_sections(program: Any) -> set[str]:
     """SECTION names whose LAST paragraph a GO TO fall-through walk may
@@ -1490,43 +1652,14 @@ def _fallthrough_safe_sections(program: Any) -> set[str]:
     procedure = program.get_division("PROCEDURE")
     if procedure is None:
         return set()
-    section_of: dict[str, str] = {}
-    for section_name, section in getattr(procedure, "_sections", {}).items():
-        if not section_name:
-            continue
-        for paragraph in section.paragraphs:
-            section_of[paragraph.paragraph_name] = section_name
-
     # The enclosing section comes from the paragraph object, not its name:
     # every section's nameless main line is named '', so a name lookup
     # gave all of them the LAST such section, and a `GO TO <own-exit>` in
     # one section's main line read as a jump in from outside.
-    enclosing_of: dict[int, str | None] = {}
-    for section_name, section in getattr(procedure, "_sections", {}).items():
-        for paragraph in section.paragraphs:
-            enclosing_of[id(paragraph)] = section_name or None
-
-    external_go_to_targets: set[str] = set()
-    external_performed_names: set[str] = set()
-    for paragraph in _all_paragraphs(procedure):
-        enclosing_section = enclosing_of.get(
-            id(paragraph), section_of.get(paragraph.paragraph_name)
-        )
-        for statement in _find_statements_of_type(
-            paragraph.statements, PerformStatement
-        ):
-            for target in (statement.target_paragraph, statement.thru_paragraph):
-                if target and section_of.get(target) != enclosing_section:
-                    external_performed_names.add(target)
-        for statement in _find_statements_of_type(paragraph.statements, GoStatement):
-            targets = (
-                list(statement.target_paragraphs) if statement.target_paragraphs else []
-            )
-            if not targets and statement.target_paragraph:
-                targets = [statement.target_paragraph]
-            for target in targets:
-                if section_of.get(target) != enclosing_section:
-                    external_go_to_targets.add(target)
+    section_of, enclosing_of = _section_ownership_maps(procedure)
+    external_go_to_targets, external_performed_names = (
+        _collect_external_section_entries(procedure, section_of, enclosing_of)
+    )
 
     safe: set[str] = set()
     for section_name, section in getattr(procedure, "_sections", {}).items():
@@ -1602,6 +1735,90 @@ def _without_sections(
     }
 
 
+def _collect_paragraph_procedure_refs(
+    paragraph: Any, procedure_names: set[str]
+) -> bool:
+    for statement in _find_sort_merge_statements(paragraph.statements):
+        for attr in (
+            "input_procedure",
+            "input_procedure_thru",
+            "output_procedure",
+            "output_procedure_thru",
+        ):
+            value = getattr(statement, attr, None)
+            if value:
+                procedure_names.add(value)
+    for statement in _find_xml_parse_statements(paragraph.statements):
+        target = getattr(statement, "processing_procedure", None)
+        if target is None:
+            if XML_PROCESSING_PROCEDURE_RE.search(
+                getattr(statement, "clause_text", None) or ""
+            ):
+                return False
+            continue
+        procedure_names.add(target)
+        thru = getattr(statement, "processing_procedure_thru", None)
+        if thru:
+            procedure_names.add(thru)
+    return True
+
+
+def _collect_closed_range_refs(
+    procedure: Any,
+) -> tuple[list[tuple[str, str]], set[str], list[tuple[str, str]]] | None:
+    performs: list[tuple[str, str]] = []
+    procedure_names: set[str] = set()
+    go_tos: list[tuple[str, str]] = []  # (target, enclosing paragraph)
+    for paragraph in _all_paragraphs(procedure):
+        for statement in _find_statements_of_type(
+            paragraph.statements, PerformStatement
+        ):
+            if statement.target_paragraph:
+                performs.append(
+                    (
+                        statement.target_paragraph,
+                        statement.thru_paragraph or statement.target_paragraph,
+                    )
+                )
+            elif statement.thru_paragraph:
+                return None
+        for statement in _find_statements_of_type(paragraph.statements, GoStatement):
+            targets = _go_statement_targets_list(statement)
+            if not targets:
+                return None
+            go_tos.extend((t, paragraph.paragraph_name) for t in targets)
+        if not _collect_paragraph_procedure_refs(paragraph, procedure_names):
+            return None
+    return performs, procedure_names, go_tos
+
+
+def _is_closed_range_candidate(
+    start: str,
+    end: str,
+    members: list[str],
+    section_of: dict[str, str],
+    referenced_sections: set[str],
+    performs: list[tuple[str, str]],
+    procedure_names: set[str],
+    go_tos: list[tuple[str, str]],
+    driver_range: tuple[str, str] | None,
+    exclude_seeds: set[str],
+) -> bool:
+    member_set = set(members)
+    if any(section_of.get(m) in referenced_sections for m in members):
+        return False
+    if any(
+        (a in member_set or b in member_set) and (a, b) != (start, end)
+        for a, b in performs
+    ):
+        return False
+    if member_set & procedure_names:
+        return False
+    if any(t in member_set and where not in member_set for t, where in go_tos):
+        return False
+    return not ((start, end) != driver_range and member_set & exclude_seeds)
+
+
 def _closed_perform_ranges(
     program: Any,
     ordered: list[Any] | None,
@@ -1657,56 +1874,15 @@ def _closed_perform_ranges(
     real_names = [n for n in names if n.strip(".")]
     if len(set(real_names)) != len(real_names):
         return {}
-    section_of: dict[str, str] = {}
-    for section_name, members in section_members.items():
-        for member in members:
-            section_of[member] = section_name
-
-    performs: list[tuple[str, str]] = []
-    procedure_names: set[str] = set()
-    go_tos: list[tuple[str, str]] = []  # (target, enclosing paragraph)
-    for paragraph in _all_paragraphs(procedure):
-        for statement in _find_statements_of_type(
-            paragraph.statements, PerformStatement
-        ):
-            if statement.target_paragraph:
-                performs.append(
-                    (
-                        statement.target_paragraph,
-                        statement.thru_paragraph or statement.target_paragraph,
-                    )
-                )
-            elif statement.thru_paragraph:
-                return {}
-        for statement in _find_statements_of_type(paragraph.statements, GoStatement):
-            targets = list(statement.target_paragraphs)
-            if not targets and statement.target_paragraph:
-                targets = [statement.target_paragraph]
-            if not targets:
-                return {}
-            go_tos.extend((t, paragraph.paragraph_name) for t in targets)
-        for statement in _find_sort_merge_statements(paragraph.statements):
-            for attr in (
-                "input_procedure",
-                "input_procedure_thru",
-                "output_procedure",
-                "output_procedure_thru",
-            ):
-                value = getattr(statement, attr, None)
-                if value:
-                    procedure_names.add(value)
-        for statement in _find_xml_parse_statements(paragraph.statements):
-            target = getattr(statement, "processing_procedure", None)
-            if target is None:
-                if XML_PROCESSING_PROCEDURE_RE.search(
-                    getattr(statement, "clause_text", None) or ""
-                ):
-                    return {}
-                continue
-            procedure_names.add(target)
-            thru = getattr(statement, "processing_procedure_thru", None)
-            if thru:
-                procedure_names.add(thru)
+    section_of = {
+        member: section_name
+        for section_name, members in section_members.items()
+        for member in members
+    }
+    collected = _collect_closed_range_refs(procedure)
+    if collected is None:
+        return {}
+    performs, procedure_names, go_tos = collected
 
     referenced_sections = (
         {a for a, _ in performs}
@@ -1718,6 +1894,7 @@ def _closed_perform_ranges(
     candidates = set(performs)
     if driver_range is not None:
         candidates.add(driver_range)
+    excluded = set(exclude_seeds)
     closed: dict[tuple[str, str], list[str]] = {}
     for start, end in sorted(candidates):
         if start not in names or end not in names:
@@ -1726,21 +1903,19 @@ def _closed_perform_ranges(
         if j < i:
             continue
         members = names[i : j + 1]
-        member_set = set(members)
-        if any(section_of.get(m) in referenced_sections for m in members):
-            continue
-        if any(
-            (a in member_set or b in member_set) and (a, b) != (start, end)
-            for a, b in performs
+        if _is_closed_range_candidate(
+            start,
+            end,
+            members,
+            section_of,
+            referenced_sections,
+            performs,
+            procedure_names,
+            go_tos,
+            driver_range,
+            excluded,
         ):
-            continue
-        if member_set & procedure_names:
-            continue
-        if any(t in member_set and where not in member_set for t, where in go_tos):
-            continue
-        if (start, end) != driver_range and member_set & set(exclude_seeds):
-            continue
-        closed[(start, end)] = members
+            closed[(start, end)] = members
     return closed
 
 
@@ -2090,6 +2265,86 @@ def _is_loop_perform(statement: Any) -> bool:
     )
 
 
+def _resolve_section_plain_members(
+    name: str,
+    section: Any,
+    member_modes: dict[str, str],
+    main_line_sections: set[str] | None,
+    entered_sections: set[str] | None,
+) -> list[tuple[str, CobolParagraph | None]]:
+    # Every member the range runs must be instrumentable, or
+    # PERFORM nothing: one without a mode still runs, and a
+    # PERFORM in it would get no early-exit check (a dead end
+    # refuses). A mode-less member holding no PERFORM -- a GO
+    # TO's exit label, say -- has nothing to check.
+    members: list[tuple[str, CobolParagraph | None]] = []
+    for paragraph in _section_range(section):
+        main_line = not (paragraph.paragraph_name or "").strip(".")
+        if member_modes.get(paragraph.paragraph_name) == "SECTION" and (
+            not main_line or main_line_sections is None or name in main_line_sections
+        ):
+            members.append((paragraph.paragraph_name, paragraph))
+        elif _find_statements_of_type(
+            paragraph.statements,
+            (PerformStatement, SortStatement, MergeStatement),
+        ):
+            return [(name, None)]
+    if members:
+        if entered_sections is not None:
+            entered_sections.add(name)
+        return members
+    return [(name, None)]
+
+
+def _resolve_plain_target(
+    name: Any,
+    by_name: dict[str, CobolParagraph],
+    sections: dict[str, Any],
+    section_member_by_name: dict[str, CobolParagraph],
+    safe_section_entries: dict[str, str],
+    member_modes: dict[str, str] | None,
+    main_line_sections: set[str] | None,
+    entered_sections: set[str] | None,
+) -> list[tuple[str, CobolParagraph | None]]:
+    if name in by_name:
+        return [(name, by_name[name])]
+    if member_modes is not None:
+        if name in sections:
+            return _resolve_section_plain_members(
+                name,
+                sections[name],
+                member_modes,
+                main_line_sections,
+                entered_sections,
+            )
+        if member_modes.get(name) == "PARAGRAPH":
+            return [(name, section_member_by_name.get(name))]
+        return [(name, None)]
+    first_name = safe_section_entries.get(name)
+    if first_name is not None:
+        return [(first_name, section_member_by_name.get(first_name))]
+    return [(name, None)]
+
+
+def _enqueue_plain_targets(
+    targets: list[tuple[str, CobolParagraph | None]],
+    seen: set[str],
+    walked: set[object],
+    stack: list[CobolParagraph],
+) -> None:
+    for target_name, target_paragraph in targets:
+        seen.add(target_name)
+        # By identity for a nameless main line ('' in every section).
+        key: object = (
+            target_name if (target_name or "").strip(".") else id(target_paragraph)
+        )
+        if key in walked:
+            continue
+        walked.add(key)
+        if target_paragraph is not None:
+            stack.append(target_paragraph)
+
+
 def _plain_perform_edges_from(
     program: Any,
     start: str,
@@ -2180,7 +2435,7 @@ def _plain_perform_edges_from(
     procedure = program.get_division("PROCEDURE")
     if procedure is None:
         return set(), []
-    safe_section_entries = safe_section_entries or {}
+    safe_entries = safe_section_entries or {}
     by_name = {p.paragraph_name: p for p in procedure.paragraphs}
     section_member_by_name = {
         paragraph.paragraph_name: paragraph
@@ -2193,61 +2448,24 @@ def _plain_perform_edges_from(
         if name and section.paragraphs
     }
 
-    def resolve(name: Any) -> list[tuple[str, CobolParagraph | None]]:
-        if name in by_name:
-            return [(name, by_name[name])]
-        if member_modes is not None:
-            if name in sections:
-                # Every member the range runs must be instrumentable, or
-                # PERFORM nothing: one without a mode still runs, and a
-                # PERFORM in it would get no early-exit check (a dead end
-                # refuses). A mode-less member holding no PERFORM -- a GO
-                # TO's exit label, say -- has nothing to check.
-                members = []
-                for paragraph in _section_range(sections[name]):
-                    main_line = not (paragraph.paragraph_name or "").strip(".")
-                    if member_modes.get(paragraph.paragraph_name) == "SECTION" and (
-                        not main_line
-                        or main_line_sections is None
-                        or name in main_line_sections
-                    ):
-                        members.append((paragraph.paragraph_name, paragraph))
-                    elif _find_statements_of_type(
-                        paragraph.statements,
-                        (PerformStatement, SortStatement, MergeStatement),
-                    ):
-                        return [(name, None)]
-                if members:
-                    if entered_sections is not None:
-                        entered_sections.add(name)
-                    return members
-                return [(name, None)]
-            if member_modes.get(name) == "PARAGRAPH":
-                return [(name, section_member_by_name.get(name))]
-            return [(name, None)]
-        first_name = safe_section_entries.get(name)
-        if first_name is not None:
-            return [(first_name, section_member_by_name.get(first_name))]
-        return [(name, None)]
-
     seen: set[str] = set()
     walked: set[object] = set()
     stack: list[CobolParagraph] = []
-
-    def visit(name: Any) -> None:
-        for target_name, target_paragraph in resolve(name):
-            seen.add(target_name)
-            # By identity for a nameless main line ('' in every section).
-            key = (
-                target_name if (target_name or "").strip(".") else id(target_paragraph)
-            )
-            if key in walked:
-                continue
-            walked.add(key)
-            if target_paragraph is not None:
-                stack.append(target_paragraph)
-
-    visit(start)
+    _enqueue_plain_targets(
+        _resolve_plain_target(
+            start,
+            by_name,
+            sections,
+            section_member_by_name,
+            safe_entries,
+            member_modes,
+            main_line_sections,
+            entered_sections,
+        ),
+        seen,
+        walked,
+        stack,
+    )
     edges: list[tuple[PerformStatement, bool]] = []
     while stack:
         paragraph = stack.pop()
@@ -2259,7 +2477,21 @@ def _plain_perform_edges_from(
             edges.append((statement, nested))
             if loop_edges is not None and statement.perform_type != "SIMPLE":
                 loop_edges.append(statement)
-            visit(statement.target_paragraph)
+            _enqueue_plain_targets(
+                _resolve_plain_target(
+                    statement.target_paragraph,
+                    by_name,
+                    sections,
+                    section_member_by_name,
+                    safe_entries,
+                    member_modes,
+                    main_line_sections,
+                    entered_sections,
+                ),
+                seen,
+                walked,
+                stack,
+            )
     return seen, edges
 
 

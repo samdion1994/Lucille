@@ -23,34 +23,47 @@ import math
 import re
 import sqlite3
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import ROUND_DOWN, ROUND_HALF_EVEN, Decimal, localcontext
 from pathlib import Path
-from typing import Any
+from types import TracebackType
+from typing import Any, Self
 
 from lucille.defs.api import SYSTEM_DEFAULT, DdlColumn, DdlTable, parse_ddl
+from lucille.mock.runtime._ebcdic import EBCDIC_TABLE
 from lucille.mock.runtime.broker import BrokerRequest, BrokerResponse
 from lucille.mock.runtime.db2_exact import (
     FLOAT_DIGITS,
+    clear_divide_error,
     derives_columns,
     float_decimal,
+    is_decimal_expression,
     mark_integer_arithmetic,
     register_exact_arithmetic,
     rewrite_arithmetic,
     take_divide_error,
 )
 from lucille.mock.runtime.db2_functions import (
+    clear_datetime_error,
+    clear_duration_error,
+    clear_range_error,
+    count_unquoted_params,
     digits,
+    digits_text,
+    is_datetime_expression,
+    is_datetime_text,
     register_date_functions,
     rewrite_durations,
     rewrite_syntax,
+    strip_for_update,
+    take_datetime_error,
+    take_duration_error,
     take_range_error,
     text_decimal_items,
     to_iso,
 )
 from lucille.mock.runtime.executor import fixed_now
-from lucille.mock.runtime.vsam_store import ebcdic_text
 
 #: Documented DB2 SQLCODE constants emulated by :class:`Db2SqliteEngine`.
 SQLCODE_OK = 0
@@ -58,6 +71,7 @@ SQLCODE_NOT_FOUND = 100
 SQLCODE_NO_SUCH_TABLE = -204
 SQLCODE_NO_SUCH_COLUMN = -206
 SQLCODE_DATETIME_INVALID = -181
+SQLCODE_DATETIME_ARITHMETIC = -182
 SQLCODE_HOST_VALUE_TOO_LARGE = -302
 SQLCODE_OUT_OF_RANGE = -304
 SQLCODE_NULL_WITHOUT_INDICATOR = -305
@@ -94,6 +108,7 @@ SQLSTATE_BY_SQLCODE: dict[int, str] = {
     SQLCODE_CARDINALITY: "21000",
     SQLCODE_UNTRANSLATABLE: "58004",
     SQLCODE_DATETIME_INVALID: "22007",
+    SQLCODE_DATETIME_ARITHMETIC: "42816",
     SQLCODE_HOST_VALUE_TOO_LARGE: "22001",
     SQLCODE_STRING_TOO_LONG: "22001",
 }
@@ -112,8 +127,10 @@ _SUPPORTED_VERBS = frozenset(
         "ROLLBACK",
         "VALUES",
         "SET",
+        "WITH",
     }
 )
+_CTE_MAIN_VERBS = frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"})
 
 _DECLARATIVE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^INCLUDE\b", re.IGNORECASE),
@@ -179,10 +196,10 @@ _FORBIDDEN_CONSTRUCTS: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
 )
 
-_LINE_COMMENT_RE = re.compile(r"--[^\n]*")
-_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 _STRING_LIT_RE = re.compile(r"'(?:[^']|'')*'")
 _MASK_RE = re.compile(r"__LU_STR_(\d+)__")
+_QUOTED_IDENT_RE = re.compile(r'"(?:[^"]|"")*"')
+_QIDENT_MASK_RE = re.compile(r"__LU_QIDENT_(\d+)__")
 _HOST_VAR_RE = re.compile(
     r":(?P<var>[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)?(?:\(\d+\))?)"
     r"(?:\s*(?:INDICATOR\s+)?:\s*(?P<ind>[A-Za-z][A-Za-z0-9_-]*"
@@ -332,7 +349,7 @@ _FETCH_CURSOR_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _SELECT_INTO_RE = re.compile(
-    r"^SELECT\s+(?P<select>.+?)\s+INTO\s*(?P<into>:.+?)\s+FROM\s+(?P<rest>.+)$",
+    r"^SELECT(?:\s+|\s*(?=\())(?P<select>.+?)\s+INTO\s*(?P<into>:.+?)\s+FROM\s+(?P<rest>.+)$",
     re.IGNORECASE | re.DOTALL,
 )
 _SET_HOST_RE = re.compile(
@@ -349,16 +366,16 @@ _VALUES_INTO_RE = re.compile(
 def _strip_outer_parens(expr: str) -> str:
     """Strip one enclosing `(...)` pair when `expr[0]` matches `expr[-1]`."""
     text = expr.strip()
-    if not (text.startswith("(") and text.endswith(")")):
-        return text
-    depth = 0
-    for idx, ch in enumerate(text):
-        if ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-            if depth == 0:
-                return text[1:-1].strip() if idx == len(text) - 1 else text
+    if text.startswith("(") and _closing_paren(text, 0) == len(text) - 1:
+        return text[1:-1].strip()
+    return text
+
+
+def _unwrap_outer_parens(expr: str) -> str:
+    """Repeatedly strip balanced enclosing `(...)` pairs from *expr*."""
+    text = expr.strip()
+    while (unwrapped := _strip_outer_parens(text)) != text:
+        text = unwrapped
     return text
 
 
@@ -366,7 +383,9 @@ _FETCH_FIRST_RE = re.compile(
     r"\bFETCH\s+FIRST\s+(?:(?P<n>\d+)\s+)?ROWS?\s+ONLY\b", re.IGNORECASE
 )
 _STRIP_CLAUSES_RE = re.compile(
-    r"\b(?:WITH\s+(?:UR|CS|RS|RR)(?:\s+KEEP\s+(?:UPDATE|SHARE|EXCLUSIVE)\s+LOCKS)?"
+    r"\b(?:WITH\s+(?:UR|CS|RS|RR)"
+    r'(?!\s*(?:\((?:[^)"]|"(?:[^"]|"")*")*\)\s*)?AS\b)'
+    r"(?:\s+KEEP\s+(?:UPDATE|SHARE|EXCLUSIVE)\s+LOCKS)?"
     r"|FOR\s+(?:READ|FETCH)\s+ONLY|OPTIMIZE\s+FOR\s+\d+\s+ROWS?"
     r"|QUERYNO\s+\d+|SKIP\s+LOCKED\s+DATA)\b",
     re.IGNORECASE,
@@ -442,12 +461,50 @@ def _host_shape(shapes: Mapping[str, Shape], var: str) -> Shape | None:
 
 def _strip_sql_comments(sql_text: str) -> str:
     """Remove SQL comments and collapse whitespace, both outside string
-    literals only: `'A  B'` keeps its two spaces."""
-    masked, literals = _mask_string_literals(sql_text)
-    cleaned = _BLOCK_COMMENT_RE.sub(" ", masked)
-    cleaned = _LINE_COMMENT_RE.sub(" ", cleaned)
-    cleaned = " ".join(cleaned.split()).strip().rstrip(";").strip()
-    return _unmask_string_literals(cleaned, literals)
+    literals and double-quoted identifiers only: `'A  B'` keeps its two
+    spaces and `"A--B"` its dashes. Comments are found first, so quotes
+    inside them cannot pair with a quote in another comment."""
+    spans: list[str] = []
+    parts: list[str] = []
+    text = sql_text
+    idx = 0
+    while idx < len(text):
+        ch = text[idx]
+        if text.startswith("--", idx):
+            newline = text.find("\n", idx + 2)
+            idx = len(text) if newline < 0 else newline + 1
+            parts.append(" ")
+        elif text.startswith("/*", idx):
+            close = text.find("*/", idx + 2)
+            if close < 0:
+                parts.append(ch)
+                idx += 1
+            else:
+                idx = close + 2
+                parts.append(" ")
+        elif ch in ("'", '"'):
+            quote = ch
+            pos = idx + 1
+            while pos < len(text):
+                if text[pos] == quote:
+                    if pos + 1 < len(text) and text[pos + 1] == quote:
+                        pos += 2
+                        continue
+                    pos += 1
+                    break
+                pos += 1
+            else:
+                parts.append(ch)
+                idx += 1
+                continue
+            spans.append(text[idx:pos])
+            parts.append(f"__LU_STR_{len(spans) - 1}__")
+            idx = pos
+        else:
+            parts.append(ch)
+            idx += 1
+    cleaned = " ".join("".join(parts).split()).strip().rstrip(";").strip()
+    return _unmask_string_literals(cleaned, spans)
 
 
 def _mask_string_literals(text: str) -> tuple[str, list[str]]:
@@ -465,12 +522,233 @@ def _unmask_string_literals(text: str, literals: Sequence[str]) -> str:
     return _MASK_RE.sub(lambda m: literals[int(m.group(1))], text)
 
 
+def _mask_quoted_idents(text: str) -> tuple[str, list[str]]:
+    qidents: list[str] = []
+
+    def _replace(match: re.Match[str]) -> str:
+        qidents.append(match.group(0))
+        return f"__LU_QIDENT_{len(qidents) - 1}__"
+
+    return _QUOTED_IDENT_RE.sub(_replace, text), qidents
+
+
+def _unmask_quoted_idents(text: str, qidents: Sequence[str]) -> str:
+    if not qidents:
+        return text
+    return _QIDENT_MASK_RE.sub(lambda m: qidents[int(m.group(1))], text)
+
+
+def _strip_declare_clauses(body: str) -> str:
+    """Strip trailing DB2 cursor clauses (``WITH UR``, ``FOR READ ONLY``,
+    ``FOR UPDATE [OF ...]``, etc.) outside double-quoted identifiers."""
+    masked_q, qidents = _mask_quoted_idents(body)
+    stripped = strip_for_update(_STRIP_CLAUSES_RE.sub(" ", masked_q)).strip()
+    return _unmask_quoted_idents(stripped, qidents)
+
+
 def _suggest_mock_sql(cleaned_sql: str) -> str:
     prefix = " ".join(cleaned_sql.split()[:4])
     return (
         f'add a targeted `MOCK SQL "{prefix}"` override for this statement '
         "while keeping the rest of the program on USE REAL SQL"
     )
+
+
+_WITH_START_RE = re.compile(r"^\s*WITH(?:\s+RECURSIVE)?\b", re.IGNORECASE)
+_CTE_NAME_RE = re.compile(r'\s*(?:"(?:[^"]|"")+"|[A-Za-z_#$@][A-Za-z0-9_#$@]*)')
+_CTE_AS_RE = re.compile(
+    r"\s*\bAS\b(?:\s+(?:NOT\s+)?MATERIALIZED\b)?\s*\(", re.IGNORECASE
+)
+_CTE_COMMA_RE = re.compile(r"\s*,")
+
+
+def _skip_quoted(text: str, pos: int) -> int:
+    """Index of the closing quote matching ``text[pos]`` (handling doubled
+    escapes), or ``len(text) - 1`` if unterminated."""
+    quote = text[pos]
+    idx = pos + 1
+    while idx < len(text):
+        if text[idx] == quote:
+            if idx + 1 < len(text) and text[idx + 1] == quote:
+                idx += 2
+                continue
+            return idx
+        idx += 1
+    return len(text) - 1
+
+
+def _skip_quoted_back(text: str, close_idx: int) -> int:
+    """Index of the opening quote matching ``text[close_idx]`` (handling
+    doubled escapes), or ``0`` if unterminated."""
+    quote = text[close_idx]
+    idx = close_idx - 1
+    while idx >= 0:
+        if text[idx] == quote:
+            if idx > 0 and text[idx - 1] == quote:
+                idx -= 2
+                continue
+            return idx
+        idx -= 1
+    return 0
+
+
+def _closing_paren(text: str, open_idx: int) -> int:
+    """Index of the ``)`` matching ``text[open_idx] == '('``, skipping quotes,
+    or ``-1`` if unmatched."""
+    depth = 0
+    idx = open_idx
+    while idx < len(text):
+        ch = text[idx]
+        if ch in ("'", '"'):
+            idx = _skip_quoted(text, idx)
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return idx
+        idx += 1
+    return -1
+
+
+def _is_word_char(ch: str) -> bool:
+    return ch.isalnum() or ch in "_#$@"
+
+
+def _keyword_at(text: str, idx: int, target: str) -> bool:
+    end = idx + len(target)
+    if text[idx:end].upper() != target:
+        return False
+    before_ok = idx == 0 or not _is_word_char(text[idx - 1])
+    after_ok = end >= len(text) or not _is_word_char(text[end])
+    return before_ok and after_ok
+
+
+def _find_depth0_keyword(text: str, keyword: str, start: int = 0) -> int | None:
+    """First index >= *start* where *keyword* appears at parenthesis depth 0
+    outside quotes with word boundaries, or ``None``."""
+    target = keyword.upper()
+    depth = 0
+    idx = start
+    while idx < len(text):
+        ch = text[idx]
+        if ch in ("'", '"'):
+            idx = _skip_quoted(text, idx) + 1
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(depth - 1, 0)
+        elif depth == 0 and _keyword_at(text, idx, target):
+            return idx
+        idx += 1
+    return None
+
+
+@dataclass(frozen=True)
+class _CteDef:
+    name: str
+    col_names: tuple[str, ...]
+    body_start: int
+    body_end: int
+
+
+def _unquote_ident(token: str) -> str:
+    if len(token) >= 2 and token[0] == '"' and token[-1] == '"':
+        return token[1:-1].replace('""', '"').upper()
+    return token.upper()
+
+
+def _parse_one_cte_def(masked: str, pos: int) -> tuple[_CteDef, int] | None:
+    """Parse one ``name [(cols)] AS [[NOT] MATERIALIZED] (...)`` CTE item."""
+    name = _CTE_NAME_RE.match(masked, pos)
+    if name is None:
+        return None
+    cte_name = _unquote_ident(name.group(0).strip())
+    pos = name.end()
+    while pos < len(masked) and masked[pos].isspace():
+        pos += 1
+    col_names: tuple[str, ...] = ()
+    if pos < len(masked) and masked[pos] == "(":
+        close_cols = _closing_paren(masked, pos)
+        if close_cols < 0:
+            return None
+        col_names = tuple(
+            _unquote_ident(c)
+            for c in _split_depth0_commas(masked[pos + 1 : close_cols])
+        )
+        pos = close_cols + 1
+    as_match = _CTE_AS_RE.match(masked, pos)
+    if as_match is None:
+        return None
+    body_start = as_match.end()
+    close_body = _closing_paren(masked, body_start - 1)
+    if close_body < 0:
+        return None
+    return _CteDef(cte_name, col_names, body_start, close_body), close_body + 1
+
+
+def _parse_cte_definitions(masked: str) -> tuple[list[_CteDef], int] | None:
+    """Parse ``WITH [RECURSIVE] cte1 AS (...), ... <main>`` into
+    ``(cte_defs, main_start)`` or ``None``."""
+    start = _WITH_START_RE.match(masked)
+    if start is None:
+        return None
+    pos = start.end()
+    defs: list[_CteDef] = []
+    while True:
+        parsed = _parse_one_cte_def(masked, pos)
+        if parsed is None:
+            return None
+        cte_def, pos = parsed
+        defs.append(cte_def)
+        comma = _CTE_COMMA_RE.match(masked, pos)
+        if comma is None:
+            break
+        pos = comma.end()
+    return (defs, pos) if masked[pos:].strip() else None
+
+
+def _split_cte_prefix(masked: str) -> tuple[str, str] | None:
+    """Split ``WITH [RECURSIVE] cte1 AS (...), cte2 AS (...) <main>`` into
+    ``(cte_prefix, main_body)``, or ``None`` if *masked* is not a valid CTE."""
+    parsed = _parse_cte_definitions(masked)
+    if parsed is None:
+        return None
+    _, pos = parsed
+    return masked[:pos].strip(), masked[pos:].strip()
+
+
+_CURSOR_BODY_VERBS = frozenset({"SELECT", "VALUES"})
+_LEADING_WORD_RE = re.compile(r"^([A-Za-z_]+)(?=\s|\(|$)")
+
+
+def _leading_verb(text: str) -> str:
+    stripped = text.lstrip()
+    m = _LEADING_WORD_RE.match(stripped)
+    return m.group(1).upper() if m is not None else stripped.split(None, 1)[0].upper()
+
+
+def _validate_cte(
+    masked: str,
+    cleaned: str,
+    allowed_verbs: frozenset[str] = _CTE_MAIN_VERBS,
+) -> SqlValidationIssue | None:
+    split = _split_cte_prefix(masked)
+    if split is None:
+        return SqlValidationIssue(
+            code="UNTRANSLATABLE_SQL",
+            reason="malformed or incomplete WITH CTE statement",
+            suggestion=_suggest_mock_sql(cleaned),
+        )
+    main_verb = _leading_verb(split[1])
+    if main_verb not in allowed_verbs:
+        return SqlValidationIssue(
+            code="UNTRANSLATABLE_SQL",
+            reason=f"WITH CTE main verb {main_verb!r} is outside the supported DB2 core",
+            suggestion=_suggest_mock_sql(cleaned),
+        )
+    return None
 
 
 def validate_db2_sql(sql_text: str) -> SqlValidationIssue | None:
@@ -497,25 +775,56 @@ def validate_db2_sql(sql_text: str) -> SqlValidationIssue | None:
                 reason=f"{label} is not supported by SQLite DB2 emulation",
                 suggestion=_suggest_mock_sql(cleaned),
             )
-    verb = masked.split(None, 1)[0].upper()
+    verb = _leading_verb(masked)
     if verb not in _SUPPORTED_VERBS:
         return SqlValidationIssue(
             code="UNTRANSLATABLE_SQL",
             reason=f"SQL verb {verb!r} is outside the supported DB2 core",
             suggestion=_suggest_mock_sql(cleaned),
         )
+    return _validate_verb_shape(verb, masked, cleaned)
+
+
+def _validate_declare_body(body: str, cleaned: str) -> SqlValidationIssue | None:
+    unwrapped = _unwrap_outer_parens(_strip_declare_clauses(body))
+    if not unwrapped:
+        return SqlValidationIssue(
+            code="UNTRANSLATABLE_SQL",
+            reason="empty DECLARE CURSOR query body",
+            suggestion=_suggest_mock_sql(cleaned),
+        )
+    if _WITH_START_RE.match(unwrapped) is not None:
+        return _validate_cte(unwrapped, cleaned, allowed_verbs=_CURSOR_BODY_VERBS)
+    lead = _leading_verb(unwrapped)
+    if lead in _CURSOR_BODY_VERBS:
+        return None
+    return SqlValidationIssue(
+        code="UNTRANSLATABLE_SQL",
+        reason=f"DECLARE CURSOR body verb {lead!r} is outside the supported DB2 core",
+        suggestion=_suggest_mock_sql(cleaned),
+    )
+
+
+def _validate_verb_shape(
+    verb: str, masked: str, cleaned: str
+) -> SqlValidationIssue | None:
     if verb == "SET" and not _SET_HOST_RE.match(masked):
         return SqlValidationIssue(
             code="UNTRANSLATABLE_SQL",
             reason="only SET :host-variable = expression is supported",
             suggestion=_suggest_mock_sql(cleaned),
         )
-    if verb == "DECLARE" and not _DECLARE_CURSOR_RE.match(masked):
-        return SqlValidationIssue(
-            code="UNTRANSLATABLE_SQL",
-            reason="unsupported DECLARE form (only CURSOR and TABLE are supported)",
-            suggestion=_suggest_mock_sql(cleaned),
-        )
+    if verb == "DECLARE":
+        decl = _DECLARE_CURSOR_RE.match(masked)
+        if decl is None:
+            return SqlValidationIssue(
+                code="UNTRANSLATABLE_SQL",
+                reason="unsupported DECLARE form (only CURSOR and TABLE are supported)",
+                suggestion=_suggest_mock_sql(cleaned),
+            )
+        return _validate_declare_body(decl.group("body"), cleaned)
+    if verb == "WITH":
+        return _validate_cte(masked, cleaned)
     return None
 
 
@@ -549,31 +858,65 @@ def _parse_into_targets(into_clause: str) -> tuple[tuple[str, str | None], ...]:
     return tuple(targets)
 
 
+def _apply_schema_map(masked: str, schema_map: Mapping[str, str] | None) -> str:
+    if not schema_map:
+        return masked
+    for qual in sorted(schema_map, key=len, reverse=True):
+        target = schema_map[qual]
+        if target == qual:
+            continue  # an unqualified name SQLite knows as written
+        pat = re.compile(
+            rf'(?<![A-Za-z0-9_."]){re.escape(qual)}(?![A-Za-z0-9_."])', re.I
+        )
+        masked = pat.sub(f'"{target}"', masked)
+    return masked
+
+
+def _make_datetime_param_checker(
+    in_vars: Sequence[tuple[str, str | None]],
+    host_vars: Mapping[str, Any] | None,
+) -> Callable[[int], bool] | None:
+    if not host_vars:
+        return None
+    upper_vars = {k.upper(): v for k, v in host_vars.items()}
+
+    def _check(idx: int) -> bool:
+        if idx < 0 or idx >= len(in_vars):
+            return False
+        var, ind = in_vars[idx]
+        if ind is not None:
+            ind_val = upper_vars.get(ind)
+            if ind_val is not None and _is_negative_indicator(ind_val):
+                return False
+        return is_datetime_text(upper_vars.get(var))
+
+    return _check
+
+
 def _rewrite_db2_idioms(
-    sql_body: str, schema_map: Mapping[str, str] | None = None
+    sql_body: str,
+    schema_map: Mapping[str, str] | None = None,
+    *,
+    decimal_columns: Mapping[str, Mapping[str, bool]] | None = None,
+    datetime_columns: Mapping[str, Mapping[str, bool]] | None = None,
+    host_vars: Mapping[str, Any] | None = None,
+    allow_bare_alias: bool = True,
 ) -> tuple[str, tuple[tuple[str, str | None], ...]]:
     """Rewrite DB2 clauses, special registers, schema qualifiers, and host
     variables into SQLite ``?`` placeholders, and arithmetic into the exact
     functions of :mod:`lucille.mock.runtime.db2_exact`."""
     masked, literals = _mask_string_literals(sql_body)
-    masked = _FETCH_FIRST_RE.sub(
-        lambda m: f"LIMIT {m.group('n') or '1'}",
-        masked,
-    )
+    masked, qidents = _mask_quoted_idents(masked)
     masked = _STRIP_CLAUSES_RE.sub(" ", masked)
     masked = _CURRENT_TS_RE.sub("__LU_CURRENT_TIMESTAMP()", masked)
     masked = _CURRENT_DATE_RE.sub("__LU_CURRENT_DATE()", masked)
     masked = _CURRENT_TIME_RE.sub("__LU_CURRENT_TIME()", masked)
     masked = rewrite_syntax(masked, literals)
-    if schema_map:
-        for qual in sorted(schema_map, key=len, reverse=True):
-            target = schema_map[qual]
-            if target == qual:
-                continue  # an unqualified name SQLite knows as written
-            pat = re.compile(
-                rf'(?<![A-Za-z0-9_."]){re.escape(qual)}(?![A-Za-z0-9_."])', re.I
-            )
-            masked = pat.sub(f'"{target}"', masked)
+    masked = _FETCH_FIRST_RE.sub(
+        lambda m: f"LIMIT {m.group('n') or '1'}",
+        masked,
+    )
+    masked = _apply_schema_map(masked, schema_map)
     in_vars: list[tuple[str, str | None]] = []
 
     def _replace_host(match: re.Match[str]) -> str:
@@ -583,44 +926,344 @@ def _rewrite_db2_idioms(
         return "?"
 
     masked = _HOST_VAR_RE.sub(_replace_host, masked)
-    masked = rewrite_arithmetic(rewrite_durations(masked, literals))
+    masked = _unmask_quoted_idents(masked, qidents)
+    masked = _rewrite_durations_and_arithmetic(
+        masked,
+        literals,
+        decimal_columns=decimal_columns,
+        datetime_columns=datetime_columns,
+        is_datetime_param=_make_datetime_param_checker(in_vars, host_vars),
+        allow_bare_alias=allow_bare_alias,
+    )
+    masked, ebcdic_qidents = _mask_quoted_idents(masked)
     masked = _ebcdic_order_by(_ebcdic_compares(masked))
+    masked = _unmask_quoted_idents(masked, ebcdic_qidents)
     return _unmask_string_literals(" ".join(masked.split()), literals), tuple(in_vars)
 
 
 #: A comparison whose right operand is a string literal (masked) or a host
 #: variable: ``SUBSTR(ID, 1, 1) > '9'``.
 _COMPARE_OPERAND_RE = re.compile(
-    r"(?P<op><>|!=|<=|>=|=|<|>|\bBETWEEN\b|\bAND\b(?=\s*(?:__LU_STR_\d+__|\?)\s*"
-    r"(?:\)|$|\bAND\b|\bOR\b|\bORDER\b|\bGROUP\b|\bLIMIT\b)))"
+    r"(?P<op><>|!=|<=|>=|=|<|>)"
     r"(?P<sp>\s*)(?P<operand>__LU_STR_\d+__|\?)(?!\s*COLLATE\b)",
     re.IGNORECASE,
 )
+#: A comparison whose left operand is a string literal (masked) or host variable:
+#: ``'9' > SUBSTR(ID, 1, 1)``, ``? <= TRIM(Y)``.
+_LHS_COMPARE_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?P<operand>__LU_STR_\d+__|\?)"
+    r"(?!\s*COLLATE\b)"
+    r"(?P<sp>\s*)(?P<op><>|!=|<=|>=|=|<|>)",
+    re.IGNORECASE,
+)
+_IN_LIST_RE = re.compile(r"\b(?:NOT\s+)?IN\s*\(", re.IGNORECASE)
+_IN_SUBQUERY_RE = re.compile(r"^\s*(?:SELECT|WITH)\b", re.IGNORECASE)
+_IN_TEXT_ITEM_RE = re.compile(r"__LU_STR_\d+__|\?")
+_IN_TEXT_PREFIX_RE = re.compile(r"(?:__LU_STR_\d+__|\?)\s*$")
+_TRAILING_COLLATE_RE = re.compile(r"\bCOLLATE\s+[A-Za-z0-9_]+\s*$", re.IGNORECASE)
+_NON_FUNC_BEFORE_PAREN = frozenset(
+    {
+        "WHERE",
+        "AND",
+        "OR",
+        "NOT",
+        "ON",
+        "HAVING",
+        "WHEN",
+        "THEN",
+        "ELSE",
+        "CASE",
+        "SELECT",
+        "SET",
+        "VALUES",
+    }
+)
+
+
+def _is_row_value_prefix(prefix: str) -> bool:
+    """Whether *prefix* ends with a parenthesized row-value tuple ``(a, b)``."""
+    trimmed = prefix.rstrip()
+    if not trimmed.endswith(")"):
+        return False
+    depth = 0
+    open_idx = -1
+    has_comma = False
+    idx = len(trimmed) - 1
+    while idx >= 0:
+        ch = trimmed[idx]
+        if ch in ('"', "'"):
+            idx = _skip_quoted_back(trimmed, idx) - 1
+            continue
+        if ch == ")":
+            depth += 1
+        elif ch == "(":
+            depth -= 1
+            if depth == 0:
+                open_idx = idx
+                break
+        elif ch == "," and depth == 1:
+            has_comma = True
+        idx -= 1
+    if open_idx < 0 or not has_comma:
+        return False
+    before = trimmed[:open_idx].rstrip()
+    if before and (_is_word_char(before[-1]) or before[-1] == '"'):
+        word_start = len(before)
+        while word_start > 0 and _is_word_char(before[word_start - 1]):
+            word_start -= 1
+        return before[word_start:].upper() in _NON_FUNC_BEFORE_PAREN
+    return True
+
+
+def _ebcdic_in_lists(masked: str) -> str:
+    """Attach ``COLLATE EBCDIC`` to the LHS of ``[NOT] IN (...)`` value lists."""
+    pos = 0
+    while (m := _IN_LIST_RE.search(masked, pos)) is not None:
+        open_paren = m.end() - 1
+        close = _closing_paren(masked, open_paren)
+        if close < 0:
+            break
+        inner = masked[open_paren + 1 : close]
+        prefix = masked[: m.start()]
+        has_text = bool(
+            _IN_TEXT_ITEM_RE.search(inner) or _IN_TEXT_PREFIX_RE.search(prefix)
+        )
+        if (
+            _IN_SUBQUERY_RE.match(inner)
+            or not has_text
+            or _TRAILING_COLLATE_RE.search(prefix)
+            or _is_row_value_prefix(prefix)
+        ):
+            pos = m.end()
+            continue
+        insert = "COLLATE EBCDIC "
+        masked = masked[: m.start()] + insert + masked[m.start() :]
+        pos = m.end() + len(insert)
+    return masked
+
+
+def _find_matching_end(text: str, case_pos: int) -> int | None:
+    """Index immediately after the ``END`` matching ``CASE`` at *case_pos*."""
+    depth = 0
+    idx = case_pos + 4
+    while idx < len(text):
+        ch = text[idx]
+        if ch in ("'", '"'):
+            idx = _skip_quoted(text, idx) + 1
+            continue
+        if ch == "(":
+            close = _closing_paren(text, idx)
+            idx = (close + 1) if close >= 0 else len(text)
+            continue
+        if _keyword_at(text, idx, "CASE"):
+            depth += 1
+            idx += 4
+            continue
+        if _keyword_at(text, idx, "END"):
+            if depth == 0:
+                return idx + 3
+            depth -= 1
+            idx += 3
+            continue
+        idx += 1
+    return None
+
+
+def _ebcdic_compares_in_update_head(head: str) -> str:
+    """Apply EBCDIC compares only inside parenthesized subqueries and
+    ``CASE ... END`` expressions within an ``UPDATE ... SET`` clause,
+    leaving top-level ``SET col = value`` assignments untouched."""
+    set_pos = _find_depth0_keyword(head, "SET")
+    if set_pos is None:
+        return head
+    out: list[str] = []
+    last = 0
+    idx = set_pos + 3
+    while idx < len(head):
+        ch = head[idx]
+        if ch in ("'", '"'):
+            idx = _skip_quoted(head, idx) + 1
+            continue
+        if ch == "(":
+            close = _closing_paren(head, idx)
+            if close >= 0:
+                out.append(head[last : idx + 1])
+                out.append(_ebcdic_compares(head[idx + 1 : close]))
+                out.append(")")
+                idx = last = close + 1
+                continue
+        elif _keyword_at(head, idx, "CASE"):
+            end_pos = _find_matching_end(head, idx)
+            if end_pos is not None:
+                out.append(head[last:idx])
+                out.append(_ebcdic_compares_expr(head[idx:end_pos]))
+                idx = last = end_pos
+                continue
+        idx += 1
+    out.append(head[last:])
+    return "".join(out)
+
+
+def _find_between_and(text: str, start: int) -> int | None:
+    """Index of the ``AND`` pairing with ``BETWEEN`` whose lower bound starts at
+    *start*, skipping quotes, balanced parentheses, and ``CASE ... END`` blocks."""
+    idx = start
+    while idx < len(text):
+        ch = text[idx]
+        if ch in ("'", '"'):
+            idx = _skip_quoted(text, idx) + 1
+        elif ch == "(":
+            close = _closing_paren(text, idx)
+            if close < 0:
+                return None
+            idx = close + 1
+        elif ch == ")":
+            return None
+        elif _keyword_at(text, idx, "CASE"):
+            end_pos = _find_matching_end(text, idx)
+            if end_pos is None:
+                return None
+            idx = end_pos
+        elif _keyword_at(text, idx, "AND"):
+            return idx
+        else:
+            idx += 1
+    return None
+
+
+def _between_span_at(text: str, idx: int) -> tuple[int, int] | None:
+    """If ``[NOT] BETWEEN`` starts at *idx*, return ``(insert_pos, after_between)``."""
+    if _keyword_at(text, idx, "NOT"):
+        pos = idx + 3
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+        if pos > idx + 3 and _keyword_at(text, pos, "BETWEEN"):
+            return idx, pos + 7
+        return None
+    if _keyword_at(text, idx, "BETWEEN"):
+        return idx, idx + 7
+    return None
+
+
+def _ebcdic_between_bounds(masked: str) -> str:
+    """Attach ``COLLATE EBCDIC`` to the LHS of every ``[NOT] BETWEEN <lo> AND
+    <hi>`` predicate so both bounds (literals, host variables, ``CASE ... END``,
+    parenthesized expressions, subqueries) evaluate in EBCDIC order for text
+    while numeric comparisons remain unaffected."""
+    inserts: list[int] = []
+    idx = 0
+    while idx < len(masked):
+        ch = masked[idx]
+        if ch in ("'", '"'):
+            idx = _skip_quoted(masked, idx) + 1
+            continue
+        span = _between_span_at(masked, idx)
+        if span is not None:
+            insert_pos, after_between = span
+            prefix = masked[:insert_pos]
+            if (
+                prefix.strip()
+                and _find_between_and(masked, after_between) is not None
+                and not _TRAILING_COLLATE_RE.search(prefix)
+                and not _is_row_value_prefix(prefix)
+            ):
+                inserts.append(insert_pos)
+            idx = after_between
+            continue
+        idx += 1
+    if not inserts:
+        return masked
+    out = masked
+    for pos in sorted(set(inserts), reverse=True):
+        pad = " " if pos > 0 and not out[pos - 1].isspace() else ""
+        out = f"{out[:pos]}{pad}COLLATE EBCDIC {out[pos:]}"
+    return out
+
+
+def _ebcdic_compares_expr(masked: str) -> str:
+    text = _ebcdic_in_lists(masked)
+    text = _LHS_COMPARE_RE.sub(
+        lambda m: f"{m.group('operand')} COLLATE EBCDIC{m.group('sp')}{m.group('op')}",
+        text,
+    )
+    text = _ebcdic_between_bounds(text)
+    return _COMPARE_OPERAND_RE.sub(
+        lambda m: f"{m.group('op')}{m.group('sp')}{m.group('operand')} COLLATE EBCDIC",
+        text,
+    )
 
 
 def _ebcdic_compares(masked: str) -> str:
     """Compare text in Db2's EBCDIC order wherever a literal or host
-    variable is an operand: a character column carries ``COLLATE EBCDIC``
-    itself, but an expression (``SUBSTR``, ``UPPER``) has none, and SQLite
-    then compares in ASCII. The literal's own ``COLLATE`` decides (a
-    number still compares as a number: a collation orders text only).
-    An UPDATE's SET assignments are no comparisons: only its WHERE is."""
+    variable is an operand (right-hand, left-hand, or ``IN (...)`` list): a
+    character column carries ``COLLATE EBCDIC`` itself, but an expression
+    (``SUBSTR``, ``UPPER``) has none, and SQLite then compares in ASCII.
+    An UPDATE's top-level SET assignments are no comparisons; only its
+    depth-0 WHERE and nested SET subqueries / CASE expressions are."""
+    if (cte := _split_cte_prefix(masked)) is not None:
+        return f"{_ebcdic_compares(cte[0])} {_ebcdic_compares(cte[1])}"
     if re.match(r"\s*UPDATE\b", masked, re.IGNORECASE):
-        where = re.search(r"\bWHERE\b", masked, re.IGNORECASE)
-        if where is None:
-            return masked
-        head, tail = masked[: where.start()], masked[where.start() :]
-        return head + _ebcdic_compares(tail)
-    return _COMPARE_OPERAND_RE.sub(
-        lambda m: f"{m.group('op')}{m.group('sp')}{m.group('operand')} COLLATE EBCDIC",
-        masked,
-    )
+        where_pos = _find_depth0_keyword(masked, "WHERE")
+        if where_pos is None:
+            return _ebcdic_compares_in_update_head(masked)
+        return _ebcdic_compares_in_update_head(
+            masked[:where_pos]
+        ) + _ebcdic_compares_expr(masked[where_pos:])
+    return _ebcdic_compares_expr(masked)
 
 
 _ORDER_BY_RE = re.compile(r"\bORDER\s+BY\b", re.IGNORECASE)
 _ORDER_END_RE = re.compile(
-    r"\b(?:LIMIT|OFFSET|FOR|OPTIMIZE|WITH|UNION|EXCEPT|INTERSECT)\b", re.IGNORECASE
+    r"\b(?:LIMIT|OFFSET|FOR|OPTIMIZE|WITH|UNION|EXCEPT|INTERSECT)(?![A-Za-z0-9_#$@])",
+    re.IGNORECASE,
 )
+
+
+def _find_order_by(text: str) -> re.Match[str] | None:
+    """Find the first ``ORDER BY`` clause in *text* outside quotes."""
+    idx = 0
+    while idx < len(text):
+        ch = text[idx]
+        if ch in ("'", '"'):
+            idx = _skip_quoted(text, idx) + 1
+            continue
+        if ch in ("O", "o") and (idx == 0 or not _is_word_char(text[idx - 1])):
+            m = _ORDER_BY_RE.match(text, idx)
+            if m is not None:
+                return m
+        idx += 1
+    return None
+
+
+def _is_order_clause_end(rest: str, idx: int) -> bool:
+    return bool(
+        _ORDER_END_RE.match(rest, idx)
+        and (idx == 0 or not _is_word_char(rest[idx - 1]))
+    )
+
+
+def _split_order_terms(rest: str) -> tuple[list[str], int]:
+    """Split an ``ORDER BY`` tail into terms and end offset, skipping quotes."""
+    depth, terms, start, idx = 0, [], 0, 0
+    while idx < len(rest):
+        char = rest[idx]
+        if char in ("'", '"'):
+            idx = _skip_quoted(rest, idx) + 1
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            if depth == 0:
+                break
+            depth -= 1
+        elif char == "," and depth == 0:
+            terms.append(rest[start:idx])
+            start = idx + 1
+        elif depth == 0 and _is_order_clause_end(rest, idx):
+            break
+        idx += 1
+    terms.append(rest[start:idx])
+    return terms, idx
 
 
 def _ebcdic_order_by(masked: str) -> str:
@@ -629,52 +1272,42 @@ def _ebcdic_order_by(masked: str) -> str:
     so a numeric term sorts as before."""
     out: list[str] = []
     rest = masked
-    while (m := _ORDER_BY_RE.search(rest)) is not None:
+    while (m := _find_order_by(rest)) is not None:
         out.append(rest[: m.end()])
         rest = rest[m.end() :]
-        depth, terms, start, end = 0, [], 0, len(rest)
-        for index, char in enumerate(rest):
-            if char == "(":
-                depth += 1
-            elif char == ")":
-                if depth == 0:
-                    end = index
-                    break
-                depth -= 1
-            elif char == "," and depth == 0:
-                terms.append(rest[start:index])
-                start = index + 1
-            elif (
-                depth == 0
-                and _ORDER_END_RE.match(rest, index)
-                and (
-                    index == 0
-                    or not (rest[index - 1].isalnum() or rest[index - 1] == "_")
-                )
-            ):
-                end = index
-                break
-        terms.append(rest[start:end])
+        terms, end = _split_order_terms(rest)
         out.append(",".join(_collated_term(t) for t in terms))
         rest = rest[end:]
     out.append(rest)
     return "".join(out)
 
 
-_DIRECTION_RE = re.compile(r"\s+(ASC|DESC)(\s+NULLS\s+(?:FIRST|LAST))?\s*$", re.I)
+_DIRECTION_RE = re.compile(
+    r"(?:\s+(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|\s+NULLS\s+(?:FIRST|LAST))\s*$",
+    re.I,
+)
+_POSITION_ORDER_RE = re.compile(
+    r"^(?P<num>\s*\d+)(?P<dir>(?:\s+(?:ASC|DESC))?(?:\s+NULLS\s+(?:FIRST|LAST))?)$",
+    re.I,
+)
 
 
 def _collated_term(term: str) -> str:
     stripped = term.rstrip()
-    if not stripped.strip() or re.search(r"\bCOLLATE\b", stripped, re.I):
+    if not stripped.strip():
         return term
-    position = re.fullmatch(r"\s*\d+\s*((?:ASC|DESC)?)\s*", stripped, re.I)
-    if position:  # a column position
-        number = stripped[: len(stripped) - len(position.group(1))].rstrip()
-        return f"{number}{_db2_nulls(' ' + position.group(1) if position.group(1) else '')}{term[len(stripped) :]}"
     trailing = term[len(stripped) :]
+    position = _POSITION_ORDER_RE.fullmatch(stripped)
+    if position:  # a column position
+        number = position.group("num")
+        direction = position.group("dir")
+        return f"{number}{_db2_nulls(direction)}{trailing}"
     m = _DIRECTION_RE.search(stripped)
     body, direction = (stripped[: m.start()], m.group(0)) if m else (stripped, "")
+    if "(" in body and _find_order_by(body) is not None:
+        body = _ebcdic_order_by(body)
+    if _TRAILING_COLLATE_RE.search(body):
+        return f"{body}{_db2_nulls(direction)}{trailing}"
     return f"{body} COLLATE EBCDIC{_db2_nulls(direction)}{trailing}"
 
 
@@ -689,29 +1322,28 @@ def _db2_nulls(direction: str) -> str:
     return f"{direction or ' ASC'} NULLS LAST"
 
 
-def translate_db2_sql(
-    sql_text: str, schema_map: Mapping[str, str] | None = None
-) -> TranslatedSql:
-    """Translate a validated DB2 SQL statement into a :class:`TranslatedSql`."""
-    issue = validate_db2_sql(sql_text)
-    if issue is not None:
-        raise ValueError(f"{issue.code}: {issue.reason} ({issue.suggestion})")
-    cleaned = _strip_sql_comments(sql_text)
-    # Clause keywords are looked for with the literals masked, so the INTO
-    # of `SELECT 'A INTO B' INTO :X` is the second one; the text handed on
-    # carries the literals again.
-    shape, literals = _mask_string_literals(cleaned)
-
-    def text(part: str) -> str:
-        return _unmask_string_literals(part, literals)
-
+def _translate_cursor_or_txn(
+    shape: str,
+    literals: Sequence[str],
+    schema_map: Mapping[str, str] | None,
+    decimal_columns: Mapping[str, Mapping[str, bool]] | None,
+    datetime_columns: Mapping[str, Mapping[str, bool]] | None,
+    host_vars: Mapping[str, Any] | None,
+) -> TranslatedSql | None:
     upper = shape.upper()
     if upper == "COMMIT" or upper.startswith("COMMIT "):
         return TranslatedSql(kind="COMMIT", sql="COMMIT")
     if upper == "ROLLBACK" or upper.startswith("ROLLBACK "):
         return TranslatedSql(kind="ROLLBACK", sql="ROLLBACK")
     if (m := _DECLARE_CURSOR_RE.match(shape)) is not None:
-        sql, in_vars = _rewrite_db2_idioms(text(m.group("body")), schema_map)
+        body = _unwrap_outer_parens(_strip_declare_clauses(m.group("body")))
+        sql, in_vars = _rewrite_db2_idioms(
+            _unmask_string_literals(body, literals),
+            schema_map,
+            decimal_columns=decimal_columns,
+            datetime_columns=datetime_columns,
+            host_vars=host_vars,
+        )
         return TranslatedSql(
             kind="DECLARE",
             sql=sql,
@@ -730,9 +1362,97 @@ def translate_db2_sql(
             out_vars=_parse_into_targets(m.group("into")),
             cursor_name=m.group("name").upper(),
         )
+    return None
+
+
+def _translate_cte(
+    shape: str,
+    cleaned: str,
+    literals: Sequence[str],
+    schema_map: Mapping[str, str] | None,
+    decimal_columns: Mapping[str, Mapping[str, bool]] | None,
+    datetime_columns: Mapping[str, Mapping[str, bool]] | None,
+    host_vars: Mapping[str, Any] | None,
+) -> TranslatedSql:
+    split = _split_cte_prefix(shape)
+    assert split is not None
+    cte_prefix, main_body = split
+    if (m := _SELECT_INTO_RE.match(main_body)) is not None:
+        select_sql = (
+            f"{_unmask_string_literals(cte_prefix, literals)} "
+            f"SELECT {_unmask_string_literals(m.group('select'), literals)} "
+            f"FROM {_unmask_string_literals(m.group('rest'), literals)}"
+        )
+        sql, in_vars = _rewrite_db2_idioms(
+            select_sql,
+            schema_map,
+            decimal_columns=decimal_columns,
+            datetime_columns=datetime_columns,
+            host_vars=host_vars,
+        )
+        return TranslatedSql(
+            kind="SELECT_INTO",
+            sql=sql,
+            in_vars=in_vars,
+            out_vars=_parse_into_targets(m.group("into")),
+        )
+    main_verb = _leading_verb(main_body)
+    sql, in_vars = _rewrite_db2_idioms(
+        cleaned,
+        schema_map,
+        decimal_columns=decimal_columns,
+        datetime_columns=datetime_columns,
+        host_vars=host_vars,
+    )
+    return TranslatedSql(kind=main_verb, sql=sql, in_vars=in_vars)
+
+
+def translate_db2_sql(
+    sql_text: str,
+    schema_map: Mapping[str, str] | None = None,
+    *,
+    decimal_columns: Mapping[str, Mapping[str, bool]] | None = None,
+    datetime_columns: Mapping[str, Mapping[str, bool]] | None = None,
+    host_vars: Mapping[str, Any] | None = None,
+) -> TranslatedSql:
+    """Translate a validated DB2 SQL statement into a :class:`TranslatedSql`."""
+    issue = validate_db2_sql(sql_text)
+    if issue is not None:
+        raise ValueError(f"{issue.code}: {issue.reason} ({issue.suggestion})")
+    cleaned = _strip_sql_comments(sql_text)
+    # Clause keywords are looked for with the literals masked, so the INTO
+    # of `SELECT 'A INTO B' INTO :X` is the second one; the text handed on
+    # carries the literals again.
+    shape, literals = _mask_string_literals(cleaned)
+
+    def text(part: str) -> str:
+        return _unmask_string_literals(part, literals)
+
+    ctrl = _translate_cursor_or_txn(
+        shape, literals, schema_map, decimal_columns, datetime_columns, host_vars
+    )
+    if ctrl is not None:
+        return ctrl
+    verb = _leading_verb(shape)
+    if verb == "WITH":
+        return _translate_cte(
+            shape,
+            cleaned,
+            literals,
+            schema_map,
+            decimal_columns,
+            datetime_columns,
+            host_vars,
+        )
     if (m := _SELECT_INTO_RE.match(shape)) is not None:
         select_sql = f"SELECT {text(m.group('select'))} FROM {text(m.group('rest'))}"
-        sql, in_vars = _rewrite_db2_idioms(select_sql, schema_map)
+        sql, in_vars = _rewrite_db2_idioms(
+            select_sql,
+            schema_map,
+            decimal_columns=decimal_columns,
+            datetime_columns=datetime_columns,
+            host_vars=host_vars,
+        )
         return TranslatedSql(
             kind="SELECT_INTO",
             sql=sql,
@@ -741,7 +1461,12 @@ def translate_db2_sql(
         )
     if (m := _SET_HOST_RE.match(shape)) is not None:  # SET :HV = expression
         sql, in_vars = _rewrite_db2_idioms(
-            f"SELECT {text(m.group('expr'))}", schema_map
+            f"SELECT {text(m.group('expr'))}",
+            schema_map,
+            decimal_columns=decimal_columns,
+            datetime_columns=datetime_columns,
+            host_vars=host_vars,
+            allow_bare_alias=False,
         )
         return TranslatedSql(
             kind="SELECT_INTO",
@@ -751,15 +1476,27 @@ def translate_db2_sql(
         )
     if (m := _VALUES_INTO_RE.match(shape)) is not None:
         expr = _strip_outer_parens(m.group("expr"))
-        sql, in_vars = _rewrite_db2_idioms(f"SELECT {text(expr)}", schema_map)
+        sql, in_vars = _rewrite_db2_idioms(
+            f"SELECT {text(expr)}",
+            schema_map,
+            decimal_columns=decimal_columns,
+            datetime_columns=datetime_columns,
+            host_vars=host_vars,
+            allow_bare_alias=False,
+        )
         return TranslatedSql(
             kind="SELECT_INTO",
             sql=sql,
             in_vars=in_vars,
             out_vars=_parse_into_targets(m.group("into")),
         )
-    verb = upper.split(None, 1)[0]
-    sql, in_vars = _rewrite_db2_idioms(cleaned, schema_map)
+    sql, in_vars = _rewrite_db2_idioms(
+        cleaned,
+        schema_map,
+        decimal_columns=decimal_columns,
+        datetime_columns=datetime_columns,
+        host_vars=host_vars,
+    )
     return TranslatedSql(kind=verb, sql=sql, in_vars=in_vars)
 
 
@@ -868,8 +1605,8 @@ def _ebcdic_collation(left: str, right: str) -> int:
     digits (``a001 < A001 < 1001``). Db2 compares two strings padded with
     blanks to one length, so trailing blanks never make them differ
     (``'0001  ' = '0001'``)."""
-    a = ebcdic_text(left.rstrip(" "))
-    b = ebcdic_text(right.rstrip(" "))
+    a = left.rstrip(" ").encode("latin-1", errors="replace").translate(EBCDIC_TABLE)
+    b = right.rstrip(" ").encode("latin-1", errors="replace").translate(EBCDIC_TABLE)
     return (a > b) - (a < b)
 
 
@@ -1069,98 +1806,80 @@ def _limit_check(col: DdlColumn) -> str:
     return ""
 
 
-def _datetime_triggers(
-    table: DdlTable, sqlite_name: str, row_id: str | None
-) -> list[str]:
-    """Triggers that store a date, time or timestamp given in another format
-    Db2 takes (USA ``06/15/2025``, EUR ``15.06.2025``, USA ``01:45 PM``,
-    JIS ``13:45:00``) as its ISO text, as Db2 does: kept as typed, it would
-    sort and compare as text against the ISO values."""
-    out: list[str] = []
-    if row_id is None:
-        return out
-    for col in table.columns:
-        base = col.data_type.upper().split("(", 1)[0].strip()
-        if base not in _DATETIME_CHECKS:
-            continue
-        name = col.name.upper()
-        new = f'NEW."{name}"'
-        iso = f"__LU_ISO_{base}({new})"
-        for event in ("INSERT", f'UPDATE OF "{name}"'):
-            trigger = f"__LU_DT.{sqlite_name}.{name}.{event.split()[0]}"
-            out.append(
-                f'CREATE TRIGGER IF NOT EXISTS "{trigger}" AFTER {event} '
-                f"ON \"{sqlite_name}\" WHEN TYPEOF({new}) = 'text' AND {iso} <> {new} "
-                f'BEGIN UPDATE "{sqlite_name}" SET "{name}" = {iso} '
-                f"WHERE {row_id} = NEW.{row_id}; END"
-            )
-    return out
-
-
-def _char_triggers(table: DdlTable, sqlite_name: str, row_id: str | None) -> list[str]:
-    """Triggers that store a ``CHAR(n)`` value blank-padded to *n*, and a
-    character value cut to its column's length when only blanks are cut, as
-    Db2 keeps them: ``LENGTH(NAME)`` of a CHAR(10) is 10, ``NAME || '*'``
-    has the blanks, and a fixed-length LIKE pattern meets them."""
-    out: list[str] = _datetime_triggers(table, sqlite_name, row_id)
-    for col in table.columns:
-        char = _char_length(col.data_type)
-        if char is None or row_id is None:
-            continue
-        kind, length = char
-        name = col.name.upper()
-        new = f'NEW."{name}"'
-        if kind == "CHAR":
-            fixed = f"SUBSTR({new} || '{' ' * length}', 1, {length})"
-            when = f"TYPEOF({new}) = 'text' AND LENGTH({new}) <> {length}"
-        else:
-            fixed = f"SUBSTR({new}, 1, {length})"
-            when = f"TYPEOF({new}) = 'text' AND LENGTH({new}) > {length}"
-        for event in ("INSERT", f'UPDATE OF "{name}"'):
-            trigger = f"__LU_CHAR.{sqlite_name}.{name}.{event.split()[0]}"
-            out.append(
-                f'CREATE TRIGGER IF NOT EXISTS "{trigger}" AFTER {event} '
-                f'ON "{sqlite_name}" WHEN {when} '
-                f'BEGIN UPDATE "{sqlite_name}" SET "{name}" = {fixed} '
-                f"WHERE {row_id} = NEW.{row_id}; END"
-            )
-    return out
-
-
 #: SQLite's names for a row's own id. A declared column of the same name
 #: hides one, so the triggers use the first the table leaves free.
 _ROW_ID_ALIASES = ("rowid", "_rowid_", "oid")
 
 
-def _decimal_triggers(table: DdlTable, sqlite_name: str) -> list[str]:
-    """Triggers that bring every value written to a fixed-point column to
-    its scale: Db2 cuts the decimals a column has no room for (`BAL * 1.1`
-    has three), and what SQLite computed in floating point itself loses
-    its noise here."""
-    out: list[str] = []
+def _column_norm_rule(col: DdlColumn) -> tuple[str, str, str, bool] | None:
+    """Return ``(col_name, when_cond, set_expr, is_decimal)`` for a column
+    needing post-write DATE/TIME/TIMESTAMP ISO normalization, CHAR/VARCHAR
+    padding/trimming, or DECIMAL scale normalization, or ``None``."""
+    name = col.name.upper()
+    new = f'NEW."{name}"'
+    base = col.data_type.upper().split("(", 1)[0].strip()
+    if base in _DATETIME_CHECKS:
+        iso = f"__LU_ISO_{base}({new})"
+        cond = f"TYPEOF({new}) = 'text' AND {iso} <> {new}"
+        return (
+            name,
+            f"({cond})",
+            f"CASE WHEN {cond} THEN {iso} ELSE {new} END",
+            False,
+        )
+    char = _char_length(col.data_type)
+    if char is not None:
+        kind, length = char
+        if kind == "CHAR":
+            cond = f"TYPEOF({new}) = 'text' AND LENGTH({new}) <> {length}"
+            fixed = f"SUBSTR({new} || '{' ' * length}', 1, {length})"
+        else:
+            cond = f"TYPEOF({new}) = 'text' AND LENGTH({new}) > {length}"
+            fixed = f"SUBSTR({new}, 1, {length})"
+        return (
+            name,
+            f"({cond})",
+            f"CASE WHEN {cond} THEN {fixed} ELSE {new} END",
+            False,
+        )
+    shape = _decimal_shape(col.data_type)
+    if shape is not None:
+        fixed = f"__LU_TO_SCALE({new}, {shape[0]}, {shape[1]})"
+        return name, f"({new} IS NOT {fixed})", fixed, True
+    return None
+
+
+def _table_triggers(table: DdlTable, sqlite_name: str) -> list[str]:
+    """Emit at most two consolidated triggers (``AFTER INSERT`` and
+    ``AFTER UPDATE OF ...``) normalizing all CHAR, VARCHAR, and DECIMAL
+    columns of *table* in a single ``UPDATE``."""
+    rules = [
+        rule for col in table.columns if (rule := _column_norm_rule(col)) is not None
+    ]
+    if not rules:
+        return []
     declared = {col.name.upper() for col in table.columns}
     row_id = next((a for a in _ROW_ID_ALIASES if a.upper() not in declared), None)
-    out += _char_triggers(table, sqlite_name, row_id)
-    for col in table.columns:
-        shape = _decimal_shape(col.data_type)
-        if shape is None:
-            continue
-        if row_id is None:
+    if row_id is None:
+        if any(r[3] for r in rules):
             raise UnsupportedDdl(
                 f"{table.name}: a table with columns named ROWID, _ROWID_ and "
                 "OID leaves the SQLite emulation no way to name one row"
             )
-        name = col.name.upper()
-        fixed = f'__LU_TO_SCALE(NEW."{name}", {shape[0]}, {shape[1]})'
-        for event in ("INSERT", f'UPDATE OF "{name}"'):
-            trigger = f"__LU_DEC.{sqlite_name}.{name}.{event.split()[0]}"
-            out.append(
-                f'CREATE TRIGGER IF NOT EXISTS "{trigger}" AFTER {event} '
-                f'ON "{sqlite_name}" WHEN NEW."{name}" IS NOT {fixed} '
-                f'BEGIN UPDATE "{sqlite_name}" SET "{name}" = {fixed} '
-                f"WHERE {row_id} = NEW.{row_id}; END"
-            )
-    return out
+        return []
+    when = " OR ".join(r[1] for r in rules)
+    sets = ", ".join(f'"{r[0]}" = {r[2]}' for r in rules)
+    update_cols = ", ".join(f'"{r[0]}"' for r in rules)
+    return [
+        f'CREATE TRIGGER IF NOT EXISTS "__LU_NORM.{sqlite_name}.INSERT" '
+        f'AFTER INSERT ON "{sqlite_name}" WHEN {when} '
+        f'BEGIN UPDATE "{sqlite_name}" SET {sets} '
+        f"WHERE {row_id} = NEW.{row_id}; END",
+        f'CREATE TRIGGER IF NOT EXISTS "__LU_NORM.{sqlite_name}.UPDATE" '
+        f'AFTER UPDATE OF {update_cols} ON "{sqlite_name}" WHEN {when} '
+        f'BEGIN UPDATE "{sqlite_name}" SET {sets} '
+        f"WHERE {row_id} = NEW.{row_id}; END",
+    ]
 
 
 def _table_sqlite_name(ddl_name: str, existing: set[str]) -> str:
@@ -1278,17 +1997,22 @@ def _to_scale(value: Any, precision: Any, scale: Any) -> Any:
     return float(cut) + 0.0  # -0.0 + 0.0 is 0.0
 
 
+def _digits_udf(val: Any) -> str | None:
+    if val is None:
+        return None
+    return digits_text(val)
+
+
+def _digits_scaled_udf(val: Any, precision: Any, scale: Any) -> str | None:
+    return digits(val, int(precision), int(scale))
+
+
 def _register_db2_functions(conn: sqlite3.Connection, current_date: str | None) -> None:
     def _value(*args: Any) -> Any:
         for item in args:
             if item is not None:
                 return item
         return None
-
-    def _digits(val: Any) -> str | None:
-        if val is None:
-            return None
-        return re.sub(r"[^0-9]", "", str(val))
 
     def _strip(*args: Any) -> str | None:
         if not args or args[0] is None:
@@ -1310,7 +2034,10 @@ def _register_db2_functions(conn: sqlite3.Connection, current_date: str | None) 
         return pos + 1 if pos >= 0 else 0
 
     conn.create_function("VALUE", -1, _value)
-    conn.create_function("DIGITS", 1, _digits)
+    conn.create_function("DIGITS", 1, _digits_udf)
+    conn.create_function(
+        "__LU_DIGITS_SCALED", 3, _digits_scaled_udf, deterministic=True
+    )
     conn.create_function("STRIP", -1, _strip)
     conn.create_function("LOCATE", -1, _locate)
     conn.create_function("UCASE", 1, lambda s: None if s is None else str(s).upper())
@@ -1334,7 +2061,9 @@ def _register_db2_functions(conn: sqlite3.Connection, current_date: str | None) 
     conn.create_function(
         "__LU_CURRENT_DATE",
         0,
-        lambda: _resolve_clock(current_date).strftime("%Y-%m-%d"),
+        lambda: (
+            f"{(dt := _resolve_clock(current_date)).year:04d}-{dt.month:02d}-{dt.day:02d}"
+        ),
     )
     conn.create_function(
         "__LU_CURRENT_TIME",
@@ -1344,7 +2073,10 @@ def _register_db2_functions(conn: sqlite3.Connection, current_date: str | None) 
     conn.create_function(
         "__LU_CURRENT_TIMESTAMP",
         0,
-        lambda: _resolve_clock(current_date).strftime("%Y-%m-%d-%H.%M.%S.000000"),
+        lambda: (
+            f"{(dt := _resolve_clock(current_date)).year:04d}-{dt.month:02d}-{dt.day:02d}"
+            f"-{dt.hour:02d}.{dt.minute:02d}.{dt.second:02d}.000000"
+        ),
     )
 
 
@@ -1359,6 +2091,7 @@ class _DeclaredCursor:
     sql: str
     in_vars: tuple[tuple[str, str | None], ...]
     with_hold: bool = False
+    raw_sql: str = ""
 
 
 @dataclass
@@ -1369,10 +2102,39 @@ class _OpenCursor:
     with_hold: bool = False
 
 
+def _clear_udf_errors() -> None:
+    """Clear thread-local UDF error flags before running a SQLite statement."""
+    clear_range_error()
+    clear_divide_error()
+    clear_duration_error()
+    clear_datetime_error()
+
+
+def _udf_error_sqlcode(
+    range_err: bool,
+    divide_err: bool,
+    duration_err: bool,
+    datetime_err: bool,
+) -> int | None:
+    if range_err:
+        return SQLCODE_NUMERIC_RANGE  # DECIMAL(x, p, s) with x too big
+    if divide_err:
+        return SQLCODE_DIVIDE_BY_ZERO
+    if duration_err:
+        return SQLCODE_DATETIME_ARITHMETIC
+    if datetime_err:
+        return SQLCODE_DATETIME_INVALID
+    return None
+
+
 def _map_sqlite_error(exc: sqlite3.Error, kind: str, bound: bool = False) -> int:
     """The SQLCODE of a SQLite error; *bound* when the statement sent host
     variables (a value too long or too big from one is -302, from the
     statement's own text -404 / -406)."""
+    range_err = take_range_error()
+    divide_err = take_divide_error()
+    duration_err = take_duration_error()
+    datetime_err = take_datetime_error()
     msg = str(exc).lower()
     if "check constraint failed" in msg:
         limit = _limit_sqlcode(msg, bound)
@@ -1384,12 +2146,10 @@ def _map_sqlite_error(exc: sqlite3.Error, kind: str, bound: bool = False) -> int
         return SQLCODE_FK_DELETE_VIOLATION if kind == "DELETE" else SQLCODE_FK_VIOLATION
     if "not null constraint failed" in msg:
         return SQLCODE_NOT_NULL
-    if "check constraint failed" in msg and _DECIMAL_CHECK_PREFIX.lower() in msg:
-        return SQLCODE_NUMERIC_RANGE
-    if "user-defined function raised exception" in msg and take_range_error():
-        return SQLCODE_NUMERIC_RANGE  # DECIMAL(x, p, s) with x too big
-    if "user-defined function raised exception" in msg and take_divide_error():
-        return SQLCODE_DIVIDE_BY_ZERO
+    if "user-defined function raised exception" in msg:
+        udf_code = _udf_error_sqlcode(range_err, divide_err, duration_err, datetime_err)
+        if udf_code is not None:
+            return udf_code
     if "no such table" in msg:
         return SQLCODE_NO_SUCH_TABLE
     if "no such column" in msg:
@@ -1398,13 +2158,15 @@ def _map_sqlite_error(exc: sqlite3.Error, kind: str, bound: bool = False) -> int
 
 
 def _limit_sqlcode(msg: str, bound: bool) -> int | None:
-    """The SQLCODE of a failed column-limit CHECK (`_limit_check`)."""
+    """The SQLCODE of a failed column-limit CHECK (`_limit_check`, `_decimal_check`)."""
     if _LENGTH_CHECK_PREFIX.lower() in msg:
         return SQLCODE_HOST_VALUE_TOO_LARGE if bound else SQLCODE_STRING_TOO_LONG
     if _INTEGER_CHECK_PREFIX.lower() in msg:
         return SQLCODE_HOST_VALUE_TOO_LARGE if bound else SQLCODE_NUMERIC_RANGE
     if _DATETIME_CHECK_PREFIX.lower() in msg:
         return SQLCODE_DATETIME_INVALID
+    if _DECIMAL_CHECK_PREFIX.lower() in msg:
+        return SQLCODE_NUMERIC_RANGE
     return None
 
 
@@ -1426,6 +2188,66 @@ _AVG_RE = re.compile(
 _QUOTED_TEXT = re.compile(r"('(?:[^']|'')*')")
 
 
+def _split_qual_col(column: str) -> tuple[str, str]:
+    """Split a possibly qualified, possibly double-quoted column reference into
+    ``(qualifier, name)`` (both unquoted and upper-cased)."""
+    text = column.strip()
+    parts: list[str] = []
+    idx = 0
+    while idx < len(text):
+        if text[idx] == '"':
+            end = _skip_quoted(text, idx)
+            parts.append(_unquote_ident(text[idx : end + 1]))
+            idx = end + 1
+            while idx < len(text) and text[idx] in " .":
+                idx += 1
+        else:
+            dot = text.find(".", idx)
+            if dot < 0:
+                parts.append(text[idx:].strip().upper())
+                break
+            parts.append(text[idx:dot].strip().upper())
+            idx = dot + 1
+    if not parts:
+        return "", ""
+    return ("", parts[0]) if len(parts) == 1 else (parts[-2], parts[-1])
+
+
+def _resolve_column_flag_opt(
+    column: str,
+    tables: Mapping[str, str],
+    columns: Mapping[str, Mapping[str, bool]],
+) -> bool | None:
+    """Resolve a boolean column property in *tables*, returning ``None`` when
+    neither qualifier nor column appears in *tables* (e.g. a correlated outer
+    reference)."""
+    qualifier, name = _split_qual_col(column)
+    if not name:
+        return None
+    if qualifier:
+        table = tables.get(qualifier)
+        if table is not None and table in columns:
+            return columns[table].get(name, False)
+        return None
+    found = [
+        columns[t][name] for t in set(tables.values()) if name in columns.get(t, {})
+    ]
+    if not found:
+        return None
+    return len(set(found)) == 1 and found[0]
+
+
+def _resolve_column_flag(
+    column: str,
+    tables: Mapping[str, str],
+    columns: Mapping[str, Mapping[str, bool]],
+) -> bool:
+    """Resolve a boolean column property (integer / decimal / datetime) across
+    *tables* (name or alias -> SQLite table name), handling qualified, aliased,
+    quoted, multi-schema, and CTE-qualified references."""
+    return bool(_resolve_column_flag_opt(column, tables, columns))
+
+
 def _integer_averages(sql: str, columns: Mapping[str, Mapping[str, bool]]) -> str:
     """*sql* with each ``AVG`` of a binary integer column cut to an integer,
     as Db2 types it (the average of 7, 7 and 2 is 5, not 5.33). The column
@@ -1433,20 +2255,10 @@ def _integer_averages(sql: str, columns: Mapping[str, Mapping[str, bool]]) -> st
     (*columns*: table -> column -> is a binary integer); a bare name two of
     them hold, or none, is left alone. A string literal (``'AVG(V)'``) is
     left as it is."""
-    tables = _from_tables(_QUOTED_TEXT.sub("''", sql))
-
-    def _integer(column: str) -> bool:
-        qualifier, _, name = column.rpartition(".")
-        if qualifier:
-            table = tables.get(qualifier, qualifier)
-            return columns.get(table, {}).get(name, False)
-        found = [
-            columns[t][name] for t in set(tables.values()) if name in columns.get(t, {})
-        ]
-        return len(found) == 1 and found[0]
+    tables = _statement_tables(_QUOTED_TEXT.sub("''", sql))
 
     def _cut(match: re.Match[str]) -> str:
-        if not _integer(match.group(2).replace('"', "").upper()):
+        if not _resolve_column_flag(match.group(2), tables, columns):
             return match.group(0)
         return f"CAST({match.group(0)} AS INTEGER)"
 
@@ -1457,34 +2269,975 @@ def _integer_averages(sql: str, columns: Mapping[str, Mapping[str, bool]]) -> st
     )
 
 
-#: A FROM list: up to the clause that ends it.
-_FROM_LIST = re.compile(
-    r"\bFROM\s+(.*?)(?=\bWHERE\b|\bGROUP\b|\bORDER\b|\bHAVING\b|\bUNION\b"
-    r"|\bFETCH\b|\bFOR\b|\bWITH\b|\bEXCEPT\b|\bINTERSECT\b|\bLIMIT\b|[();]|$)",
-    re.IGNORECASE | re.DOTALL,
-)
-_JOIN = re.compile(
-    r"\b(?:NATURAL\s+)?(?:(?:INNER|LEFT|RIGHT|FULL|CROSS)\s+)?(?:OUTER\s+)?JOIN\b",
+_SQL_IDENT_PAT = r'(?:"(?:[^"]|"")+"|[A-Za-z0-9_#@$]+)'
+_FROM_ITEM_TOKEN_RE = re.compile(rf"\(\)|{_SQL_IDENT_PAT}(?:\.{_SQL_IDENT_PAT})?")
+_UPDATE_TABLE_RE = re.compile(
+    rf"\bUPDATE\s+({_SQL_IDENT_PAT}(?:\.{_SQL_IDENT_PAT})?)"
+    rf"(?:\s+(?:AS\s+)?(?!(?:SET|WHERE)\b)({_SQL_IDENT_PAT}))?",
     re.IGNORECASE,
 )
-_ON = re.compile(r"\b(?:ON|USING)\b.*", re.IGNORECASE | re.DOTALL)
+_JOIN = re.compile(
+    r"(?<![A-Za-z0-9_#$@])(?:NATURAL\s+)?(?:(?:INNER|LEFT|RIGHT|FULL|CROSS)\s+)?"
+    r"(?:OUTER\s+)?JOIN(?![A-Za-z0-9_#$@])",
+    re.IGNORECASE,
+)
+_SUBQUERY_START_RE = re.compile(r"\s*(?:SELECT|WITH)\b", re.IGNORECASE)
+_SUBQ_PLACEHOLDER_RE = re.compile(r"__LU_SUBQ_(\d+)__")
+_SET_OP_KW_RE = re.compile(
+    r"(?<![A-Za-z0-9_#$@])(?:UNION|EXCEPT|INTERSECT)(?:\s+(?:ALL|DISTINCT))?"
+    r"(?![A-Za-z0-9_#$@])",
+    re.IGNORECASE,
+)
+_FROM_STOP_KEYWORDS = frozenset(
+    {
+        "WHERE",
+        "GROUP",
+        "ORDER",
+        "HAVING",
+        "UNION",
+        "FETCH",
+        "FOR",
+        "WITH",
+        "EXCEPT",
+        "INTERSECT",
+        "LIMIT",
+        "OFFSET",
+        "SET",
+        "INTO",
+        "VALUES",
+    }
+)
 
 
-def _from_tables(sql: str) -> dict[str, str]:
-    """Name or alias -> table, upper case, of the tables *sql*'s FROM lists
-    read (``FROM B1 A1`` maps both ``A1`` and ``B1`` to ``B1``)."""
+@dataclass(frozen=True)
+class _ColType:
+    """One projected column of a query block in positional order."""
+
+    name: str | None
+    is_dec: bool
+    is_dt: bool
+
+
+@dataclass(frozen=True)
+class _ChildSubquery:
+    """An immediate ``(SELECT ...)`` / ``(WITH ...)`` child of a query block."""
+
+    index: int
+    open_idx: int
+    close_idx: int
+    inner_sql: str
+    param_offset: int
+    q_count: int
+
+    @property
+    def placeholder(self) -> str:
+        return f"__LU_SUBQ_{self.index}__"
+
+
+@dataclass(frozen=True)
+class _BlockContext:
+    """Read-only context threaded through recursive query-block rewrites."""
+
+    literals: list[str]
+    is_datetime_param: Callable[[int], bool] | None
+
+
+@dataclass(frozen=True)
+class _ScopeCols:
+    """Decimal/datetime column maps plus positional projections for CTEs and
+    derived tables in the current query scope."""
+
+    dec: Mapping[str, Mapping[str, bool]]
+    dt: Mapping[str, Mapping[str, bool]]
+    projs: Mapping[str, Sequence[_ColType]] = field(default_factory=dict)
+
+
+def _word_end(text: str, start: int) -> int:
+    idx = start
+    while idx < len(text) and _is_word_char(text[idx]):
+        idx += 1
+    return idx
+
+
+def _collapse_parens(sql: str) -> str:
+    """Replace each depth-0 parenthesized group ``(...)`` with `` () ``,
+    preserving quoted strings/identifiers so depth-0 ``UPDATE`` targets stay
+    intact while subquery and CTE internals are hidden."""
+    out: list[str] = []
+    idx = 0
+    while idx < len(sql):
+        ch = sql[idx]
+        if ch in ("'", '"'):
+            end = _skip_quoted(sql, idx)
+            out.append(sql[idx : end + 1])
+            idx = end + 1
+        elif ch == "(":
+            close = _closing_paren(sql, idx)
+            if close < 0:
+                out.append(sql[idx:])
+                break
+            out.append(" () ")
+            idx = close + 1
+        else:
+            out.append(ch)
+            idx += 1
+    return "".join(out)
+
+
+def _find_depth0_from_stop(sql: str, start: int) -> int:
+    """Index where a depth-0 ``FROM`` clause ends."""
+    idx = start
+    while idx < len(sql):
+        ch = sql[idx]
+        if ch in ("'", '"'):
+            idx = _skip_quoted(sql, idx) + 1
+        elif ch == "(":
+            close = _closing_paren(sql, idx)
+            idx = close + 1 if close >= 0 else len(sql)
+        elif ch in (")", ";"):
+            return idx
+        elif _is_word_char(ch):
+            end = _word_end(sql, idx)
+            if sql[idx:end].upper() in _FROM_STOP_KEYWORDS:
+                return idx
+            idx = end
+        else:
+            idx += 1
+    return len(sql)
+
+
+def _depth0_from_clauses(sql: str) -> list[str]:
+    """Extract uncollapsed depth-0 ``FROM`` clause texts from *sql*."""
+    clauses: list[str] = []
+    idx = 0
+    while idx < len(sql):
+        ch = sql[idx]
+        if ch in ("'", '"'):
+            idx = _skip_quoted(sql, idx) + 1
+        elif ch == "(":
+            close = _closing_paren(sql, idx)
+            idx = close + 1 if close >= 0 else len(sql)
+        elif _keyword_at(sql, idx, "FROM"):
+            stop = _find_depth0_from_stop(sql, idx + 4)
+            clauses.append(sql[idx + 4 : stop].strip())
+            idx = stop
+        else:
+            idx += 1
+    return clauses
+
+
+def _split_depth0_joins(clause: str) -> list[str]:
+    """Split a ``FROM`` clause at depth-0 commas and ``JOIN`` keywords."""
+    items: list[str] = []
+    start = 0
+    idx = 0
+    while idx < len(clause):
+        ch = clause[idx]
+        if ch in ("'", '"'):
+            idx = _skip_quoted(clause, idx) + 1
+        elif ch == "(":
+            close = _closing_paren(clause, idx)
+            idx = close + 1 if close >= 0 else len(clause)
+        elif ch == ",":
+            items.append(clause[start:idx].strip())
+            start = idx = idx + 1
+        elif ch.isalpha() and (m := _JOIN.match(clause, idx)) is not None:
+            items.append(clause[start:idx].strip())
+            start = idx = m.end()
+        else:
+            idx += 1
+    tail = clause[start:].strip()
+    if tail:
+        items.append(tail)
+    return items
+
+
+def _strip_depth0_on_using(item: str) -> str:
+    """Strip any trailing depth-0 ``ON ...`` or ``USING (...)`` from a join item."""
+    idx = 0
+    while idx < len(item):
+        ch = item[idx]
+        if ch in ("'", '"'):
+            idx = _skip_quoted(item, idx) + 1
+        elif ch == "(":
+            close = _closing_paren(item, idx)
+            idx = close + 1 if close >= 0 else len(item)
+        elif _keyword_at(item, idx, "ON") or _keyword_at(item, idx, "USING"):
+            return item[:idx].strip()
+        else:
+            idx += 1
+    return item.strip()
+
+
+def _extract_table_and_alias(item: str) -> tuple[str, str | None] | None:
+    tokens = _FROM_ITEM_TOKEN_RE.findall(item)
+    if not tokens or tokens[0] == "()":
+        return None
+    _, table = _split_qual_col(tokens[0])
+    if not table:
+        return None
+    aliases = [t for t in tokens[1:] if t.upper() != "AS" and t != "()"]
+    alias = _unquote_ident(aliases[0]) if aliases else None
+    return table, alias
+
+
+def _extract_trailing_alias(tail: str) -> str | None:
+    """Extract an optional ``[AS] <alias>`` from *tail* after a ``(...)`` item."""
+    tokens = _FROM_ITEM_TOKEN_RE.findall(tail)
+    aliases = [t for t in tokens if t.upper() != "AS" and t != "()"]
+    return _unquote_ident(aliases[0]) if aliases else None
+
+
+def _collect_paren_from_item(item: str, found: dict[str, str]) -> None:
+    """Handle a parenthesized ``FROM`` item: either a (possibly nested)
+    derived-table placeholder ``((__LU_SUBQ_k__)) [AS] alias`` or a
+    parenthesized ``JOIN`` group."""
+    close = _closing_paren(item, 0)
+    if close <= 0:
+        return
+    inner = item[1:close]
+    unwrapped = _unwrap_outer_parens(inner)
+    if _SUBQ_PLACEHOLDER_RE.fullmatch(unwrapped) is not None:
+        alias = _extract_trailing_alias(item[close + 1 :])
+        found[alias or unwrapped] = unwrapped
+    elif _SUBQUERY_START_RE.match(item, 1) is None:
+        _collect_from_tables(inner, found)
+
+
+def _collect_from_tables(clause: str, found: dict[str, str]) -> None:
+    """Populate *found* (exposed name/alias -> table) from a ``FROM`` clause,
+    recursively unwrapping parenthesized ``JOIN`` groups and derived tables."""
+    for raw in _split_depth0_joins(clause):
+        item = _strip_depth0_on_using(raw)
+        if not item:
+            continue
+        if item.startswith("("):
+            _collect_paren_from_item(item, found)
+            continue
+        parsed = _extract_table_and_alias(item)
+        if parsed is None:
+            continue
+        table, alias = parsed
+        found[alias or table] = table
+
+
+def _scope_tables(sql: str) -> dict[str, str]:
+    """Depth-0 table/alias map of the current query block (unwrapping
+    parenthesized ``JOIN`` groups while ignoring nested subqueries)."""
     found: dict[str, str] = {}
-    for listed in _FROM_LIST.finditer(sql):
-        for item in re.split(r",", _JOIN.sub(",", listed.group(1))):
-            words = [w for w in _ON.sub("", item).replace('"', "").split() if w]
-            if not words:
-                continue
-            table = words[0].upper().rpartition(".")[2]
-            found.setdefault(table, table)
-            alias = [w for w in words[1:] if w.upper() != "AS"]
-            if alias:
-                found[alias[0].upper()] = table
+    for clause in _depth0_from_clauses(sql):
+        _collect_from_tables(clause, found)
+    for match in _UPDATE_TABLE_RE.finditer(_collapse_parens(sql)):
+        _, table = _split_qual_col(match.group(1))
+        if table:
+            if match.group(2):
+                found[_unquote_ident(match.group(2))] = table
+            else:
+                found.setdefault(table, table)
     return found
+
+
+def _statement_tables(sql: str) -> dict[str, str]:
+    """Name or alias -> table, upper case, across depth-0 and nested
+    parenthesized ``FROM`` / ``UPDATE`` clauses (used by ``_integer_averages``)."""
+    found = _scope_tables(sql)
+    idx = 0
+    while idx < len(sql):
+        ch = sql[idx]
+        if ch in ("'", '"'):
+            idx = _skip_quoted(sql, idx) + 1
+            continue
+        if ch == "(":
+            close = _closing_paren(sql, idx)
+            if close < 0:
+                break
+            for key, val in _statement_tables(sql[idx + 1 : close]).items():
+                found.setdefault(key, val)
+            idx = close + 1
+            continue
+        idx += 1
+    return found
+
+
+_CTE_SELECT_HEAD_RE = re.compile(
+    r"^\s*SELECT\s+(?:(?:DISTINCT|ALL)\s+)?", re.IGNORECASE
+)
+_CTE_VALUES_HEAD_RE = re.compile(r"^\s*VALUES(?:\s+|\s*(?=\())", re.IGNORECASE)
+_CTE_PROJ_STOP_KEYWORDS = frozenset({"FROM", "UNION", "EXCEPT", "INTERSECT"})
+_TRAILING_IDENT_RE = re.compile(rf"(?P<ident>{_SQL_IDENT_PAT})\s*$")
+_COL_ONLY_RE = re.compile(rf"^{_SQL_IDENT_PAT}(?:\.{_SQL_IDENT_PAT})*$")
+_NON_ALIAS_KEYWORDS = frozenset(
+    {
+        "END",
+        "NULL",
+        "TRUE",
+        "FALSE",
+        "ASC",
+        "DESC",
+        "AND",
+        "OR",
+        "NOT",
+        "IS",
+        "IN",
+        "BETWEEN",
+        "LIKE",
+        "ELSE",
+        "THEN",
+        "WHEN",
+        "CASE",
+    }
+)
+_PRE_ALIAS_NON_VALUE = frozenset(
+    {
+        "CASE",
+        "WHEN",
+        "THEN",
+        "ELSE",
+        "NOT",
+        "AND",
+        "OR",
+        "IN",
+        "IS",
+        "DISTINCT",
+        "ALL",
+        "BETWEEN",
+        "LIKE",
+    }
+)
+
+
+def _split_depth0_commas(text: str) -> list[str]:
+    items: list[str] = []
+    start = 0
+    idx = 0
+    while idx < len(text):
+        ch = text[idx]
+        if ch in ("'", '"'):
+            idx = _skip_quoted(text, idx) + 1
+            continue
+        if ch == "(":
+            close = _closing_paren(text, idx)
+            idx = close + 1 if close >= 0 else len(text)
+            continue
+        if ch == ",":
+            items.append(text[start:idx].strip())
+            start = idx + 1
+        idx += 1
+    tail = text[start:].strip()
+    if tail:
+        items.append(tail)
+    return items
+
+
+def _find_depth0_select_end(body: str, start: int) -> int:
+    idx = start
+    while idx < len(body):
+        ch = body[idx]
+        if ch in ("'", '"'):
+            idx = _skip_quoted(body, idx) + 1
+            continue
+        if ch == "(":
+            close = _closing_paren(body, idx)
+            idx = close + 1 if close >= 0 else len(body)
+            continue
+        if any(_keyword_at(body, idx, kw) for kw in _CTE_PROJ_STOP_KEYWORDS):
+            return idx
+        idx += 1
+    return len(body)
+
+
+def _find_trailing_depth0_as(item: str) -> tuple[str, str] | None:
+    """If *item* ends with a depth-0 ``AS <ident>``, return ``(expr, alias)``."""
+    last_as: int | None = None
+    idx = 0
+    while idx < len(item):
+        ch = item[idx]
+        if ch in ("'", '"'):
+            idx = _skip_quoted(item, idx) + 1
+            continue
+        if ch == "(":
+            close = _closing_paren(item, idx)
+            idx = close + 1 if close >= 0 else len(item)
+            continue
+        if _keyword_at(item, idx, "AS"):
+            last_as = idx
+            idx += 2
+            continue
+        idx += 1
+    if last_as is None:
+        return None
+    tail = item[last_as + 2 :].strip()
+    if re.fullmatch(_SQL_IDENT_PAT, tail):
+        return item[:last_as].strip(), _unquote_ident(tail)
+    return None
+
+
+def _split_projection_alias(item: str) -> tuple[str, str | None]:
+    """Split a SELECT projection item into ``(expr, output_col_name)``."""
+    text = item.strip()
+    as_split = _find_trailing_depth0_as(text)
+    if as_split is not None:
+        return as_split
+    m = _TRAILING_IDENT_RE.search(text)
+    if m is not None and m.start() > 0 and text[m.start() - 1].isspace():
+        expr_part = text[: m.start()].rstrip()
+        raw_alias = m.group("ident")
+        alias = _unquote_ident(raw_alias)
+        prev_word = expr_part.rsplit(None, 1)[-1].upper() if expr_part else ""
+        if (
+            expr_part
+            and (expr_part[-1] in ')"?' or _is_word_char(expr_part[-1]))
+            and prev_word not in _PRE_ALIAS_NON_VALUE
+            and (raw_alias.startswith('"') or alias not in _NON_ALIAS_KEYWORDS)
+        ):
+            return expr_part, alias
+    if _COL_ONLY_RE.match(text) and not text.startswith("__LU_"):
+        _, col = _split_qual_col(text)
+        return text, col or None
+    return text, None
+
+
+def _find_child_subqueries(sql: str, param_offset: int) -> list[_ChildSubquery]:
+    """Find immediate ``(SELECT ...)`` / ``(WITH ...)`` child subqueries at
+    any non-subquery parenthesis depth, recording exact ``?`` offsets."""
+    children: list[_ChildSubquery] = []
+    param_cursor = param_offset
+    idx = 0
+    while idx < len(sql):
+        ch = sql[idx]
+        if ch in ("'", '"'):
+            idx = _skip_quoted(sql, idx) + 1
+            continue
+        if ch == "?":
+            param_cursor += 1
+            idx += 1
+            continue
+        if ch == "(" and _SUBQUERY_START_RE.match(sql, idx + 1) is not None:
+            close = _closing_paren(sql, idx)
+            if close > idx:
+                inner = sql[idx + 1 : close]
+                q_count = count_unquoted_params(inner)
+                children.append(
+                    _ChildSubquery(
+                        index=len(children),
+                        open_idx=idx,
+                        close_idx=close,
+                        inner_sql=inner,
+                        param_offset=param_cursor,
+                        q_count=q_count,
+                    )
+                )
+                param_cursor += q_count
+                idx = close + 1
+                continue
+        idx += 1
+    return children
+
+
+def _mask_child_subqueries(sql: str, children: Sequence[_ChildSubquery]) -> str:
+    """Replace each child subquery span with its ``__LU_SUBQ_i__`` token."""
+    if not children:
+        return sql
+    parts: list[str] = []
+    cursor = 0
+    for child in children:
+        parts.append(sql[cursor : child.open_idx])
+        parts.append(child.placeholder)
+        cursor = child.close_idx + 1
+    parts.append(sql[cursor:])
+    return "".join(parts)
+
+
+def _unmask_subqueries(sql: str, rewritten: Mapping[int, str]) -> str:
+    """Replace ``__LU_SUBQ_i__`` placeholders with ``(<rewritten[i]>)`` in one pass."""
+    if not rewritten:
+        return sql
+    return _SUBQ_PLACEHOLDER_RE.sub(
+        lambda m: (
+            f"({rewritten[idx]})"
+            if (idx := int(m.group(1))) in rewritten
+            else m.group(0)
+        ),
+        sql,
+    )
+
+
+def _count_masked_params(text: str, subq_params: Mapping[int, int]) -> int:
+    """Count ``?`` in *text* outside quotes, including those inside ``__LU_SUBQ_i__``."""
+    count = count_unquoted_params(text)
+    if subq_params and "__LU_SUBQ_" in text:
+        for match in _SUBQ_PLACEHOLDER_RE.finditer(text):
+            count += subq_params.get(int(match.group(1)), 0)
+    return count
+
+
+def _split_depth0_set_ops(sql: str) -> list[tuple[str, str]] | None:
+    """Split *sql* at depth-0 ``UNION``/``EXCEPT``/``INTERSECT`` operators
+    into ``[(sep_before, branch_sql), ...]``, or ``None`` if single branch."""
+    branches: list[tuple[str, str]] = []
+    prev_sep = ""
+    start = 0
+    idx = 0
+    while idx < len(sql):
+        ch = sql[idx]
+        if ch in ("'", '"'):
+            idx = _skip_quoted(sql, idx) + 1
+        elif ch == "(":
+            close = _closing_paren(sql, idx)
+            idx = close + 1 if close >= 0 else len(sql)
+        elif ch.isalpha() and (m := _SET_OP_KW_RE.match(sql, idx)) is not None:
+            branches.append((prev_sep, sql[start:idx]))
+            prev_sep = m.group(0)
+            start = idx = m.end()
+        else:
+            idx += 1
+    if not branches:
+        return None
+    branches.append((prev_sep, sql[start:]))
+    return branches
+
+
+def _table_col_types(table: str, cols: _ScopeCols) -> list[_ColType]:
+    """Return ordered projected column types for one table/CTE/derived table."""
+    if table in cols.projs:
+        return list(cols.projs[table])
+    dec_t = cols.dec.get(table, {})
+    dt_t = cols.dt.get(table, {})
+    return [
+        _ColType(name=col, is_dec=dec_t.get(col, False), is_dt=dt_t.get(col, False))
+        for col in dict.fromkeys((*dec_t, *dt_t))
+    ]
+
+
+def _expand_star_projections(
+    expr: str,
+    tables: Mapping[str, str],
+    cols: _ScopeCols,
+) -> list[_ColType]:
+    """Expand ``*`` or ``qual.*`` into ordered ``_ColType`` entries,
+    preserving repeated tables in self-joins."""
+    if expr == "*":
+        out: list[_ColType] = []
+        for table in tables.values():
+            out.extend(_table_col_types(table, cols))
+        return out
+    qual = _unquote_ident(expr[:-2].strip())
+    table = tables.get(qual, qual)
+    return _table_col_types(table, cols)
+
+
+def _apply_col_names(
+    projections: Sequence[_ColType], col_names: tuple[str, ...]
+) -> list[_ColType]:
+    """Override projection names positionally with an explicit CTE column list."""
+    if not col_names:
+        return list(projections)
+    out: list[_ColType] = []
+    for idx, col in enumerate(projections):
+        name = col_names[idx] if idx < len(col_names) else col.name
+        out.append(_ColType(name=name, is_dec=col.is_dec, is_dt=col.is_dt))
+    return out
+
+
+def _merge_branch_projections(
+    base: Sequence[_ColType], other: Sequence[_ColType]
+) -> list[_ColType]:
+    """Positionally OR-merge decimal/datetime flags across set-op branches."""
+    out: list[_ColType] = []
+    for idx, col in enumerate(base):
+        if idx < len(other):
+            out.append(
+                _ColType(
+                    name=col.name,
+                    is_dec=col.is_dec or other[idx].is_dec,
+                    is_dt=col.is_dt or other[idx].is_dt,
+                )
+            )
+        else:
+            out.append(col)
+    return out
+
+
+def _projections_to_maps(
+    projections: Sequence[_ColType],
+) -> tuple[dict[str, bool], dict[str, bool]]:
+    """Convert named projections into ordered ``(dec_map, dt_map)`` dicts."""
+    dec_map: dict[str, bool] = {}
+    dt_map: dict[str, bool] = {}
+    for col in projections:
+        if col.name is not None:
+            dec_map[col.name] = col.is_dec
+            dt_map[col.name] = col.is_dt
+    return dec_map, dt_map
+
+
+def _make_block_checker(
+    tables: Mapping[str, str],
+    columns: Mapping[str, Mapping[str, bool]],
+    scalar_flags: Mapping[str, bool] | None = None,
+    fallback: Callable[[str], bool] | None = None,
+) -> Callable[[str], bool]:
+    """Build a column-flag checker for one query block with optional scalar
+    subquery flags and immediate-parent fallback."""
+
+    def _check(col: str) -> bool:
+        if col.startswith("__LU_SUBQ_"):
+            return bool(scalar_flags and scalar_flags.get(col, False))
+        hit = _resolve_column_flag_opt(col, tables, columns)
+        if hit is not None:
+            return hit
+        return bool(fallback and fallback(col))
+
+    return _check
+
+
+def _infer_values_row(
+    row_exprs: Sequence[str],
+    dec_checker: Callable[[str], bool],
+    dt_checker: Callable[[str], bool],
+    ctx: _BlockContext,
+    subq_params: Mapping[int, int],
+    param_cursor: int,
+) -> tuple[list[_ColType], int]:
+    row_proj: list[_ColType] = []
+    for expr in row_exprs:
+        is_dec = is_decimal_expression(expr, is_decimal_column=dec_checker)
+        is_dt = is_datetime_expression(
+            expr,
+            ctx.literals,
+            is_datetime_column=dt_checker,
+            is_datetime_param=ctx.is_datetime_param,
+            param_index=param_cursor,
+            subq_params=subq_params,
+        )
+        row_proj.append(_ColType(name=None, is_dec=is_dec, is_dt=is_dt))
+        param_cursor += _count_masked_params(expr, subq_params)
+    return row_proj, param_cursor
+
+
+def _infer_values_projections(
+    rest: str,
+    dec_checker: Callable[[str], bool],
+    dt_checker: Callable[[str], bool],
+    ctx: _BlockContext,
+    subq_params: Mapping[int, int],
+    param_offset: int,
+) -> list[_ColType]:
+    """Infer ordered column types from a ``VALUES (...), (...)`` block."""
+    merged: list[_ColType] = []
+    param_cursor = param_offset
+    for raw_row in _split_depth0_commas(rest):
+        row_item = raw_row.strip()
+        if not row_item:
+            continue
+        if row_item.startswith("(") and (close := _closing_paren(row_item, 0)) > 0:
+            row_exprs = _split_depth0_commas(row_item[1:close])
+        else:
+            row_exprs = [row_item]
+        row_proj, param_cursor = _infer_values_row(
+            row_exprs, dec_checker, dt_checker, ctx, subq_params, param_cursor
+        )
+        merged = row_proj if not merged else _merge_branch_projections(merged, row_proj)
+    return merged
+
+
+def _infer_block_projections(
+    masked_rewritten: str,
+    tables: Mapping[str, str],
+    cols: _ScopeCols,
+    dec_checker: Callable[[str], bool],
+    dt_checker: Callable[[str], bool],
+    ctx: _BlockContext,
+    subq_params: Mapping[int, int],
+    param_offset: int,
+) -> list[_ColType]:
+    """Infer ordered column types for a post-rewrite, child-masked SELECT or
+    VALUES block."""
+    if (vhead := _CTE_VALUES_HEAD_RE.match(masked_rewritten)) is not None:
+        return _infer_values_projections(
+            masked_rewritten[vhead.end() :],
+            dec_checker,
+            dt_checker,
+            ctx,
+            subq_params,
+            param_offset,
+        )
+    head = _CTE_SELECT_HEAD_RE.match(masked_rewritten)
+    if head is None:
+        return []
+    end = _find_depth0_select_end(masked_rewritten, head.end())
+    projections: list[_ColType] = []
+    param_cursor = param_offset
+    for raw in _split_depth0_commas(masked_rewritten[head.end() : end]):
+        item = raw.strip()
+        if item == "*" or item.endswith(".*"):
+            projections.extend(_expand_star_projections(item, tables, cols))
+        else:
+            expr, alias = _split_projection_alias(item)
+            is_dec = is_decimal_expression(expr, is_decimal_column=dec_checker)
+            is_dt = is_datetime_expression(
+                expr,
+                ctx.literals,
+                is_datetime_column=dt_checker,
+                is_datetime_param=ctx.is_datetime_param,
+                param_index=param_cursor,
+                subq_params=subq_params,
+            )
+            projections.append(_ColType(name=alias, is_dec=is_dec, is_dt=is_dt))
+        param_cursor += _count_masked_params(item, subq_params)
+    return projections
+
+
+def _rewrite_single_block(
+    masked: str,
+    ctx: _BlockContext,
+    cols: _ScopeCols,
+    *,
+    parent_dec: Callable[[str], bool] | None,
+    parent_dt: Callable[[str], bool] | None,
+    allow_bare_alias: bool,
+    param_offset: int,
+) -> tuple[str, list[_ColType]]:
+    children = _find_child_subqueries(masked, param_offset)
+    skeleton = _mask_child_subqueries(masked, children)
+    tables = _scope_tables(skeleton)
+    table_targets = set(tables.values())
+    local_dec: dict[str, Mapping[str, bool]] = dict(cols.dec)
+    local_dt: dict[str, Mapping[str, bool]] = dict(cols.dt)
+    local_projs: dict[str, Sequence[_ColType]] = dict(cols.projs)
+    rewritten_children: dict[int, str] = {}
+    for child in children:
+        if child.placeholder not in table_targets:
+            continue
+        sub_sql, sub_proj = _rewrite_query_block(
+            child.inner_sql,
+            ctx,
+            _ScopeCols(local_dec, local_dt, local_projs),
+            parent_dec=parent_dec,
+            parent_dt=parent_dt,
+            allow_bare_alias=True,
+            param_offset=child.param_offset,
+        )
+        rewritten_children[child.index] = sub_sql
+        local_dec[child.placeholder], local_dt[child.placeholder] = (
+            _projections_to_maps(sub_proj)
+        )
+        local_projs[child.placeholder] = sub_proj
+    local_cols = _ScopeCols(local_dec, local_dt, local_projs)
+    child_dec = _make_block_checker(tables, local_dec, fallback=parent_dec)
+    child_dt = _make_block_checker(tables, local_dt, fallback=parent_dt)
+    scalar_dec: dict[str, bool] = {}
+    scalar_dt: dict[str, bool] = {}
+    for child in children:
+        if child.index in rewritten_children:
+            continue
+        sub_sql, sub_proj = _rewrite_query_block(
+            child.inner_sql,
+            ctx,
+            local_cols,
+            parent_dec=child_dec,
+            parent_dt=child_dt,
+            allow_bare_alias=True,
+            param_offset=child.param_offset,
+        )
+        rewritten_children[child.index] = sub_sql
+        scalar_dec[child.placeholder] = bool(sub_proj and sub_proj[0].is_dec)
+        scalar_dt[child.placeholder] = bool(sub_proj and sub_proj[0].is_dt)
+    dec_checker = _make_block_checker(tables, local_dec, scalar_dec, parent_dec)
+    dt_checker = _make_block_checker(tables, local_dt, scalar_dt, parent_dt)
+    subq_params = {child.index: child.q_count for child in children}
+    rewritten = rewrite_durations(
+        skeleton,
+        ctx.literals,
+        is_datetime_column=dt_checker,
+        is_datetime_param=ctx.is_datetime_param,
+        allow_bare_alias=allow_bare_alias,
+        param_offset=param_offset,
+        subq_params=subq_params,
+    )
+    rewritten = rewrite_arithmetic(rewritten, is_decimal_column=dec_checker)
+    projections = _infer_block_projections(
+        rewritten,
+        tables,
+        local_cols,
+        dec_checker,
+        dt_checker,
+        ctx,
+        subq_params,
+        param_offset,
+    )
+    return _unmask_subqueries(rewritten, rewritten_children), projections
+
+
+def _rewrite_set_op_block(
+    branches: Sequence[tuple[str, str]],
+    ctx: _BlockContext,
+    cols: _ScopeCols,
+    *,
+    parent_dec: Callable[[str], bool] | None,
+    parent_dt: Callable[[str], bool] | None,
+    param_offset: int,
+    cte_self_name: str | None,
+    cte_col_names: tuple[str, ...],
+) -> tuple[str, list[_ColType]]:
+    branch_dec: dict[str, Mapping[str, bool]] = dict(cols.dec)
+    branch_dt: dict[str, Mapping[str, bool]] = dict(cols.dt)
+    branch_projs: dict[str, Sequence[_ColType]] = dict(cols.projs)
+    parts: list[str] = []
+    merged: list[_ColType] = []
+    param_cursor = param_offset
+    for idx, (sep, branch_sql) in enumerate(branches):
+        rewritten, proj = _rewrite_query_block(
+            branch_sql,
+            ctx,
+            _ScopeCols(branch_dec, branch_dt, branch_projs),
+            parent_dec=parent_dec,
+            parent_dt=parent_dt,
+            allow_bare_alias=True,
+            param_offset=param_cursor,
+        )
+        parts.append(f"{sep}{rewritten}")
+        param_cursor += count_unquoted_params(branch_sql)
+        if idx == 0:
+            merged = _apply_col_names(proj, cte_col_names)
+        else:
+            merged = _merge_branch_projections(merged, proj)
+        if cte_self_name is not None:
+            branch_dec[cte_self_name], branch_dt[cte_self_name] = _projections_to_maps(
+                merged
+            )
+            branch_projs[cte_self_name] = merged
+    return "".join(parts), merged
+
+
+def _rewrite_with_block(
+    masked: str,
+    cte_defs: Sequence[_CteDef],
+    main_start: int,
+    ctx: _BlockContext,
+    cols: _ScopeCols,
+    *,
+    parent_dec: Callable[[str], bool] | None,
+    parent_dt: Callable[[str], bool] | None,
+    allow_bare_alias: bool,
+    param_offset: int,
+    cte_self_name: str | None = None,
+    cte_col_names: tuple[str, ...] = (),
+) -> tuple[str, list[_ColType]]:
+    aug_dec: dict[str, Mapping[str, bool]] = dict(cols.dec)
+    aug_dt: dict[str, Mapping[str, bool]] = dict(cols.dt)
+    aug_projs: dict[str, Sequence[_ColType]] = dict(cols.projs)
+    out: list[str] = []
+    cursor = 0
+    param_cursor = param_offset
+    for cte in cte_defs:
+        prefix = masked[cursor : cte.body_start]
+        out.append(prefix)
+        param_cursor += count_unquoted_params(prefix)
+        body = masked[cte.body_start : cte.body_end]
+        rewritten_body, cte_proj = _rewrite_query_block(
+            body,
+            ctx,
+            _ScopeCols(aug_dec, aug_dt, aug_projs),
+            parent_dec=parent_dec,
+            parent_dt=parent_dt,
+            allow_bare_alias=True,
+            param_offset=param_cursor,
+            cte_self_name=cte.name,
+            cte_col_names=cte.col_names,
+        )
+        aug_dec[cte.name], aug_dt[cte.name] = _projections_to_maps(cte_proj)
+        aug_projs[cte.name] = cte_proj
+        out.append(rewritten_body)
+        param_cursor += count_unquoted_params(body)
+        cursor = cte.body_end
+    between = masked[cursor:main_start]
+    out.append(between)
+    param_cursor += count_unquoted_params(between)
+    main_sql, main_proj = _rewrite_query_block(
+        masked[main_start:],
+        ctx,
+        _ScopeCols(aug_dec, aug_dt, aug_projs),
+        parent_dec=parent_dec,
+        parent_dt=parent_dt,
+        allow_bare_alias=allow_bare_alias,
+        param_offset=param_cursor,
+        cte_self_name=cte_self_name,
+        cte_col_names=cte_col_names,
+    )
+    out.append(main_sql)
+    return "".join(out), main_proj
+
+
+def _rewrite_query_block(
+    masked: str,
+    ctx: _BlockContext,
+    cols: _ScopeCols,
+    *,
+    parent_dec: Callable[[str], bool] | None = None,
+    parent_dt: Callable[[str], bool] | None = None,
+    allow_bare_alias: bool = True,
+    param_offset: int = 0,
+    cte_self_name: str | None = None,
+    cte_col_names: tuple[str, ...] = (),
+) -> tuple[str, list[_ColType]]:
+    if (parsed := _parse_cte_definitions(masked)) is not None:
+        return _rewrite_with_block(
+            masked,
+            parsed[0],
+            parsed[1],
+            ctx,
+            cols,
+            parent_dec=parent_dec,
+            parent_dt=parent_dt,
+            allow_bare_alias=allow_bare_alias,
+            param_offset=param_offset,
+            cte_self_name=cte_self_name,
+            cte_col_names=cte_col_names,
+        )
+    if (branches := _split_depth0_set_ops(masked)) is not None:
+        return _rewrite_set_op_block(
+            branches,
+            ctx,
+            cols,
+            parent_dec=parent_dec,
+            parent_dt=parent_dt,
+            param_offset=param_offset,
+            cte_self_name=cte_self_name,
+            cte_col_names=cte_col_names,
+        )
+    rewritten, proj = _rewrite_single_block(
+        masked,
+        ctx,
+        cols,
+        parent_dec=parent_dec,
+        parent_dt=parent_dt,
+        allow_bare_alias=allow_bare_alias,
+        param_offset=param_offset,
+    )
+    return rewritten, _apply_col_names(proj, cte_col_names)
+
+
+def _rewrite_durations_and_arithmetic(
+    masked: str,
+    literals: list[str],
+    *,
+    decimal_columns: Mapping[str, Mapping[str, bool]] | None = None,
+    datetime_columns: Mapping[str, Mapping[str, bool]] | None = None,
+    is_datetime_param: Callable[[int], bool] | None = None,
+    allow_bare_alias: bool = True,
+    param_offset: int = 0,
+) -> str:
+    ctx = _BlockContext(literals=literals, is_datetime_param=is_datetime_param)
+    cols = _ScopeCols(decimal_columns or {}, datetime_columns or {})
+    rewritten, _ = _rewrite_query_block(
+        masked,
+        ctx,
+        cols,
+        allow_bare_alias=allow_bare_alias,
+        param_offset=param_offset,
+    )
+    return rewritten
 
 
 def _format_cell(value: Any) -> str:
@@ -1523,8 +3276,8 @@ _QUOTED = re.compile(r"'(?:[^']|'')*'")
 _COLUMN = r'"?([A-Z0-9_#@$]+)"?'
 _OP = r"(?:=|<>|!=|\^=|<=|>=|<|>)"
 _BEFORE_PARAM = re.compile(
-    rf"{_COLUMN}\s*{_OP}\s*$"
-    rf"|{_COLUMN}\s+(?:NOT\s+)?BETWEEN\s+(?:\?(?:\s+COLLATE\s+\w+)?\s+AND\s+)?$",
+    rf"{_COLUMN}(?:\s+COLLATE\s+\w+)?\s*{_OP}\s*$"
+    rf"|{_COLUMN}(?:\s+COLLATE\s+\w+)?\s+(?:NOT\s+)?BETWEEN\s+(?:\?(?:\s+COLLATE\s+\w+)?\s+AND\s+)?$",
     re.I,
 )
 _AFTER_PARAM = re.compile(rf"^(?:\s+COLLATE\s+\w+)?\s*{_OP}\s*{_COLUMN}", re.I)
@@ -1580,7 +3333,8 @@ def _values_list(text: str) -> list[str]:
 #: ``'06/15/2025' < D``, ``D BETWEEN '...' AND '...'`` (the translation may
 #: have put ``COLLATE EBCDIC`` after each literal).
 _LITERAL_AFTER = re.compile(
-    rf"{_COLUMN}(\s*{_OP}\s*|\s+(?:NOT\s+)?BETWEEN\s+)'((?:[^']|'')*)'"
+    rf"{_COLUMN}((?:\s+COLLATE\s+\w+)?\s*{_OP}\s*"
+    rf"|(?:\s+COLLATE\s+\w+)?\s+(?:NOT\s+)?BETWEEN\s+)'((?:[^']|'')*)'"
     rf"(?:((?:\s+COLLATE\s+\w+)?\s+AND\s+)'((?:[^']|'')*)')?",
     re.I,
 )
@@ -1624,7 +3378,7 @@ def _defined_names(sql: str) -> _Derived:
     named = _DELIMITED_NAME.sub(_flat_name, plain)
     renames: list[tuple[str, set[str], tuple[int, int]]] = []
     for m in _CTE_COLUMNS.finditer(named):
-        body = (m.end(), _closing_paren(named, m.end()))
+        body = (m.end(), _end_of_paren_body(named, m.end()))
         renamed = _renamed_cte_columns(m[2], named[m.end() :])
         renames.append((m[1].upper(), renamed, body))
     for cte, renamed, body in renames:
@@ -1676,7 +3430,7 @@ def _reads_table(body: str, table: str) -> bool:
     return False
 
 
-def _closing_paren(text: str, start: int) -> int:
+def _end_of_paren_body(text: str, start: int) -> int:
     """Where the parenthesis open just before *start* closes (the end of
     *text* when it never does)."""
     depth = 0
@@ -1904,17 +3658,138 @@ class _Sink:
     indicators: dict[str, int]
 
 
+_SAVEPOINT_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_MAX_DIFF_ROWS = 5
+
+
+def _validate_savepoint_name(name: str) -> str:
+    if not _SAVEPOINT_NAME_RE.match(name):
+        raise ValueError(f"invalid savepoint name {name!r}")
+    return name
+
+
+def _json_safe_cell(value: Any) -> Any:
+    """Convert one SQLite cell value into a deterministic JSON-safe value."""
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value).hex()
+    return str(value)
+
+
+def _cell_sort_key(value: Any) -> tuple[int, Any]:
+    """Total order across heterogeneous JSON-safe SQLite cell values."""
+    if value is None:
+        return (0, "")
+    if isinstance(value, bool):
+        return (1, int(value))
+    if isinstance(value, (int, float)):
+        return (2, Decimal(str(value)))
+    if isinstance(value, str):
+        return (3, value)
+    return (4, str(value))
+
+
+def _row_sort_key(
+    row: Mapping[str, Any], primary_key: Sequence[str]
+) -> tuple[tuple[int, Any], ...]:
+    """Deterministic sort key: primary key columns first, then all columns."""
+    pk_part = tuple(_cell_sort_key(row.get(col)) for col in primary_key)
+    all_part = tuple(_cell_sort_key(row[col]) for col in sorted(row))
+    return pk_part + all_part
+
+
+def _normalize_snapshot_rows(
+    rows: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    return [{str(k): _json_safe_cell(v) for k, v in row.items()} for row in rows]
+
+
+def _format_row_diff(
+    index: int, actual_row: Mapping[str, Any], expected_row: Mapping[str, Any]
+) -> str:
+    cols = list(dict.fromkeys([*expected_row.keys(), *actual_row.keys()]))
+    changes = [
+        f"{col} expected {expected_row.get(col)!r}, got {actual_row.get(col)!r}"
+        for col in cols
+        if expected_row.get(col) != actual_row.get(col)
+        or (col in expected_row) != (col in actual_row)
+    ]
+    summary = ", ".join(changes[:4])
+    if len(changes) > 4:
+        summary += f" (+{len(changes) - 4} more cols)"
+    return f"row {index}: {summary}"
+
+
+def _diff_row_entries(
+    actual_rows: Sequence[Mapping[str, Any]],
+    expected_rows: Sequence[Mapping[str, Any]],
+) -> list[str]:
+    parts: list[str] = []
+    common = min(len(actual_rows), len(expected_rows))
+    for idx in range(common):
+        if actual_rows[idx] != expected_rows[idx]:
+            parts.append(
+                _format_row_diff(idx + 1, actual_rows[idx], expected_rows[idx])
+            )
+            if len(parts) >= _MAX_DIFF_ROWS:
+                return parts
+    if len(actual_rows) > common:
+        parts.append(
+            f"extra row {common + 1}: {json.dumps(actual_rows[common], sort_keys=True)}"
+        )
+    elif len(expected_rows) > common:
+        parts.append(
+            f"missing row {common + 1}: "
+            f"{json.dumps(expected_rows[common], sort_keys=True)}"
+        )
+    return parts
+
+
+def diff_table_snapshots(
+    actual: Sequence[Mapping[str, Any]],
+    expected: Sequence[Mapping[str, Any]],
+    *,
+    table: str = "",
+) -> str | None:
+    """Compare two deterministic table snapshots.
+
+    Returns ``None`` when identical, else a concise human-readable diff
+    describing row count differences and the first differing/added/removed rows.
+    """
+    actual_rows = _normalize_snapshot_rows(actual)
+    expected_rows = _normalize_snapshot_rows(expected)
+    if actual_rows == expected_rows:
+        return None
+    parts: list[str] = []
+    if len(actual_rows) != len(expected_rows):
+        parts.append(
+            f"expected {len(expected_rows)} row(s), got {len(actual_rows)} row(s)"
+        )
+    parts.extend(_diff_row_entries(actual_rows, expected_rows))
+    prefix = f"table {table}: " if table else ""
+    return prefix + "; ".join(parts)
+
+
 class Db2SqliteEngine:
-    """Isolated SQLite-backed DB2 execution engine for one test case or job."""
+    """SQLite-backed DB2 execution engine for a test case or persistent batch job."""
 
     def __init__(
         self,
-        db_path: str | Path = ":memory:",
+        db_path: str | Path | None = ":memory:",
         *,
         current_date: str | None = None,
     ) -> None:
-        self._conn = sqlite3.connect(str(db_path), isolation_level=None)
-        self._conn.execute("PRAGMA foreign_keys = ON")
+        resolved: str | Path = ":memory:" if db_path is None else db_path
+        resolved_str = str(resolved)
+        if resolved_str != ":memory:" and not resolved_str.startswith("file:"):
+            Path(resolved).parent.mkdir(parents=True, exist_ok=True)
+        self.db_path: str | Path = resolved
+        self._conn = sqlite3.connect(resolved_str, isolation_level=None)
+        self._closed = False
+        self._exec("PRAGMA foreign_keys = ON")
         self._conn.create_collation("EBCDIC", _ebcdic_collation)
         # Db2's LIKE matches case as written; SQLite's own ignores ASCII case
         self._conn.create_function("like", 2, _db2_like, deterministic=True)
@@ -1922,6 +3797,14 @@ class Db2SqliteEngine:
         _register_db2_functions(self._conn, current_date)
         self._conn.create_function("__LU_DIGITS", 2, self._digits)
         self.schema_map: dict[str, str] = {}
+        #: Canonical DB2 table name (uppercase) -> SQLite table name.
+        self._tables: dict[str, str] = {}
+        #: SQLite table name (uppercase) -> canonical DB2 table name.
+        self._sqlite_to_table: dict[str, str] = {}
+        #: SQLite table name (uppercase) -> primary key columns (uppercase).
+        self._primary_keys: dict[str, tuple[str, ...]] = {}
+        #: System tables created by the emulator (excluded from user snapshots).
+        self._system_tables: set[str] = set()
         #: Fixed-point and integer columns -> (whole digits, decimals).
         self._column_shapes: dict[str, tuple[int, int]] = {}
         #: Column names two tables declare with different shapes: DIGITS
@@ -1929,21 +3812,85 @@ class Db2SqliteEngine:
         self._ambiguous_columns: set[str] = set()
         #: column name -> ``date`` / ``time`` / ``timestamp`` when every
         #: table's column of that name has that type (None: they differ)
-        self._datetime_columns: dict[str, str | None] = {}
+        self._datetime_kinds: dict[str, str | None] = {}
         #: column name -> SMALLINT / INTEGER in every table that has one
         self._column_types: dict[str, bool] = {}
         self._int32_cache: frozenset[str] | None = None
-        #: Table (its full, short and SQLite names) -> column -> whether it
-        #: is SMALLINT / INTEGER / BIGINT: Db2's AVG of one is an integer.
+        #: Table (SQLite name) -> column -> whether it is SMALLINT / INTEGER /
+        #: BIGINT (Db2's AVG of one is an integer).
         self._integer_columns: dict[str, dict[str, bool]] = {}
+        #: Table (SQLite name) -> column -> whether it is DECIMAL / NUMERIC
+        #: (so ``DECIMAL(p, 0) / n`` performs decimal division via ``__LU_DDIV``).
+        self._decimal_columns: dict[str, dict[str, bool]] = {}
+        #: Table (SQLite name) -> column -> whether it is DATE / TIME / TIMESTAMP
+        #: (for distinguishing duration arithmetic from bare SELECT aliases).
+        self._datetime_columns: dict[str, dict[str, bool]] = {}
         #: The host variables' shapes the statement running now was sent.
         self._shapes: dict[str, Shape] = {}
         self._in_txn = False
         self._declared_cursors: dict[str, _DeclaredCursor] = {}
         self._open_cursors: dict[str, _OpenCursor] = {}
+        self._tracking_active = False
+        self.tables_read: set[str] = set()
+        self.tables_written: set[str] = set()
+        self._conn.set_authorizer(self._authorizer)
+
+    def _authorizer(
+        self,
+        action: int,
+        arg1: str | None,
+        _arg2: str | None,
+        _db_name: str | None,
+        trigger_name: str | None,
+    ) -> int:
+        if not self._tracking_active or trigger_name is not None or not arg1:
+            return sqlite3.SQLITE_OK
+        key = arg1.upper()
+        if key.startswith("SQLITE_") or key in self._system_tables:
+            return sqlite3.SQLITE_OK
+        canonical = self._sqlite_to_table.get(key, key)
+        if action == sqlite3.SQLITE_READ:
+            self.tables_read.add(canonical)
+        elif action in (
+            sqlite3.SQLITE_INSERT,
+            sqlite3.SQLITE_UPDATE,
+            sqlite3.SQLITE_DELETE,
+        ):
+            self.tables_written.add(canonical)
+        return sqlite3.SQLITE_OK
+
+    def _exec(self, sql: str, params: Sequence[Any] | None = None) -> sqlite3.Cursor:
+        """Clear thread-local UDF error flags and execute one SQLite statement."""
+        _clear_udf_errors()
+        if params is None:
+            return self._conn.execute(sql)
+        return self._conn.execute(sql, params)
+
+    @property
+    def in_transaction(self) -> bool:
+        """True while an explicit SQLite transaction is open."""
+        return not self._closed and (self._in_txn or self._conn.in_transaction)
+
+    @property
+    def is_closed(self) -> bool:
+        """True after :meth:`close` has closed the underlying connection."""
+        return self._closed
 
     def close(self) -> None:
-        self._conn.close()
+        if not self._closed:
+            self._closed = True
+            self._conn.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        self.close()
 
     def _digits(self, value: Any, name: Any) -> str | None:
         """DIGITS of a host variable or column: as many digits as it holds
@@ -1964,7 +3911,7 @@ class Db2SqliteEngine:
                 return digits(value, whole + scale, scale)
         if value is None:
             return None
-        return re.sub(r"[^0-9]", "", str(value))
+        return digits_text(value)
 
     def _dummy_table(self) -> None:
         """SYSIBM.SYSDUMMY1, the one-row table Db2 always has, unless the
@@ -1972,20 +3919,132 @@ class Db2SqliteEngine:
         if "SYSIBM.SYSDUMMY1" in self.schema_map:
             return
         name = _table_sqlite_name("SYSIBM.SYSDUMMY1", set(self.schema_map.values()))
-        self._conn.execute(f'CREATE TABLE IF NOT EXISTS "{name}" ("IBMREQD" TEXT)')
-        if not self._conn.execute(f'SELECT 1 FROM "{name}"').fetchone():
-            self._conn.execute(f"INSERT INTO \"{name}\" VALUES ('Y')")
+        self._exec(f'CREATE TABLE IF NOT EXISTS "{name}" ("IBMREQD" TEXT)')
+        if not self._exec(f'SELECT 1 FROM "{name}"').fetchone():
+            self._exec(f"INSERT INTO \"{name}\" VALUES ('Y')")
         self.schema_map["SYSIBM.SYSDUMMY1"] = name
         self.schema_map.setdefault("SYSDUMMY1", name)
+        key = name.upper()
+        self._system_tables.add(key)
+        self._decimal_columns.setdefault(key, {"IBMREQD": False})
+        self._datetime_columns.setdefault(key, {"IBMREQD": False})
 
     def _ensure_txn(self) -> None:
-        if not self._in_txn:
-            self._conn.execute("BEGIN")
-            self._in_txn = True
+        if not self._conn.in_transaction:
+            self._exec("BEGIN")
+        self._in_txn = True
 
-    def load_ddl(self, ddl_source: str | Path) -> list[str]:
+    def commit(self) -> None:
+        """Commit any open transaction (keeping ``WITH HOLD`` cursors)."""
+        self._do_commit()
+
+    def rollback(self) -> None:
+        """Roll back any open transaction and close all open cursors."""
+        self._do_rollback()
+
+    def savepoint(self, name: str) -> None:
+        """Create a named SQLite savepoint inside the active transaction."""
+        safe = _validate_savepoint_name(name)
+        self._ensure_txn()
+        self._exec(f'SAVEPOINT "{safe}"')
+
+    def release_savepoint(self, name: str) -> None:
+        """Release a named savepoint without committing the outer transaction."""
+        safe = _validate_savepoint_name(name)
+        self._exec(f'RELEASE SAVEPOINT "{safe}"')
+
+    def rollback_to_savepoint(self, name: str) -> None:
+        """Roll back to a named savepoint and clear open cursors."""
+        safe = _validate_savepoint_name(name)
+        self._exec(f'ROLLBACK TO SAVEPOINT "{safe}"')
+        self._open_cursors.clear()
+
+    def reset_step_tracking(self) -> None:
+        """Clear per-step ``tables_read`` and ``tables_written`` sets."""
+        self.tables_read.clear()
+        self.tables_written.clear()
+
+    def begin_step(self) -> None:
+        """Start a batch step: clear step tracking/cursors and open a transaction."""
+        self.reset_step_tracking()
+        self._open_cursors.clear()
+        self._ensure_txn()
+
+    def commit_step(self) -> None:
+        """Finish a successful batch step: commit uncommitted work and close cursors."""
+        self._do_commit()
+        self._open_cursors.clear()
+
+    def rollback_step(self) -> None:
+        """Abort a failed/abended batch step: roll back uncommitted work and close cursors."""
+        self._do_rollback()
+        self._open_cursors.clear()
+
+    def clear_cursors(self) -> None:
+        """Clear all declared and open cursors (between batch programs)."""
+        self._open_cursors.clear()
+        self._declared_cursors.clear()
+
+    def register_cursors(
+        self, cursors: Mapping[str, str], *, replace: bool = True
+    ) -> None:
+        """Register a program's ``DECLARE CURSOR`` statements on this engine."""
+        if replace:
+            self.clear_cursors()
+        for declaration in cursors.values():
+            self.execute_sql(declaration)
+
+    def _record_table_metadata(self, table: DdlTable) -> None:
+        sqlite_name = self.schema_map[table.name.upper()].upper()
+        if table.primary_key:
+            self._primary_keys[sqlite_name] = tuple(
+                col.upper() for col in table.primary_key
+            )
+        int_kinds = self._integer_columns.setdefault(sqlite_name, {})
+        dec_kinds = self._decimal_columns.setdefault(sqlite_name, {})
+        dt_kinds = self._datetime_columns.setdefault(sqlite_name, {})
+        for col in table.columns:
+            base = col.data_type.upper().split("(", 1)[0].strip()
+            bare = col.name.upper()
+            int_kinds[bare] = base in _INTEGER_RANGE
+            dec_kinds[bare] = _decimal_shape(col.data_type) is not None
+            dt_kinds[bare] = base in _DATETIME_CHECKS
+            self._note_datetime(col)
+            shape = _column_shape(col.data_type)
+            if shape is None:
+                continue
+            self._column_shapes[f"{table.name.upper()}.{bare}"] = shape
+            if self._column_shapes.get(bare, shape) != shape:
+                self._ambiguous_columns.add(bare)
+            if bare in self._ambiguous_columns:
+                self._column_shapes.pop(bare, None)
+            else:
+                self._column_shapes[bare] = shape
+
+    def _register_ddl_table_name(self, table: DdlTable, existing: set[str]) -> str:
+        canonical = table.name.upper()
+        if canonical in self.schema_map:
+            sqlite_name = self.schema_map[canonical]
+        else:
+            sqlite_name = _table_sqlite_name(table.name, existing)
+            existing.add(sqlite_name)
+            self.schema_map[canonical] = sqlite_name
+            short = canonical.rpartition(".")[2]
+            self.schema_map.setdefault(short, sqlite_name)
+        self._tables[canonical] = sqlite_name
+        self._sqlite_to_table[sqlite_name.upper()] = canonical
+        return sqlite_name
+
+    def load_ddl(
+        self, ddl_source: str | Path, *, if_not_exists: bool = False
+    ) -> list[str]:
         """Parse DB2 DDL text or file with ``lucille.defs.api.parse_ddl`` and
-        create all tables and indexes in SQLite. Returns created table names."""
+        create all tables and indexes in SQLite. Returns created table names.
+
+        When *if_not_exists* is True (or reopening an existing persistent
+        SQLite database), existing tables and rows are preserved while DB2
+        schema/column metadata is re-registered in memory."""
+        _ = if_not_exists  # SQL DDL always uses IF NOT EXISTS; mapping is idempotent.
         text = (
             ddl_source.read_text(encoding="utf-8", errors="replace")
             if isinstance(ddl_source, Path)
@@ -1995,45 +4054,18 @@ class Db2SqliteEngine:
         existing = set(self.schema_map.values())
         created: list[str] = []
         for table in parsed.tables:
-            sqlite_name = _table_sqlite_name(table.name, existing)
-            existing.add(sqlite_name)
-            self.schema_map[table.name.upper()] = sqlite_name
-            short = table.name.upper().rpartition(".")[2]
-            self.schema_map.setdefault(short, sqlite_name)
+            self._register_ddl_table_name(table, existing)
         for table in parsed.tables:
             sqlite_name = self.schema_map[table.name.upper()]
             # Built first: a table the triggers refuse is not created.
-            triggers = _decimal_triggers(table, sqlite_name)
-            self._conn.execute(
-                _build_create_table_sql(table, sqlite_name, self.schema_map)
-            )
+            triggers = _table_triggers(table, sqlite_name)
+            self._exec(_build_create_table_sql(table, sqlite_name, self.schema_map))
             for trigger in triggers:
-                self._conn.execute(trigger)
+                self._exec(trigger)
             created.append(sqlite_name)
         self._create_indexes(parsed.indexes)
         for table in parsed.tables:
-            for col in table.columns:
-                integer = (
-                    col.data_type.upper().split("(", 1)[0].strip() in _INTEGER_RANGE
-                )
-                # under the SQLite name only: AVG is cut on translated SQL,
-                # and a short name two schemas share (S1.T, S2.T) would let
-                # one table's types stand for the other's
-                sqlite_name = self.schema_map[table.name.upper()].upper()
-                kinds = self._integer_columns.setdefault(sqlite_name, {})
-                kinds[col.name.upper()] = integer
-                self._note_datetime(col)
-                shape = _column_shape(col.data_type)
-                if shape is None:
-                    continue
-                bare = col.name.upper()
-                self._column_shapes[f"{table.name.upper()}.{bare}"] = shape
-                if self._column_shapes.get(bare, shape) != shape:
-                    self._ambiguous_columns.add(bare)
-                if bare in self._ambiguous_columns:
-                    self._column_shapes.pop(bare, None)
-                else:
-                    self._column_shapes[bare] = shape
+            self._record_table_metadata(table)
         self._dummy_table()
         return created
 
@@ -2047,7 +4079,7 @@ class Db2SqliteEngine:
                 continue
             unique = "UNIQUE " if idx.get("unique") else ""
             col_sql = ", ".join(f'"{str(c).upper()}"' for c in cols)
-            self._conn.execute(
+            self._exec(
                 f'CREATE {unique}INDEX IF NOT EXISTS "{idx_name}" ON "{tbl}" ({col_sql})'
             )
 
@@ -2055,14 +4087,9 @@ class Db2SqliteEngine:
         upper = table.upper()
         return self.schema_map.get(upper, upper.rpartition(".")[2] or upper)
 
-    def seed_rows(self, table: str, rows: Sequence[Mapping[str, Any]]) -> int:
-        """Insert seed rows into *table* (committed immediately)."""
-        shape: object = rows  # read from JSON: any shape may come
-        if not isinstance(shape, (list, tuple)):
-            raise SeedError(f"the seed of table {table.upper()} is no list of rows")
-        if not rows:
-            return 0
-        target = self._resolve_table(table)
+    def _insert_seed_rows(
+        self, table: str, target: str, rows: Sequence[Mapping[str, Any]]
+    ) -> int:
         count = 0
         for row in rows:
             if not isinstance(row, Mapping):
@@ -2074,7 +4101,7 @@ class Db2SqliteEngine:
             col_sql = ", ".join(f'"{c}"' for c in cols)
             placeholders = ", ".join("?" for _ in cols)
             try:
-                self._conn.execute(
+                self._exec(
                     f'INSERT INTO "{target}" ({col_sql}) VALUES ({placeholders})',
                     list(row.values()),
                 )
@@ -2090,6 +4117,39 @@ class Db2SqliteEngine:
                 ) from exc
             count += 1
         return count
+
+    def seed_rows(self, table: str, rows: Sequence[Mapping[str, Any]]) -> int:
+        """Insert seed rows into *table* (committed immediately)."""
+        shape: object = rows  # read from JSON: any shape may come
+        if not isinstance(shape, (list, tuple)):
+            raise SeedError(f"the seed of table {table.upper()} is no list of rows")
+        if not rows:
+            return 0
+        target = self._resolve_table(table)
+        if self._conn.in_transaction:
+            self._exec("SAVEPOINT __lu_seed")
+            released = False
+            try:
+                count = self._insert_seed_rows(table, target, rows)
+                self._exec("RELEASE SAVEPOINT __lu_seed")
+                released = True
+            finally:
+                if not released:
+                    self._exec("ROLLBACK TO SAVEPOINT __lu_seed")
+                    self._exec("RELEASE SAVEPOINT __lu_seed")
+            self._exec("COMMIT")
+            self._in_txn = False
+            return count
+        self._exec("BEGIN")
+        committed = False
+        try:
+            count = self._insert_seed_rows(table, target, rows)
+            self._exec("COMMIT")
+            committed = True
+            return count
+        finally:
+            if not committed:
+                self._exec("ROLLBACK")
 
     def seed_csv(self, table: str, csv_path: Path) -> int:
         """Seed *table* from a CSV file whose header row names the columns."""
@@ -2112,12 +4172,71 @@ class Db2SqliteEngine:
             counts[str(table).upper()] = self.seed_rows(str(table), rows)
         return counts
 
+    def table_names(self) -> list[str]:
+        """Return sorted user table names (excluding SQLite internals and
+        synthesized ``SYSIBM.SYSDUMMY1``)."""
+        names = set(self._tables.keys())
+        rows = self._exec(
+            "SELECT name FROM sqlite_master "
+            "WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        ).fetchall()
+        user_has_dummy = (
+            "SYSIBM.SYSDUMMY1" in self._tables or "SYSDUMMY1" in self._tables
+        )
+        for (raw_name,) in rows:
+            key = str(raw_name).upper()
+            if key in self._system_tables or (
+                key == "SYSDUMMY1" and not user_has_dummy
+            ):
+                continue
+            names.add(self._sqlite_to_table.get(key, key))
+        return sorted(names)
+
+    def _table_pk_columns(self, sqlite_name: str) -> tuple[str, ...]:
+        key = sqlite_name.upper()
+        cached = self._primary_keys.get(key)
+        if cached is not None:
+            return cached
+        info = self._exec(f'PRAGMA table_info("{sqlite_name}")').fetchall()
+        pk_cols = sorted(
+            ((int(row[5]), str(row[1]).upper()) for row in info if int(row[5]) > 0),
+            key=lambda item: item[0],
+        )
+        result = tuple(col for _, col in pk_cols)
+        self._primary_keys[key] = result
+        return result
+
     def dump_table(self, table: str) -> list[dict[str, Any]]:
         """Return all current rows of *table* as dicts keyed by uppercase column."""
         target = self._resolve_table(table)
-        cur = self._conn.execute(f'SELECT * FROM "{target}"')
+        cur = self._exec(f'SELECT * FROM "{target}"')
         cols = [desc[0].upper() for desc in (cur.description or ())]
         return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
+
+    def snapshot_tables(
+        self, tables: Sequence[str] | None = None
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Export deterministic, JSON-safe row snapshots for *tables* (or all
+        user tables when ``None``), sorted by primary key then all columns."""
+        targets = (
+            self.table_names()
+            if tables is None
+            else [str(name).upper() for name in tables]
+        )
+        snapshot: dict[str, list[dict[str, Any]]] = {}
+        for name in targets:
+            sqlite_name = self._resolve_table(name)
+            pk_cols = self._table_pk_columns(sqlite_name)
+            rows = _normalize_snapshot_rows(self.dump_table(name))
+            rows.sort(key=lambda row: _row_sort_key(row, pk_cols))
+            snapshot[name] = rows
+        return snapshot
+
+    def dump_tables(
+        self, tables: Sequence[str] | None = None
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Alias for :meth:`snapshot_tables`."""
+        return self.snapshot_tables(tables)
 
     def _int32_columns(self) -> frozenset[str]:
         """The column names that are SMALLINT or INTEGER in every table."""
@@ -2142,10 +4261,10 @@ class Db2SqliteEngine:
         base = col.data_type.upper().split("(", 1)[0].strip()
         kind = base.lower() if base in _DATETIME_CHECKS else None
         name = col.name.upper()
-        if name in self._datetime_columns and self._datetime_columns[name] != kind:
-            self._datetime_columns[name] = None
+        if name in self._datetime_kinds and self._datetime_kinds[name] != kind:
+            self._datetime_kinds[name] = None
         else:
-            self._datetime_columns[name] = kind
+            self._datetime_kinds[name] = kind
 
     def _bind(
         self, sql: str, in_vars: Sequence[tuple[str, str | None]], host_vars: Any
@@ -2154,14 +4273,24 @@ class Db2SqliteEngine:
         datetime column brought to ISO as Db2 converts it (stored and
         compared as text, ``06/15/2025`` would miss every ISO range)."""
         params = _bind_params(in_vars, host_vars)
-        if not any(self._datetime_columns.values()):
+        if not any(self._datetime_kinds.values()):
             return params
         kinds = _param_columns(sql)
         for i, column in enumerate(kinds[: len(params)]):
-            kind = self._datetime_columns.get(column or "")
+            kind = self._datetime_kinds.get(column or "")
             if kind:
                 params[i] = to_iso(kind, params[i])
         return params
+
+    def _postprocess_sql(self, sql: str, kind: str) -> str:
+        sql = mark_integer_arithmetic(sql, self._int32_columns())
+        if kind in ("SELECT_INTO", "DECLARE"):
+            sql = text_decimal_items(sql)
+        if any(self._datetime_kinds.values()) and "'" in sql:
+            sql = _iso_literals(sql, self._datetime_kinds)
+        if self._integer_columns and _AVG_RE.search(sql):
+            sql = _integer_averages(sql, self._integer_columns)
+        return sql
 
     def execute_sql(
         self,
@@ -2182,23 +4311,28 @@ class Db2SqliteEngine:
         cleaned = _strip_sql_comments(sql_text)
         if any(pat.match(cleaned) for pat in _DECLARATIVE_PATTERNS):
             return SqlExecResult(sqlcode=SQLCODE_OK)
-        translated = translate_db2_sql(cleaned, self.schema_map)
-        marked = mark_integer_arithmetic(translated.sql, self._int32_columns())
-        if translated.kind in ("SELECT_INTO", "DECLARE"):
-            marked = text_decimal_items(marked)
-        if marked != translated.sql:
-            translated = dataclasses.replace(translated, sql=marked)
-        if any(self._datetime_columns.values()) and "'" in translated.sql:
-            sql = _iso_literals(translated.sql, self._datetime_columns)
-            if sql != translated.sql:
-                translated = dataclasses.replace(translated, sql=sql)
-        if self._integer_columns and _AVG_RE.search(translated.sql):
-            sql = _integer_averages(translated.sql, self._integer_columns)
-            translated = dataclasses.replace(translated, sql=sql)
-        return self._dispatch(translated, vars_map)
+        translated = translate_db2_sql(
+            cleaned,
+            self.schema_map,
+            decimal_columns=self._decimal_columns,
+            datetime_columns=self._datetime_columns,
+            host_vars=vars_map,
+        )
+        post = self._postprocess_sql(translated.sql, translated.kind)
+        if post != translated.sql:
+            translated = dataclasses.replace(translated, sql=post)
+        self._tracking_active = True
+        try:
+            return self._dispatch(translated, vars_map, raw_sql=cleaned)
+        finally:
+            self._tracking_active = False
 
     def _dispatch(
-        self, translated: TranslatedSql, host_vars: Mapping[str, Any]
+        self,
+        translated: TranslatedSql,
+        host_vars: Mapping[str, Any],
+        *,
+        raw_sql: str = "",
     ) -> SqlExecResult:
         kind = translated.kind
         if kind == "COMMIT":
@@ -2206,7 +4340,7 @@ class Db2SqliteEngine:
         if kind == "ROLLBACK":
             return self._do_rollback()
         if kind == "DECLARE":
-            self.declare(translated)
+            self.declare(translated, raw_sql=raw_sql)
             return SqlExecResult(sqlcode=SQLCODE_OK)
         if kind == "OPEN":
             return self._do_open(translated.cursor_name or "", host_vars)
@@ -2218,7 +4352,7 @@ class Db2SqliteEngine:
             return self._do_select_into(translated, host_vars)
         return self._do_dml(translated, host_vars)
 
-    def declare(self, translated: TranslatedSql) -> None:
+    def declare(self, translated: TranslatedSql, raw_sql: str = "") -> None:
         """Register a cursor from its translated DECLARE."""
         assert translated.cursor_name is not None
         self._declared_cursors[translated.cursor_name] = _DeclaredCursor(
@@ -2226,21 +4360,38 @@ class Db2SqliteEngine:
             sql=translated.sql,
             in_vars=translated.in_vars,
             with_hold=translated.with_hold,
+            raw_sql=raw_sql,
         )
 
+    def _resolve_cursor_sql(
+        self, declared: _DeclaredCursor, host_vars: Mapping[str, Any]
+    ) -> str:
+        """Re-translate a parameterised cursor with live OPEN *host_vars* so
+        duration disambiguation sees bound runtime values."""
+        if not (declared.in_vars and declared.raw_sql):
+            return declared.sql
+        retranslated = translate_db2_sql(
+            declared.raw_sql,
+            self.schema_map,
+            decimal_columns=self._decimal_columns,
+            datetime_columns=self._datetime_columns,
+            host_vars=host_vars,
+        )
+        return self._postprocess_sql(retranslated.sql, retranslated.kind)
+
     def _do_commit(self) -> SqlExecResult:
-        if self._in_txn:
-            self._conn.execute("COMMIT")
-            self._in_txn = False
+        if self._conn.in_transaction:
+            self._exec("COMMIT")
+        self._in_txn = False
         self._open_cursors = {
             name: cur for name, cur in self._open_cursors.items() if cur.with_hold
         }
         return SqlExecResult(sqlcode=SQLCODE_OK)
 
     def _do_rollback(self) -> SqlExecResult:
-        if self._in_txn:
-            self._conn.execute("ROLLBACK")
-            self._in_txn = False
+        if self._conn.in_transaction:
+            self._exec("ROLLBACK")
+        self._in_txn = False
         self._open_cursors.clear()
         return SqlExecResult(sqlcode=SQLCODE_OK)
 
@@ -2256,9 +4407,10 @@ class Db2SqliteEngine:
                 sqlcode=SQLCODE_CURSOR_ALREADY_OPEN,
                 message=f"cursor {cursor_name} is already open",
             )
-        params = self._bind(declared.sql, declared.in_vars, host_vars)
+        sql = self._resolve_cursor_sql(declared, host_vars)
+        params = self._bind(sql, declared.in_vars, host_vars)
         try:
-            cur = self._conn.execute(declared.sql, params)
+            cur = self._exec(sql, params)
             rows = cur.fetchall()
         except OverflowError as exc:
             return SqlExecResult(sqlcode=SQLCODE_NUMERIC_RANGE, message=str(exc))
@@ -2300,7 +4452,7 @@ class Db2SqliteEngine:
     ) -> SqlExecResult:
         params = self._bind(translated.sql, translated.in_vars, host_vars)
         try:
-            cur = self._conn.execute(translated.sql, params)
+            cur = self._exec(translated.sql, params)
             # Two rows tell "one" from "more than one"; the rest stay unread.
             rows = cur.fetchmany(2)
         except OverflowError as exc:
@@ -2324,7 +4476,7 @@ class Db2SqliteEngine:
         self._ensure_txn()
         params = self._bind(translated.sql, translated.in_vars, host_vars)
         try:
-            cur = self._conn.execute(translated.sql, params)
+            cur = self._exec(translated.sql, params)
         except OverflowError as exc:
             return SqlExecResult(sqlcode=SQLCODE_NUMERIC_RANGE, message=str(exc))
         except sqlite3.Error as exc:
@@ -2334,7 +4486,13 @@ class Db2SqliteEngine:
                 message=str(exc),
                 sqlstate=_limit_sqlstate(str(exc)),
             )
-        affected = max(cur.rowcount, 0)
+        if cur.rowcount >= 0:
+            affected = cur.rowcount
+        elif translated.kind in ("UPDATE", "DELETE", "INSERT"):
+            row = self._exec("SELECT changes()").fetchone()
+            affected = int(row[0]) if row else 0
+        else:
+            affected = 0
         # An INSERT ... SELECT that inserts nothing is "not found" too.
         if translated.kind in ("UPDATE", "DELETE", "INSERT") and affected == 0:
             return SqlExecResult(sqlcode=SQLCODE_NOT_FOUND, sqlerrd3=0)

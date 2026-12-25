@@ -3,13 +3,13 @@
 lucille reads IBM mainframe code (COBOL, JCL, PL/I and assembler) and tells you
 what it does. It can also run COBOL unit tests with the files, SQL and calls
 replaced by test data. Python 3.11 or later; no runtime dependencies
-(`lucille[mcp]` adds the MCP server).
+(optional extras: `lucille[mcp]` for the MCP server, `lucille[postgres]` for PostgreSQL scan storage, and `lucille[profiling]` for `--profile` metrics).
 
 - **Install and quick start:** the [repository README](https://github.com/samdion1994/Lucille#readme).
 - **Examples of every command**, per language: [docs/](https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/README.md).
 - **Design notes**, audits and guides: [design/](https://github.com/samdion1994/Lucille/tree/main/packages/lucille/design).
 - **Code, per language:** [COBOL](https://github.com/samdion1994/Lucille/blob/main/packages/lucille/src/lucille/cobol/README.md), [JCL](https://github.com/samdion1994/Lucille/blob/main/packages/lucille/src/lucille/jcl/README.md), [PL/I](https://github.com/samdion1994/Lucille/blob/main/packages/lucille/src/lucille/pl1/README.md), [HLASM](https://github.com/samdion1994/Lucille/blob/main/packages/lucille/src/lucille/asm/README.md), [COBOL tests](https://github.com/samdion1994/Lucille/blob/main/packages/lucille/src/lucille/mock/README.md).
-- **Contributing:** [CONTRIBUTING.md](https://github.com/samdion1994/Lucille/blob/main/CONTRIBUTING.md) and [CLAUDE.md](https://github.com/samdion1994/Lucille/blob/main/CLAUDE.md).
+- **Contributing:** [CONTRIBUTING.md](https://github.com/samdion1994/Lucille/blob/main/CONTRIBUTING.md) and [AGENTS.md](https://github.com/samdion1994/Lucille/blob/main/AGENTS.md).
 
 ## License
 

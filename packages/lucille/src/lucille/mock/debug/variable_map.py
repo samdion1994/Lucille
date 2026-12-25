@@ -199,6 +199,31 @@ _FLOAT_USAGES = {"COMP-1", "COMPUTATIONAL-1", "FLOAT-SHORT"}
 _DOUBLE_USAGES = {"COMP-2", "COMPUTATIONAL-2", "FLOAT-LONG"}
 
 
+def _usage_buffer_layout(
+    usage: str, item: Any, digits: int, scale: int, flags: int
+) -> BufferLayout:
+    """Build a BufferLayout for a numeric item once its picture has been validated."""
+    if usage == "DISPLAY":
+        sign = (getattr(item, "sign_clause", None) or "").upper()
+        if flags and "LEADING" in sign:
+            flags |= _COB_FLAG_SIGN_LEADING
+        if flags and "SEPARATE" in sign:
+            flags |= _COB_FLAG_SIGN_SEPARATE
+        return BufferLayout(_COB_TYPE_NUMERIC_DISPLAY, digits, scale, flags)
+    if usage in _BINARY_SWAPPED_USAGES:
+        flags |= _COB_FLAG_BINARY_SWAP
+        return BufferLayout(_COB_TYPE_NUMERIC_BINARY, digits, scale, flags)
+    if usage in _BINARY_NATIVE_USAGES:
+        return BufferLayout(_COB_TYPE_NUMERIC_BINARY, digits, scale, flags)
+    if usage in _PACKED_USAGES:
+        return BufferLayout(_COB_TYPE_NUMERIC_PACKED, digits, scale, flags)
+    if usage in _COMP6_USAGES:
+        return BufferLayout(
+            _COB_TYPE_NUMERIC_PACKED, digits, scale, _COB_FLAG_NO_SIGN_NIBBLE
+        )
+    return _UNDECODABLE
+
+
 def _item_layout(item: Any) -> BufferLayout | None:
     """None for an item whose buffer IS its display text (alphanumeric,
     numeric-edited, group): the existing unquoted-buffer path is right
@@ -218,24 +243,7 @@ def _item_layout(item: Any) -> BufferLayout | None:
         return _UNDECODABLE
     scale = getattr(picture, "decimal_digits", None) or 0
     flags = _COB_FLAG_HAVE_SIGN if getattr(picture, "is_signed", False) else 0
-    if usage == "DISPLAY":
-        sign = (getattr(item, "sign_clause", None) or "").upper()
-        if flags and "LEADING" in sign:
-            flags |= _COB_FLAG_SIGN_LEADING
-        if flags and "SEPARATE" in sign:
-            flags |= _COB_FLAG_SIGN_SEPARATE
-        return BufferLayout(_COB_TYPE_NUMERIC_DISPLAY, digits, scale, flags)
-    if usage in _BINARY_SWAPPED_USAGES:
-        flags |= _COB_FLAG_BINARY_SWAP
-        return BufferLayout(_COB_TYPE_NUMERIC_BINARY, digits, scale, flags)
-    if usage in _BINARY_NATIVE_USAGES:
-        return BufferLayout(_COB_TYPE_NUMERIC_BINARY, digits, scale, flags)
-    if usage in _PACKED_USAGES:
-        return BufferLayout(_COB_TYPE_NUMERIC_PACKED, digits, scale, flags)
-    if usage in _COMP6_USAGES:
-        flags = _COB_FLAG_NO_SIGN_NIBBLE
-        return BufferLayout(_COB_TYPE_NUMERIC_PACKED, digits, scale, flags)
-    return _UNDECODABLE
+    return _usage_buffer_layout(usage, item, digits, scale, flags)
 
 
 def buffer_layouts(program: Any) -> dict[str, BufferLayout]:

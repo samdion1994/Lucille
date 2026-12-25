@@ -578,6 +578,33 @@ class CodebaseGraph:
                     found.add(edge.program)
         return sorted(found)
 
+    def _call_adjacency(self) -> dict[str, set[str]]:
+        adjacency: dict[str, set[str]] = {}
+        for edge in self.call_edges:
+            if edge.kind == CALL_KIND_CICS_XCTL:
+                continue
+            adjacency.setdefault(edge.caller, set()).add(edge.callee)
+            adjacency.setdefault(edge.callee, set())
+        return adjacency
+
+    @staticmethod
+    def _pop_cycle_component(
+        node: str,
+        stack: list[str],
+        on_stack: set[str],
+        adjacency: dict[str, set[str]],
+    ) -> list[str] | None:
+        component: list[str] = []
+        while True:
+            member = stack.pop()
+            on_stack.discard(member)
+            component.append(member)
+            if member == node:
+                break
+        if len(component) > 1 or node in adjacency.get(node, set()):
+            return sorted(component)
+        return None
+
     def cycles(self) -> list[list[str]]:
         """Call cycles between programs.
 
@@ -592,12 +619,7 @@ class CodebaseGraph:
         CICS menu loop, not recursion. ``LINK`` edges stay in -- a LINKed
         program returns, so a LINK cycle nests like a CALL cycle does.
         """
-        adjacency: dict[str, set[str]] = {}
-        for edge in self.call_edges:
-            if edge.kind == CALL_KIND_CICS_XCTL:
-                continue
-            adjacency.setdefault(edge.caller, set()).add(edge.callee)
-            adjacency.setdefault(edge.callee, set())
+        adjacency = self._call_adjacency()
 
         # Iterative Tarjan: a deep call chain must not blow the Python stack.
         index_of: dict[str, int] = {}
@@ -638,15 +660,11 @@ class CodebaseGraph:
                     parent = work[-1][0]
                     low_of[parent] = min(low_of[parent], low_of[node])
                 if low_of[node] == index_of[node]:
-                    component: list[str] = []
-                    while True:
-                        member = stack.pop()
-                        on_stack.discard(member)
-                        component.append(member)
-                        if member == node:
-                            break
-                    if len(component) > 1 or node in adjacency.get(node, set()):
-                        components.append(sorted(component))
+                    component = self._pop_cycle_component(
+                        node, stack, on_stack, adjacency
+                    )
+                    if component is not None:
+                        components.append(component)
 
         return sorted(components)
 
@@ -1412,22 +1430,17 @@ class CodebaseGraphBuilder:
             debug_lines=self.debug_lines,
         )
 
-    def _absorb_parse(
-        self,
+    @staticmethod
+    def _absorb_missing_ast(
         batch_result: BatchResult,
+        path: str,
+        parse_errors: list[Any],
         nodes: list[ProgramNode],
-        call_edges: list[CallEdge],
         unresolved: list[str],
         errors: list[dict[str, Any]],
         units_by_path: dict[str, list[str]],
-        declared_ids: list[str],
     ) -> None:
-        path = str(batch_result.path)
-        parse_result = batch_result.result
-        ast = parse_result.ast if parse_result is not None else None
-        parse_errors = list(parse_result.errors) if parse_result is not None else []
-
-        if ast is None and not os.path.exists(path):
+        if not os.path.exists(path):
             # A mistyped path is an input error, not a program that failed to
             # parse: no phantom node named after it (#325).
             errors.append({"path": path, "error": "no such file or directory"})
@@ -1436,21 +1449,26 @@ class CodebaseGraphBuilder:
             )
             units_by_path[path] = []
             return
+        reason = batch_result.read_error or (
+            str(parse_errors[0]) if parse_errors else "no AST produced"
+        )
+        errors.append({"path": path, "error": reason})
+        fallback = _program_id_from_path(path)
+        unresolved.append(
+            f"{path}: not parsed ({reason}); its CALL edges are unknown and "
+            f"its program id is assumed from the file name ({fallback})"
+        )
+        units_by_path[path] = [fallback]
+        nodes.append(ProgramNode(program_id=fallback, path=path, parse_failed=True))
 
-        if ast is None:
-            reason = batch_result.read_error or (
-                str(parse_errors[0]) if parse_errors else "no AST produced"
-            )
-            errors.append({"path": path, "error": reason})
-            fallback = _program_id_from_path(path)
-            unresolved.append(
-                f"{path}: not parsed ({reason}); its CALL edges are unknown and "
-                f"its program id is assumed from the file name ({fallback})"
-            )
-            units_by_path[path] = [fallback]
-            nodes.append(ProgramNode(program_id=fallback, path=path, parse_failed=True))
-            return
-
+    @staticmethod
+    def _record_parse_diagnostics(
+        path: str,
+        parse_result: Any,
+        parse_errors: list[Any],
+        unresolved: list[str],
+        errors: list[dict[str, Any]],
+    ) -> None:
         for warning in parse_result.warnings if parse_result is not None else []:
             if str(warning).startswith("Lossy decode of "):
                 # Bytes the encoding could not map are U+FFFD in the parse
@@ -1475,6 +1493,146 @@ class CodebaseGraphBuilder:
                 "some CALL/COPY edges in this file may be missing"
             )
 
+    def _absorb_unit_statement(
+        self,
+        owner: Any,
+        statement: Any,
+        program_id: str,
+        path: str,
+        node: ProgramNode,
+        call_edges: list[CallEdge],
+        unresolved: list[str],
+        scoped: Callable[[str], str],
+        trackers: dict[int, DynamicCallAnalyzer],
+        user_functions: dict[int, frozenset[str]],
+    ) -> None:
+        tracker = trackers.get(id(owner))
+        declared_functions = user_functions.get(id(owner))
+        if declared_functions is None:
+            declared_functions = user_functions[id(owner)] = frozenset(
+                owner.user_function_names()
+            )
+        if declared_functions:
+            self._absorb_function_references(
+                statement, program_id, node, call_edges, declared_functions
+            )
+        if isinstance(statement, EntryStatement) and statement.entry_name:
+            entry = _normalize_program_name(statement.entry_name)
+            if entry and entry not in node.entries:
+                node.entries.append(entry)
+                node.entries.sort()
+        if isinstance(statement, CallStatement):
+            self._absorb_call(
+                statement,
+                program_id,
+                path,
+                node,
+                call_edges,
+                unresolved,
+                scoped,
+            )
+        elif (
+            isinstance(statement, ExecCicsStatement)
+            and statement.cics_command in _CICS_TRANSFER_KINDS
+        ):
+            if tracker is None and "PROGRAM" not in statement.literal_options:
+                tracker = trackers[id(owner)] = DynamicCallAnalyzer()
+                tracker.analyze(owner)
+            self._absorb_cics_transfer(
+                statement,
+                program_id,
+                path,
+                node,
+                call_edges,
+                unresolved,
+                tracker,
+            )
+
+    def _absorb_unit(
+        self,
+        unit: Any,
+        path: str,
+        graph_ids: dict[int, str],
+        parse_errors: list[Any],
+        nodes: list[ProgramNode],
+        call_edges: list[CallEdge],
+        unresolved: list[str],
+        unit_ids: list[str],
+        declared_ids: list[str],
+    ) -> None:
+        program_id = graph_ids[id(unit)]
+        declared = _normalize_program_name(unit.program_name or "")
+        named = bool(declared) and declared != _UNNAMED_PROGRAM
+        if not named:
+            unresolved.append(
+                f"{path}: no PROGRAM-ID could be read; the program id is "
+                f"assumed from the file name ({program_id})"
+            )
+
+        def scoped(callee: str) -> str:
+            target = unit.nested_program_called(callee)
+            return graph_ids.get(id(target), callee) if target else callee
+
+        unit_ids.append(program_id)
+        declared_ids.append(program_id)
+
+        node = ProgramNode(
+            program_id=program_id,
+            path=path,
+            # No PROGRAM-ID *and* parse errors: nothing usable came out of
+            # this file, whatever the parser managed to hand back.
+            parse_failed=bool(parse_errors) and not named,
+        )
+        # Built on first need: only a CICS transfer through a data-name
+        # asks for the unit's tracked values.
+        trackers: dict[int, DynamicCallAnalyzer] = {}
+        user_functions: dict[int, frozenset[str]] = {}
+        for owner, statement in _node_statements(unit):
+            self._absorb_unit_statement(
+                owner,
+                statement,
+                program_id,
+                path,
+                node,
+                call_edges,
+                unresolved,
+                scoped,
+                trackers,
+                user_functions,
+            )
+        nodes.append(node)
+
+    def _absorb_parse(
+        self,
+        batch_result: BatchResult,
+        nodes: list[ProgramNode],
+        call_edges: list[CallEdge],
+        unresolved: list[str],
+        errors: list[dict[str, Any]],
+        units_by_path: dict[str, list[str]],
+        declared_ids: list[str],
+    ) -> None:
+        path = str(batch_result.path)
+        parse_result = batch_result.result
+        ast = parse_result.ast if parse_result is not None else None
+        parse_errors = list(parse_result.errors) if parse_result is not None else []
+
+        if ast is None:
+            self._absorb_missing_ast(
+                batch_result,
+                path,
+                parse_errors,
+                nodes,
+                unresolved,
+                errors,
+                units_by_path,
+            )
+            return
+
+        self._record_parse_diagnostics(
+            path, parse_result, parse_errors, unresolved, errors
+        )
+
         units = ast.program_units()
         unit_ids: list[str] = []
         for unit in units:
@@ -1489,76 +1647,17 @@ class CodebaseGraphBuilder:
         # member unit CALLs is its class's (#500).
         graph_ids = program_graph_ids(units, path)
         for unit in [u for u in units if u.unit_kind not in _OO_MEMBER_KINDS]:
-            program_id = graph_ids[id(unit)]
-            declared = _normalize_program_name(unit.program_name or "")
-            named = bool(declared) and declared != _UNNAMED_PROGRAM
-            if not named:
-                unresolved.append(
-                    f"{path}: no PROGRAM-ID could be read; the program id is "
-                    f"assumed from the file name ({program_id})"
-                )
-
-            def scoped(callee: str, unit: Any = unit) -> str:
-                target = unit.nested_program_called(callee)
-                return graph_ids.get(id(target), callee) if target else callee
-
-            unit_ids.append(program_id)
-            declared_ids.append(program_id)
-
-            node = ProgramNode(
-                program_id=program_id,
-                path=path,
-                # No PROGRAM-ID *and* parse errors: nothing usable came out of
-                # this file, whatever the parser managed to hand back.
-                parse_failed=bool(parse_errors) and not named,
+            self._absorb_unit(
+                unit,
+                path,
+                graph_ids,
+                parse_errors,
+                nodes,
+                call_edges,
+                unresolved,
+                unit_ids,
+                declared_ids,
             )
-            # Built on first need: only a CICS transfer through a data-name
-            # asks for the unit's tracked values.
-            trackers: dict[int, DynamicCallAnalyzer] = {}
-            user_functions: dict[int, frozenset[str]] = {}
-            for owner, statement in _node_statements(unit):
-                tracker = trackers.get(id(owner))
-                declared_functions = user_functions.get(id(owner))
-                if declared_functions is None:
-                    declared_functions = user_functions[id(owner)] = frozenset(
-                        owner.user_function_names()
-                    )
-                if declared_functions:
-                    self._absorb_function_references(
-                        statement, program_id, node, call_edges, declared_functions
-                    )
-                if isinstance(statement, EntryStatement) and statement.entry_name:
-                    entry = _normalize_program_name(statement.entry_name)
-                    if entry and entry not in node.entries:
-                        node.entries.append(entry)
-                        node.entries.sort()
-                if isinstance(statement, CallStatement):
-                    self._absorb_call(
-                        statement,
-                        program_id,
-                        path,
-                        node,
-                        call_edges,
-                        unresolved,
-                        scoped,
-                    )
-                elif (
-                    isinstance(statement, ExecCicsStatement)
-                    and statement.cics_command in _CICS_TRANSFER_KINDS
-                ):
-                    if tracker is None and "PROGRAM" not in statement.literal_options:
-                        tracker = trackers[id(owner)] = DynamicCallAnalyzer()
-                        tracker.analyze(owner)
-                    self._absorb_cics_transfer(
-                        statement,
-                        program_id,
-                        path,
-                        node,
-                        call_edges,
-                        unresolved,
-                        tracker,
-                    )
-            nodes.append(node)
 
         units_by_path[path] = unit_ids
 

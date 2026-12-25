@@ -546,3 +546,234 @@ def test_a_step_gets_its_parm_and_reads_a_path_as_its_base_cluster(tmp_path: Pat
     assert (expected / "PROD.OUT").read_bytes() == (
         b"HELLO   05".ljust(20) + b"0002AAAAbb".ljust(20) + b"0001ZZZZaa".ljust(20)
     )
+
+
+@requires_docker
+def test_real_file_top_level_passthrough_on_shared_line_runs(
+    tmp_path: Path, capsys
+) -> None:
+    """Wave 2 bug fix: top-level USE REAL FILE pass-through sharing a line with
+    sibling code runs unspliced without UNSUPPORTED_MOCK_TARGET_LAYOUT."""
+    cbl = tmp_path / "RFLAY.cbl"
+    cbl.write_text(
+        """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. RFLAY.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT OUT-F ASSIGN TO "OUTF"
+               ORGANIZATION IS SEQUENTIAL
+               FILE STATUS IS WS-FS.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  OUT-F.
+       01  OUT-REC PIC X(4).
+       WORKING-STORAGE SECTION.
+       01  WS-FS PIC XX VALUE "00".
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           OPEN OUTPUT OUT-F
+           MOVE "ABCD" TO OUT-REC WRITE OUT-REC
+           CLOSE OUT-F
+           GOBACK.
+""",
+        encoding="utf-8",
+    )
+    cut = tmp_path / "RFLAY.cut"
+    cut.write_text(
+        """\
+TESTSUITE "RFLAY"
+TESTCASE "USE REAL FILE pass-through sharing a line runs"
+    USE REAL FILE OUT-F
+    PERFORM MAIN-PARA
+    EXPECT WS-FS TO BE "00"
+""",
+        encoding="utf-8",
+    )
+    assert main(["run", str(cbl), "--cut", str(cut)]) == 0
+    assert "1 run, 0 failed" in capsys.readouterr().out
+
+
+@requires_docker
+def test_job_compares_vb_rdw_dataset_as_variable_records(tmp_path: Path) -> None:
+    """Wave 2 bug fix: `lu mock job` compares RECFM=VB RDW datasets with
+    variable=True so diffs name the actual differing record and payload."""
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    p = src_dir / "VBP.cbl"
+    p.write_text(
+        """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. VBP.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT VB-F ASSIGN TO VBDD
+               ORGANIZATION IS SEQUENTIAL
+               FILE STATUS IS WS-VFS.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  VB-F
+           RECORDING MODE IS V
+           RECORD IS VARYING FROM 4 TO 20 DEPENDING ON WS-VLEN.
+       01  VB-REC PIC X(20).
+       WORKING-STORAGE SECTION.
+       01  WS-VFS  PIC XX VALUE "00".
+       01  WS-VLEN PIC 9(4) COMP VALUE 0.
+       PROCEDURE DIVISION.
+       MAIN-P.
+           OPEN OUTPUT VB-F
+           MOVE "REC1" TO VB-REC
+           MOVE 4 TO WS-VLEN
+           WRITE VB-REC
+           MOVE "REC2-OLD" TO VB-REC
+           MOVE 8 TO WS-VLEN
+           WRITE VB-REC
+           CLOSE VB-F
+           GOBACK.
+""",
+        encoding="utf-8",
+    )
+    jcl = tmp_path / "JVB.jcl"
+    jcl.write_text(
+        """\
+//JVB      JOB (ACCT),'VB'
+//S1       EXEC PGM=VBP
+//VBDD     DD DSN=APP.VB,DISP=(NEW,CATLG),DCB=(RECFM=VB,LRECL=24)
+""",
+        encoding="utf-8",
+    )
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    exp_dir = tmp_path / "exp"
+    assert (
+        main(
+            [
+                "job",
+                str(jcl),
+                "--src",
+                str(src_dir),
+                "--data",
+                str(data_dir),
+                "--expected",
+                str(exp_dir),
+                "--record",
+            ]
+        )
+        == 0
+    )
+    p.write_text(p.read_text(encoding="utf-8").replace("REC2-OLD", "REC2-NEW"))
+    rep = tmp_path / "rep.json"
+    assert (
+        main(
+            [
+                "job",
+                str(jcl),
+                "--src",
+                str(src_dir),
+                "--data",
+                str(data_dir),
+                "--expected",
+                str(exp_dir),
+                "--json-report",
+                str(rep),
+            ]
+        )
+        == 1
+    )
+    datasets = json.loads(rep.read_text(encoding="utf-8"))["datasets"]
+    vb = next(d for d in datasets if d["name"] == "APP.VB")
+    assert vb["status"] == "differs"
+    assert vb["detail"] == 'record 2 differs: expected "REC2-OLD", got "REC2-NEW"'
+
+
+@requires_docker
+def test_job_fixed_fd_with_recfm_vb_dd_keeps_non_variable_comparison(
+    tmp_path: Path,
+) -> None:
+    """PR #233 review fix: a fixed-length COBOL FD writing to a JCL DD that
+    codes RECFM=VB produces non-RDW records, so explicit spec.variable=False
+    must not be overridden by RECFM=VB during diffing."""
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    p = src_dir / "FIXP.cbl"
+    p.write_text(
+        """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. FIXP.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT OUT-F ASSIGN TO OUTDD
+               ORGANIZATION IS SEQUENTIAL.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  OUT-F.
+       01  OUT-REC PIC X(10).
+       PROCEDURE DIVISION.
+       MAIN-P.
+           OPEN OUTPUT OUT-F
+           MOVE "0123456789" TO OUT-REC
+           WRITE OUT-REC
+           MOVE "ABCDEFGHIJ" TO OUT-REC
+           WRITE OUT-REC
+           CLOSE OUT-F
+           GOBACK.
+""",
+        encoding="utf-8",
+    )
+    jcl = tmp_path / "JFIX.jcl"
+    jcl.write_text(
+        """\
+//JFIX     JOB (ACCT),'FIX'
+//S1       EXEC PGM=FIXP
+//OUTDD    DD DSN=APP.FIX,DISP=(NEW,CATLG),DCB=(RECFM=VB,LRECL=10)
+""",
+        encoding="utf-8",
+    )
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    exp_dir = tmp_path / "exp"
+    assert (
+        main(
+            [
+                "job",
+                str(jcl),
+                "--src",
+                str(src_dir),
+                "--data",
+                str(data_dir),
+                "--expected",
+                str(exp_dir),
+                "--record",
+            ]
+        )
+        == 0
+    )
+    p.write_text(p.read_text(encoding="utf-8").replace("ABCDEFGHIJ", "ABCDEFGHIX"))
+    rep = tmp_path / "rep.json"
+    assert (
+        main(
+            [
+                "job",
+                str(jcl),
+                "--src",
+                str(src_dir),
+                "--data",
+                str(data_dir),
+                "--expected",
+                str(exp_dir),
+                "--json-report",
+                str(rep),
+            ]
+        )
+        == 1
+    )
+    datasets = json.loads(rep.read_text(encoding="utf-8"))["datasets"]
+    fix = next(d for d in datasets if d["name"] == "APP.FIX")
+    assert fix["status"] == "differs"
+    assert (
+        fix["detail"]
+        == 'record 2 differs: OUT-REC (PIC X(10), bytes 1..10): expected "ABCDEFGHIJ", got "ABCDEFGHIX"'
+    )

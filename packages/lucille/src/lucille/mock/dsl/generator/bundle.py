@@ -71,6 +71,124 @@ def _sql_rows_directive(
     return lines
 
 
+def _downgraded_read_body(
+    fixture: BoundaryFixture,
+    site: BoundarySite,
+    source: ProgramContext | None,
+) -> tuple[list[str], CallCountOverride]:
+    replicated, at_end, lifted = _at_end_handling(fixture, site, source)
+    body = _read_exhaustion_lines(fixture, replicated, at_end, lifted)
+    if fixture.terminal or replicated or lifted:
+        return body, CallCountOverride(count=1)
+    return body, CallCountOverride(
+        demote_reason=(
+            "downgraded READ body carries no termination "
+            "signal at all (no FILE STATUS field, and this "
+            "program's AT END clause could not be "
+            "auto-replicated) -- the real call count is not "
+            "known by construction"
+        )
+    )
+
+
+def _downgraded_bundle_body(
+    category: MockCategory,
+    fixture: BoundaryFixture,
+    site: BoundarySite,
+    source: ProgramContext | None,
+    looped_fetch: bool,
+) -> tuple[list[str], CallCountOverride | None]:
+    if category is MockCategory.READ:
+        return _downgraded_read_body(fixture, site, source)
+    if category is MockCategory.SQL and _sql_wants_rows(fixture, looped_fetch):
+        body = list(_SQL_ROWS_EXHAUSTED_BODY)
+        if source is not None and source.references("SQLSTATE"):
+            # The same "not found" SQLSTATE a ROWS mock's exhaustion
+            # reports (issue #313).
+            body.append('MOVE "02000" TO SQLSTATE')
+        return body, CallCountOverride(count=1)
+    body = _dli_success_reply(
+        _placeholder_body_for(category, fixture.key, site), site, source
+    )
+    end_lines = _call_loop_end_lines(site, source, None) + _cics_loop_end_lines(
+        site, source, None
+    )
+    if category is MockCategory.ACCEPT:
+        end_lines = _accept_loop_end_lines(site, source, None)
+        if end_lines and not end_lines[0].startswith("*>"):
+            body = []  # the sentinel replaces the placeholder value
+    override = (
+        CallCountOverride(count=1)
+        if end_lines and not end_lines[0].startswith("*>")
+        else None
+    )
+    return body + end_lines, override
+
+
+def _append_loop_end_lines(
+    category: MockCategory,
+    fixture: BoundaryFixture,
+    site: BoundarySite,
+    body: list[str],
+    registry: TallyRegistry,
+    source: ProgramContext | None,
+) -> tuple[list[str], CallCountOverride | None]:
+    if not registry.known(category, fixture.key):
+        return body, None
+    tally_name = registry.name(category, fixture.key)
+    if category is MockCategory.DLI:
+        return body + _dli_loop_end_lines(site, source, tally_name), None
+    if category is MockCategory.CICS:
+        end_lines = _cics_loop_end_lines(site, source, tally_name)
+        override = (
+            # The row answers the first call, ENDFILE the second.
+            CallCountOverride(count=2, from_placeholder=False)
+            if end_lines and not end_lines[0].startswith("*>")
+            else None
+        )
+        return body + end_lines, override
+    if category is MockCategory.ACCEPT:
+        end_lines = _accept_loop_end_lines(site, source, tally_name)
+        override = (
+            # The row answers the first ACCEPT, the sentinel the second.
+            CallCountOverride(count=2, from_placeholder=False)
+            if end_lines and not end_lines[0].startswith("*>")
+            else None
+        )
+        return body + end_lines, override
+    if category is MockCategory.CALL:
+        end_lines = _call_loop_end_lines(site, source, tally_name)
+        override = (
+            # The row answers the first call and the end-of-data reply
+            # the second, which ends the loop waiting on it.
+            CallCountOverride(count=2, from_placeholder=False)
+            if end_lines
+            and not end_lines[0].startswith("*>")
+            and not _row_already_ends(body, site, source)
+            and call_reply_count_known(site, source)
+            else None
+        )
+        return body + end_lines, override
+    return body, None
+
+
+def _single_row_directive_body(
+    category: MockCategory,
+    fixture: BoundaryFixture,
+    site: BoundarySite,
+    registry: TallyRegistry,
+    source: ProgramContext | None,
+    pinned: frozenset[str],
+) -> tuple[list[str], CallCountOverride | None]:
+    loop_todo: list[str] = []
+    if category in (MockCategory.CALL, MockCategory.DYNCALL, MockCategory.DLI):
+        fixture, loop_todo = _without_loop_control(fixture, site, source)
+    body = _single_row_body(fixture, source, pinned) + loop_todo
+    if category is MockCategory.CALL:
+        body = _dli_success_reply(_mq_success_reply(body, site, pinned), site, source)
+    return _append_loop_end_lines(category, fixture, site, body, registry, source)
+
+
 def _bundle_directive_for(
     fixture: BoundaryFixture,
     mock_keys: dict[tuple[MockCategory, str], BoundarySite],
@@ -158,42 +276,9 @@ def _bundle_directive_for(
     if category is MockCategory.SQL:
         fixture = replace(fixture, layout=_sql_output_layout(fixture, source))
     if (fixture.category, fixture.key) in placeholder_keys:
-        if category is MockCategory.READ:
-            replicated, at_end, lifted = _at_end_handling(fixture, site, source)
-            body = _read_exhaustion_lines(fixture, replicated, at_end, lifted)
-            if fixture.terminal or replicated or lifted:
-                call_count_override = CallCountOverride(count=1)
-            else:
-                call_count_override = CallCountOverride(
-                    demote_reason=(
-                        "downgraded READ body carries no termination "
-                        "signal at all (no FILE STATUS field, and this "
-                        "program's AT END clause could not be "
-                        "auto-replicated) -- the real call count is not "
-                        "known by construction"
-                    )
-                )
-        elif category is MockCategory.SQL and _sql_wants_rows(fixture, looped_fetch):
-            body = list(_SQL_ROWS_EXHAUSTED_BODY)
-            if source is not None and source.references("SQLSTATE"):
-                # The same "not found" SQLSTATE a ROWS mock's exhaustion
-                # reports (issue #313).
-                body.append('MOVE "02000" TO SQLSTATE')
-            call_count_override = CallCountOverride(count=1)
-        else:
-            body = _dli_success_reply(
-                _placeholder_body_for(category, fixture.key, site), site, source
-            )
-            end_lines = _call_loop_end_lines(site, source, None) + _cics_loop_end_lines(
-                site, source, None
-            )
-            if category is MockCategory.ACCEPT:
-                end_lines = _accept_loop_end_lines(site, source, None)
-                if end_lines and not end_lines[0].startswith("*>"):
-                    body = []  # the sentinel replaces the placeholder value
-            body = body + end_lines
-            if end_lines and not end_lines[0].startswith("*>"):
-                call_count_override = CallCountOverride(count=1)
+        body, call_count_override = _downgraded_bundle_body(
+            category, fixture, site, source, looped_fetch
+        )
     elif fixture.direction == "STATUS_ONLY":
         body = _status_only_body(fixture)
     elif category is MockCategory.READ:
@@ -222,48 +307,9 @@ def _bundle_directive_for(
             override,
         )
     else:
-        loop_todo: list[str] = []
-        if category in (MockCategory.CALL, MockCategory.DYNCALL, MockCategory.DLI):
-            fixture, loop_todo = _without_loop_control(fixture, site, source)
-        body = _single_row_body(fixture, source, pinned) + loop_todo
-        if category is MockCategory.CALL:
-            body = _dli_success_reply(
-                _mq_success_reply(body, site, pinned), site, source
-            )
-        if category is MockCategory.DLI and registry.known(category, fixture.key):
-            body = body + _dli_loop_end_lines(
-                site, source, registry.name(category, fixture.key)
-            )
-        if category is MockCategory.CICS and registry.known(category, fixture.key):
-            end_lines = _cics_loop_end_lines(
-                site, source, registry.name(category, fixture.key)
-            )
-            if end_lines and not end_lines[0].startswith("*>"):
-                # The row answers the first call, ENDFILE the second.
-                call_count_override = CallCountOverride(count=2, from_placeholder=False)
-            body = body + end_lines
-        if category is MockCategory.ACCEPT and registry.known(category, fixture.key):
-            end_lines = _accept_loop_end_lines(
-                site, source, registry.name(category, fixture.key)
-            )
-            if end_lines and not end_lines[0].startswith("*>"):
-                # The row answers the first ACCEPT, the sentinel the second.
-                call_count_override = CallCountOverride(count=2, from_placeholder=False)
-            body = body + end_lines
-        if category is MockCategory.CALL and registry.known(category, fixture.key):
-            end_lines = _call_loop_end_lines(
-                site, source, registry.name(category, fixture.key)
-            )
-            if (
-                end_lines
-                and not end_lines[0].startswith("*>")
-                and not _row_already_ends(body, site, source)
-                and call_reply_count_known(site, source)
-            ):
-                # The row answers the first call and the end-of-data reply
-                # the second, which ends the loop waiting on it.
-                call_count_override = CallCountOverride(count=2, from_placeholder=False)
-            body = body + end_lines
+        body, call_count_override = _single_row_directive_body(
+            category, fixture, site, registry, source, pinned
+        )
 
     if category is MockCategory.DYNCALL:
         body = _per_target_body(fixture.key, body, source)
@@ -272,6 +318,84 @@ def _bundle_directive_for(
     lines.extend(f"    {line}" for line in body)
     lines.append("END-MOCK")
     return lines, call_count_override
+
+
+def _dli_site_maps(
+    source: ProgramContext,
+) -> tuple[
+    dict[int, tuple[BoundarySite, list[str]]],
+    dict[str, set[str]],
+    dict[tuple[str, str], set[str]],
+]:
+    by_line = {other.line: (other, names) for other, names in _dli_sites(source)}
+    pcbs_of: dict[str, set[str]] = {}
+    paragraphs_of: dict[tuple[str, str], set[str]] = {}
+    for other, names in by_line.values():
+        if len(names) >= 2:
+            function = _dli_function(names[0], source).strip().upper()
+            pcbs_of.setdefault(function, set()).add(names[1].upper())
+            paragraphs_of.setdefault((function, names[1].upper()), set()).add(
+                str(other.paragraph_name or "").upper()
+            )
+    return by_line, pcbs_of, paragraphs_of
+
+
+def _dli_grouped_rows(
+    fixtures: list[BoundaryFixture],
+    by_line: dict[int, tuple[BoundarySite, list[str]]],
+    paragraphs_of: dict[tuple[str, str], set[str]],
+    source: ProgramContext,
+) -> dict[tuple[str, str, str], tuple[BoundaryFixture, BoundarySite]] | None:
+    rows: dict[tuple[str, str, str], tuple[BoundaryFixture, BoundarySite]] = {}
+    for fixture in fixtures:
+        found = by_line.get(fixture.line or -1)
+        if found is None or len(found[1]) < 2 or not fixture.sequence:
+            return None
+        other, names = found
+        function = _dli_function(names[0], source).strip().upper()
+        pcb = names[1].upper()
+        paragraph = (
+            str(other.paragraph_name or "").upper()
+            if len(paragraphs_of.get((function, pcb), ())) > 1
+            else ""
+        )
+        rows.setdefault((function, pcb, paragraph), (fixture, other))
+    return rows if len(rows) >= 2 else None
+
+
+def _dli_row_branch_lines(
+    function: str,
+    pcb: str,
+    paragraph: str,
+    fixture: BoundaryFixture,
+    other: BoundarySite,
+    capture: str,
+    pcb_arg: int | None,
+    pcbs_of: dict[str, set[str]],
+    pinned: frozenset[str],
+    pinned_at_target: set[str],
+    target: str,
+    ends_loop: bool,
+    source: ProgramContext,
+) -> list[str]:
+    fixture, todo = _without_loop_control(fixture, other, source)
+    row_pinned = (
+        frozenset() if pcb in pinned_at_target and paragraph != target else pinned
+    )
+    # The end-of-data reply below ends the loop: no TODO saying so.
+    row = _single_row_body(fixture, source, row_pinned) + ([] if ends_loop else todo)
+    status_pinned = bool(source.names_under(pcb) & row_pinned) if pcb else False
+    if not status_pinned:
+        row = _dli_success_reply(row, other, source)
+    condition = f'{capture} = "{function}"'
+    if len(pcbs_of.get(function, ())) > 1:
+        condition += f' AND UT-PASSED-ARG-{pcb_arg} = "{pcb}"'
+    if paragraph:
+        condition += f' AND UT-CALLING-PARAGRAPH = "{paragraph}"'
+    return [
+        f"    WHEN {condition}",
+        *(f"        {line}" for line in row or ["CONTINUE"]),
+    ]
 
 
 def _dli_rows_directive(
@@ -328,31 +452,9 @@ def _dli_rows_directive(
     )
     if capture is None:
         return None
-    by_line = {other.line: (other, names) for other, names in _dli_sites(source)}
-    rows: dict[tuple[str, str, str], tuple[BoundaryFixture, BoundarySite]] = {}
-    pcbs_of: dict[str, set[str]] = {}
-    paragraphs_of: dict[tuple[str, str], set[str]] = {}
-    for other, names in by_line.values():
-        if len(names) >= 2:
-            function = _dli_function(names[0], source).strip().upper()
-            pcbs_of.setdefault(function, set()).add(names[1].upper())
-            paragraphs_of.setdefault((function, names[1].upper()), set()).add(
-                str(other.paragraph_name or "").upper()
-            )
-    for fixture in fixtures:
-        found = by_line.get(fixture.line or -1)
-        if found is None or len(found[1]) < 2 or not fixture.sequence:
-            return None
-        other, names = found
-        function = _dli_function(names[0], source).strip().upper()
-        pcb = names[1].upper()
-        paragraph = (
-            str(other.paragraph_name or "").upper()
-            if len(paragraphs_of.get((function, pcb), ())) > 1
-            else ""
-        )
-        rows.setdefault((function, pcb, paragraph), (fixture, other))
-    if len(rows) < 2:
+    by_line, pcbs_of, paragraphs_of = _dli_site_maps(source)
+    rows = _dli_grouped_rows(fixtures, by_line, paragraphs_of, source)
+    if rows is None:
         return None
     target = (target_paragraph or "").upper()
     # The PCBs whose status the scenario's branch reads right after a call
@@ -378,24 +480,23 @@ def _dli_rows_directive(
         )
     ends_loop = bool(end_lines) and not end_lines[0].startswith("*> TODO")
     for (function, pcb, paragraph), (fixture, other) in rows.items():
-        fixture, todo = _without_loop_control(fixture, other, source)
-        row_pinned = pinned
-        if pcb in pinned_at_target and paragraph != target:
-            row_pinned = frozenset()
-        # The end-of-data reply below ends the loop: no TODO saying so.
-        row = _single_row_body(fixture, source, row_pinned) + (
-            [] if ends_loop else todo
+        body.extend(
+            _dli_row_branch_lines(
+                function,
+                pcb,
+                paragraph,
+                fixture,
+                other,
+                capture,
+                pcb_arg,
+                pcbs_of,
+                pinned,
+                pinned_at_target,
+                target,
+                ends_loop,
+                source,
+            )
         )
-        status_pinned = bool(source.names_under(pcb) & row_pinned) if pcb else False
-        if not status_pinned:
-            row = _dli_success_reply(row, other, source)
-        condition = f'{capture} = "{function}"'
-        if len(pcbs_of.get(function, ())) > 1:
-            condition += f' AND UT-PASSED-ARG-{pcb_arg} = "{pcb}"'
-        if paragraph:
-            condition += f' AND UT-CALLING-PARAGRAPH = "{paragraph}"'
-        body.append(f"    WHEN {condition}")
-        body.extend(f"        {line}" for line in row or ["CONTINUE"])
     body.append("END-EVALUATE")
     override: CallCountOverride | None = None
     body += end_lines
@@ -507,6 +608,126 @@ def _fixture_pair(fixture: BoundaryFixture) -> tuple[MockCategory, str] | None:
         return None
 
 
+def _group_scenario_fixtures(
+    scenario: Scenario,
+    mock_keys: dict[tuple[MockCategory, str], BoundarySite],
+    source: ProgramContext | None,
+) -> tuple[dict[int, list[BoundaryFixture]], list[int]]:
+    # an arm reached only through a keyed READ's INVALID KEY clause needs
+    # that READ to find no record
+    from lucille.mock.dsl.generator.branch_reach import _targeted_arms
+    from lucille.mock.dsl.generator.files import (
+        invalid_key_routes,
+        route_through_invalid_key,
+    )
+
+    targets = {arm[0] for arm in _targeted_arms(scenario.intent or "")}
+    fixtures = route_through_invalid_key(
+        list(scenario.fixtures), invalid_key_routes(targets, source)
+    )
+    fixtures_by_site: dict[int, list[BoundaryFixture]] = {}
+    site_order: list[int] = []
+    for fixture in fixtures:
+        try:
+            category = MockCategory(fixture.category)
+        except ValueError:
+            continue
+        site = mock_keys.get((category, fixture.key))
+        if site is None:
+            continue  # already reported by _warn_on_key_mismatch
+        site_id = id(site)
+        if site_id not in fixtures_by_site:
+            fixtures_by_site[site_id] = []
+            site_order.append(site_id)
+        fixtures_by_site[site_id].append(fixture)
+    return fixtures_by_site, site_order
+
+
+def _append_uncovered_placeholders(
+    mock_keys: dict[tuple[MockCategory, str], BoundarySite],
+    covered_site_ids: set[int],
+    surface: MockSurface,
+    registry: TallyRegistry,
+    source: ProgramContext | None,
+    lines: list[str],
+    declared_keys: set[tuple[MockCategory, str]],
+) -> None:
+    for (category, key), site in mock_keys.items():
+        if id(site) in covered_site_ids:
+            continue
+        covered_site_ids.add(id(site))
+        placeholder = _directive_for(site, surface)
+        if placeholder is None:
+            continue
+        directive_line, body = placeholder
+        if registry.known(category, key):
+            tally_name = registry.name(category, key)
+            if category is MockCategory.DLI:
+                body = body + _dli_loop_end_lines(site, source, tally_name)
+            elif category is MockCategory.CALL:
+                body = body + _call_loop_end_lines(site, source, tally_name)
+            elif category is MockCategory.CICS:
+                body = body + _cics_loop_end_lines(site, source, tally_name)
+        lines.append(directive_line)
+        lines.extend(f"    {line}" for line in body)
+        lines.append("END-MOCK")
+        declared_keys.add((category, key))
+
+
+def _cascade_loop_call_count_overrides(
+    mock_keys: dict[tuple[MockCategory, str], BoundarySite],
+    declared_keys: set[tuple[MockCategory, str]],
+    call_count_overrides: dict[tuple[MockCategory, str], CallCountOverride],
+) -> None:
+    # Issue #47: a loop-driving downgrade's own CallCountOverride (READ
+    # ROWS / SQL ROWS -- the only categories `_bundle_directive_for` ever
+    # attaches one to) changes how many times ITS OWN loop runs, which can
+    # make any OTHER boundary reached only inside that loop stale too (a
+    # CALL made once per row, for instance) -- the bundle's original count
+    # assumed the loop's un-downgraded row count. "Reached only inside
+    # that loop" is approximated by "declared in the SAME paragraph as the
+    # downgraded boundary's own statement" (`site.paragraph_name`,
+    # lucille mock's own program analysis -- not the bundle's `fixture.
+    # paragraph`, so this holds even for a bundle that leaves it blank):
+    # exact for the ordinary READ/FETCH-loop-with-inline-CALL shape the
+    # issue's own repro uses, though a boundary reached through a nested
+    # PERFORM from inside that paragraph still isn't caught. Demoting
+    # reuses the same `*>` comment `CallCountOverride.demote_reason`
+    # already renders for a downgraded boundary's own unknowable count.
+    for (loop_category, loop_key), loop_override in list(call_count_overrides.items()):
+        if not loop_override.cascades:
+            continue
+        loop_site = mock_keys.get((loop_category, loop_key))
+        if loop_site is None:
+            continue
+        for other_key_pair in declared_keys:
+            if (
+                other_key_pair == (loop_category, loop_key)
+                or other_key_pair in call_count_overrides
+            ):
+                continue
+            other_site = mock_keys.get(other_key_pair)
+            if (
+                other_site is None
+                or other_site.paragraph_name != loop_site.paragraph_name
+            ):
+                continue
+            why = (
+                "downgraded by --placeholder -- how many times that loop "
+                "actually executes changed"
+                if loop_override.from_placeholder
+                else "a loop that runs once more than it has rows"
+            )
+            call_count_overrides[other_key_pair] = CallCountOverride(
+                demote_reason=(
+                    f"in the same paragraph as {loop_category.value}:"
+                    f"{loop_key}, {why}, so this call count is no longer "
+                    f"known by construction"
+                ),
+                from_placeholder=loop_override.from_placeholder,
+            )
+
+
 def _bundle_mock_directives(
     scenario: Scenario,
     surface: MockSurface,
@@ -551,33 +772,7 @@ def _bundle_mock_directives(
     made instead of re-deriving it from `placeholder_keys` a second time.
     """
     pinned = _pinned_fields(scenario)
-    fixtures_by_site: dict[int, list[BoundaryFixture]] = {}
-    site_order: list[int] = []
-    # an arm reached only through a keyed READ's INVALID KEY clause needs
-    # that READ to find no record
-    from lucille.mock.dsl.generator.branch_reach import _targeted_arms
-    from lucille.mock.dsl.generator.files import (
-        invalid_key_routes,
-        route_through_invalid_key,
-    )
-
-    targets = {arm[0] for arm in _targeted_arms(scenario.intent or "")}
-    fixtures = route_through_invalid_key(
-        list(scenario.fixtures), invalid_key_routes(targets, source)
-    )
-    for fixture in fixtures:
-        try:
-            category = MockCategory(fixture.category)
-        except ValueError:
-            continue
-        site = mock_keys.get((category, fixture.key))
-        if site is None:
-            continue  # already reported by _warn_on_key_mismatch
-        site_id = id(site)
-        if site_id not in fixtures_by_site:
-            fixtures_by_site[site_id] = []
-            site_order.append(site_id)
-        fixtures_by_site[site_id].append(fixture)
+    fixtures_by_site, site_order = _group_scenario_fixtures(scenario, mock_keys, source)
 
     lines: list[str] = []
     declared_keys: set[tuple[MockCategory, str]] = set()
@@ -620,74 +815,8 @@ def _bundle_mock_directives(
                 pass
         covered_site_ids.add(site_id)
 
-    for (category, key), site in mock_keys.items():
-        if id(site) in covered_site_ids:
-            continue
-        covered_site_ids.add(id(site))
-        placeholder = _directive_for(site, surface)
-        if placeholder is None:
-            continue
-        directive_line, body = placeholder
-        if category is MockCategory.DLI and registry.known(category, key):
-            body = body + _dli_loop_end_lines(
-                site, source, registry.name(category, key)
-            )
-        if category is MockCategory.CALL and registry.known(category, key):
-            body = body + _call_loop_end_lines(
-                site, source, registry.name(category, key)
-            )
-        if category is MockCategory.CICS and registry.known(category, key):
-            body = body + _cics_loop_end_lines(
-                site, source, registry.name(category, key)
-            )
-        lines.append(directive_line)
-        lines.extend(f"    {line}" for line in body)
-        lines.append("END-MOCK")
-        declared_keys.add((category, key))
-
-    # Issue #47: a loop-driving downgrade's own CallCountOverride (READ
-    # ROWS / SQL ROWS -- the only categories `_bundle_directive_for` ever
-    # attaches one to) changes how many times ITS OWN loop runs, which can
-    # make any OTHER boundary reached only inside that loop stale too (a
-    # CALL made once per row, for instance) -- the bundle's original count
-    # assumed the loop's un-downgraded row count. "Reached only inside
-    # that loop" is approximated by "declared in the SAME paragraph as the
-    # downgraded boundary's own statement" (`site.paragraph_name`,
-    # lucille mock's own program analysis -- not the bundle's `fixture.
-    # paragraph`, so this holds even for a bundle that leaves it blank):
-    # exact for the ordinary READ/FETCH-loop-with-inline-CALL shape the
-    # issue's own repro uses, though a boundary reached through a nested
-    # PERFORM from inside that paragraph still isn't caught. Demoting
-    # reuses the same `*>` comment `CallCountOverride.demote_reason`
-    # already renders for a downgraded boundary's own unknowable count.
-    for (loop_category, loop_key), loop_override in list(call_count_overrides.items()):
-        if not loop_override.cascades:
-            continue
-        loop_site = mock_keys.get((loop_category, loop_key))
-        if loop_site is None:
-            continue
-        for other_key_pair in declared_keys:
-            if other_key_pair == (loop_category, loop_key):
-                continue
-            if other_key_pair in call_count_overrides:
-                continue
-            other_site = mock_keys.get(other_key_pair)
-            if other_site is None:
-                continue
-            if other_site.paragraph_name != loop_site.paragraph_name:
-                continue
-            why = (
-                "downgraded by --placeholder -- how many times that loop "
-                "actually executes changed"
-                if loop_override.from_placeholder
-                else "a loop that runs once more than it has rows"
-            )
-            call_count_overrides[other_key_pair] = CallCountOverride(
-                demote_reason=(
-                    f"in the same paragraph as {loop_category.value}:"
-                    f"{loop_key}, {why}, so this call count is no longer "
-                    f"known by construction"
-                ),
-                from_placeholder=loop_override.from_placeholder,
-            )
+    _append_uncovered_placeholders(
+        mock_keys, covered_site_ids, surface, registry, source, lines, declared_keys
+    )
+    _cascade_loop_call_count_overrides(mock_keys, declared_keys, call_count_overrides)
     return lines, declared_keys, call_count_overrides

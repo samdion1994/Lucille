@@ -171,7 +171,7 @@ A statement written over several lines is marked on every line of it. The statem
 
 ## Online transactions
 
-An online program runs the same way, one program at a time, with every `EXEC CICS` command mocked:
+An online program can be tested one program and one turn at a time with every `EXEC CICS` command mocked (which records `CHARACTERIZATION` checks for map fields, `SEND TEXT`, COMMAREA, and `VERIFY CICS` counts):
 
 ```bash
 lu mock init $APP/cbl/COSGN00C.cbl -o COSGN00C.cut --copybook-path $APP/cpy --copybook-path $APP/cpy-bms
@@ -194,14 +194,15 @@ lu mock run $APP/cbl/COSGN00C.cbl --cut COSGN00C.cut --copybook-path $APP/cpy \
 ...
 ```
 
-The generated case leaves the user ID blank, so the program asks for it again. To sign on, write the `MOCK CICS "RECEIVE"` body yourself (`MOVE "USER0001" TO USERIDI OF COSGN0AI`, and the password), and the trace ends at the `XCTL` to the menu program.
+The generated case leaves the user ID blank, so the program asks for it again. To sign on in a unit test, write the `MOCK CICS "RECEIVE"` body yourself (`MOVE "USER0001" TO USERIDI OF COSGN0AI`, and the password), and the trace ends at the `XCTL` to the menu program.
+
+To run an entire multi-screen user session across `XCTL` and `RETURN TRANSID` against the real compiled programs, use [`lu mock screens`](screens.md) — see [`examples/mock/carddemo-screens`](../../examples/mock/carddemo-screens/README.md) for eight end-to-end scenarios covering all 17 of CardDemo's online CICS programs.
 
 ## What Lucille does not do yet
 
-- **Where the application starts and the order of its jobs** (steps 1 and 2): `--order` is yours to give when the order worked out from the datasets is not the real one. CardDemo's scheduler files hold separate daily, weekly and monthly chains, not this cycle.
-- **A chain of online screens.** `XCTL`, `RETURN TRANSID` and the commarea passed between CICS programs are mocked, so a transaction is followed one program at a time. The test `lu mock init` writes for an online program checks nothing until you add an `EXPECT`.
+- **Where the application starts and the order of its jobs** (steps 1 and 2): `--order` is yours to give when the order worked out from the datasets is not the real one (or pass `--scheduler FILE` for a Control-M XML, CA-7, or TWS/IWS export). CardDemo's scheduler files hold separate daily, weekly and monthly chains, not this cycle.
 - **Packed or binary fields in an EBCDIC file.** `--data` leaves such a file out and says so; converting it needs its record layout, and that is not done.
-- **An alternate index is not built.** A path gives the base cluster's records in the order of the program's own key, which is what a sequential read or a read by key needs; a path whose key repeats from record to record was not tried.
+- **An alternate index is not built during batch runs.** A path gives the base cluster's records in the order of the program's own key, which is what a sequential read or a read by key needs; a path whose key repeats from record to record was not tried in `app run`. (Online CICS scenarios in `lu mock screens` do support alternate index paths via `lu testdata`.)
 - **SORT** does `INCLUDE` and `OMIT` on CH, ZD and BI fields joined by `AND` and `OR`, symbols for fields and character constants, and `OUTREC` with `EDIT=` on a ZD field. A nested condition, another format or a signed edit pattern is still replaced by a copy of the input, and `app.toml` says why.
 - **CBEXPORT and CBIMPORT** are refused, and rightly: each names a `RECORD KEY` that is not in the file's record, which GnuCOBOL refuses to compile too. Both are outside the daily cycle.
 - The optional DB2, IMS and MQ modules of CardDemo were not tried.

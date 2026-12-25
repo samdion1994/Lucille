@@ -42,8 +42,11 @@ _WHENEVER_RE = re.compile(
 
 #: SQL verbs the precompiler never follows with a WHENEVER check: they are
 #: declarations, not statements that run and set SQLCODE.
+#: `DECLARE GLOBAL TEMPORARY TABLE` is executable SQL (it creates a session
+#: temporary table and sets SQLCODE), so it stays a boundary site.
 _DECLARATIVE_RE = re.compile(
-    r"^(?:WHENEVER|INCLUDE|DECLARE|BEGIN\s+DECLARE|END\s+DECLARE)\b",
+    r"^(?:WHENEVER|INCLUDE|DECLARE(?!\s+GLOBAL\s+TEMPORARY\s+TABLE\b)"
+    r"|BEGIN\s+DECLARE|END\s+DECLARE)\b",
     re.IGNORECASE,
 )
 
@@ -228,6 +231,32 @@ def _fires(condition: str, sqlcode: int) -> bool:
     return True  # SQLWARNING also reads SQLWARN0: never proven quiet
 
 
+def _rows_can_fire(rows: Any, active: set[str]) -> bool:
+    if "NOT FOUND" in active:
+        return True
+    for row in rows:
+        for name, value in row:
+            if not _SQLCA_WORD_RE.fullmatch(" ".join(name.upper().split())):
+                continue
+            try:
+                code = int(value.strip())
+            except ValueError:
+                return True
+            if any(_fires(c, code) for c in active):
+                return True
+    return False
+
+
+def _body_can_fire(body_lines: Any, active: set[str]) -> bool:
+    body = _STRING_LITERAL_RE.sub("''", " ".join(" ".join(body_lines).upper().split()))
+    if _CONDITIONAL_WORD_RE.search(body):
+        return True
+    moves = _LITERAL_SQLCODE_MOVE_RE.findall(body)
+    if not moves or len(_SQLCA_WORD_RE.findall(body)) != len(moves):
+        return True
+    return any(_fires(c, int(code)) for code in moves for c in active)
+
+
 def whenever_can_fire(program: Any, mocks: Any) -> bool:
     """Whether a test case with these MOCK directives in force can make any
     emulated `EXEC SQL WHENEVER ... GO TO` jump (issue #244).
@@ -252,27 +281,9 @@ def whenever_can_fire(program: Any, mocks: Any) -> bool:
         if directive.category is not MockCategory.SQL:
             continue
         if directive.rows is not None:
-            if "NOT FOUND" in active:
+            if _rows_can_fire(directive.rows, active):
                 return True
-            for row in directive.rows:
-                for name, value in row:
-                    if not _SQLCA_WORD_RE.fullmatch(" ".join(name.upper().split())):
-                        continue
-                    try:
-                        code = int(value.strip())
-                    except ValueError:
-                        return True
-                    if any(_fires(c, code) for c in active):
-                        return True
             continue
-        body = _STRING_LITERAL_RE.sub(
-            "''", " ".join(" ".join(directive.body_lines).upper().split())
-        )
-        if _CONDITIONAL_WORD_RE.search(body):
-            return True
-        moves = _LITERAL_SQLCODE_MOVE_RE.findall(body)
-        if not moves or len(_SQLCA_WORD_RE.findall(body)) != len(moves):
-            return True
-        if any(_fires(c, int(code)) for code in moves for c in active):
+        if _body_can_fire(directive.body_lines, active):
             return True
     return False

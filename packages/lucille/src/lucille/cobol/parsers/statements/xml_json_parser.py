@@ -17,6 +17,7 @@ from lucille.cobol.parsers.statements._utils import (
     collect_clause_stmts,
     consume_end_keyword_and_period,
     consume_optional_qualifiers,
+    consume_procedure_qualifier,
     get_parse_context,
     is_statement_boundary,
     is_top_level_statement,
@@ -140,6 +141,92 @@ class XmlJsonStatementParser(IStatementParser):
         nxt, _ = peek_past_noise(token_stream, 1)
         return nxt is not None and (nxt.value or "").upper() in self._ACTIONS
 
+    @staticmethod
+    def _parse_from_operand(
+        token_stream: ITokenStream,
+        stmt: XmlJsonStatement,
+        context: Any,
+        verb: str,
+        location: SourceLocation,
+    ) -> None:
+        """Consume optional ``FROM source`` for XML/JSON GENERATE."""
+        skip_whitespace(token_stream)
+        nxt = peek_token(token_stream)
+        if not (nxt and nxt.value and nxt.value.upper() == "FROM"):
+            return
+        token_stream.consume()  # FROM
+        skip_whitespace(token_stream)
+        src = peek_token(token_stream)
+        if _is_operand(src):
+            assert src is not None
+            token_stream.consume()
+            stmt.set_from_item(consume_optional_qualifiers(token_stream, src.value))
+        else:
+            report_parse_error(
+                context,
+                f"{verb} GENERATE requires a source item after FROM",
+                location,
+            )
+
+    def _collect_clause_tokens(
+        self,
+        token_stream: ITokenStream,
+        stmt: XmlJsonStatement,
+        terminator: str,
+        context: Any,
+        location: SourceLocation,
+    ) -> tuple[list[str], list[Token]]:
+        """Collect non-handler clause tokens up to terminator, period, or handler."""
+        # Preserve every non-handler clause up to the sentence period, the
+        # END-XML/END-JSON scope terminator, or the first exception handler
+        # (which is parsed structurally below, not kept as text).
+        clause_parts: list[str] = []
+        clause_tokens: list[Token] = []
+        seen_suppress = False
+        while not token_stream.is_empty():
+            token = peek_token(token_stream)
+            if token is None:
+                break
+            value = token.value or ""
+            upper = value.upper()
+            if upper == terminator or value == ".":
+                # Both are consumed by consume_end_keyword_and_period below.
+                break
+            if token.type.name in ("NEWLINE", "WHITESPACE", "COMMENT"):
+                token_stream.consume()
+                continue
+            if self._at_exception_handler(
+                token_stream
+            ) or starts_negative_handler_phrase(token_stream):
+                break
+            if upper in (
+                "PROCESSING",
+                "PROCEDURE",
+            ) and self._consume_processing_procedure(
+                token_stream, stmt, clause_parts, context, location
+            ):
+                continue
+            # A new statement keyword ends the clause region -- unless it is
+            # one of this construct's own clause words (SUPPRESS ..., NOT ON
+            # EXCEPTION is handled above).
+            is_clause_word = (
+                upper in _CLAUSE_CONTINUATION_WORDS
+                or (seen_suppress and upper in _SUPPRESS_CONTINUATION_WORDS)
+                # CONVERTING item [TO] JSON BOOLEAN|DECIMAL (JSON GENERATE)
+                # and CONVERTING item [FROM] JSON BOOLEAN (JSON PARSE),
+                # Enterprise COBOL 6.3+: that JSON is the conversion type,
+                # not the start of a new JSON statement.
+                or (upper == "JSON" and self._is_json_type_word(token_stream))
+            )
+            if is_statement_boundary(token) and not is_clause_word:
+                break
+            if upper == "SUPPRESS":
+                seen_suppress = True
+            clause_parts.append(value)
+            clause_tokens.append(token)
+            token_stream.consume()
+        return clause_parts, clause_tokens
+
     def parse(
         self, token_stream: ITokenStream, context: Any | None = None
     ) -> XmlJsonStatement:
@@ -179,75 +266,13 @@ class XmlJsonStatementParser(IStatementParser):
             return stmt
 
         # GENERATE: FROM source
-        skip_whitespace(token_stream)
-        nxt = peek_token(token_stream)
-        if action == "GENERATE" and nxt and nxt.value and nxt.value.upper() == "FROM":
-            token_stream.consume()  # FROM
-            skip_whitespace(token_stream)
-            src = peek_token(token_stream)
-            if _is_operand(src):
-                assert src is not None
-                token_stream.consume()
-                stmt.set_from_item(consume_optional_qualifiers(token_stream, src.value))
-            else:
-                report_parse_error(
-                    context,
-                    f"{verb} GENERATE requires a source item after FROM",
-                    location,
-                )
+        if action == "GENERATE":
+            self._parse_from_operand(token_stream, stmt, context, verb, location)
 
-        # Preserve every non-handler clause up to the sentence period, the
-        # END-XML/END-JSON scope terminator, or the first exception handler
-        # (which is parsed structurally below, not kept as text).
         terminator = f"END-{verb}"
-        clause_parts: list[str] = []
-        clause_tokens: list[Token] = []
-        seen_suppress = False
-        while not token_stream.is_empty():
-            token = peek_token(token_stream)
-            if token is None:
-                break
-            value = token.value or ""
-            upper = value.upper()
-            if upper == terminator or value == ".":
-                # Both are consumed by consume_end_keyword_and_period below.
-                break
-            if token.type.name in ("NEWLINE", "WHITESPACE", "COMMENT"):
-                token_stream.consume()
-                continue
-            if self._at_exception_handler(token_stream):
-                break
-            if starts_negative_handler_phrase(token_stream):
-                # An enclosing READ's ``NOT AT END`` / ``NOT INVALID KEY``
-                # / arithmetic ``NOT ON SIZE ERROR``: not this statement's
-                # clause text -- keeping it lost the enclosing handler.
-                break
-            if upper in (
-                "PROCESSING",
-                "PROCEDURE",
-            ) and self._consume_processing_procedure(
-                token_stream, stmt, clause_parts, context, location
-            ):
-                continue
-            # A new statement keyword ends the clause region -- unless it is
-            # one of this construct's own clause words (SUPPRESS ..., NOT ON
-            # EXCEPTION is handled above).
-            is_clause_word = (
-                upper in _CLAUSE_CONTINUATION_WORDS
-                or (seen_suppress and upper in _SUPPRESS_CONTINUATION_WORDS)
-                # CONVERTING item [TO] JSON BOOLEAN|DECIMAL (JSON GENERATE)
-                # and CONVERTING item [FROM] JSON BOOLEAN (JSON PARSE),
-                # Enterprise COBOL 6.3+: that JSON is the conversion type,
-                # not the start of a new JSON statement.
-                or (upper == "JSON" and self._is_json_type_word(token_stream))
-            )
-            if is_statement_boundary(token) and not is_clause_word:
-                break
-            if upper == "SUPPRESS":
-                seen_suppress = True
-            clause_parts.append(value)
-            clause_tokens.append(token)
-            token_stream.consume()
+        clause_parts, clause_tokens = self._collect_clause_tokens(
+            token_stream, stmt, terminator, context, location
+        )
 
         if clause_parts:
             stmt.set_clause_text(" ".join(clause_parts))
@@ -277,7 +302,54 @@ class XmlJsonStatementParser(IStatementParser):
         return nxt is not None and (nxt.value or "").upper() in _JSON_CONVERSION_TYPES
 
     @staticmethod
-    def _record_clause_items(tokens: list[Token], stmt: XmlJsonStatement) -> None:
+    def _consume_clause_paren_group(
+        tokens: list[Token], words: list[str], start: int
+    ) -> tuple[list[str], int]:
+        """Collect one balanced ``(...)`` group from *tokens* starting at *start*."""
+        parts: list[str] = []
+        depth = 0
+        j = start
+        while j < len(tokens):
+            if tokens[j].type == TokenType.LEFT_PAREN:
+                depth += 1
+            elif tokens[j].type == TokenType.RIGHT_PAREN:
+                depth -= 1
+            parts.append(words[j])
+            j += 1
+            if depth == 0:
+                break
+        return parts, j
+
+    @classmethod
+    def _consume_clause_item_name(
+        cls,
+        tokens: list[Token],
+        words: list[str],
+        uppers: list[str],
+        start: int,
+    ) -> tuple[str, int]:
+        """Collect an identifier plus any ``OF``/``IN`` qualifiers and subscripts."""
+        parts = [words[start]]
+        j = start + 1
+        while j < len(tokens):
+            if (
+                uppers[j] in ("OF", "IN")
+                and j + 1 < len(tokens)
+                and tokens[j + 1].type == TokenType.IDENTIFIER
+                and uppers[j + 1] not in _CLAUSE_VOCABULARY
+            ):
+                parts += [words[j], words[j + 1]]
+                j += 2
+                continue
+            if tokens[j].type == TokenType.LEFT_PAREN:
+                group, j = cls._consume_clause_paren_group(tokens, words, j)
+                parts.extend(group)
+                continue
+            break
+        return " ".join(parts), j
+
+    @classmethod
+    def _record_clause_items(cls, tokens: list[Token], stmt: XmlJsonStatement) -> None:
         """Record every data name the clause region references.
 
         ``COUNT [IN] x`` and JSON PARSE's ``INTO x`` are the items written;
@@ -293,47 +365,23 @@ class XmlJsonStatementParser(IStatementParser):
         uppers = [w.upper() for w in words]
         i = 0
         while i < len(tokens):
-            upper = uppers[i]
-            if tokens[i].type != TokenType.IDENTIFIER or upper in _CLAUSE_VOCABULARY:
+            if (
+                tokens[i].type != TokenType.IDENTIFIER
+                or uppers[i] in _CLAUSE_VOCABULARY
+            ):
                 i += 1
                 continue
             prev = uppers[i - 1] if i >= 1 else ""
             prev2 = uppers[i - 2] if i >= 2 else ""
-            parts = [words[i]]
-            j = i + 1
-            while j < len(tokens):
-                if (
-                    uppers[j] in ("OF", "IN")
-                    and j + 1 < len(tokens)
-                    and tokens[j + 1].type == TokenType.IDENTIFIER
-                    and uppers[j + 1] not in _CLAUSE_VOCABULARY
-                ):
-                    parts += [words[j], words[j + 1]]
-                    j += 2
-                    continue
-                if tokens[j].type == TokenType.LEFT_PAREN:
-                    depth = 0
-                    while j < len(tokens):
-                        if tokens[j].type == TokenType.LEFT_PAREN:
-                            depth += 1
-                        elif tokens[j].type == TokenType.RIGHT_PAREN:
-                            depth -= 1
-                        parts.append(words[j])
-                        j += 1
-                        if depth == 0:
-                            break
-                    continue
-                break
-            name = " ".join(parts)
+            name, i = cls._consume_clause_item_name(tokens, words, uppers, i)
             if prev == "FILE" and prev2 == "WITH":
-                pass  # VALIDATING WITH FILE xml-schema-name: not a data item
-            elif prev == "COUNT" or (prev == "IN" and prev2 == "COUNT"):
+                continue  # VALIDATING WITH FILE xml-schema-name: not a data item
+            if prev == "COUNT" or (prev == "IN" and prev2 == "COUNT"):
                 stmt.set_count_in(name)
             elif prev == "INTO":
                 stmt.set_into_item(name)
             else:
                 stmt.add_clause_item(name)
-            i = j
 
     @staticmethod
     def _at_exception_handler(token_stream: ITokenStream) -> bool:
@@ -409,13 +457,18 @@ class XmlJsonStatementParser(IStatementParser):
                 context, f"{prefix} requires a procedure name after PROCEDURE", where
             )
             return True
+
         name = take()
+        _record_qualifier(token_stream, stmt, clause_parts, "processing_qualifier")
         thru: str | None = None
         if next_word_upper() in ("THRU", "THROUGH"):
             take()
             skip_whitespace(token_stream)
             if _is_operand(peek_token(token_stream)):
                 thru = take()
+                _record_qualifier(
+                    token_stream, stmt, clause_parts, "processing_thru_qualifier"
+                )
             else:
                 report_parse_error(
                     context, f"{prefix} requires a procedure name after THRU", where
@@ -502,3 +555,17 @@ def _closed_before_period(token_stream: ITokenStream, terminator: str) -> bool:
 
 
 __all__ = ["XmlJsonStatementParser"]
+
+
+def _record_qualifier(
+    token_stream: ITokenStream,
+    stmt: XmlJsonStatement,
+    clause_parts: list[str],
+    key: str,
+) -> None:
+    """`name OF section` after a PROCESSING PROCEDURE name: the section is
+    kept in `stmt.metadata[key]`, like PERFORM's `target_qualifier`."""
+    section = consume_procedure_qualifier(token_stream)
+    if section:
+        clause_parts.extend(("OF", section))
+        stmt.set_metadata(key, section)

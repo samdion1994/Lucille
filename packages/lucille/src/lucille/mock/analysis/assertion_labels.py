@@ -192,115 +192,144 @@ def scan_assertion_labels(cut_text: str) -> list[LabelledAssertion]:
     return scan_label_placement(cut_text)[0]
 
 
-def scan_label_placement(
-    cut_text: str,
-) -> tuple[list[LabelledAssertion], list[OrphanLabel]]:
-    """`scan_assertion_labels`, plus every label that covers nothing."""
-    results: list[LabelledAssertion] = []
-    labels: list[OrphanLabel] = []
-    covered: set[int] = set()
+@dataclass
+class _LabelScanner:
+    """Line-by-line state machine backing `scan_label_placement`."""
+
+    results: list[LabelledAssertion] = field(default_factory=list)
+    labels: list[OrphanLabel] = field(default_factory=list)
+    covered: set[int] = field(default_factory=set)
     case_name: str | None = None
     # The label directly above whatever comes next, and the case's own
     # label (from its top), each as an index into `labels`.
     label: int | None = None
     case_label: int | None = None
-    case_asserted = False
+    case_asserted: bool = False
     # A label separated from what follows by blank lines: kept only in case
     # the next line turns out to be a TESTCASE header.
     detached: int | None = None
     hook: str | None = None
     suite_label: int | None = None
 
-    def end_adjacent() -> None:
+    def end_adjacent(self) -> None:
         # A label at the top of the case that ran into a MOCK, a setup
         # line or a blank line before any assertion: the case's label.
-        nonlocal label, case_label
         if (
-            label is not None
-            and case_name is not None
-            and not case_asserted
-            and labels[label].line not in covered
+            self.label is not None
+            and self.case_name is not None
+            and not self.case_asserted
+            and self.labels[self.label].line not in self.covered
         ):
-            case_label = label
-        label = None
+            self.case_label = self.label
+        self.label = None
 
-    for line_no, raw in enumerate(split_source_lines(cut_text), start=1):
-        stripped = raw.strip()
-        if not stripped:
-            if label is not None and labels[label].line not in covered:
-                detached = label
-            end_adjacent()
-            if case_label == detached:
-                detached = None
-            continue
-        opened = _HOOK_RE.match(stripped)
-        if opened:
-            end_adjacent()
-            hook = opened.group("hook").upper()
-            case_name, case_label, case_asserted, detached = None, None, False, None
-            continue
-        if _HOOK_END_RE.match(stripped):
-            end_adjacent()
-            hook, detached = None, None
-            continue
-        testcase = _TESTCASE_RE.match(stripped)
-        if testcase:
-            # A label directly above the TESTCASE line labels that case,
-            # blank lines between them or not.
-            candidate = label if label is not None else detached
-            above = (
-                candidate
-                if candidate is not None and labels[candidate].line not in covered
-                else None
+    def _handle_blank(self) -> None:
+        if self.label is not None and self.labels[self.label].line not in self.covered:
+            self.detached = self.label
+        self.end_adjacent()
+        if self.case_label == self.detached:
+            self.detached = None
+
+    def _handle_testcase(self, testcase: re.Match[str]) -> None:
+        # A label directly above the TESTCASE line labels that case,
+        # blank lines between them or not.
+        candidate = self.label if self.label is not None else self.detached
+        above = (
+            candidate
+            if candidate is not None and self.labels[candidate].line not in self.covered
+            else None
+        )
+        self.detached = None
+        self.hook = None
+        self.case_name = testcase.group("name").replace('""', '"')
+        self.case_asserted = False
+        self.case_label = above
+        if above is not None:
+            self.labels[above].case_name = self.case_name
+        self.label = None
+
+    def _handle_label(self, line_no: int, labelled: re.Match[str]) -> None:
+        self.end_adjacent()
+        kind = labelled.group("kind").upper()
+        self.labels.append(
+            OrphanLabel(
+                line=line_no,
+                label=INTENT if kind == "INTENT" else CHARACTERIZATION,
+                note=labelled.group("note").strip(),
+                case_name=self.case_name,
             )
-            detached = None
-            hook = None
-            case_name = testcase.group("name").replace('""', '"')
-            case_asserted = False
-            case_label = above
-            if above is not None:
-                labels[above].case_name = case_name
-            label = None
-            continue
-        labelled = _LABEL_RE.match(stripped)
-        if labelled:
-            end_adjacent()
-            kind = labelled.group("kind").upper()
-            labels.append(
-                OrphanLabel(
-                    line=line_no,
-                    label=INTENT if kind == "INTENT" else CHARACTERIZATION,
-                    note=labelled.group("note").strip(),
-                    case_name=case_name,
-                )
-            )
-            if hook == "BEFORE-EACH" and suite_label is None:
-                suite_label = len(labels) - 1
-                continue
-            label = len(labels) - 1
-            detached = None
-            continue
-        if stripped.startswith("*>"):
-            continue
-        detached = None
-        assertion = _ASSERTION_RE.match(stripped)
-        if assertion is None:
-            end_adjacent()
-            continue
-        if case_name is None:
-            continue
-        case_asserted = True
+        )
+        if self.hook == "BEFORE-EACH" and self.suite_label is None:
+            self.suite_label = len(self.labels) - 1
+            return
+        self.label = len(self.labels) - 1
+        self.detached = None
+
+    def _handle_assertion(
+        self, line_no: int, stripped: str, assertion: re.Match[str]
+    ) -> None:
+        if self.case_name is None:
+            return
+        self.case_asserted = True
         item = LabelledAssertion(
-            case_name=case_name,
+            case_name=self.case_name,
             line=line_no,
             kind=assertion.group("kind").lower(),
             text=stripped,
         )
-        _attach_label(item, stripped, line_no, labels, label, case_label, covered)
-        results.append(item)
-    if suite_label is not None:
-        found = labels[suite_label]
-        for item in results:
+        _attach_label(
+            item,
+            stripped,
+            line_no,
+            self.labels,
+            self.label,
+            self.case_label,
+            self.covered,
+        )
+        self.results.append(item)
+
+    def process_line(self, line_no: int, raw: str) -> None:
+        stripped = raw.strip()
+        if not stripped:
+            self._handle_blank()
+            return
+        opened = _HOOK_RE.match(stripped)
+        if opened:
+            self.end_adjacent()
+            self.hook = opened.group("hook").upper()
+            self.case_name, self.case_label, self.case_asserted, self.detached = (
+                None,
+                None,
+                False,
+                None,
+            )
+            return
+        if _HOOK_END_RE.match(stripped):
+            self.end_adjacent()
+            self.hook, self.detached = None, None
+            return
+        testcase = _TESTCASE_RE.match(stripped)
+        if testcase:
+            self._handle_testcase(testcase)
+            return
+        labelled = _LABEL_RE.match(stripped)
+        if labelled:
+            self._handle_label(line_no, labelled)
+            return
+        if stripped.startswith("*>"):
+            return
+        self.detached = None
+        assertion = _ASSERTION_RE.match(stripped)
+        if assertion is None:
+            self.end_adjacent()
+            return
+        self._handle_assertion(line_no, stripped, assertion)
+
+    def apply_suite_label(self) -> None:
+        if self.suite_label is None:
+            return
+        found = self.labels[self.suite_label]
+        for item in self.results:
             if item.label is None:
                 item.label, item.note, item.label_line = (
                     found.label,
@@ -311,9 +340,19 @@ def scan_label_placement(
                 item.rule_ids = sorted(
                     {match.upper() for match in _RULE_ID_RE.findall(found.note)}
                 )
-                covered.add(found.line)
-    orphans = [found for found in labels if found.line not in covered]
-    return results, orphans
+                self.covered.add(found.line)
+
+
+def scan_label_placement(
+    cut_text: str,
+) -> tuple[list[LabelledAssertion], list[OrphanLabel]]:
+    """`scan_assertion_labels`, plus every label that covers nothing."""
+    scanner = _LabelScanner()
+    for line_no, raw in enumerate(split_source_lines(cut_text), start=1):
+        scanner.process_line(line_no, raw)
+    scanner.apply_suite_label()
+    orphans = [found for found in scanner.labels if found.line not in scanner.covered]
+    return scanner.results, orphans
 
 
 def orphan_label_warnings(cut_text: str) -> list[str]:

@@ -20,6 +20,7 @@ from lucille.mock.analysis.assertion_labels import (
 from lucille.mock.dsl.generator.branch_reach import REACH_CHECK_MARK
 from lucille.mock.dsl.pictures import (
     has_p_scaling,
+    is_alphanumeric_picture,
     leaf_name,
     picture_for,
     render_expect_value,
@@ -42,7 +43,8 @@ class RecordedExpectation:
     value: str
     #: The EXPECT value text to write as-is, bypassing render_expect_value:
     #: TRUE/FALSE for a level-88 name, the bare occurrence number for an
-    #: INDEXED BY index-name (issue #237).
+    #: INDEXED BY index-name (issue #237), LOW-VALUES for a field that
+    #: holds nothing but X'00'.
     rendered: str | None = None
 
 
@@ -104,6 +106,82 @@ def recorded_counts(
     return recorded
 
 
+def _classify_recorded_stub(
+    stub: StubExpectation,
+    value: str | None,
+    *,
+    address_items: set[str] | frozenset[str],
+    pictures: dict[str, str] | None,
+    condition_names: set[str] | frozenset[str],
+    index_names: set[str] | frozenset[str],
+    clock_fields: dict[str, str] | None,
+    clock_pinned: set[tuple[int, str]] | frozenset[tuple[int, str]],
+) -> RecordedExpectation | SkippedStub:
+    """Classify one stub with its captured runtime *value* as recorded or skipped."""
+    if value is None:
+        return SkippedStub(
+            stub.line,
+            stub.data_name,
+            "the CALL it captures was not reached in this case, so it "
+            "still holds its initial value, not an argument passed",
+        )
+    base_name = leaf_name(stub.data_name)
+    clock_source = (clock_fields or {}).get(base_name)
+    if clock_source is not None and (stub.case_index, base_name) not in clock_pinned:
+        return SkippedStub(
+            stub.line,
+            stub.data_name,
+            f"it is set by {clock_source}, so the value recorded now "
+            f"fails on a later run -- mock that ACCEPT to give the "
+            f"case a fixed clock (MOCK ACCEPT {base_name}), or "
+            f"write this EXPECT by hand",
+        )
+    if qualified_member(stub.data_name, condition_names) and value.strip() in (
+        "TRUE",
+        "FALSE",
+    ):
+        # The driver records an 88's truth value (issue #237).
+        return RecordedExpectation(stub=stub, value=value, rendered=value.strip())
+    if base_name in index_names:
+        # An INDEXED BY index-name DISPLAYs its occurrence number
+        # (`+000000003`); quoted, the golden did not compile next run.
+        try:
+            occurrence = int(value.strip())
+        except ValueError:
+            return SkippedStub(
+                stub.line,
+                stub.data_name,
+                f"it is an INDEXED BY index-name whose DISPLAY text "
+                f"{value.strip()!r} is not an occurrence number",
+            )
+        return RecordedExpectation(stub=stub, value=value, rendered=str(occurrence))
+    pic = picture_for(stub.data_name, pictures)
+    never = _never_recordable(base_name in address_items, pic)
+    if never is not None:
+        return SkippedStub(stub.line, stub.data_name, never, final=True)
+    if value and not value.strip("\x00") and is_alphanumeric_picture(pic):
+        # LOW-VALUES throughout in a text field (a map field the program
+        # cleared and never filled): the figurative constant is the same
+        # bytes on every compiler and code page, so it is a golden like
+        # any. A numeric item holding X'00' is invalid data, and a group
+        # has no PICTURE here to say it is text: both stay skipped.
+        return RecordedExpectation(stub=stub, value=value, rendered="LOW-VALUES")
+    not_text = _not_text_reason(value)
+    if not_text is not None:
+        # Bytes that are not UTF-8 (packed or binary data) are what the
+        # field holds by its USAGE, so no later run records it; control
+        # bytes (LOW-VALUES in a field not yet filled), or HIGH-VALUES
+        # alone in a text field, may be text next time, so that stub
+        # stays to be recorded.
+        return SkippedStub(
+            stub.line,
+            stub.data_name,
+            not_text,
+            final=not_text == _NOT_TEXT_BYTES and not _high_values_in_text(value, pic),
+        )
+    return RecordedExpectation(stub=stub, value=value)
+
+
 def build_recording_report(
     scan: StubScanResult,
     suite_result: TestSuiteResult,
@@ -161,124 +239,55 @@ def build_recording_report(
         case_id = f"{stub.case_index:03d}"
         queue = recorded_by_case.get(case_id, {}).get(stub.data_name)
         if not queue:
-            if (case_id, stub.data_name) in orphaned:
-                reason = (
-                    "its RECORD marker was unattributable to any case "
-                    "(orphan record -- see the run's parsed output "
-                    "anomalies), not recorded for this one"
-                )
-            else:
-                reason = "case crashed before reaching the record point"
+            reason = (
+                "its RECORD marker was unattributable to any case "
+                "(orphan record -- see the run's parsed output "
+                "anomalies), not recorded for this one"
+                if (case_id, stub.data_name) in orphaned
+                else "case crashed before reaching the record point"
+            )
             report.skipped.append(SkippedStub(stub.line, stub.data_name, reason))
             continue
-        value = queue.pop(0)
-        if value is None:
-            report.skipped.append(
-                SkippedStub(
-                    stub.line,
-                    stub.data_name,
-                    "the CALL it captures was not reached in this case, so it "
-                    "still holds its initial value, not an argument passed",
-                )
-            )
-            continue
-        base_name = leaf_name(stub.data_name)
-        clock_source = (clock_fields or {}).get(base_name)
-        if clock_source is not None and (
-            (stub.case_index, base_name) not in clock_pinned
-        ):
-            report.skipped.append(
-                SkippedStub(
-                    stub.line,
-                    stub.data_name,
-                    f"it is set by {clock_source}, so the value recorded now "
-                    f"fails on a later run -- mock that ACCEPT to give the "
-                    f"case a fixed clock (MOCK ACCEPT {base_name}), or "
-                    f"write this EXPECT by hand",
-                )
-            )
-            continue
-        if qualified_member(stub.data_name, condition_names) and value.strip() in (
-            "TRUE",
-            "FALSE",
-        ):
-            # The driver records an 88's truth value (issue #237).
-            report.recorded.append(
-                RecordedExpectation(stub=stub, value=value, rendered=value.strip())
-            )
-            continue
-        if base_name in index_names:
-            # An INDEXED BY index-name DISPLAYs its occurrence number
-            # (`+000000003`); quoted, the golden did not compile next run.
-            try:
-                occurrence = int(value.strip())
-            except ValueError:
-                report.skipped.append(
-                    SkippedStub(
-                        stub.line,
-                        stub.data_name,
-                        f"it is an INDEXED BY index-name whose DISPLAY text "
-                        f"{value.strip()!r} is not an occurrence number",
-                    )
-                )
-                continue
-            report.recorded.append(
-                RecordedExpectation(stub=stub, value=value, rendered=str(occurrence))
-            )
-            continue
-        if base_name in address_items:
-            # DISPLAY of a POINTER-family item prints an address, of an
-            # INDEX item an implementation-defined number: neither is a
-            # value a golden can pin, and `EXPECT P TO BE "0x..."` does not
-            # even compile (a pointer is not comparable with a literal).
-            report.skipped.append(
-                SkippedStub(
-                    stub.line,
-                    stub.data_name,
-                    "it is a USAGE POINTER/PROCEDURE-POINTER/INDEX item, "
-                    "whose DISPLAY text is an address, not data -- assert it "
-                    "by hand if at all (e.g. TO BE NULL)",
-                    final=True,
-                )
-            )
-            continue
-        if has_p_scaling(picture_for(stub.data_name, pictures)):
-            # DISPLAY shows a P-scaled item's stored digits without its
-            # scaling positions (12300 in a `9(3)PP` prints `00123`), so
-            # the recorded text is not the value: a golden built from it
-            # fails the next run (issue #194).
-            report.skipped.append(
-                SkippedStub(
-                    stub.line,
-                    stub.data_name,
-                    "its PICTURE has P scaling positions, which DISPLAY "
-                    "leaves out of the text it prints -- write this EXPECT "
-                    "by hand with the scaled value",
-                    final=True,
-                )
-            )
-            continue
-        not_text = _not_text_reason(value)
-        if not_text is not None:
-            # Bytes that are not UTF-8 (packed or binary data) are what the
-            # field holds by its USAGE, so no later run records it; control
-            # bytes (LOW-VALUES in a field not yet filled), or HIGH-VALUES
-            # alone in a text field, may be text next time, so that stub
-            # stays to be recorded.
-            report.skipped.append(
-                SkippedStub(
-                    stub.line,
-                    stub.data_name,
-                    not_text,
-                    final=not_text == _NOT_TEXT_BYTES
-                    and not _high_values_in_text(
-                        value, picture_for(stub.data_name, pictures)
-                    ),
-                )
-            )
-            continue
-        report.recorded.append(RecordedExpectation(stub=stub, value=value))
+        outcome = _classify_recorded_stub(
+            stub,
+            queue.pop(0),
+            address_items=address_items,
+            pictures=pictures,
+            condition_names=condition_names,
+            index_names=index_names,
+            clock_fields=clock_fields,
+            clock_pinned=clock_pinned,
+        )
+        if isinstance(outcome, SkippedStub):
+            report.skipped.append(outcome)
+        else:
+            report.recorded.append(outcome)
     return report
+
+
+def _never_recordable(address_item: bool, picture: str | None) -> str | None:
+    """Why no run can record a field whatever value it holds, or None."""
+    if address_item:
+        # DISPLAY of a POINTER-family item prints an address, of an
+        # INDEX item an implementation-defined number: neither is a
+        # value a golden can pin, and `EXPECT P TO BE "0x..."` does not
+        # even compile (a pointer is not comparable with a literal).
+        return (
+            "it is a USAGE POINTER/PROCEDURE-POINTER/INDEX item, "
+            "whose DISPLAY text is an address, not data -- assert it "
+            "by hand if at all (e.g. TO BE NULL)"
+        )
+    if has_p_scaling(picture):
+        # DISPLAY shows a P-scaled item's stored digits without its
+        # scaling positions (12300 in a `9(3)PP` prints `00123`), so
+        # the recorded text is not the value: a golden built from it
+        # fails the next run (issue #194).
+        return (
+            "its PICTURE has P scaling positions, which DISPLAY "
+            "leaves out of the text it prints -- write this EXPECT "
+            "by hand with the scaled value"
+        )
+    return None
 
 
 def _high_values_in_text(value: str, picture: str | None) -> bool:
@@ -321,6 +330,20 @@ _NOT_TEXT_BYTES = (
     "carry them -- write this EXPECT by hand (e.g. TO BE "
     "HIGH-VALUES)"
 )
+
+
+def reach_check_lines(cut_text: str, failed_lines: set[int]) -> set[int]:
+    """The lines of `failed_lines` that hold a generated reach check (a
+    VERIFY line ending in `branch_reach.REACH_CHECK_MARK`): what
+    `demote_reach_checks` turns into a NOTE."""
+    lines = split_source_lines(cut_text)
+    return {
+        number
+        for number in failed_lines
+        if 1 <= number <= len(lines)
+        and (text := lines[number - 1].strip()).startswith("VERIFY ")
+        and text.endswith(REACH_CHECK_MARK)
+    }
 
 
 def demote_reach_checks(cut_text: str, failed_lines: set[int]) -> str | None:

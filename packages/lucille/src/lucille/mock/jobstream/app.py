@@ -24,7 +24,6 @@ the mainframe. Two steps:
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import io
 import json
@@ -41,8 +40,21 @@ from typing import TYPE_CHECKING, Any
 
 from lucille.cobol.api import COPYBOOK_SUFFIXES as COBOL_COPYBOOK_SUFFIXES
 from lucille.cobol.api import SOURCE_SUFFIXES as COBOL_SOURCE_SUFFIXES
+from lucille.core.lines import split_source_lines
 from lucille.core.source_io import read_source
 from lucille.jcl.api import has_job_card
+from lucille.mock.engine.generate_suite import GenerateSuiteRequest
+from lucille.mock.engine.suite_engine import SuiteEngine
+from lucille.mock.jobstream.db_state import (
+    CARRY_INTERNAL_NAMES,
+    db2_table_access,
+    discover_db_definitions,
+    ims_psb_access,
+    ims_step_info,
+    is_ims_mock_header,
+    is_sql_mock_header,
+    load_psbs,
+)
 from lucille.mock.jobstream.idcams import (
     IDCAMS_PROGRAMS,
     join_commands,
@@ -67,7 +79,6 @@ from lucille.mock.jobstream.runner import (
     _disposition,
     _expanded,
     _is_temporary,
-    _quiet,
     catalog_file,
     dataset_key,
     index_sources,
@@ -136,6 +147,9 @@ class AppJob:
     writes: list[str] = field(default_factory=list)
     #: `JOB.STEP` -> its program, in step order.
     steps: list[tuple[str, str]] = field(default_factory=list)
+    #: DB2 tables (`DB2.<TABLE>`) and IMS DBDs (`IMS.<DBD>`) read/written.
+    db_reads: list[str] = field(default_factory=list)
+    db_writes: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -163,6 +177,7 @@ class AppProgram:
     source: Path
     steps: list[str] = field(default_factory=list)
     db2_tables: list[str] = field(default_factory=list)
+    ims_databases: list[str] = field(default_factory=list)
     #: (MOCK header, body lines) for each resource the program reaches.
     mocks: list[tuple[str, list[str]]] = field(default_factory=list)
     #: DD -> a file of records appended to what the program reads through
@@ -213,6 +228,12 @@ class AppMap:
     #: nightly sequence such as the README's); empty: every job of `jobs`,
     #: in their order.
     order: list[str] = field(default_factory=list)
+    #: Real DB2 / IMS batch definitions and seed data (optional).
+    ddl: list[Path] = field(default_factory=list)
+    db_seed: list[Path] = field(default_factory=list)
+    dbd: list[Path] = field(default_factory=list)
+    psb: list[Path] = field(default_factory=list)
+    ims_data: list[Path] = field(default_factory=list)
 
     def resolve(self, path: Path) -> Path:
         return path if path.is_absolute() else self.root / path
@@ -289,6 +310,26 @@ def _role(
     return None
 
 
+def _scan_support_dirs(
+    root: Path,
+    skip: list[Path],
+    src_dirs: dict[Path, None],
+    copy_dirs: dict[Path, None],
+    proc_dirs: dict[Path, None],
+) -> None:
+    """Scan *root* for source, copybook, and PROC folders when JCL paths were explicit."""
+    for path in _walk_files(root, root, skip):
+        suffix = path.suffix.lower()
+        if suffix in _COBOL_SUFFIXES:
+            src_dirs.setdefault(path.parent, None)
+        elif suffix in _COPYBOOK_SUFFIXES:
+            copy_dirs.setdefault(path.parent, None)
+        elif suffix in _JCL_SUFFIXES or (not suffix and _looks_like_jcl(path)):
+            # A JOB-less member under the root is a PROC library too.
+            if not has_job_card(read_source(path)):
+                proc_dirs.setdefault(path.parent, None)
+
+
 def discover(
     root: Path,
     *,
@@ -313,8 +354,7 @@ def discover(
         for path in _walk_files(start, root, skip):
             suffix = path.suffix.lower()
             if suffix in _JCL_SUFFIXES or (not suffix and _looks_like_jcl(path)):
-                text = read_source(path)
-                if has_job_card(text):
+                if has_job_card(read_source(path)):
                     job_files.append(path)
                     jcl_dirs.setdefault(path.parent, None)
                 else:
@@ -324,17 +364,7 @@ def discover(
             elif suffix in _COPYBOOK_SUFFIXES and not jcl:
                 copy_dirs.setdefault(path.parent, None)
     if jcl and (src is None or copybook_paths is None or proclib is None):
-        for path in _walk_files(root, root, skip):
-            suffix = path.suffix.lower()
-            if suffix in _COBOL_SUFFIXES:
-                src_dirs.setdefault(path.parent, None)
-            elif suffix in _COPYBOOK_SUFFIXES:
-                copy_dirs.setdefault(path.parent, None)
-            elif suffix in _JCL_SUFFIXES or (not suffix and _looks_like_jcl(path)):
-                # A JOB-less member under the root is a PROC library too.
-                text = read_source(path)
-                if not has_job_card(text):
-                    proc_dirs.setdefault(path.parent, None)
+        _scan_support_dirs(root, skip, src_dirs, copy_dirs, proc_dirs)
     return (
         job_files,
         list(jcl or jcl_dirs),
@@ -450,102 +480,159 @@ def _app_folders(root: Path, inputs: Path, expected: Path) -> list[Path]:
     return found
 
 
-def map_application(
+def _attach_db_definitions(
+    app: AppMap,
     root: Path,
+    exclude: list[Path],
     *,
-    jcl: list[Path] | None = None,
-    src: list[Path] | None = None,
-    copybook_paths: list[Path] | None = None,
-    proclib: list[Path] | None = None,
-    inputs_dir: Path = Path("app/inputs"),
-    expected_dir: Path = Path("app/expected"),
-    rows: int = 10,
-    seed: int = 0,
-    command: Callable[[list[str]], int] | None = None,
-    scenario_inputs: bool = True,
-    probes: bool = True,
-    order: list[str] | None = None,
-    signs: str | None = None,
-    data: list[Path] | None = None,
-    only_jobs: list[Path] | None = None,
-    light: bool = False,
-    mask_pii: bool = False,
-    subset: int | None = None,
-    linked_inputs: bool = True,
-    input_views: dict[str, str] | None = None,
-    reimport: set[str] | None = None,
-    view_retry: set[str] | None = None,
-    kept: dict[str, tuple[str, bool, str]] | None = None,
-    scheduler: Path | None = None,
-    scheduler_format: str = "auto",
-) -> AppMap:
-    """Map the application under `root` (see the module docstring).
-    `command` is the lu mock CLI, run in-process to generate each
-    program's mocks; without it the programs carry no mock bodies. With
-    `scenario_inputs` (and `command`), each outside dataset with no file in
-    the inputs folder yet is written there from lucille cobol's fixture
-    scenarios for the program that reads it first (`write_scenario_inputs`).
-    With `probes` (and `command`), each program that reads a dataset made
-    inside the module gets probe records for it (`write_probes`).
-    `only_jobs` keeps only these JCL members of the jobs found (`app diff`
-    maps the jobs a change reaches; `app_reach`): the folders are still
-    the whole checkout's. `light` stops after the jobs and the datasets
-    their DDs name, parsing no program: a DD's role is then read off its
-    DISP alone (a program that writes through DISP=SHR reads, here), and
-    the map has no inputs, programs or stubs. It is for finding which jobs
-    share a dataset in a checkout of thousands of programs
-    (`app_reach.sharing_jobs`), not for running."""
-    from lucille.cobol.api import JclParser, library_members
-
-    root = root.resolve()
-    app_inputs = inputs_dir if inputs_dir.is_absolute() else root / inputs_dir
-    app_expected = expected_dir if expected_dir.is_absolute() else root / expected_dir
-    job_files, jcl_dirs, src_dirs, copy_dirs, proc_dirs = discover(
-        root,
-        jcl=jcl,
-        src=src,
-        copybook_paths=copybook_paths,
-        proclib=proclib,
-        # The app's own folders, and the folder that holds them when it
-        # holds nothing else, inside the root and not the root itself
-        # (inputs in ROOT/data, or outside ROOT, must not hide the whole
-        # tree; nor must the default app/inputs hide a checkout that keeps
-        # its code under app/, as CardDemo does).
-        exclude=_app_folders(root, app_inputs, app_expected),
+    ddl: list[Path] | None,
+    db_seed: list[Path] | None,
+    dbd: list[Path] | None,
+    psb: list[Path] | None,
+    ims_data: list[Path] | None,
+) -> None:
+    """Attach explicit or discovered DB2/IMS definition and seed paths to *app*."""
+    found_ddl, found_dbd, found_psb = discover_db_definitions(
+        root, ddl=ddl, dbd=dbd, psb=psb, exclude=exclude
     )
-    job_files = _only(job_files, only_jobs)
-    app = AppMap(
-        root=root,
-        name=root.name,
-        jcl=jcl_dirs,
-        src=src_dirs,
-        copybook_paths=copy_dirs,
-        proclib=proc_dirs,
-        inputs_dir=inputs_dir,
-        expected_dir=expected_dir,
-        rows=rows,
-        seed=seed,
-        signs=signs or NATIVE,
-    )
-    # Light: no program is parsed, so a DD's role is its DISP's.
-    index = {} if light else index_sources(src_dirs)
-    parsed_for: dict[str, Path] = index
-    modes_by_program: dict[str, dict[str, set[str]]] = {}
+    app.ddl = found_ddl
+    app.db_seed = list(db_seed or ())
+    app.dbd = found_dbd
+    app.psb = found_psb
+    app.ims_data = list(ims_data or ())
 
-    def open_modes(program: str) -> dict[str, set[str]]:
-        if program not in modes_by_program:
-            from lucille.mock.jobstream.datasets import dd_open_modes
 
-            modes_by_program[program] = dd_open_modes(index[program], copy_dirs)
-        return modes_by_program[program]
+def _collect_db_uses(
+    app: AppMap,
+    job_steps: dict[str, list[Any]],
+    index: dict[str, Path],
+) -> tuple[list[tuple[str, str, str]], dict[str, list[str]]]:
+    """Collect `(job_name, resource_key, role)` for DB2 tables and IMS DBDs,
+    plus `program -> sorted IMS DBD names`."""
+    psbs = load_psbs(app.psb) if app.psb else {}
+    db2_cache: dict[str, tuple[list[str], list[str]]] = {}
+    uses: list[tuple[str, str, str]] = []
+    ims_by_program: dict[str, set[str]] = {}
+    for job_name, steps in job_steps.items():
+        for step in steps:
+            if getattr(step, "program", None) is None:
+                continue
+            program = launched_program(step)
+            if program in index:
+                if program not in db2_cache:
+                    db2_cache[program] = db2_table_access(
+                        index[program], app.copybook_paths, _expanded
+                    )
+                reads, writes = db2_cache[program]
+                uses.extend((job_name, f"DB2.{t}", "read") for t in reads)
+                uses.extend((job_name, f"DB2.{t}", "write") for t in writes)
+            info = ims_step_info(step)
+            if info is not None and info.psb_name in psbs:
+                reads, writes = ims_psb_access(psbs[info.psb_name])
+                uses.extend((job_name, f"IMS.{d}", "read") for d in reads)
+                uses.extend((job_name, f"IMS.{d}", "write") for d in writes)
+                ims_by_program.setdefault(program, set()).update(reads + writes)
+    return uses, {p: sorted(dbs) for p, dbs in ims_by_program.items()}
 
-    # The PROC libraries are listed once, not once a job (a library of a
-    # thousand members, listed for each of a thousand jobs, was a third of
-    # the mapping time).
-    proc_paths = [str(p) for p in proc_dirs]
-    jcl_parser = JclParser(proc_paths, library=library_members(proc_paths))
+
+def _collect_step_dd_uses(
+    job_name: str,
+    step_name: str,
+    program: str,
+    step: Any,
+    parsed_for: dict[str, Path],
+    open_modes: Callable[[str], dict[str, set[str]]],
+) -> list[_Use]:
+    """Collect dataset reads and writes declared by a non-IDCAMS step's DDs."""
+    if program in IDCAMS_PROGRAMS:
+        return []  # its commands say what it reads and writes
+    step_uses: list[_Use] = []
+    for dd in step.dd_statements:
+        ddname = (dd.name or "").upper()
+        if ddname in SYSTEM_DDS:
+            continue
+        for card in dd.flatten():
+            if not card.dataset or card.is_dummy or _is_temporary(card.dataset):
+                continue
+            role = _role(
+                card,
+                program=program,
+                ddname=ddname,
+                open_modes=open_modes(program) if program in parsed_for else None,
+            )
+            if role is None:
+                continue
+            step_uses.append(
+                _Use(
+                    job_name,
+                    step_name,
+                    program,
+                    ddname,
+                    dataset_key(card.dataset),
+                    role,
+                    card.record_length,
+                    deletes=role == "read" and _disposition(card)[1] == "DELETE",
+                )
+            )
+    return step_uses
+
+
+def _process_job_steps(
+    app_job: AppJob,
+    job: Any,
+    root: Path,
+    index: dict[str, Path],
+    open_modes: Callable[[str], dict[str, set[str]]],
+    uses: list[_Use],
+    step_programs: dict[str, list[str]],
+    stub_steps: dict[str, list[tuple[str, Any]]],
+    utility_steps: dict[str, tuple[list[str], list[tuple[str, Any]]]],
+) -> None:
+    """Classify each step of *job* and collect its dataset uses."""
+    name = app_job.name
+    for number, step in enumerate(job.steps, 1):
+        if step.program is None:
+            continue
+        step_name = f"{name}.{(step.name or f'STEP{number}').upper()}"
+        program = launched_program(step)
+        app_job.steps.append((step_name, program))
+        if program in IDCAMS_PROGRAMS:
+            uses.extend(_idcams_uses(name, step_name, program, step, root))
+        elif program in NOOP_PROGRAMS | COPY_PROGRAMS | SORT_PROGRAMS:
+            why = utility_gap(program, step, root)
+            if why is not None:
+                reasons, entries = utility_steps.setdefault(program, ([], []))
+                entries.append((step_name, step))
+                if why not in reasons:
+                    reasons.append(why)
+        elif program in index:
+            step_programs.setdefault(program, []).append(step_name)
+        else:
+            stub_steps.setdefault(program, []).append((step_name, step))
+        uses.extend(
+            _collect_step_dd_uses(name, step_name, program, step, index, open_modes)
+        )
+
+
+def _parse_app_jobs(
+    app: AppMap,
+    job_files: list[Path],
+    jcl_parser: Any,
+    root: Path,
+    index: dict[str, Path],
+    open_modes: Callable[[str], dict[str, set[str]]],
+) -> tuple[
+    dict[str, AppJob],
+    dict[str, list[Any]],
+    list[_Use],
+    dict[str, list[str]],
+    dict[str, list[tuple[str, Any]]],
+    dict[str, tuple[list[str], list[tuple[str, Any]]]],
+]:
+    """Parse each JCL member in *job_files* and gather jobs, steps, and dataset uses."""
     uses: list[_Use] = []
     jobs: dict[str, AppJob] = {}
+    job_steps: dict[str, list[Any]] = {}
     step_programs: dict[str, list[str]] = {}
     stub_steps: dict[str, list[tuple[str, Any]]] = {}
     utility_steps: dict[str, tuple[list[str], list[tuple[str, Any]]]] = {}
@@ -573,58 +660,136 @@ def map_application(
             continue
         app_job = AppJob(name, path)
         jobs[name] = app_job
-        for number, step in enumerate(job.steps, 1):
-            if step.program is None:
-                continue
-            step_name = f"{name}.{(step.name or f'STEP{number}').upper()}"
-            program = launched_program(step)
-            app_job.steps.append((step_name, program))
-            if program in IDCAMS_PROGRAMS:
-                uses.extend(_idcams_uses(name, step_name, program, step, root))
-            elif program in NOOP_PROGRAMS | COPY_PROGRAMS | SORT_PROGRAMS:
-                why = utility_gap(program, step, root)
-                if why is not None:
-                    reasons, entries = utility_steps.setdefault(program, ([], []))
-                    entries.append((step_name, step))
-                    if why not in reasons:
-                        reasons.append(why)
-            elif program in index:
-                step_programs.setdefault(program, []).append(step_name)
-            else:
-                stub_steps.setdefault(program, []).append((step_name, step))
-            for dd in step.dd_statements:
-                if (dd.name or "").upper() in SYSTEM_DDS:
-                    continue
-                if program in IDCAMS_PROGRAMS:
-                    continue  # its commands say what it reads and writes
-                for card in dd.flatten():
-                    if not card.dataset or card.is_dummy or _is_temporary(card.dataset):
-                        continue
-                    role = _role(
-                        card,
-                        program=program,
-                        ddname=(dd.name or "").upper(),
-                        open_modes=(
-                            open_modes(program) if program in parsed_for else None
-                        ),
-                    )
-                    if role is None:
-                        continue
-                    uses.append(
-                        _Use(
-                            name,
-                            step_name,
-                            program,
-                            (dd.name or "").upper(),
-                            dataset_key(card.dataset),
-                            role,
-                            card.record_length,
-                            deletes=role == "read"
-                            and _disposition(card)[1] == "DELETE",
-                        )
-                    )
+        job_steps[name] = list(job.steps)
+        _process_job_steps(
+            app_job,
+            job,
+            root,
+            index,
+            open_modes,
+            uses,
+            step_programs,
+            stub_steps,
+            utility_steps,
+        )
+    return jobs, job_steps, uses, step_programs, stub_steps, utility_steps
+
+
+def map_application(
+    root: Path,
+    *,
+    jcl: list[Path] | None = None,
+    src: list[Path] | None = None,
+    copybook_paths: list[Path] | None = None,
+    proclib: list[Path] | None = None,
+    inputs_dir: Path = Path("app/inputs"),
+    expected_dir: Path = Path("app/expected"),
+    rows: int = 10,
+    seed: int = 0,
+    engine: SuiteEngine | None = None,
+    scenario_inputs: bool = True,
+    probes: bool = True,
+    order: list[str] | None = None,
+    signs: str | None = None,
+    data: list[Path] | None = None,
+    only_jobs: list[Path] | None = None,
+    light: bool = False,
+    mask_pii: bool = False,
+    subset: int | None = None,
+    linked_inputs: bool = True,
+    input_views: dict[str, str] | None = None,
+    reimport: set[str] | None = None,
+    view_retry: set[str] | None = None,
+    kept: dict[str, tuple[str, bool, str]] | None = None,
+    scheduler: Path | None = None,
+    scheduler_format: str = "auto",
+    ddl: list[Path] | None = None,
+    db_seed: list[Path] | None = None,
+    dbd: list[Path] | None = None,
+    psb: list[Path] | None = None,
+    ims_data: list[Path] | None = None,
+) -> AppMap:
+    """Map the application under `root` (see the module docstring).
+    `engine` (`engine.suite_engine.ENGINE`) generates, in process, each
+    program's mocks; without it the programs carry no mock bodies. With
+    `scenario_inputs` (and `engine`), each outside dataset with no file in
+    the inputs folder yet is written there from lucille cobol's fixture
+    scenarios for the program that reads it first (`write_scenario_inputs`).
+    With `probes` (and `engine`), each program that reads a dataset made
+    inside the module gets probe records for it (`write_probes`).
+    `only_jobs` keeps only these JCL members of the jobs found (`app diff`
+    maps the jobs a change reaches; `app_reach`): the folders are still
+    the whole checkout's. `light` stops after the jobs and the datasets
+    their DDs name, parsing no program: a DD's role is then read off its
+    DISP alone (a program that writes through DISP=SHR reads, here), and
+    the map has no inputs, programs or stubs. It is for finding which jobs
+    share a dataset in a checkout of thousands of programs
+    (`app_reach.sharing_jobs`), not for running."""
+    from lucille.cobol.api import JclParser, library_members
+
+    root = root.resolve()
+    app_inputs = inputs_dir if inputs_dir.is_absolute() else root / inputs_dir
+    app_expected = expected_dir if expected_dir.is_absolute() else root / expected_dir
+    excluded = _app_folders(root, app_inputs, app_expected)
+    job_files, jcl_dirs, src_dirs, copy_dirs, proc_dirs = discover(
+        root,
+        jcl=jcl,
+        src=src,
+        copybook_paths=copybook_paths,
+        proclib=proclib,
+        # The app's own folders, and the folder that holds them when it
+        # holds nothing else, inside the root and not the root itself
+        # (inputs in ROOT/data, or outside ROOT, must not hide the whole
+        # tree; nor must the default app/inputs hide a checkout that keeps
+        # its code under app/, as CardDemo does).
+        exclude=excluded,
+    )
+    job_files = _only(job_files, only_jobs)
+    app = AppMap(
+        root=root,
+        name=root.name,
+        jcl=jcl_dirs,
+        src=src_dirs,
+        copybook_paths=copy_dirs,
+        proclib=proc_dirs,
+        inputs_dir=inputs_dir,
+        expected_dir=expected_dir,
+        rows=rows,
+        seed=seed,
+        signs=signs or NATIVE,
+    )
+    _attach_db_definitions(
+        app,
+        root,
+        excluded,
+        ddl=ddl,
+        db_seed=db_seed,
+        dbd=dbd,
+        psb=psb,
+        ims_data=ims_data,
+    )
+    # Light: no program is parsed, so a DD's role is its DISP's.
+    index = {} if light else index_sources(src_dirs)
+    modes_by_program: dict[str, dict[str, set[str]]] = {}
+
+    def open_modes(program: str) -> dict[str, set[str]]:
+        if program not in modes_by_program:
+            from lucille.mock.jobstream.datasets import dd_open_modes
+
+            modes_by_program[program] = dd_open_modes(index[program], copy_dirs)
+        return modes_by_program[program]
+
+    # The PROC libraries are listed once, not once a job (a library of a
+    # thousand members, listed for each of a thousand jobs, was a third of
+    # the mapping time).
+    proc_paths = [str(p) for p in proc_dirs]
+    jcl_parser = JclParser(proc_paths, library=library_members(proc_paths))
+    jobs, job_steps, uses, step_programs, stub_steps, utility_steps = _parse_app_jobs(
+        app, job_files, jcl_parser, root, index, open_modes
+    )
     uses = _without_own_listings(uses)
-    _order(app, jobs, uses)
+    db_uses, ims_by_program = _collect_db_uses(app, job_steps, index)
+    _order(app, jobs, uses, db_uses)
     if light:
         return app
     _inputs_and_outputs(app, jobs, uses, index)
@@ -652,14 +817,22 @@ def map_application(
     )
     for program, steps in sorted(step_programs.items()):
         app.programs.append(
-            _program(app, program, index[program], steps, index, command)
+            _program(
+                app,
+                program,
+                index[program],
+                steps,
+                index,
+                engine,
+                ims_databases=ims_by_program.get(program),
+            )
         )
     _stubs(app, stub_steps, utility_steps)
     _populate_generated_inputs(
         app,
         app_inputs,
         index,
-        command,
+        engine,
         linked_inputs=linked_inputs,
         scenario_inputs=scenario_inputs,
         probes=probes,
@@ -821,7 +994,7 @@ def _idcams_commands(step: Any, root: Path) -> list[str]:
             elif card.dataset:
                 member = _member_file(root, card.dataset)
                 if member is not None:
-                    lines.extend(read_source(member).splitlines())
+                    lines.extend(split_source_lines(read_source(member)))
     return join_commands(lines)
 
 
@@ -1522,7 +1695,7 @@ def _populate_generated_inputs(
     app: AppMap,
     inputs: Path,
     index: dict[str, Path],
-    command: Callable[[list[str]], int] | None,
+    engine: SuiteEngine | None,
     *,
     linked_inputs: bool,
     scenario_inputs: bool,
@@ -1531,19 +1704,17 @@ def _populate_generated_inputs(
 ) -> None:
     """Populate missing outside datasets (key-linked first when cross-file
     keys exist, then per-program scenarios) and stage probes."""
-    if linked_inputs and scenario_inputs and command is not None:
+    if linked_inputs and scenario_inputs and engine is not None:
         from lucille.mock.jobstream.linked_inputs import write_linked_inputs
 
         write_linked_inputs(app, inputs, mask_pii=mask_pii)
-    if command is not None and scenario_inputs:
-        write_scenario_inputs(app, index, command)
-    if command is not None and probes:
-        write_probes(app, index, command)
+    if engine is not None and scenario_inputs:
+        write_scenario_inputs(app, index, engine)
+    if engine is not None and probes:
+        write_probes(app, index, engine)
 
 
-def write_probes(
-    app: AppMap, index: dict[str, Path], command: Callable[[list[str]], int]
-) -> None:
+def write_probes(app: AppMap, index: dict[str, Path], engine: SuiteEngine) -> None:
     """Give each program that reads a dataset made inside the module (one
     an earlier step or job writes) probe records for that DD: lucille cobol's
     fixture scenarios for the program itself (both arms of each IF it tests
@@ -1568,7 +1739,7 @@ def write_probes(
             continue
         files = program_files(
             source,
-            command,
+            engine,
             copybook_paths=list(app.copybook_paths),
             real_subprograms=real_subprograms(source, index),
             rows=app.rows,
@@ -1586,7 +1757,7 @@ def write_probes(
 
 
 def write_scenario_inputs(
-    app: AppMap, index: dict[str, Path], command: Callable[[list[str]], int]
+    app: AppMap, index: dict[str, Path], engine: SuiteEngine
 ) -> None:
     """Write each outside dataset that has no file in the inputs folder yet
     from lucille cobol's fixture scenarios for the COBOL program that reads
@@ -1609,7 +1780,7 @@ def write_scenario_inputs(
         source = index[reader[0]]
         files = program_files(
             source,
-            command,
+            engine,
             copybook_paths=list(app.copybook_paths),
             real_subprograms=real_subprograms(source, index),
             rows=app.rows,
@@ -1629,10 +1800,10 @@ def utility_gap(program: str, step: Any, root: Path | None = None) -> str | None
     SORT control statements in a control-library member are read from the
     file of that name under *root* (`_member_file`); SYMNAMES symbols are
     replaced as the runner replaces them."""
+    from lucille.mock.jobstream.sort_tasks import check_sort
     from lucille.mock.jobstream.utilities import (
         UtilityGap,
         apply_symnames,
-        check_sort,
         control_statements,
     )
 
@@ -1645,33 +1816,43 @@ def utility_gap(program: str, step: Any, root: Path | None = None) -> str | None
                 member = _member_file(root, card.dataset) if root is not None else None
                 if member is None:
                     return None
-                lines += read_source(member).splitlines()
+                lines += split_source_lines(read_source(member))
             else:
                 lines += card.instream_lines or []
         return lines
 
-    sysin = step.dd("SYSIN") if hasattr(step, "dd") else None
-    cards = [] if sysin is None else [c for c in sysin.flatten() if not c.is_dummy]
     if program in COPY_PROGRAMS:
-        plain = [line for card in cards for line in (card.instream_lines or [])]
-        if any(card.dataset for card in cards) or any(line.strip() for line in plain):
-            return "IEBGENER with SYSIN control statements"
-        return None
+        return _copy_gap(lines_of("SYSIN"))
     if program not in SORT_PROGRAMS:
         return None
     lines = lines_of("SYSIN")
     if lines is None:
         return "SORT control statements in a dataset"
+    symnames: list[str] | None = []
+    if hasattr(step, "dd") and step.dd("SYMNAMES") is not None:
+        symnames = lines_of("SYMNAMES")
+        if symnames is None:
+            return "SORT SYMNAMES in a dataset"
     try:
-        if hasattr(step, "dd") and step.dd("SYMNAMES") is not None:
-            symnames = lines_of("SYMNAMES")
-            if symnames is None:
-                return "SORT SYMNAMES in a dataset"
+        if symnames:
             lines = apply_symnames(lines, symnames)
-        statements = control_statements(lines)
-        check_sort(statements)
+        check_sort(control_statements(lines))
     except UtilityGap as exc:
         return f"SORT: {exc}"
+    return None
+
+
+def _copy_gap(lines: list[str] | None) -> str | None:
+    """Why IEBGENER's control statements cannot be emulated, or None."""
+    from lucille.mock.jobstream.sort_tasks import iebgener_plan
+    from lucille.mock.jobstream.utilities import UtilityGap
+
+    if lines is None:
+        return "IEBGENER control statements in a dataset"
+    try:
+        iebgener_plan(lines)
+    except UtilityGap as exc:
+        return str(exc)
     return None
 
 
@@ -1682,13 +1863,36 @@ def _rel(path: Path, root: Path) -> str:
         return path.as_posix()
 
 
-def _order(app: AppMap, jobs: dict[str, AppJob], uses: list[_Use]) -> None:
-    """Each job's reads and writes, and the jobs in an order that runs every
-    writer of a dataset before the jobs that read it, and a job that deletes
-    a dataset after every other job that uses it -- lucille jcl's lineage
-    rules (`lucille.jcl.lineage`), applied to the datasets the job runner
-    sees. Ties keep file order; a cycle is broken at its first job in file
-    order, with a note."""
+def _apply_db_edges(
+    jobs: dict[str, AppJob],
+    db_uses: list[tuple[str, str, str]],
+    edge: Callable[[str, str], None],
+) -> None:
+    """Record DB2 table / IMS DBD reads and writes on jobs and add writer->reader edges."""
+    writers: dict[str, list[str]] = {}
+    readers: dict[str, list[str]] = {}
+    for job_name, resource, role in db_uses:
+        job = jobs[job_name]
+        if role == "write":
+            if resource not in job.db_writes:
+                job.db_writes.append(resource)
+            bucket = writers.setdefault(resource, [])
+        else:
+            if resource not in job.db_writes and resource not in job.db_reads:
+                job.db_reads.append(resource)
+            bucket = readers.setdefault(resource, [])
+        if job_name not in bucket:
+            bucket.append(job_name)
+    for resource, consumers in readers.items():
+        for consumer in consumers:
+            for producer in writers.get(resource, []):
+                edge(producer, consumer)
+
+
+def _collect_rw_maps(
+    jobs: dict[str, AppJob], uses: list[_Use]
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """Populate each job's reads/writes lists and return ``(writers, readers)`` maps."""
     writers: dict[str, list[str]] = {}
     readers: dict[str, list[str]] = {}
     for use in uses:
@@ -1703,12 +1907,16 @@ def _order(app: AppMap, jobs: dict[str, AppJob], uses: list[_Use]) -> None:
             bucket = readers.setdefault(use.dataset, [])
         if use.job not in bucket:
             bucket.append(use.job)
-    after: dict[str, list[str]] = {name: [] for name in jobs}
+    return writers, readers
 
-    def edge(producer: str, consumer: str) -> None:
-        if producer != consumer and producer not in after[consumer]:
-            after[consumer].append(producer)
 
+def _add_dataset_edges(
+    readers: dict[str, list[str]],
+    writers: dict[str, list[str]],
+    uses: list[_Use],
+    edge: Callable[[str, str], None],
+) -> None:
+    """Add producer->consumer and user->deleter dependency edges."""
     for dataset, consumers in readers.items():
         for consumer in consumers:
             for producer in writers.get(dataset, []):
@@ -1717,8 +1925,12 @@ def _order(app: AppMap, jobs: dict[str, AppJob], uses: list[_Use]) -> None:
         for deleter in _deleters(dataset, uses):
             for user in [*readers.get(dataset, []), *writers.get(dataset, [])]:
                 edge(user, deleter)
-    for name, job in jobs.items():
-        job.after = after[name]
+
+
+def _topo_order_jobs(
+    app: AppMap, jobs: dict[str, AppJob], after: dict[str, list[str]]
+) -> list[AppJob]:
+    """Order jobs honoring *after* dependencies, breaking cycles in file order."""
     pending = sorted(jobs, key=lambda n: str(jobs[n].jcl))
     done: list[str] = []
     while pending:
@@ -1734,7 +1946,33 @@ def _order(app: AppMap, jobs: dict[str, AppJob], uses: list[_Use]) -> None:
         for name in ready:
             done.append(name)
             pending.remove(name)
-    app.jobs = [jobs[n] for n in done]
+    return [jobs[n] for n in done]
+
+
+def _order(
+    app: AppMap,
+    jobs: dict[str, AppJob],
+    uses: list[_Use],
+    db_uses: list[tuple[str, str, str]] = [],  # noqa: B006 - read only
+) -> None:
+    """Each job's reads and writes, and the jobs in an order that runs every
+    writer of a dataset before the jobs that read it, and a job that deletes
+    a dataset after every other job that uses it -- lucille jcl's lineage
+    rules (`lucille.jcl.lineage`), applied to the datasets the job runner
+    sees (plus DB2 table and IMS DBD read/write lineage). Ties keep file
+    order; a cycle is broken at its first job in file order, with a note."""
+    writers, readers = _collect_rw_maps(jobs, uses)
+    after: dict[str, list[str]] = {name: [] for name in jobs}
+
+    def edge(producer: str, consumer: str) -> None:
+        if producer != consumer and producer not in after[consumer]:
+            after[consumer].append(producer)
+
+    _add_dataset_edges(readers, writers, uses, edge)
+    _apply_db_edges(jobs, db_uses, edge)
+    for name, job in jobs.items():
+        job.after = after[name]
+    app.jobs = _topo_order_jobs(app, jobs, after)
 
 
 def _deleters(dataset: str, uses: list[_Use]) -> list[str]:
@@ -1785,42 +2023,60 @@ def _inputs_and_outputs(
     )
 
 
+def _filter_real_db_mocks(
+    mocks: list[tuple[str, list[str]]],
+    *,
+    real_db2: bool,
+    real_ims: bool,
+) -> list[tuple[str, list[str]]]:
+    """Drop generated placeholder SQL/IMS mocks when real DB2 or IMS is active."""
+    if not real_db2 and not real_ims:
+        return mocks
+    return [
+        (header, body)
+        for header, body in mocks
+        if not (real_db2 and is_sql_mock_header(header))
+        and not (real_ims and is_ims_mock_header(header))
+    ]
+
+
 def _program(
     app: AppMap,
     program: str,
     source: Path,
     steps: list[str],
     index: dict[str, Path],
-    command: Callable[[list[str]], int] | None,
+    engine: SuiteEngine | None,
+    *,
+    ims_databases: list[str] | None = None,
 ) -> AppProgram:
-    entry = AppProgram(program, source, steps)
+    entry = AppProgram(program, source, steps, ims_databases=list(ims_databases or ()))
     entry.db2_tables = _db2_tables(source, app.copybook_paths)
-    if command is None:
+    if engine is None:
         return entry
     with tempfile.TemporaryDirectory(prefix="lucille-mock-app-") as tmp:
         cut = Path(tmp) / f"{program}.cut"
-        argv = [
-            "generate",
-            str(source),
-            "-o",
-            str(cut),
-            "--force",
-            "--seed",
-            str(app.seed),
-        ]
-        for path in app.copybook_paths:
-            argv += ["--copybook-path", str(path)]
-        for real in real_subprograms(source, index):
-            argv += ["--real", str(real)]
-        log = io.StringIO()
-        with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
-            code = _quiet(command, argv)
+        code = engine.generate(
+            GenerateSuiteRequest(
+                program=str(source),
+                output=str(cut),
+                force=True,
+                seed=app.seed,
+                copybook_path=[str(path) for path in app.copybook_paths],
+                real=[str(real) for real in real_subprograms(source, index)],
+            ),
+            out=io.StringIO(),
+        ).exit_code
         if code != 0 or not cut.is_file():
             app.notes.append(
                 f"program {program}: lu mock generate could not scaffold it, so it has no mocks here (its steps will gap)"
             )
             return entry
-        entry.mocks = resource_mocks(cut.read_text(encoding="utf-8"))
+        entry.mocks = _filter_real_db_mocks(
+            resource_mocks(cut.read_text(encoding="utf-8")),
+            real_db2=bool(app.ddl),
+            real_ims=bool(app.dbd and app.psb and entry.ims_databases),
+        )
     return entry
 
 
@@ -1956,6 +2212,97 @@ def _input_toml_lines(entry: AppInput) -> list[str]:
     return lines
 
 
+def _db_config_toml_lines(app: AppMap, rel: Callable[[Path], str]) -> list[str]:
+    lines: list[str] = []
+    for key, paths in (
+        ("ddl", app.ddl),
+        ("db_seed", app.db_seed),
+        ("dbd", app.dbd),
+        ("psb", app.psb),
+        ("ims_data", app.ims_data),
+    ):
+        if paths:
+            lines.append(f"{key} = {_list([rel(p) for p in paths])}")
+    return lines
+
+
+def _job_db_toml_lines(job: AppJob) -> list[str]:
+    lines: list[str] = []
+    if job.db_reads:
+        lines.append(f"db_reads = {_list(job.db_reads)}")
+    if job.db_writes:
+        lines.append(f"db_writes = {_list(job.db_writes)}")
+    return lines
+
+
+def _program_ims_toml_lines(program: AppProgram) -> list[str]:
+    return (
+        [f"ims_databases = {_list(program.ims_databases)}"]
+        if program.ims_databases
+        else []
+    )
+
+
+def _format_programs_toml(
+    programs: list[AppProgram], rel: Callable[[Path], str]
+) -> list[str]:
+    out = [
+        "",
+        "# ---- Programs with source: DB2 tables and the mocks of their resources ----",
+        "# Each [[program.mock]] body replaces the generated MOCK body in the step's run;",
+        "# delete one to fall back to the generated placeholder.",
+        "# probes: DD = file of records appended to what the program reads there in",
+        "# every run (lu cobol scenarios for the program, so its own IFs are",
+        "# exercised whatever earlier stages hand it); delete one to drop it.",
+    ]
+    for program in programs:
+        out += [
+            "",
+            "[[program]]",
+            f"name = {_q(program.name)}",
+            f"source = {_q(rel(program.source))}",
+            f"steps = {_list(program.steps)}",
+            f"db2_tables = {_list(program.db2_tables)}",
+            *_program_ims_toml_lines(program),
+        ]
+        if program.probes:
+            probes = ", ".join(
+                f"{dd} = {_q(rel(path))}" for dd, path in sorted(program.probes.items())
+            )
+            out.append(f"probes = {{ {probes} }}")
+        for header, body in program.mocks:
+            out += [
+                "",
+                "[[program.mock]]",
+                f"mock = {_lit(header)}",
+                f"body = {_ml(body)}",
+            ]
+    return out
+
+
+def _format_stubs_toml(stubs: list[AppStub]) -> list[str]:
+    out = [
+        "",
+        "# ---- Step programs with no source: what each stands for ----",
+        '# outputs: DD = "copy DD [DD ...]" (the step\'s input records), "empty", or',
+        '# "file PATH" (relative to this file). rc: the return code it ends with.',
+    ]
+    for stub in stubs:
+        out += [
+            "",
+            "[[stub]]",
+            f"program = {_q(stub.program)}",
+            f"steps = {_list(stub.steps)}",
+            f"rc = {stub.rc}",
+        ]
+        if stub.steps_only:
+            out.insert(len(out) - 3, f"# {stub.reason}" if stub.reason else "")
+            out.append("steps_only = true")
+        outputs = ", ".join(f"{k} = {_q(v)}" for k, v in stub.outputs.items())
+        out.append(f"outputs = {{ {outputs} }}" if outputs else "outputs = {}")
+    return out
+
+
 def write_app_toml(app: AppMap, path: Path) -> str:
     """Render `app` as an editable app.toml; also write it to `path`."""
     base = path.parent.resolve()
@@ -1974,6 +2321,7 @@ def write_app_toml(app: AppMap, path: Path) -> str:
         f"src = {_list([rel(p) for p in app.src])}",
         f"copybook_path = {_list([rel(p) for p in app.copybook_paths])}",
         f"proclib = {_list([rel(p) for p in app.proclib])}",
+        *_db_config_toml_lines(app, rel),
         "# Datasets from outside the module, one file per dataset name.",
         f"inputs = {_q(rel(app.inputs_dir))}",
         "# What --record writes: expected/<JOB>/<dataset>.",
@@ -2009,6 +2357,7 @@ def write_app_toml(app: AppMap, path: Path) -> str:
             f"after = {_list(job.after)}",
             f"reads = {_list(job.reads)}",
             f"writes = {_list(job.writes)}",
+            *_job_db_toml_lines(job),
             "steps = " + _list([f"{s} {p}" for s, p in job.steps]),
         ]
     out += ["", "# ---- Datasets that come from outside the module ----"]
@@ -2027,60 +2376,8 @@ def write_app_toml(app: AppMap, path: Path) -> str:
     out.append("# that name. Put the real file there.")
     for entry in app.inputs:
         out.extend(_input_toml_lines(entry))
-    out += [
-        "",
-        "# ---- Programs with source: DB2 tables and the mocks of their resources ----",
-    ]
-    out.append(
-        "# Each [[program.mock]] body replaces the generated MOCK body in the step's run;"
-    )
-    out.append("# delete one to fall back to the generated placeholder.")
-    out.append(
-        "# probes: DD = file of records appended to what the program reads there in"
-    )
-    out.append("# every run (lu cobol scenarios for the program, so its own IFs are")
-    out.append("# exercised whatever earlier stages hand it); delete one to drop it.")
-    for program in app.programs:
-        out += [
-            "",
-            "[[program]]",
-            f"name = {_q(program.name)}",
-            f"source = {_q(rel(program.source))}",
-            f"steps = {_list(program.steps)}",
-            f"db2_tables = {_list(program.db2_tables)}",
-        ]
-        if program.probes:
-            probes = ", ".join(
-                f"{dd} = {_q(rel(path))}" for dd, path in sorted(program.probes.items())
-            )
-            out.append(f"probes = {{ {probes} }}")
-        for header, body in program.mocks:
-            out += [
-                "",
-                "[[program.mock]]",
-                f"mock = {_lit(header)}",
-                f"body = {_ml(body)}",
-            ]
-    out += ["", "# ---- Step programs with no source: what each stands for ----"]
-    out.append(
-        '# outputs: DD = "copy DD [DD ...]" (the step\'s input records), "empty", or'
-    )
-    out.append(
-        '# "file PATH" (relative to this file). rc: the return code it ends with.'
-    )
-    for stub in app.stubs:
-        out += [
-            "",
-            "[[stub]]",
-            f"program = {_q(stub.program)}",
-            f"steps = {_list(stub.steps)}",
-            f"rc = {stub.rc}",
-        ]
-        if stub.steps_only:
-            out.insert(len(out) - 3, f"# {stub.reason}" if stub.reason else "")
-            out.append("steps_only = true")
-        outputs = ", ".join(f"{k} = {_q(v)}" for k, v in stub.outputs.items())
-        out.append(f"outputs = {{ {outputs} }}" if outputs else "outputs = {}")
+    out.extend(_format_programs_toml(app.programs, rel))
+    out.extend(_format_stubs_toml(app.stubs))
     text = "\n".join(out) + "\n"
     path.write_text(text, encoding="utf-8", newline="\n")
     return text
@@ -2108,6 +2405,11 @@ def load_app_toml(path: Path) -> AppMap:
         seed=int(section.get("seed", 0)),
         timeout=int(section.get("timeout", 60)),
         signs=_signs(section.get("signs", NATIVE)),
+        ddl=[p(x) for x in section.get("ddl", [])],
+        db_seed=[p(x) for x in section.get("db_seed", [])],
+        dbd=[p(x) for x in section.get("dbd", [])],
+        psb=[p(x) for x in section.get("psb", [])],
+        ims_data=[p(x) for x in section.get("ims_data", [])],
     )
     app.order = [str(x).upper() for x in section.get("order", [])]
     for job in data.get("job", []):
@@ -2118,6 +2420,8 @@ def load_app_toml(path: Path) -> AppMap:
                 after=[str(x).upper() for x in job.get("after", [])],
                 reads=list(job.get("reads", [])),
                 writes=list(job.get("writes", [])),
+                db_reads=list(job.get("db_reads", [])),
+                db_writes=list(job.get("db_writes", [])),
             )
         )
     for entry in data.get("input", []):
@@ -2139,6 +2443,7 @@ def load_app_toml(path: Path) -> AppMap:
                 p(program["source"]) if program.get("source") else base,
                 steps=list(program.get("steps", [])),
                 db2_tables=list(program.get("db2_tables", [])),
+                ims_databases=list(program.get("ims_databases", [])),
                 mocks=[
                     (str(m["mock"]), str(m.get("body", "")).strip("\n").split("\n"))
                     for m in program.get("mock", [])
@@ -2184,11 +2489,58 @@ def placeholder_lines(dataset: str, rows: int, lrecl: int | None) -> bytes:
     return b"".join(lines)
 
 
+def _resolved_paths(app: AppMap, paths: list[Path]) -> list[Path]:
+    return [app.resolve(p) for p in paths]
+
+
+def _stage_app_inputs(
+    app: AppMap,
+    inputs: Path,
+    catalog: Path,
+    record: bool,
+    report: dict[str, Any],
+) -> None:
+    """Create missing placeholder inputs (when recording) and copy all inputs into *catalog*."""
+    if record:
+        inputs.mkdir(parents=True, exist_ok=True)
+        for entry in app.inputs:
+            if entry.generate != "lines" or _input_file(inputs, entry.dataset):
+                continue
+            (inputs / entry.dataset).write_bytes(
+                placeholder_lines(entry.dataset, app.rows, entry.lrecl)
+            )
+            report["generated_inputs"].append(entry.dataset)
+    if inputs.is_dir():
+        for path in sorted(inputs.iterdir()):
+            if path.is_file():
+                shutil.copyfile(path, catalog / path.name.upper())
+
+
+def _collect_generated_inputs(
+    job_report: dict[str, Any],
+    catalog: Path,
+    inputs: Path,
+    report: dict[str, Any],
+) -> None:
+    """Copy datasets generated during one job run back into the app's inputs folder."""
+    for dataset in job_report.get("generated_inputs", []):
+        # The JCL names the dataset: a path-like name (#155, #212)
+        # must not read outside the catalog or write outside inputs.
+        generated = catalog_file(catalog, dataset)
+        kept = catalog_file(inputs, dataset)
+        if generated is None or kept is None:
+            continue
+        if generated.is_file() and not _input_file(inputs, dataset):
+            inputs.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(generated, kept)
+            report["generated_inputs"].append(dataset)
+
+
 def run_application(
     app: AppMap,
     *,
     record: bool = False,
-    command: Callable[[list[str]], int] | None = None,
+    engine: SuiteEngine | None = None,
     work_dir: Path | None = None,
     keep: bool = False,
     only: list[str] | None = None,
@@ -2213,19 +2565,7 @@ def run_application(
         "notes": [],
     }
     try:
-        if record:
-            inputs.mkdir(parents=True, exist_ok=True)
-            for entry in app.inputs:
-                if entry.generate != "lines" or _input_file(inputs, entry.dataset):
-                    continue
-                (inputs / entry.dataset).write_bytes(
-                    placeholder_lines(entry.dataset, app.rows, entry.lrecl)
-                )
-                report["generated_inputs"].append(entry.dataset)
-        if inputs.is_dir():
-            for path in sorted(inputs.iterdir()):
-                if path.is_file():
-                    shutil.copyfile(path, catalog / path.name.upper())
+        _stage_app_inputs(app, inputs, catalog, record, report)
         stubs = {
             s.program: StubSpec(
                 rc=s.rc,
@@ -2242,7 +2582,12 @@ def run_application(
         by_name = {job.name: job for job in app.jobs}
         sequence = [by_name[n] for n in app.order if n in by_name] or app.jobs
         seen: dict[str, int] = {}
-        source_index = index_sources([app.resolve(p) for p in app.src])
+        source_index = index_sources(_resolved_paths(app, app.src))
+        ddl_paths = _resolved_paths(app, app.ddl)
+        db_seed_paths = _resolved_paths(app, app.db_seed)
+        dbd_paths = _resolved_paths(app, app.dbd)
+        psb_paths = _resolved_paths(app, app.psb)
+        ims_data_paths = _resolved_paths(app, app.ims_data)
         for job in sequence:
             if wanted and job.name not in wanted:
                 continue
@@ -2271,7 +2616,7 @@ def run_application(
                 work_dir=work,
                 keep=keep,
                 timeout=app.timeout,
-                command=command,
+                engine=engine,
                 source_index=source_index,
                 signs=app.signs,
                 carry=catalog,
@@ -2280,24 +2625,17 @@ def run_application(
                 probes=probes,
                 trace_dir=_job_trace(trace_dir, run_name),
                 allow_degraded=allow_degraded,
+                ddl=ddl_paths,
+                db_seed=db_seed_paths,
+                dbd=dbd_paths,
+                psb=psb_paths,
+                ims_data=ims_data_paths,
             )
             job_report = run_job_stream(options)
-            for dataset in job_report.get("generated_inputs", []):
-                # The JCL names the dataset: a path-like name (#155, #212)
-                # must not read outside the catalog or write outside inputs.
-                generated = catalog_file(catalog, dataset)
-                kept = catalog_file(inputs, dataset)
-                if generated is None or kept is None:
-                    continue
-                if generated.is_file() and not _input_file(inputs, dataset):
-                    inputs.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(generated, kept)
-                    report["generated_inputs"].append(dataset)
+            _collect_generated_inputs(job_report, catalog, inputs, report)
             job_report["name"] = run_name
             job_report["new_datasets"] = sorted(
-                {p.name for p in catalog.iterdir()}
-                - before
-                - {".lucille-mock-layouts.json"}
+                {p.name for p in catalog.iterdir()} - before - CARRY_INTERNAL_NAMES
             )
             report["jobs"].append(job_report)
         report["verdict"] = _app_verdict(report["jobs"], record)
@@ -2444,7 +2782,7 @@ def write_job_datasets(
     root: Path,
     jcl: list[Path],
     out_dir: Path,
-    command: Callable[[list[str]], int],
+    engine: SuiteEngine,
     *,
     src: list[Path] | None = None,
     copybook_paths: list[Path] | None = None,
@@ -2477,7 +2815,7 @@ def write_job_datasets(
         inputs_dir=out_dir.resolve(),
         rows=rows,
         seed=seed,
-        command=None,
+        engine=None,
     )
     notes = list(app.notes)
     if not app.jobs:
@@ -2498,7 +2836,7 @@ def write_job_datasets(
             if program not in cache:
                 cache[program] = program_files(
                     index[program],
-                    command,
+                    engine,
                     copybook_paths=list(app.copybook_paths),
                     real_subprograms=real_subprograms(index[program], index),
                     rows=rows,

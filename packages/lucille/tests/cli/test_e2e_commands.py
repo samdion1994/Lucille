@@ -325,6 +325,12 @@ CASES: dict[str, Case] = {
         creates=(".lucille/CUSTPROG.journal.jsonl",),
     ),
     "mock mutate": Case(("CUSTPROG.cbl", "--list"), 0, "[stmt-delete]", cwd="custprog"),
+    "mock improve": Case(
+        ("CUSTPROG.cut", "--format", "json"),
+        1,
+        '"ok": false',
+        cwd="custprog",
+    ),
     "mock export": Case(
         ("CUSTPROG.cbl",),
         0,
@@ -722,3 +728,373 @@ def test_mock_runner_once_against_an_empty_queue(
     out, err = capsys.readouterr()
     assert code == 0, out + err
     assert any(path.endswith("/jobs/claim") for path in _NoJobs.requests)
+
+
+def test_floorplan_describe_fill_build_end_to_end(
+    ws: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stub = tmp_path / "stub_claude_fp.py"
+    stub.write_text(
+        """\
+import json, re, sys
+prompt = sys.stdin.read()
+keys = re.findall(r"^###\\s+(.+?)\\s*$", prompt, re.M)
+files = [{"path": k, "name": f"E2E {k}", "d": f"Described {k}."} for k in keys if not k.startswith("TRAN ")]
+routes = [{"key": k, "name": f"E2E {k}", "d": f"Route {k}."} for k in keys if k.startswith("TRAN ")]
+print(json.dumps({"type": "result", "is_error": False, "structured_output": {"files": files, "routes": routes}}))
+""",
+        encoding="utf-8",
+    )
+    out = tmp_path / "fp_map"
+    code = main(
+        [
+            "floorplan",
+            "describe",
+            str(ws / "lin"),
+            "--out",
+            str(out),
+            "--no-progress",
+            "--fill",
+            "--build",
+            "--engine",
+            "claude",
+            "--claude",
+            str(stub),
+        ]
+    )
+    stdout, stderr = capsys.readouterr()
+    assert code == 0, stdout + stderr
+    assert "via claude" in stdout
+    assert "map:" in stdout
+    assert (out / "index.html").is_file()
+    assert (out / "graph.json").is_file()
+
+
+def test_docs_enrich_end_to_end(
+    ws: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stub = tmp_path / "stub_claude_docs.py"
+    stub.write_text(
+        """\
+import json, re, sys
+prompt = sys.stdin.read()
+paths = re.findall(r"^###\\s+(.+?)\\s*$", prompt, re.M)
+members = [{"path": p, "summary": f"E2E overview for {p}.", "rules": []} for p in paths]
+print(json.dumps({"type": "result", "is_error": False, "structured_output": {"members": members}}))
+""",
+        encoding="utf-8",
+    )
+    out = tmp_path / "docs_out"
+    code = main(
+        [
+            "docs",
+            str(ws / "lin"),
+            "--out",
+            str(out),
+            "--format",
+            "json",
+            "--enrich",
+            "--engine",
+            "claude",
+            "--claude",
+            str(stub),
+        ]
+    )
+    stdout, stderr = capsys.readouterr()
+    assert code == 0, stdout + stderr
+    report = json.loads(stdout)
+    assert report["enrichment"]["engine"] == "claude"
+    assert report["enrichment"]["enriched"] >= 1
+    assert (out / ".cache" / "enrich.json").is_file()
+    program_pages = list((out / "programs").glob("*.md"))
+    assert program_pages
+    assert "## Plain-language overview" in program_pages[0].read_text(encoding="utf-8")
+
+
+def test_mock_improve_end_to_end(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    src = tmp_path / "DISCALC.cbl"
+    cut = tmp_path / "DISCALC.cut"
+    src.write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. DISCALC.\n"
+        "       DATA DIVISION.\n"
+        "       WORKING-STORAGE SECTION.\n"
+        "       01 WS-AMOUNT   PIC 9(4) VALUE 0.\n"
+        "       01 WS-DISCOUNT PIC 9(4) VALUE 0.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       CALC-DISCOUNT.\n"
+        "           IF WS-AMOUNT >= 100\n"
+        "               MOVE 15 TO WS-DISCOUNT\n"
+        "           ELSE\n"
+        "               MOVE 0 TO WS-DISCOUNT\n"
+        "           END-IF.\n"
+        "           STOP RUN.\n",
+        encoding="utf-8",
+    )
+    cut.write_text(
+        'TESTSUITE "Discount"\n'
+        'PROGRAM "DISCALC.cbl"\n\n'
+        'TESTCASE "above threshold"\n'
+        "    MOVE 200 TO WS-AMOUNT\n"
+        "    PERFORM CALC-DISCOUNT\n"
+        "    EXPECT WS-DISCOUNT TO BE 15\n",
+        encoding="utf-8",
+    )
+
+    # On Windows a Python script cannot stand in for cobc.exe; verify clean
+    # CLI dispatch and JSON error contract instead.
+    if sys.platform == "win32":
+        code = main(["mock", "improve", str(cut), "--operators", "bogus", "--json"])
+        stdout, stderr = capsys.readouterr()
+        assert code == 2, stdout + stderr
+        assert json.loads(stdout)["ok"] is False
+        return
+
+    fake_home = tmp_path / "fake_gnucobol"
+    bin_dir = fake_home / "bin"
+    bin_dir.mkdir(parents=True)
+    cfg_dir = fake_home / "share" / "gnucobol" / "config"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "default.conf").write_text("", encoding="utf-8")
+    fake_cobc = bin_dir / "cobc"
+    fake_cobc.write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "args = sys.argv[1:]\n"
+        "if '--version' in args or '--info' in args:\n"
+        "    print('cobc (GnuCOBOL) 3.2.0')\n"
+        "    sys.exit(0)\n"
+        "out_bin = Path(args[args.index('-o') + 1])\n"
+        "cbl = Path(next(a for a in args if a.endswith('.cbl')))\n"
+        "text = cbl.read_text(encoding='utf-8')\n"
+        "has_new = 'exact boundary 100' in text\n"
+        "is_mutated = 'WS-AMOUNT > 100' in text\n"
+        "if has_new and is_mutated:\n"
+        "    body = (\n"
+        "        'print(\"__LUCILLE__ TESTSUITE: Discount\")\\n'\n"
+        "        'print(\"__LUCILLE__ CASE 001 START: above threshold\")\\n'\n"
+        "        'print(\"__LUCILLE__ CASE 001 END\")\\n'\n"
+        "        'print(\"__LUCILLE__ CASE 002 START: exact boundary 100\")\\n'\n"
+        "        'print(\"__LUCILLE__ CASE 002 FAIL: expected WS-DISCOUNT = 15, got 0\")\\n'\n"
+        "        'print(\"__LUCILLE__ CASE 002 END\")\\n'\n"
+        "        'print(\"__LUCILLE__ SUMMARY: RUN=2 FAILURES=1\")\\n'\n"
+        "        'raise SystemExit(1)\\n'\n"
+        "    )\n"
+        "elif has_new:\n"
+        "    body = (\n"
+        "        'print(\"__LUCILLE__ TESTSUITE: Discount\")\\n'\n"
+        "        'print(\"__LUCILLE__ CASE 001 START: above threshold\")\\n'\n"
+        "        'print(\"__LUCILLE__ CASE 001 END\")\\n'\n"
+        "        'print(\"__LUCILLE__ CASE 002 START: exact boundary 100\")\\n'\n"
+        "        'print(\"__LUCILLE__ CASE 002 END\")\\n'\n"
+        "        'print(\"__LUCILLE__ SUMMARY: RUN=2 FAILURES=0\")\\n'\n"
+        "    )\n"
+        "else:\n"
+        "    body = (\n"
+        "        'print(\"__LUCILLE__ TESTSUITE: Discount\")\\n'\n"
+        "        'print(\"__LUCILLE__ CASE 001 START: above threshold\")\\n'\n"
+        "        'print(\"__LUCILLE__ CASE 001 END\")\\n'\n"
+        "        'print(\"__LUCILLE__ SUMMARY: RUN=1 FAILURES=0\")\\n'\n"
+        "    )\n"
+        f"out_bin.write_text('#!{sys.executable}\\n' + body, encoding='utf-8')\n"
+        "os.chmod(out_bin, 0o755)\n",
+        encoding="utf-8",
+    )
+    fake_cobc.chmod(0o755)
+
+    stub = tmp_path / "stub_claude_improve.py"
+    stub.write_text(
+        "import json, sys\n"
+        "sys.stdin.read()\n"
+        "payload = {\n"
+        "    'cases': [\n"
+        "        {\n"
+        "            'mutant_id': 'M001',\n"
+        "            'name': 'exact boundary 100',\n"
+        "            'reason': 'distinguishes >= from > at 100',\n"
+        "            'cut_block': (\n"
+        "                'TESTCASE \"exact boundary 100\"\\n'\n"
+        "                '    MOVE 100 TO WS-AMOUNT\\n'\n"
+        "                '    PERFORM CALC-DISCOUNT\\n'\n"
+        "                '    EXPECT WS-DISCOUNT TO BE 15'\n"
+        "            ),\n"
+        "        }\n"
+        "    ]\n"
+        "}\n"
+        "print(json.dumps({'type': 'result', 'is_error': False, 'structured_output': payload}))\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("LUCILLE_MOCK_TOOLCHAIN", "native")
+    monkeypatch.setenv("LUCILLE_MOCK_GNUCOBOL_HOME", str(fake_home))
+    monkeypatch.setenv("LUCILLE_STATE_DIR", str(tmp_path / "state"))
+    out_cut = tmp_path / "DISCALC.improved.cut"
+    code = main(
+        [
+            "mock",
+            "improve",
+            str(cut),
+            "--out",
+            str(out_cut),
+            "--operators",
+            "rel-swap",
+            "--no-coverage-gate",
+            "--format",
+            "json",
+            "--engine",
+            "claude",
+            "--claude",
+            str(stub),
+        ]
+    )
+    stdout, stderr = capsys.readouterr()
+    assert code == 0, stdout + stderr
+    doc = json.loads(stdout)
+    assert doc["ok"] is True
+    assert doc["engine"] == "claude"
+    assert doc["baseline_score"] == 0.0
+    assert doc["updated_score"] == 1.0
+    assert doc["wrote_suite"] is True
+    assert len(doc["kept"]) == 1
+    assert doc["kept"][0]["name"] == "exact boundary 100"
+    assert 'TESTCASE "exact boundary 100"' in out_cut.read_text(encoding="utf-8")
+
+
+def test_testdata_ai_end_to_end(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo = tmp_path / "repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "copy").mkdir()
+    (repo / "jcl").mkdir()
+    (repo / "copy" / "ACCTREC.cpy").write_text(
+        "       01  ACCOUNT-RECORD.\n"
+        "           05  ACCT-ID             PIC 9(6).\n"
+        "           05  ACCT-STATUS         PIC X.\n"
+        "               88  ACCT-ACTIVE     VALUE 'A'.\n"
+        "               88  ACCT-CLOSED     VALUE 'C'.\n"
+        "           05  CUST-NAME           PIC X(16).\n",
+        encoding="utf-8",
+    )
+    (repo / "src" / "ACCTPGM.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. ACCTPGM.\n"
+        "       ENVIRONMENT DIVISION.\n"
+        "       INPUT-OUTPUT SECTION.\n"
+        "       FILE-CONTROL.\n"
+        "           SELECT ACCT-FILE ASSIGN TO ACCTIN.\n"
+        "       DATA DIVISION.\n"
+        "       FILE SECTION.\n"
+        "       FD  ACCT-FILE.\n"
+        "       01  FD-ACCT-REC             PIC X(23).\n"
+        "       WORKING-STORAGE SECTION.\n"
+        "       01  WS-EOF                  PIC X VALUE 'N'.\n"
+        "       01  WS-ERR                  PIC X(20).\n"
+        "       COPY ACCTREC.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-PARA.\n"
+        "           OPEN INPUT ACCT-FILE\n"
+        "           READ ACCT-FILE INTO ACCOUNT-RECORD\n"
+        "               AT END MOVE 'Y' TO WS-EOF\n"
+        "           END-READ\n"
+        "           IF ACCT-CLOSED\n"
+        "               MOVE 'ACCOUNT CLOSED' TO WS-ERR\n"
+        "           END-IF\n"
+        "           CLOSE ACCT-FILE\n"
+        "           STOP RUN.\n",
+        encoding="utf-8",
+    )
+    (repo / "jcl" / "ACCTJOB.jcl").write_text(
+        "//ACCTJOB  JOB (ACCT),'TEST',CLASS=A\n"
+        "//STEP1    EXEC PGM=ACCTPGM\n"
+        "//ACCTIN   DD DISP=SHR,DSN=APP.ACCT.MASTER\n"
+        "//SYSOUT   DD SYSOUT=*\n",
+        encoding="utf-8",
+    )
+
+    db = tmp_path / "acct.db"
+    assert main(["scan", str(repo), "--db", str(db), "--no-progress"]) == 0
+    capsys.readouterr()
+
+    call_log = tmp_path / "calls.txt"
+    stub = tmp_path / "stub_claude_testdata.py"
+    stub.write_text(
+        "import json, re, sys\n"
+        "from pathlib import Path\n"
+        f"Path({str(call_log)!r}).open('a', encoding='utf-8').write('1\\n')\n"
+        "prompt = sys.stdin.read()\n"
+        "datasets = re.findall(r'^### DATASET:\\s+(.+?)\\s*$', prompt, re.M)\n"
+        "items = [\n"
+        "    {\n"
+        "        'dataset': ds,\n"
+        "        'scenarios': [\n"
+        "            {\n"
+        "                'rule_ref': 'ACCTPGM:L21',\n"
+        "                'description': 'Closed account scenario',\n"
+        "                'fields': [\n"
+        "                    {'name': 'ACCT-STATUS', 'value': 'C'},\n"
+        "                    {'name': 'CUST-NAME', 'value': 'ALICE SMITH'},\n"
+        "                ],\n"
+        "            }\n"
+        "        ],\n"
+        "    }\n"
+        "    for ds in datasets\n"
+        "]\n"
+        "print(json.dumps({'type': 'result', 'is_error': False, 'structured_output': {'datasets': items}}))\n",
+        encoding="utf-8",
+    )
+
+    out = tmp_path / "testdata_out"
+    argv = [
+        "testdata",
+        "--db",
+        str(db),
+        "--out",
+        str(out),
+        "--rows",
+        "3",
+        "--ai",
+        "--engine",
+        "claude",
+        "--claude",
+        str(stub),
+        "--format",
+        "json",
+    ]
+
+    # First run: calls AI CLI, writes rule-targeted values to CSV/EBCDIC and cache.
+    code1 = main(argv)
+    stdout1, stderr1 = capsys.readouterr()
+    assert code1 == 0, stdout1 + stderr1
+    doc1 = json.loads(stdout1)
+    assert doc1["ai"]["engine"] == "claude"
+    assert doc1["ai"]["datasets_enriched"] >= 1
+    assert doc1["ai"]["values_accepted"] >= 2
+    assert doc1["ai"]["cached"] == 0
+    assert (out / ".cache" / "ai-values.json").is_file()
+    csv_files = list(out.rglob("*.csv"))
+    assert csv_files
+    assert "ALICE SMITH" in csv_files[0].read_text(encoding="utf-8")
+    ebcdic_file = out / "APP.ACCT.MASTER"
+    assert ebcdic_file.is_file()
+    assert ebcdic_file.stat().st_size == 3 * 23
+    assert "ALICE SMITH".encode("cp037") in ebcdic_file.read_bytes()
+    assert len(call_log.read_text(encoding="utf-8").splitlines()) == 1
+
+    # Second run: hits content-hash cache with zero additional AI calls.
+    code2 = main(argv)
+    stdout2, stderr2 = capsys.readouterr()
+    assert code2 == 0, stdout2 + stderr2
+    doc2 = json.loads(stdout2)
+    assert doc2["ai"]["cached"] >= 1
+    assert len(call_log.read_text(encoding="utf-8").splitlines()) == 1

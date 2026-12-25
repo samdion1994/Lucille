@@ -12,16 +12,16 @@ init` (the module's outside datasets).
 
 from __future__ import annotations
 
-import contextlib
 import io
 import logging
 import tempfile
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from lucille.core.source_io import read_source
+from lucille.mock.engine.generate_suite import GenerateSuiteRequest
+from lucille.mock.engine.suite_engine import SuiteEngine
 from lucille.mock.jobstream.signs import MAINFRAME, NATIVE, to_mainframe
 
 logger = logging.getLogger(__name__)
@@ -52,7 +52,7 @@ class ProgramFiles:
 
 def program_files(
     source: Path,
-    command: Callable[[list[str]], int],
+    engine: SuiteEngine,
     *,
     copybook_paths: list[Path] | None = None,
     real_subprograms: list[Path] | None = None,
@@ -62,11 +62,10 @@ def program_files(
     signs: str = NATIVE,
 ) -> ProgramFiles:
     """Generate every sequential file `source` reads (see the module
-    docstring). `command` is the lu mock CLI, run in-process. `signs`:
+    docstring). `engine` scaffolds the suite, in process. `signs`:
     how signed DISPLAY fields keep their sign in the records
     (`jobstream.signs`); the generator writes GnuCOBOL's form."""
     from lucille.mock.analysis.dependencies import ddname_of_assign
-    from lucille.mock.jobstream.runner import _quiet
 
     if scenarios not in SCENARIO_MODES:
         raise ValueError(f"scenarios must be one of {SCENARIO_MODES}")
@@ -79,27 +78,21 @@ def program_files(
     out.ddnames = {name: ddname_of_assign(a) for name, a in assigns.items()}
     with tempfile.TemporaryDirectory(prefix="lucille-mock-data-") as tmp:
         cut = Path(tmp) / f"{source.stem}.cut"
-        argv = [
-            "generate",
-            str(source),
-            "-o",
-            str(cut),
-            "--force",
-            "--seed",
-            str(seed),
-            "--scenarios",
-            scenarios,
-            "--rows",
-            str(rows),
-            "--real-files",
-        ]
-        for path in copybook_paths or []:
-            argv += ["--copybook-path", str(path)]
-        for real in real_subprograms or []:
-            argv += ["--real", str(real)]
         log = io.StringIO()
-        with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
-            code = _quiet(command, argv)
+        code = engine.generate(
+            GenerateSuiteRequest(
+                program=str(source),
+                output=str(cut),
+                force=True,
+                seed=seed,
+                scenarios=scenarios,
+                rows=rows,
+                real_files=True,
+                copybook_path=[str(path) for path in copybook_paths or []],
+                real=[str(real) for real in real_subprograms or []],
+            ),
+            out=log,
+        ).exit_code
         if code != 0:
             last = [line for line in log.getvalue().splitlines() if line.strip()]
             out.error = last[-1] if last else f"lu mock generate exited {code}"
@@ -183,7 +176,7 @@ class WrittenDataset:
 def write_program_datasets(
     source: Path,
     out_dir: Path,
-    command: Callable[[list[str]], int],
+    engine: SuiteEngine,
     *,
     copybook_paths: list[Path] | None = None,
     rows: int = 10,
@@ -195,7 +188,7 @@ def write_program_datasets(
     (written, notes)."""
     files = program_files(
         source,
-        command,
+        engine,
         copybook_paths=copybook_paths,
         rows=rows,
         seed=seed,

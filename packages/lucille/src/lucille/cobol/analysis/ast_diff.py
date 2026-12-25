@@ -479,15 +479,7 @@ def _selector_text(selector: Any) -> str:
     return f"{sel_type}:{value}"
 
 
-def _statement_signature(stmt: Any) -> tuple[Any, ...]:
-    """The comparable identity of one statement, ignoring its nested bodies.
-
-    Nested bodies are compared separately (they are flattened out into
-    their own entries), so a change inside an IF is reported as a change to
-    the statement inside it, not as "the whole IF changed".
-    """
-    kind = _statement_kind(stmt)
-
+def _flow_statement_signature(stmt: Any, kind: str) -> tuple[Any, ...] | None:
     if isinstance(stmt, MoveStatement):
         return (
             kind,
@@ -526,6 +518,10 @@ def _statement_signature(stmt: Any) -> tuple[Any, ...]:
             [stmt.target_paragraph] if stmt.target_paragraph else []
         )
         return (kind, tuple(targets), stmt.depending_on_variable or "")
+    return None
+
+
+def _branch_and_exec_signature(stmt: Any, kind: str) -> tuple[Any, ...] | None:
     if isinstance(stmt, IfStatement):
         return (kind, _text_of(stmt.condition))
     if isinstance(stmt, EvaluateStatement):
@@ -554,6 +550,10 @@ def _statement_signature(stmt: Any) -> tuple[Any, ...]:
             " ".join((stmt.cics_text or "").split()).upper(),
             tuple(sorted((k, str(v)) for k, v in (stmt.options or {}).items())),
         )
+    return None
+
+
+def _data_and_io_signature(stmt: Any, kind: str) -> tuple[Any, ...] | None:
     if isinstance(stmt, ComputeStatement):
         return (
             kind,
@@ -609,6 +609,26 @@ def _statement_signature(stmt: Any) -> tuple[Any, ...]:
             stmt.output_device or "",
             bool(stmt.with_no_advancing),
         )
+    return None
+
+
+def _statement_signature(stmt: Any) -> tuple[Any, ...]:
+    """The comparable identity of one statement, ignoring its nested bodies.
+
+    Nested bodies are compared separately (they are flattened out into
+    their own entries), so a change inside an IF is reported as a change to
+    the statement inside it, not as "the whole IF changed".
+    """
+    kind = _statement_kind(stmt)
+
+    for builder in (
+        _flow_statement_signature,
+        _branch_and_exec_signature,
+        _data_and_io_signature,
+    ):
+        sig = builder(stmt, kind)
+        if sig is not None:
+            return sig
     # No dedicated branch: compare on the operands *and* the rendered text,
     # so a statement model that keeps its semantics off ``operands``
     # (COMPUTE's expression, INSPECT's clauses, OPEN's mode, an EXEC SQL
@@ -1092,46 +1112,79 @@ class ProgramDiffer:
         for name in sorted(set(old_files) & set(new_files)):
             self._diff_file_entry(old_files[name], new_files[name], changes)
 
-    def _diff_file_entry(
+    @staticmethod
+    def _file_change(
+        old: _FileEntry,
+        new: _FileEntry,
+        kind: str,
+        label: str,
+        old_value: Any,
+        new_value: Any,
+    ) -> DiffChange:
+        name = old.name
+        return DiffChange(
+            kind=kind,
+            category="file",
+            symbol=name,
+            detail=f"{name} {label} changed from "
+            f"{_render_value(old_value)} to {_render_value(new_value)}",
+            old=_optional_text(old_value),
+            new=_optional_text(new_value),
+            old_location=old.location,
+            new_location=new.location,
+        )
+
+    def _diff_file_select(
         self, old: _FileEntry, new: _FileEntry, changes: list[DiffChange]
     ) -> None:
-        name = old.name
-
-        def record(kind: str, label: str, old_value: Any, new_value: Any) -> None:
-            changes.append(
-                DiffChange(
-                    kind=kind,
-                    category="file",
-                    symbol=name,
-                    detail=f"{name} {label} changed from "
-                    f"{_render_value(old_value)} to {_render_value(new_value)}",
-                    old=_optional_text(old_value),
-                    new=_optional_text(new_value),
-                    old_location=old.location,
-                    new_location=new.location,
-                )
-            )
-
         if old.select is not None and new.select is not None:
             for attr, kind, label in _SELECT_FIELDS:
                 old_value = getattr(old.select, attr)
                 new_value = getattr(new.select, attr)
                 if _normalize(old_value) != _normalize(new_value):
-                    record(kind, label, old_value, new_value)
+                    changes.append(
+                        self._file_change(old, new, kind, label, old_value, new_value)
+                    )
             old_alt = _alternate_key_text(old.select)
             new_alt = _alternate_key_text(new.select)
             if old_alt != new_alt:
-                record(
-                    "file-alternate-keys-changed",
-                    "ALTERNATE RECORD KEY",
-                    old_alt,
-                    new_alt,
+                changes.append(
+                    self._file_change(
+                        old,
+                        new,
+                        "file-alternate-keys-changed",
+                        "ALTERNATE RECORD KEY",
+                        old_alt,
+                        new_alt,
+                    )
                 )
         elif old.select is None and new.select is not None:
-            record("file-select-added", "SELECT entry", None, new.select.file_name)
+            changes.append(
+                self._file_change(
+                    old,
+                    new,
+                    "file-select-added",
+                    "SELECT entry",
+                    None,
+                    new.select.file_name,
+                )
+            )
         elif old.select is not None and new.select is None:
-            record("file-select-removed", "SELECT entry", old.select.file_name, None)
+            changes.append(
+                self._file_change(
+                    old,
+                    new,
+                    "file-select-removed",
+                    "SELECT entry",
+                    old.select.file_name,
+                    None,
+                )
+            )
 
+    def _diff_file_fd(
+        self, old: _FileEntry, new: _FileEntry, changes: list[DiffChange]
+    ) -> None:
+        name = old.name
         if old.fd_clauses is None and new.fd_clauses is not None:
             changes.append(
                 DiffChange(
@@ -1156,22 +1209,48 @@ class ProgramDiffer:
             )
         elif old.fd_clauses is not None and new.fd_clauses is not None:
             if old.fd_record_type != new.fd_record_type:
-                record(
-                    "fd-type-changed",
-                    "file description kind",
-                    old.fd_record_type,
-                    new.fd_record_type,
+                changes.append(
+                    self._file_change(
+                        old,
+                        new,
+                        "fd-type-changed",
+                        "file description kind",
+                        old.fd_record_type,
+                        new.fd_record_type,
+                    )
                 )
             old_record = _render_value(old.fd_clauses.get("record"))
             new_record = _render_value(new.fd_clauses.get("record"))
             if old_record != new_record:
-                record("fd-record-changed", "RECORD clause", old_record, new_record)
+                changes.append(
+                    self._file_change(
+                        old,
+                        new,
+                        "fd-record-changed",
+                        "RECORD clause",
+                        old_record,
+                        new_record,
+                    )
+                )
             old_mode = old.fd_clauses.get("recording_mode")
             new_mode = new.fd_clauses.get("recording_mode")
             if _normalize(old_mode) != _normalize(new_mode):
-                record(
-                    "fd-recording-mode-changed", "RECORDING MODE", old_mode, new_mode
+                changes.append(
+                    self._file_change(
+                        old,
+                        new,
+                        "fd-recording-mode-changed",
+                        "RECORDING MODE",
+                        old_mode,
+                        new_mode,
+                    )
                 )
+
+    def _diff_file_entry(
+        self, old: _FileEntry, new: _FileEntry, changes: list[DiffChange]
+    ) -> None:
+        self._diff_file_select(old, new, changes)
+        self._diff_file_fd(old, new, changes)
 
     @staticmethod
     def _collect_files(
@@ -1346,6 +1425,18 @@ class ProgramDiffer:
                     )
                 )
 
+    @staticmethod
+    def _data_flag_equal(attr: str, old_value: Any, new_value: Any) -> bool:
+        if attr == "usage":
+            # IBM synonyms (`COMP-3` / `COMPUTATIONAL-3` / `PACKED-DECIMAL`)
+            # are one storage format, not a change.
+            return _canonical_usage(old_value) == _canonical_usage(new_value)
+        if attr == "value_clause":
+            # `ZERO`/`ZEROES`, `7`/`007`, `+5`/`5.0` are one initial
+            # value (#543); the change still shows the text as coded.
+            return bool(_canonical_value(old_value) == _canonical_value(new_value))
+        return bool(_normalize(old_value) == _normalize(new_value))
+
     def _diff_data_entry(
         self, old: _DataEntry, new: _DataEntry, changes: list[DiffChange]
     ) -> None:
@@ -1389,17 +1480,7 @@ class ProgramDiffer:
         for attr, kind, label in _DATA_FLAG_FIELDS:
             old_value = getattr(old_item, attr, None)
             new_value = getattr(new_item, attr, None)
-            if attr == "usage":
-                # IBM synonyms (`COMP-3` / `COMPUTATIONAL-3` / `PACKED-DECIMAL`)
-                # are one storage format, not a change.
-                if _canonical_usage(old_value) == _canonical_usage(new_value):
-                    continue
-            elif attr == "value_clause":
-                # `ZERO`/`ZEROES`, `7`/`007`, `+5`/`5.0` are one initial
-                # value (#543); the change still shows the text as coded.
-                if _canonical_value(old_value) == _canonical_value(new_value):
-                    continue
-            elif _normalize(old_value) == _normalize(new_value):
+            if self._data_flag_equal(attr, old_value, new_value):
                 continue
             record(kind, label, old_value, new_value)
 
@@ -1592,6 +1673,76 @@ class ProgramDiffer:
                 )
             )
 
+    @staticmethod
+    def _add_procedure(
+        display_name: str,
+        kind: str,
+        parent: str | None,
+        location: SourceLocation,
+        statements: list[Any],
+        side: str,
+        procedures: list[_Procedure],
+        seen: set[str],
+        caveats: list[str],
+    ) -> None:
+        name = display_name.upper()
+        if name in seen:
+            caveats.append(
+                f"the {side} program declares the {kind} name "
+                f"{display_name} more than once; only the first is compared"
+            )
+            return
+        seen.add(name)
+        procedures.append(
+            _Procedure(
+                name=name,
+                display_name=display_name,
+                kind=kind,
+                index=len(procedures),
+                parent=parent,
+                location=location,
+                body=_flatten_body(statements, caveats),
+            )
+        )
+
+    def _collect_section_procedures(
+        self,
+        node: CobolSection,
+        side: str,
+        procedures: list[_Procedure],
+        seen: set[str],
+        caveats: list[str],
+    ) -> None:
+        section_name = node.section_name or ""
+        section_statements: list[Any] = []
+        for paragraph in node.paragraphs:
+            section_statements.extend(paragraph.statements)
+        if section_name:
+            self._add_procedure(
+                section_name,
+                "section",
+                None,
+                node.location,
+                section_statements,
+                side,
+                procedures,
+                seen,
+                caveats,
+            )
+        for paragraph in node.paragraphs:
+            if paragraph.paragraph_name and paragraph.paragraph_name != ".":
+                self._add_procedure(
+                    paragraph.paragraph_name,
+                    "paragraph",
+                    section_name.upper() or None,
+                    paragraph.location,
+                    paragraph.statements,
+                    side,
+                    procedures,
+                    seen,
+                    caveats,
+                )
+
     def _collect_procedures(
         self, program: CobolProgram, side: str, caveats: list[str]
     ) -> list[_Procedure]:
@@ -1607,76 +1758,37 @@ class ProgramDiffer:
         procedures: list[_Procedure] = []
         seen: set[str] = set()
 
-        def add(
-            display_name: str,
-            kind: str,
-            parent: str | None,
-            location: SourceLocation,
-            statements: list[Any],
-        ) -> None:
-            name = display_name.upper()
-            if name in seen:
-                caveats.append(
-                    f"the {side} program declares the {kind} name "
-                    f"{display_name} more than once; only the first is compared"
-                )
-                return
-            seen.add(name)
-            procedures.append(
-                _Procedure(
-                    name=name,
-                    display_name=display_name,
-                    kind=kind,
-                    index=len(procedures),
-                    parent=parent,
-                    location=location,
-                    body=_flatten_body(statements, caveats),
-                )
-            )
-
         for node in top_level:
             if isinstance(node, CobolSection):
-                section_name = node.section_name or ""
-                section_statements: list[Any] = []
-                for paragraph in node.paragraphs:
-                    section_statements.extend(paragraph.statements)
-                if section_name:
-                    add(
-                        section_name,
-                        "section",
-                        None,
-                        node.location,
-                        section_statements,
-                    )
-                for paragraph in node.paragraphs:
-                    if paragraph.paragraph_name and paragraph.paragraph_name != ".":
-                        add(
-                            paragraph.paragraph_name,
-                            "paragraph",
-                            section_name.upper() or None,
-                            paragraph.location,
-                            paragraph.statements,
-                        )
+                self._collect_section_procedures(node, side, procedures, seen, caveats)
             elif isinstance(node, CobolParagraph):
                 if node.paragraph_name and node.paragraph_name != ".":
-                    add(
+                    self._add_procedure(
                         node.paragraph_name,
                         "paragraph",
                         None,
                         node.location,
                         node.statements,
+                        side,
+                        procedures,
+                        seen,
+                        caveats,
                     )
                 elif not node.paragraph_name and node.statements:
                     # Statements before the first paragraph header (or a
                     # PROCEDURE DIVISION with no header at all) sit in an
                     # unnamed paragraph; skipping it made every edit there
                     # diff as "No structural changes" (#516).
-                    add(
+                    self._add_procedure(
                         UNNAMED_PARAGRAPH,
                         "paragraph",
                         None,
                         node.location,
                         node.statements,
+                        side,
+                        procedures,
+                        seen,
+                        caveats,
                     )
 
         return procedures
@@ -1858,52 +1970,64 @@ class ProgramDiffer:
         )
 
     @staticmethod
-    def _changed_statement(
-        symbol: str, before: _FlatStatement, after: _FlatStatement
-    ) -> DiffChange:
-        """Classify a changed statement, naming the interesting cases."""
-        kind = "statement-changed"
-        label = "statement changed"
-        old_node = before.node
-        new_node = after.node
-
+    def _classify_move_or_perform_change(
+        old_node: Any, new_node: Any
+    ) -> tuple[str, str] | None:
         if isinstance(old_node, MoveStatement) and isinstance(new_node, MoveStatement):
             if old_node.targets != new_node.targets:
-                kind, label = "move-target-changed", "MOVE target changed"
-            elif (old_node.source or "") != (new_node.source or ""):
-                kind, label = "move-source-changed", "MOVE source changed"
-        elif isinstance(old_node, PerformStatement) and isinstance(
+                return "move-target-changed", "MOVE target changed"
+            if (old_node.source or "") != (new_node.source or ""):
+                return "move-source-changed", "MOVE source changed"
+            return "statement-changed", "statement changed"
+        if isinstance(old_node, PerformStatement) and isinstance(
             new_node, PerformStatement
         ):
             if (old_node.target_paragraph, old_node.thru_paragraph) != (
                 new_node.target_paragraph,
                 new_node.thru_paragraph,
             ):
-                kind, label = "perform-target-changed", "PERFORM target changed"
-            elif _text_of(old_node.until_condition) != _text_of(
-                new_node.until_condition
-            ):
-                kind, label = "condition-changed", "PERFORM UNTIL condition changed"
-        elif isinstance(old_node, CallStatement) and isinstance(
-            new_node, CallStatement
-        ):
+                return "perform-target-changed", "PERFORM target changed"
+            if _text_of(old_node.until_condition) != _text_of(new_node.until_condition):
+                return "condition-changed", "PERFORM UNTIL condition changed"
+            return "statement-changed", "statement changed"
+        return None
+
+    @staticmethod
+    def _classify_control_change(
+        before: _FlatStatement, old_node: Any, new_node: Any
+    ) -> tuple[str, str]:
+        if isinstance(old_node, CallStatement) and isinstance(new_node, CallStatement):
             if (old_node.called_program or "", bool(old_node.is_dynamic)) != (
                 new_node.called_program or "",
                 bool(new_node.is_dynamic),
             ):
-                kind, label = "call-target-changed", "CALL target changed"
-            else:
-                kind, label = "call-arguments-changed", "CALL arguments changed"
-        elif isinstance(old_node, GoStatement) and isinstance(new_node, GoStatement):
-            kind, label = "goto-target-changed", "GO TO target changed"
-        elif isinstance(old_node, IfStatement) and isinstance(new_node, IfStatement):
-            kind, label = "condition-changed", "IF condition changed"
-        elif before.kind == "WHEN":
-            kind, label = "condition-changed", "WHEN condition changed"
-        elif isinstance(old_node, EvaluateStatement) and isinstance(
+                return "call-target-changed", "CALL target changed"
+            return "call-arguments-changed", "CALL arguments changed"
+        if isinstance(old_node, GoStatement) and isinstance(new_node, GoStatement):
+            return "goto-target-changed", "GO TO target changed"
+        if isinstance(old_node, IfStatement) and isinstance(new_node, IfStatement):
+            return "condition-changed", "IF condition changed"
+        if before.kind == "WHEN":
+            return "condition-changed", "WHEN condition changed"
+        if isinstance(old_node, EvaluateStatement) and isinstance(
             new_node, EvaluateStatement
         ):
-            kind, label = "condition-changed", "EVALUATE subject changed"
+            return "condition-changed", "EVALUATE subject changed"
+        return "statement-changed", "statement changed"
+
+    @classmethod
+    def _changed_statement(
+        cls, symbol: str, before: _FlatStatement, after: _FlatStatement
+    ) -> DiffChange:
+        """Classify a changed statement, naming the interesting cases."""
+        old_node = before.node
+        new_node = after.node
+        classified = cls._classify_move_or_perform_change(old_node, new_node)
+        kind, label = (
+            classified
+            if classified is not None
+            else cls._classify_control_change(before, old_node, new_node)
+        )
 
         return DiffChange(
             kind=kind,

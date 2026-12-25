@@ -1,16 +1,16 @@
 ---
 type: Module
-title: Definitions (CSD, BMS, DDL, DBD, PSB, ACB)
-description: lucille.defs -- parsers for the members that sit beside COBOL programs and give them meaning - CICS CSD (DFHCSDUP, DFHPCT/PPT/FCT), BMS maps, DB2 DDL, IMS DBDGEN, PSBGEN and ACBGEN - with detect_definition_kind for content-based routing and link_ims to cross-check PSBs, DBDs and ACBGEN.
-tags: [definitions, cics, csd, bms, db2, ddl, ims, dbd, psb, acb, acbgen, senfld, logical-dbd, secondary-index, transactions, screens, tables, segments]
+title: Definitions (CSD, BMS, MFS, DDL, DBD, PSB, ACB)
+description: lucille.defs -- parsers for the members that sit beside COBOL programs and give them meaning - CICS CSD (DFHCSDUP, DFHPCT/PPT/FCT), BMS maps, IMS MFS, DB2 DDL, IMS DBDGEN, PSBGEN and ACBGEN - with detect_definition_kind for content-based routing and link_ims to cross-check PSBs, DBDs and ACBGEN.
+tags: [definitions, cics, csd, bms, mfs, db2, ddl, ims, dbd, psb, acb, acbgen, senfld, logical-dbd, secondary-index, transactions, screens, tables, segments]
 timestamp: 2026-11-26T21:00:00Z
 ---
 
-# Definitions (CSD, BMS, DDL, DBD, PSB, ACB)
+# Definitions (CSD, BMS, MFS, DDL, DBD, PSB, ACB)
 
 `src/lucille/defs/` reads the non-COBOL members an application needs to
 be understood: which **transaction** starts which program and which **dataset**
-a CICS file is (CSD), what the **screens** look like (BMS), what a **table**
+a CICS file is (CSD), what the **screens** look like (BMS, IMS MFS), what a **table**
 holds (DDL), and what an **IMS database** and a program's view of it are (DBD,
 PSB), and which of those IMS builds into its ACB library (ACBGEN). None of
 this is in the COBOL source. Pure Python, no dependencies, used
@@ -20,14 +20,14 @@ by the LegacyLens backend's definition adapter.
 (`cli > mcp > mock > cobol > (jcl | pl1 | asm | defs) > core` in
 `.importlinter`): it imports only `lucille.core`. Other packages reach it through
 `lucille.defs` or `lucille.defs.api`. Until 2026-11-21 it was
-`lucille.cobol.definitions`; it moved out because nothing in it is COBOL and it
+lucille.cobol.definitions; it moved out because nothing in it is COBOL and it
 imported nothing from `lucille.cobol`.
 
 ```python
 from lucille.defs import detect_definition_kind, parse_definitions
 
-kind = detect_definition_kind(text)      # "BMS" | "PSB" | "DBD" | "ACB" | "CSD" | "DDL" | None
-report = parse_definitions(text, kind)   # BmsDefinitions | PsbDefinitions | ... | None
+kind = detect_definition_kind(text)      # "BMS" | "MFS" | "PSB" | "DBD" | "ACB" | "CSD" | "DDL" | None
+report = parse_definitions(text, kind)   # BmsDefinitions | MfsDefinitions | PsbDefinitions | ... | None
 report.to_dict()                         # every dict has "kind" and "warnings"
 ```
 
@@ -35,7 +35,7 @@ Or call one parser directly: `parse_csd`, `parse_bms`, `parse_ddl`, `parse_dbd`,
 `parse_psb`, `parse_acb`, `parse_mfs`. `link_ims(members)` cross-checks IMS reports
 ([IMS cross-check](#ims-cross-check-link_ims)).
 
-On the command line, `lu defs FILE [--kind csd|bms|ddl|dbd|psb|acb]
+On the command line, `lu defs FILE [--kind csd|bms|mfs|ddl|dbd|psb|acb]
 [--strict]` prints `{"source_file", **report.to_dict(), "caveats"}` (for `dbd`, `psb`
 and `acb`, `//` and `/*` records are blanked first, so a gen job reads as its
 SYSIN; `caveats` sums the warnings up: "N DELETE or REMOVE statement(s) not
@@ -476,3 +476,23 @@ aligns and pads what RECEIVE MAP returns with it.
 CodeRabbit on PR 192 (2026-12-15): `looks_like_ims_system_definition` reads whole statements (`read_statements`, continuations joined), so a `PSB=` on a later continuation line counts; it needs an APPLCTN statement whose PSB/GPSB is a real name (not `&PSB`) and no MACRO header.
 
 2026-12-15 (PR 192 review, round 3): tests/defs/test_bug_hunt_1214_defs.py also puts `PSB=` on a third continuation line.
+
+## 2026-12-23 bug hunt (`tests/defs/test_bug_hunt_1223_defs.py`)
+
+- `detect_definition_kind` and `ddl.py`: `CREATE [OR REPLACE] PUBLIC ALIAS|SYNONYM ... FOR [TABLE|SEQUENCE|MODULE] target` is detected as DDL and parsed into `DdlDefinitions.aliases`.
+- `ddl.py`: `--#SET TERMINATOR` is ignored while `in_block_comment` is active inside `/* ... */` (`_lex`).
+- `ddl.py`: `CREATE VIEW` excludes `WITH` and subquery CTE names (`FROM (WITH CTE1 AS (...) SELECT ... FROM CTE1) S`) from `base_tables` (`_from_tables`, `_common_table_names`, `_cte_clause_names`).
+- `ddl.py`: `_Cursor.qualified_parts` and `DdlTable.name_parts` preserve per-part identifier boundaries so double-quoted identifiers with embedded dots (`"My.Schema"."My.Table"`, `"My.Schema"."My.Table"."Col.1"`) split `schema`/`table` accurately and resolve in `COMMENT ON`, `LABEL ON`, `ALTER TABLE`, and `CREATE INDEX`.
+- `csd.py`: `_tokens` strips a column-72 `*` continuation mark on any 72-column record (not only when `is_card_deck` is True), while leaving free-form lines longer than 72 columns intact.
+- `mfs.py`: `_pair_ints` reads only `(row, col)` from `POS=(row,col[,pp])` so the 3rd suboperand (physical page number) is never misread as field length; an unnamed `FMT` resets `self.fmt`/`self.page`/`self.div_type` and emits a warning (as do `DEV`/`DIV`/`DPAGE`/`DFLD` outside a `FMT` and unnamed `MSG`) instead of absorbing fields into the previous format.
+- `ims_link.py`: `_check_keylen` skips `keylen-missing` when `needed == 0` (no sequence fields on any sensitive segment path).
+
+2026-12-23 (complexity burndown): `ddl.py` tracks per-pass lexing state in `_LexState` and splits `_lex()` into `_continue_open_string()`, `_lex_line()`, and `_lex_token_at()` with unchanged lexing behavior.
+
+## 2026-12-23 Wave 2 fixes (`tests/defs/test_bug_hunt_1223_defs_w2.py`)
+
+- `defs/__init__.py`: `_DDL` matches `CREATE UNIQUE WHERE NOT NULL INDEX` and `CREATE LOB TABLESPACE`, staying in sync with `ddl.py`.
+- `csd.py`: `_db2_plans` reads `DB2ENTRY` (official CICS keyword, added to `_ATTRIBUTE_NAMES`) before `ENTRY` on `DEFINE DB2TRAN`; `_scan_record` / `_tokens` preserve open words and quoted values without inserting spaces across column-72 `*` continuations.
+- `ddl.py`: `GENERATED BY DEFAULT` no longer sets a column `DEFAULT`; `_in_from_list` ignores `ON` (`_FROM_LIST_STOP`) so comma-separated base tables after `JOIN ... ON <expr>, T3` are kept in `CREATE VIEW`; `_DdlBuilder.ignore` skips `OR REPLACE` so `CREATE OR REPLACE TRIGGER` records under `"CREATE TRIGGER"`.
+- `mfs.py` and `mfs_messages.py`: `parse_mfs` classifies named literal `DFLD`s as protected `"constant"` fields, decodes `C'...'`/`X'...'` literals consistently with `mfs_messages.py`, and resets `page` / `div_type` on a second `DEV` statement without overwriting the first device's format size or merging fields across device pages; `parse_mfs_messages` tracks `DIV TYPE=OUTPUT` so named `DFLD`s in output-only divisions have `kind == "output"`.
+- `ims_link.py`: `ImsLinks._index` includes `SENSEG INDICES=(...)` secondary index DBDs in `databases_of()` / `psbs_using()`, and `_check_senseg_indices` validates them (`dbd-not-found`, `senseg-index-not-an-index`, and `senseg-index-mismatch` via shared `_index_targets` when the secondary index targets an unrelated DBD).

@@ -72,7 +72,20 @@ trace/path.json
 trace/path.md
 ```
 
+`lu mock app diff` compares uncommitted working-tree changes against a git revision (`--base`, default `HEAD`), running only the jobs the change can reach (or `--all-jobs` for every job) and reporting any datasets that differ.
+
 For a full walk-through on a real application, with the path each program took, see [Run a whole application and record what executed](whole-app.md).
+
+## `lu mock carve`
+
+Carves route-minimized standalone `.cut` unit tests from a recorded `lu mock job --trace` or `lu mock app run --trace` execution trace (and optional broker boundary recording via `--boundaries`). Passes that follow the same paragraph route collapse into one `TESTCASE`; `MOCK ... ROWS` blocks spill to companion CSV files (`FROM CSV`) when they exceed `--max-inline-rows` (default 10).
+
+```bash
+cd examples/mock/appflow
+lu mock carve src/CUSTEXT.cbl --trace-dir trace -o CUSTEXT.carved.cut
+```
+
+Pass `--trace FILE` to name a single `.trace.json` file directly, `--copybook-path DIR` (repeatable) for `COPY` members, `--force` to overwrite an existing output file, or `--format json` / `--json` for a machine-readable summary.
 
 ## `lu mock datasets`
 

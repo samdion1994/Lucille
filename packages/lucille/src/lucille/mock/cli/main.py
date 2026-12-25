@@ -23,17 +23,18 @@ from lucille.mock.cli.commands.collect import (
 from lucille.mock.cli.commands.collect import _collect_boundaries as _collect_boundaries
 from lucille.mock.cli.commands.environment import _cmd_doctor
 from lucille.mock.cli.commands.fixtures import _cmd_fixtures
-from lucille.mock.cli.commands.run import (
-    _can_rerun_left_over_cases as _can_rerun_left_over_cases,
-)
-from lucille.mock.cli.commands.run import _cmd_run_suite as _cmd_run_suite
-from lucille.mock.cli.commands.run import (
-    _compile_failure_diagnosis as _compile_failure_diagnosis,
-)
-from lucille.mock.cli.commands.run import _merge_rerun_reports as _merge_rerun_reports
 from lucille.mock.cli.commands.run import _per_pair_report_path as _per_pair_report_path
 from lucille.mock.cli.parser import PROG
 from lucille.mock.cli.parser import build_parser as build_parser
+from lucille.mock.engine.run_suite import (
+    _can_rerun_left_over_cases as _can_rerun_left_over_cases,
+)
+from lucille.mock.engine.run_suite import (
+    _compile_failure_diagnosis as _compile_failure_diagnosis,
+)
+from lucille.mock.engine.run_suite import (
+    _merge_rerun_reports as _merge_rerun_reports,
+)
 
 
 def _subcommand_names(parser: argparse.ArgumentParser) -> list[str]:
@@ -65,7 +66,7 @@ def _reject_unknown_command(
     hint = f" (did you mean '{close[0]}'?)" if close else ""
     print(
         f"{prog}: unknown command '{first}'{hint}\n"
-        f"Run '{prog} --help' to list every command.",
+        f"Run '{prog} --help' for the commands.",
         file=sys.stderr,
     )
     return USAGE
@@ -140,11 +141,6 @@ def run_command_line(
         from lucille.mock.runtime._proc import prepare_process as prepare
 
         prepare()
-    # The command line itself, for a command that runs other lu mock
-    # commands in-process (`app run`: a job step is a `lu mock run`)
-    # without importing this module back (tests/unit/test_layering.py).
-    args._cli_main = main
-
     from pathlib import Path
 
     from lucille.core import preprocessors
@@ -181,6 +177,39 @@ def run_command_line(
             raise
 
 
+#: Commands with no --copybook-path or --seed that still read the project
+#: config (test_root, staged aliases, the journal's folder): a malformed
+#: file is an error for them too, not a silent fall back to defaults.
+_READS_CONFIG = frozenset({"suites", "clean", "journal"})
+
+
+def _emit_config_error(args: argparse.Namespace, message: str) -> None:
+    """Format a top-level ``ConfigError`` in each subcommand's stdout convention."""
+    if args.func is _cmd_collect and getattr(args, "json", False):
+        # `collect --json` promises machine-readable stdout on
+        # every failure (the VS Code extension parses it).
+        from lucille.core.output import emit
+
+        emit({"version": 1, "error": message})
+    elif args.command == "improve":
+        if getattr(args, "json", False):
+            from lucille.core.output import emit
+
+            emit({"ok": False, "error": message, "code": "config_error"})
+        else:
+            print(f"lu mock improve: {message}", file=sys.stderr)
+    elif _wants_json_output(args):
+        from lucille.core.output import emit
+        from lucille.mock.cli.json_output import config_error_document
+
+        emit(config_error_document(args.command, message))
+    elif args.func is _cmd_fixtures:
+        # `fixtures` keeps stdout JSON-only; errors go to stderr.
+        print(message, file=sys.stderr)
+    else:
+        print(message)
+
+
 def _run_parsed(args: argparse.Namespace) -> int:
     from lucille.mock.project.config import ConfigError, load_config
 
@@ -195,26 +224,13 @@ def _run_parsed(args: argparse.Namespace) -> int:
         # defaults, and `doctor` re-loads it itself to report the error
         # as a WARN check (that is the situation it exists to explain).
         consumes_config = (
-            hasattr(args, "copybook_path") or hasattr(args, "seed")
+            hasattr(args, "copybook_path")
+            or hasattr(args, "seed")
+            or args.command in _READS_CONFIG
         ) and args.func is not _cmd_doctor
         if consumes_config:
-            if args.func is _cmd_collect and getattr(args, "json", False):
-                # `collect --json` promises machine-readable stdout on
-                # every failure (the VS Code extension parses it).
-                from lucille.core.output import emit
-
-                emit({"version": 1, "error": str(exc)})
-            elif _wants_json_output(args):
-                from lucille.core.output import emit
-                from lucille.mock.cli.json_output import config_error_document
-
-                emit(config_error_document(args.command, str(exc)))
-            elif args.func is _cmd_fixtures:
-                # `fixtures` keeps stdout JSON-only; errors go to stderr.
-                print(str(exc), file=sys.stderr)
-            else:
-                print(str(exc))
-            return FINDINGS
+            _emit_config_error(args, str(exc))
+            return USAGE if args.command == "improve" else FINDINGS
 
     if _wants_json_output(args):
         from lucille.mock.cli.json_output import run_with_json_output

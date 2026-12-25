@@ -338,6 +338,35 @@ class _IfParser:
             )
         return False
 
+    def _run_atom(self, name: str) -> bool:
+        step = name[: -len(".RUN")]
+        try:
+            self.rc_of(step)
+        except _Ambiguous:
+            raise
+        except ConditionError:  # bypassed, or never reached
+            executed = False
+        else:
+            executed = True
+        return self.truth(name, executed)
+
+    def _rc_atom(self, name: str) -> bool:
+        if name == "RC":
+            ran = [rc for rc in self.rcs.values() if rc is not None]
+            rc = max(ran) if ran else 0
+        else:
+            found = self.rc_of(name[: -len(".RC")])
+            if found is None:
+                raise ConditionError(f"{name} of an abended step")
+            rc = found
+        op = self.take()
+        if op not in _OPS:
+            raise ConditionError(f"expected an operator after {name}, got {op!r}")
+        number = self.take()
+        if not number.isdigit():
+            raise ConditionError(f"expected a number after {name} {op}")
+        return _OPS[op](rc, int(number))
+
     def atom(self) -> bool:
         token = self.take()
         if token == "(":
@@ -353,32 +382,9 @@ class _IfParser:
         if name == "ABENDCC" or name.endswith(".ABENDCC"):
             return self.abend_code(name)
         if name.endswith(".RUN"):
-            step = name[: -len(".RUN")]
-            try:
-                self.rc_of(step)
-            except _Ambiguous:
-                raise
-            except ConditionError:  # bypassed, or never reached
-                executed = False
-            else:
-                executed = True
-            return self.truth(name, executed)
+            return self._run_atom(name)
         if name == "RC" or name.endswith(".RC"):
-            if name == "RC":
-                ran = [rc for rc in self.rcs.values() if rc is not None]
-                rc = max(ran) if ran else 0
-            else:
-                found = self.rc_of(name[: -len(".RC")])
-                if found is None:
-                    raise ConditionError(f"{name} of an abended step")
-                rc = found
-            op = self.take()
-            if op not in _OPS:
-                raise ConditionError(f"expected an operator after {name}, got {op!r}")
-            number = self.take()
-            if not number.isdigit():
-                raise ConditionError(f"expected a number after {name} {op}")
-            return _OPS[op](rc, int(number))
+            return self._rc_atom(name)
         raise ConditionError(f"cannot evaluate {name!r} in an IF condition")
 
 

@@ -2,16 +2,21 @@
 
 * `IEFBR14`: does nothing (the step's dispositions still apply).
 * `IEBGENER` / `ICEGENER`: copies SYSUT1 to SYSUT2 when SYSIN is DUMMY or
-  empty (a SYSIN with control statements is a gap).
+  empty; `GENERATE` + `RECORD FIELD=(...)` control statements rearrange
+  each record (`jobstream.sort_tasks.iebgener_plan`; a conversion, a
+  label or exit statement is a gap).
 * `SORT` / `ICEMAN` / `DFSORT` / `SYNCSORT`: `SORT FIELDS=COPY`,
   `OPTION COPY`, `MERGE FIELDS=COPY`, or `SORT|MERGE FIELDS=(p,l,f,o,...)`
-  with CH (in EBCDIC order), ZD and BI keys, on fixed-length records;
-  `SKIPREC=` and
-  `STOPAFT=` on SORT or OPTION pick the input records; `OUTREC FIELDS=` /
-  `OUTREC BUILD=` rebuilds each output record from `p,l` / `c:p,l`
-  positions, `nX` / `c:X` blanks and `C'...'` constants. A SYMNAMES DD's
+  with CH (in EBCDIC order, `runtime._ebcdic`), ZD, BI, PD, FI, FL, UFF
+  and SFF keys, on fixed-length records; `SKIPREC=` and
+  `STOPAFT=` on SORT or OPTION pick the input records; `INCLUDE` / `OMIT
+  COND=` select them; `INREC` and `OUTREC FIELDS=` / `BUILD=` rebuild each
+  record (before and after the sort) from `p,l` / `c:p,l`
+  positions, `nX` / `c:X` blanks and `C'...'` constants; `SUM FIELDS=NONE`
+  keeps the first record of each key. `OUTFIL` and `JOINKEYS` /
+  `REFORMAT` / `JOIN` are `jobstream.sort_tasks`'. A SYMNAMES DD's
   `NAME,p,l[,f]` symbols are replaced in the control statements first.
-  Any other control statement (INCLUDE, OMIT, INREC, SUM, ...) is a gap.
+  Any other control statement (SUM of fields, ALTSEQ, ...) is a gap.
   Nothing after `END` is read (what follows it is exit routines' object
   code), but a `MODS` line there still makes the step a gap. An exact
   `FILSZ=n` / `SIZE=n` is checked against the record count, and a mismatch
@@ -24,10 +29,14 @@ that z/OS would terminate raises `SortTerminated`.
 
 from __future__ import annotations
 
+import math
 import operator
 import re
+import struct
 from collections.abc import Callable
 from typing import Any
+
+from lucille.mock.runtime._ebcdic import EBCDIC_TABLE
 
 COPY_PROGRAMS = frozenset({"IEBGENER", "ICEGENER"})
 SORT_PROGRAMS = frozenset({"SORT", "ICEMAN", "DFSORT", "SYNCSORT"})
@@ -46,21 +55,13 @@ class SortTerminated(Exception):
 
 #: The operands are optional: `END` takes none, and the line is rstripped.
 _STATEMENT_RE = re.compile(r"^\s*(?P<verb>[A-Z]+)(?:\s+(?P<rest>.*))?$")
-_KEY_RE = re.compile(r"(\d+),(\d+),(CH|ZD|BI),(A|D)", re.IGNORECASE)
+_KEY_RE = re.compile(r"(\d+),(\d+),(CH|ZD|BI|PD|FI|FL|UFF|SFF),(A|D)", re.IGNORECASE)
 
 
-def _ebcdic_order() -> bytes:
-    """Each byte's EBCDIC (code page 037) value, for a CH key's comparison.
-    Job data is ASCII, and DFSORT compares a CH key in EBCDIC order: blank
-    and specials, lower case, upper case, then digits (#535). X'00' and
-    X'FF' stay as they are: LOW-VALUES and HIGH-VALUES are the same bytes in
-    both codes (Latin-1 X'FF', y with diaeresis, would become X'DF')."""
-    table = bytearray(bytes(range(256)).decode("latin-1").encode("cp037"))
-    table[0x9F], table[0xFF] = table[0xFF], table[0x9F]
-    return bytes(table)
-
-
-_EBCDIC_ORDER = _ebcdic_order()
+#: Each byte's EBCDIC (code page 037) value, for a CH key's comparison:
+#: job data is ASCII, and DFSORT compares a CH key in EBCDIC order (#535).
+#: X'00' and X'FF' stay as they are (`runtime._ebcdic`).
+_EBCDIC_ORDER = EBCDIC_TABLE
 #: The bytes a CH key is compared in EBCDIC order for: printable ASCII,
 #: LOW-VALUES and HIGH-VALUES. Any other byte (a COMP field, a non-ASCII
 #: character) has no EBCDIC value the emulation can trust.
@@ -112,6 +113,8 @@ _VERBS = frozenset(
         "ALTSEQ",
         "MODS",
         "JOINKEYS",
+        "JOIN",
+        "REFORMAT",
     }
 )
 #: Every DFSORT control statement's operation, for naming one coded in
@@ -154,7 +157,8 @@ class _StatementReader:
     statement that ended before column 71 goes on as a remark, so the next
     line is all remark (IBM's "Continuation lines")."""
 
-    def __init__(self) -> None:
+    def __init__(self, verbs: frozenset[str] = _VERBS) -> None:
+        self.verbs = verbs
         self.statements: list[tuple[str, str]] = []
         self.ended = False
         self.explicit = False
@@ -199,7 +203,7 @@ class _StatementReader:
         verb = match.group("verb") if match is not None else ""
         if self.ended and verb != "MODS":
             return None
-        if match is not None and (verb in _VERBS or labelled) and not continued:
+        if match is not None and (verb in self.verbs or labelled) and not continued:
             text = match.group("rest") or ""
             self.statements.append((verb, _operand_field(text)))
             self.ended = self.ended or verb == "END"
@@ -257,7 +261,9 @@ class _StatementReader:
             )
 
 
-def control_statements(lines: list[str]) -> list[tuple[str, str]]:
+def control_statements(
+    lines: list[str], verbs: frozenset[str] = _VERBS
+) -> list[tuple[str, str]]:
     """(verb, operands) per statement, continuation lines joined (after a
     trailing comma, semicolon or colon, or a nonblank column 72: see
     `_StatementReader`); comment lines (`*` in column 1) and blank lines
@@ -265,8 +271,9 @@ def control_statements(lines: list[str]) -> list[tuple[str, str]]:
     is then a new one). Reading stops at `END`, as DFSORT's does: what
     follows it is exit routines' object code, not statements (`MODS` belongs
     before `END`). A `MODS` line after it is still kept, so a deck that may
-    expect exits is a gap rather than run without them."""
-    reader = _StatementReader()
+    expect exits is a gap rather than run without them. `verbs`: the
+    statements a line may start (IEBGENER's are not DFSORT's)."""
+    reader = _StatementReader(verbs)
     for raw in lines:
         reader.read(raw)
     return reader.finish()
@@ -368,10 +375,29 @@ def _parse_sort_operands(
         ",".join(f) for f in fields
     ).upper() != spec.upper().replace(" ", ""):
         raise UtilityGap(
-            f"{verb} FIELDS=({spec}) uses a format other than CH, ZD or BI"
+            f"{verb} FIELDS=({spec}) uses a format other than "
+            "CH, ZD, BI, PD, FI, FL, UFF or SFF"
         )
     key = _record_key([(int(p), int(n), f.upper(), o.upper()) for p, n, f, o in fields])
     return key, False
+
+
+#: Statements another plan reads (`outrec_plan`, `include_plan`,
+#: `sum_plan`, `jobstream.sort_tasks`).
+_PLANNED_ELSEWHERE = frozenset(
+    {
+        "END",
+        "OUTREC",
+        "INCLUDE",
+        "OMIT",
+        "INREC",
+        "SUM",
+        "OUTFIL",
+        "JOINKEYS",
+        "REFORMAT",
+        "JOIN",
+    }
+)
 
 
 def sort_plan(
@@ -391,8 +417,8 @@ def sort_plan(
     limits: dict[str, int] = {}
     for verb, rest in statements:
         operands = _operand_field(rest)
-        if verb in ("END", "OUTREC", "INCLUDE", "OMIT"):
-            continue  # `outrec_plan`, `include_plan`
+        if verb in _PLANNED_ELSEWHERE:
+            continue  # `outrec_plan`, `include_plan`, `sum_plan`, sort_tasks
         if verb == "OPTION":
             for word in _split_top_level(operands):
                 if word == "COPY":
@@ -487,14 +513,58 @@ def _ch_value(raw: bytes, position: int, length: int) -> bytes:
     return raw.translate(_EBCDIC_ORDER)
 
 
+def _packed(raw: bytes) -> int:
+    """A PD field's value: two digits a byte, the last half-byte its sign
+    (X'D' and X'B' negative)."""
+    nibbles = raw.hex().upper()
+    digits, sign = nibbles[:-1], nibbles[-1:]
+    if not digits.isdigit() or sign not in "ABCDEF":
+        raise UtilityGap(f"PD sort key X'{nibbles}' is not packed decimal")
+    return -int(digits) if sign in "DB" else int(digits)
+
+
+def _float(raw: bytes) -> float:
+    """An FL field: a 4- or 8-byte binary floating-point number."""
+    if len(raw) == 4:
+        value = float(struct.unpack(">f", raw)[0])
+    elif len(raw) == 8:
+        value = float(struct.unpack(">d", raw)[0])
+    else:
+        raise UtilityGap(f"FL sort key of {len(raw)} bytes is not emulated (4 or 8)")
+    if math.isnan(value):
+        raise UtilityGap(f"FL sort key X'{raw.hex().upper()}' is NaN")
+    return value
+
+
+def _free_form(raw: bytes, signed: bool) -> int:
+    """A UFF / SFF field: its digits read left to right, every other
+    character ignored (a currency sign, commas, blanks); for SFF a `-`
+    or `)` anywhere makes it negative."""
+    text = raw.decode("latin-1")
+    digits = "".join(char for char in text if char.isdigit())
+    value = int(digits or "0")
+    return -value if signed and ("-" in text or ")" in text) else value
+
+
+#: What each numeric format's field compares as.
+_NUMERIC: dict[str, Callable[[bytes], Any]] = {
+    "ZD": lambda raw: _zoned(raw),
+    "BI": lambda raw: int.from_bytes(raw, "big"),
+    "FI": lambda raw: int.from_bytes(raw, "big", signed=True),
+    "PD": lambda raw: _packed(raw),
+    "FL": lambda raw: _float(raw),
+    "UFF": lambda raw: _free_form(raw, signed=False),
+    "SFF": lambda raw: _free_form(raw, signed=True),
+}
+
+
 def _field_value(record: bytes, position: int, length: int, form: str) -> Any:
-    """What a CH, ZD or BI field of `record` compares as."""
+    """What a field of `record` in format `form` compares as."""
     # A field past the end of a short (blank-stripped) line reads blanks.
     raw = record[position - 1 : position - 1 + length].ljust(length, b" ")
-    if form == "ZD":
-        return _zoned(raw)
-    if form == "BI":
-        return int.from_bytes(raw, "big")
+    numeric = _NUMERIC.get(form)
+    if numeric is not None:
+        return numeric(raw)
     return _ch_value(raw, position, length)
 
 
@@ -527,7 +597,7 @@ _COMPARE: dict[str, Callable[[Any, Any], bool]] = {
     "LT": operator.lt,
     "LE": operator.le,
 }
-_FORMATS = ("CH", "ZD", "BI")
+_FORMATS = ("CH", "ZD", "BI", "PD", "FI", "FL", "UFF", "SFF")
 _CONSTANT_RE = re.compile(r"C'((?:[^']|'')*)'", re.IGNORECASE)
 _Test = Callable[[bytes], bool]
 
@@ -646,22 +716,27 @@ def _selected(data: bytes, keep: _Test, record_length: int | None) -> bytes:
 
 def check_sort(statements: list[tuple[str, str]]) -> None:
     """Raise `UtilityGap` for SORT control statements `sort_data` would not
-    do, without any data."""
-    _, skip, stop, _ = sort_plan(statements)
-    outrec_plan(statements)
-    if include_plan(statements) is not None and (skip or stop is not None):
-        raise UtilityGap("INCLUDE or OMIT with SKIPREC= or STOPAFT= is not emulated")
+    do, without any data (OUTFIL and JOINKEYS: `sort_tasks.check_sort`)."""
+    SortPlan(statements)
+
+
+def _line_bodies(data: bytes) -> list[bytes]:
+    """The lines of newline-terminated *data*, without their line ends; a CR
+    before the newline is part of a CRLF line ending, not record data."""
+    return [
+        line[:-1] if line.endswith(b"\r") else line for line in data[:-1].split(b"\n")
+    ]
 
 
 def line_framed(data: bytes, record_length: int | None) -> bool:
-    """Whether *data* is LINE SEQUENTIAL: newline-terminated records, none
-    longer than the LRECL when one is known (GnuCOBOL strips trailing
-    blanks, so lines may be shorter, #441)."""
+    """Whether *data* is LINE SEQUENTIAL: newline-terminated records (a
+    CRLF ending included), none longer than the LRECL when one is known
+    (GnuCOBOL strips trailing blanks, so lines may be shorter, #441)."""
     if not data.endswith(b"\n"):
         return False
     if record_length is None:
         return True
-    return all(len(line) <= record_length for line in data[:-1].split(b"\n"))
+    return all(len(line) <= record_length for line in _line_bodies(data))
 
 
 def split_records(data: bytes, record_length: int | None) -> list[bytes]:
@@ -671,7 +746,7 @@ def split_records(data: bytes, record_length: int | None) -> list[bytes]:
     if not data:
         return []
     if line_framed(data, record_length):
-        return [line + b"\n" for line in data[:-1].split(b"\n")]
+        return [line + b"\n" for line in _line_bodies(data)]
     if record_length:
         if len(data) % record_length:
             raise UtilityGap(
@@ -862,22 +937,31 @@ def _outrec_field(
     return _edited(start, length, pattern), len(pattern.encode("latin-1")), 2
 
 
+Pieces = list[tuple[int | None, int, Callable[[bytes], bytes]]]
+
+
 def _parse_outrec(
-    statements: list[tuple[str, str]],
-) -> list[tuple[int | None, int, Callable[[bytes], bytes]]] | None:
-    """Parse OUTREC into ``(column, byte_width, piece_fn)`` entries, or None."""
-    found = [rest for verb, rest in statements if verb == "OUTREC"]
+    statements: list[tuple[str, str]], statement: str = "OUTREC"
+) -> Pieces | None:
+    """Parse OUTREC (or INREC) into ``(column, byte_width, piece_fn)``
+    entries, or None."""
+    found = [rest for verb, rest in statements if verb == statement]
     if not found:
         return None
     if len(found) > 1:
-        raise UtilityGap("more than one OUTREC statement")
+        raise UtilityGap(f"more than one {statement} statement")
     operand = _operand_field(found[0])
     match = re.match(r"^(?:FIELDS|BUILD)=\((?P<items>.*)\)$", operand, re.IGNORECASE)
     if match is None:
-        raise UtilityGap(f"OUTREC {operand} is not emulated")
-    _no_semicolon_within("OUTREC", operand)
-    pieces: list[tuple[int | None, int, Callable[[bytes], bytes]]] = []
-    items = _split_top_level(match.group("items"), ",")
+        raise UtilityGap(f"{statement} {operand} is not emulated")
+    _no_semicolon_within(statement, operand)
+    return parse_build_items(match.group("items"))
+
+
+def parse_build_items(text: str) -> Pieces:
+    """The pieces of a ``BUILD=(...)`` item list (OUTREC, INREC, OUTFIL)."""
+    pieces: Pieces = []
+    items = _split_top_level(text, ",")
     i = 0
     while i < len(items):
         raw = items[i].strip()
@@ -905,37 +989,49 @@ def _parse_outrec(
             pieces.append((column, width, piece))
             i += 2 + used
             continue
-        raise UtilityGap(f"OUTREC item {items[i]!r} is not emulated")
+        raise UtilityGap(f"BUILD item {items[i]!r} is not emulated")
     return pieces
 
 
-def outrec_width(statements: list[tuple[str, str]]) -> int | None:
-    """Output byte width of an OUTREC statement, or None without one."""
-    pieces = _parse_outrec(statements)
-    if pieces is None:
-        return None
+def pieces_width(pieces: Pieces, statement: str = "OUTREC") -> int:
+    """Output byte width of parsed BUILD/FIELDS *pieces*."""
     width = 0
     for column, piece_width, _ in pieces:
         if column is not None:
             if column - 1 < width:
-                raise UtilityGap(f"OUTREC column {column} overlaps an earlier item")
+                raise UtilityGap(
+                    f"{statement} column {column} overlaps an earlier item"
+                )
             width = column - 1
         width += piece_width
     return width
 
 
+def outrec_width(
+    statements: list[tuple[str, str]], statement: str = "OUTREC"
+) -> int | None:
+    """Output byte width of an OUTREC (or INREC) statement, or None without one."""
+    pieces = _parse_outrec(statements, statement)
+    if pieces is None:
+        return None
+    return pieces_width(pieces, statement)
+
+
 def outrec_plan(
-    statements: list[tuple[str, str]],
+    statements: list[tuple[str, str]], statement: str = "OUTREC"
 ) -> Callable[[bytes], bytes] | None:
     """The record builder of an `OUTREC FIELDS=(...)` / `OUTREC BUILD=(...)`
-    statement, None without one.
+    statement (or `INREC`), None without one.
 
     Raises:
         UtilityGap: An OUTREC item the emulation does not do.
     """
-    pieces = _parse_outrec(statements)
-    if pieces is None:
-        return None
+    pieces = _parse_outrec(statements, statement)
+    return None if pieces is None else build_plan(pieces)
+
+
+def build_plan(pieces: Pieces) -> Callable[[bytes], bytes]:
+    """The record builder of parsed BUILD pieces."""
 
     def build(record: bytes) -> bytes:
         out = b""
@@ -970,6 +1066,111 @@ def _apply_outrec(
     return b"".join(out)
 
 
+def sum_plan(statements: list[tuple[str, str]]) -> bool:
+    """Whether a ``SUM FIELDS=NONE`` statement drops every record but the
+    first of each key.
+
+    Raises:
+        UtilityGap: A SUM of fields (adding numbers is not emulated), or
+            more than one SUM.
+    """
+    found = [_operand_field(rest) for verb, rest in statements if verb == "SUM"]
+    if not found:
+        return False
+    if len(found) > 1:
+        raise UtilityGap("more than one SUM statement")
+    if found[0].upper().replace(" ", "") not in ("FIELDS=NONE", "FIELDS=(NONE)"):
+        raise UtilityGap(f"SUM {found[0]} is not emulated (only FIELDS=NONE)")
+    return True
+
+
+class SortPlan:
+    """Every record-level step of a sort's main task, in DFSORT's order:
+    SKIPREC/STOPAFT, INCLUDE/OMIT, INREC, SORT, SUM, then OUTREC."""
+
+    def __init__(self, statements: list[tuple[str, str]]) -> None:
+        self.keep = include_plan(statements)
+        self.key, self.skip, self.stop, self.exact = sort_plan(statements)
+        self.inrec = outrec_plan(statements, "INREC")
+        self.outrec = outrec_plan(statements)
+        self.dedupe = sum_plan(statements)
+        if self.keep is not None and (self.skip or self.stop is not None):
+            raise UtilityGap(
+                "INCLUDE or OMIT with SKIPREC= or STOPAFT= is not emulated"
+            )
+        if self.dedupe and self.key is None:
+            raise UtilityGap("SUM FIELDS=NONE with a copy (no sort key)")
+
+    @property
+    def changes_nothing(self) -> bool:
+        return (
+            self.keep is None
+            and self.inrec is None
+            and self.outrec is None
+            and self.key is None
+            and not self.skip
+            and self.stop is None
+            and not self.exact
+        )
+
+    def records(
+        self, data: bytes, record_length: int | None
+    ) -> tuple[list[bytes], bool]:
+        """The records after the sort and SUM, before OUTREC, and whether
+        they are newline-framed (each keeps its newline then)."""
+        framed = bool(data) and line_framed(data, record_length)
+        records = split_records(data, record_length)
+        stop = self.stop
+        read = len(records) if stop is None else min(len(records), self.skip + stop)
+        # SIZE=n checks records read from SORTIN before INCLUDE/OMIT filtering.
+        _check_exact_count("SIZE", self.exact, read)
+        # SKIPREC= / STOPAFT= pick the input records before the sort (#463).
+        if self.skip or stop is not None:
+            end = None if stop is None else self.skip + stop
+            records = records[self.skip : end]
+        keep = self.keep
+        if keep is not None:
+            records = [r for r in records if keep(_bare(r, framed))]
+        _check_exact_count("FILSZ", self.exact, len(records))
+        if self.inrec is not None:
+            records = _rebuilt(records, self.inrec, framed)
+        if self.key is not None:
+            key = _without_newline(self.key) if records and framed else self.key
+            # A stable sort, as DFSORT's EQUALS: equal keys keep their order.
+            records = sorted(records, key=key)
+            if self.dedupe:
+                records = _first_of_each_key(records, key)
+        return records, framed
+
+
+def _bare(record: bytes, framed: bool) -> bytes:
+    return record[:-1] if framed and record.endswith(b"\n") else record
+
+
+def _rebuilt(
+    records: list[bytes], build: Callable[[bytes], bytes], framed: bool
+) -> list[bytes]:
+    """INREC: each record rebuilt, a framed one keeping its newline."""
+    if not framed:
+        return [build(record) for record in records]
+    return [build(_bare(record, True)).rstrip(b" ") + b"\n" for record in records]
+
+
+def _first_of_each_key(
+    records: list[bytes], key: Callable[[bytes], tuple[Any, ...]]
+) -> list[bytes]:
+    """SUM FIELDS=NONE on sorted records: the first of each key stays."""
+    out: list[bytes] = []
+    last: tuple[Any, ...] | None = None
+    for record in records:
+        value = key(record)
+        if out and value == last:
+            continue
+        out.append(record)
+        last = value
+    return out
+
+
 def sort_data(
     data: bytes,
     statements: list[tuple[str, str]],
@@ -978,40 +1179,10 @@ def sort_data(
 ) -> bytes:
     """The sorted (or copied) records; with an OUTREC, rebuilt and fitted to
     *out_length* (SORTOUT's LRECL) when known."""
-    keep = include_plan(statements)
-    key, skip, stop, exact = sort_plan(statements)
-    build = outrec_plan(statements)
-    if keep is not None and (skip or stop is not None):
-        raise UtilityGap("INCLUDE or OMIT with SKIPREC= or STOPAFT= is not emulated")
-    if (
-        keep is None
-        and build is None
-        and key is None
-        and not skip
-        and stop is None
-        and not exact
-    ):
+    plan = SortPlan(statements)
+    if plan.changes_nothing:
         return data
-    framed = bool(data) and line_framed(data, record_length)
-    records = split_records(data, record_length)
-    read = len(records) if stop is None else min(len(records), skip + stop)
-    # SIZE=n checks records read from SORTIN before INCLUDE/OMIT filtering.
-    _check_exact_count("SIZE", exact, read)
-    # SKIPREC= / STOPAFT= pick the input records before the sort (#463).
-    if skip or stop is not None:
-        records = records[skip:] if stop is None else records[skip : skip + stop]
-    if keep is not None:
-        records = [
-            record
-            for record in records
-            if keep(record[:-1] if framed and record.endswith(b"\n") else record)
-        ]
-    _check_exact_count("FILSZ", exact, len(records))
-    if key is not None:
-        if records and framed:
-            key = _without_newline(key)
-        # A stable sort, as DFSORT's EQUALS: equal keys keep their input order.
-        records = sorted(records, key=key)
-    if build is not None:
-        return _apply_outrec(records, build, framed, out_length)
+    records, framed = plan.records(data, record_length)
+    if plan.outrec is not None:
+        return _apply_outrec(records, plan.outrec, framed, out_length)
     return b"".join(records)

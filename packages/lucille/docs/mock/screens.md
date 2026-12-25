@@ -1,6 +1,8 @@
-# Test CICS screens end to end
+# Test CICS and IMS screens end to end
 
 `lu mock screens` runs one user session at a CICS terminal against the real programs: what the user types, the key they press, and what the screen must show next. The programs are compiled and run as they are. Lucille answers their `EXEC CICS` commands from a session that keeps the screen, the COMMAREA and the files from one turn to the next, across `XCTL` and `RETURN TRANSID`. Needs GnuCOBOL ([Install GnuCOBOL](install-gnucobol.md)).
+
+[Back to the COBOL unit tests (`lu mock`) index](README.md) · [All commands](../README.md)
 
 A unit test (`lu mock run`) checks one program and one turn, with every CICS command mocked. A screen scenario checks that the programs work together. IMS transactions behind MFS screens run the same way: see [IMS transactions and MFS screens](#ims-transactions-and-mfs-screens).
 

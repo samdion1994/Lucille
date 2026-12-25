@@ -28,6 +28,7 @@ from lucille.mock.engine.screen_chain import (
     _compare,
     _files_under,
     _same,
+    ims_entry_using,
 )
 from lucille.mock.runtime.ims_session import (
     NOT_LOADED_ABEND,
@@ -41,6 +42,13 @@ from lucille.mock.runtime.ims_session import (
 )
 from lucille.mock.runtime.ims_wire import ImsTask
 from lucille.mock.runtime.wire_task import CicsJournal
+
+__all__ = [
+    "ImsExecutor",
+    "ims_entry_using",
+    "prepare_ims_session",
+    "run_ims_screens",
+]
 
 _MFS_SUFFIXES = (".mfs",)
 _PSB_SUFFIXES = (".psb",)

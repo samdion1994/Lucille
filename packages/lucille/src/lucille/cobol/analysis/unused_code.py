@@ -114,10 +114,14 @@ class UnusedCodeAnalyzer:
         self.jcl_files = jcl_files
 
     def analyze(self) -> UnusedCodeReport:
-        graph = self.graph
         report = UnusedCodeReport(jcl_files=self.jcl_files)
+        self._analyze_copybooks(report)
+        has_parsed_programs = self._analyze_programs(report)
+        self._append_caveats(report, has_parsed_programs)
+        return report
 
-        # -- copybooks ----------------------------------------------------
+    def _analyze_copybooks(self, report: UnusedCodeReport) -> None:
+        graph = self.graph
         used_members = set(graph.members)
         used_paths = {
             os.path.abspath(e.path) for e in graph.copy_edges if e.path is not None
@@ -141,7 +145,8 @@ class UnusedCodeAnalyzer:
                 "no copybook path given: unused copybooks were not looked for"
             )
 
-        # -- programs -----------------------------------------------------
+    def _analyze_programs(self, report: UnusedCodeReport) -> bool:
+        graph = self.graph
         # A program's call to itself -- directly, through one of its ENTRY
         # names (the edge's callee is still its PROGRAM-ID) or from one of
         # its contained programs (caller OUTER/INNER) -- is not a caller:
@@ -167,8 +172,12 @@ class UnusedCodeAnalyzer:
             report.uncalled_programs.append(
                 {"program_id": node.program_id, "path": node.path}
             )
+        return bool(programs)
 
-        # -- what could make it wrong ------------------------------------
+    def _append_caveats(
+        self, report: UnusedCodeReport, has_parsed_programs: bool
+    ) -> None:
+        graph = self.graph
         failed = [p.path for p in graph.programs if p.parse_failed]
         if failed:
             report.caveats.append(
@@ -191,13 +200,12 @@ class UnusedCodeAnalyzer:
                 "no JCL given (--jcl): every batch main program reads as "
                 "uncalled; pass the job folder to tell them apart"
             )
-        if programs:
+        if has_parsed_programs:
             report.caveats.append(
                 "a program started by a CICS transaction, a scheduler or code in "
                 "another language has no caller in these files; check before "
                 "deleting"
             )
-        return report
 
 
 def jcl_runs_from_files(

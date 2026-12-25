@@ -372,6 +372,7 @@ class CicsSession:
         userid: str = "LUUSER",
         sysid: str = "CICS",
         applid: str = "LUCILLE",
+        termid: str = "T001",
         current_date: str | None = None,
         vsam_store: VsamStore | None = None,
         on_syncpoint: Callable[[], None] | None = None,
@@ -380,6 +381,7 @@ class CicsSession:
         self.userid = userid
         self.sysid = sysid
         self.applid = applid
+        self.termid = termid
         self.current_date = current_date
         self.vsam_store = vsam_store
         self._on_syncpoint = on_syncpoint
@@ -421,6 +423,9 @@ class CicsSession:
         self._tsq_pos: dict[str, int] = {}
         #: EIBTASKN of the task now running: a LINKed level is the same task.
         self.task_number = 0
+        self._task_seq = 0
+        #: True once ABEND or top-level RETURN already finalized the current task.
+        self._task_ended: bool = False
         #: Files with a browse a STARTBR began and no ENDBR has ended.
         self._browsing: set[str] = set()
         #: Browse -> the key its STARTBR gave or its last read returned
@@ -564,43 +569,55 @@ class CicsSession:
 
     # -- BMS screen operations -----------------------------------------------
 
-    def _send_map(self, args: dict[str, str]) -> tuple[int, dict[str, str]]:
-        map_name = args.get("MAP", "").upper()
-        mapset = args.get("MAPSET", map_name).upper()
+    def _resolve_map(
+        self, map_name: str, mapset: str, *, allow_map_name_fallback: bool
+    ) -> tuple[str, BmsMap | None]:
         bms_map = self.bms_maps.get((mapset, map_name))
-        if bms_map is None and self.bms_maps:
+        if bms_map is None and allow_map_name_fallback and self.bms_maps:
             found = next(
                 ((ms, m) for (ms, mn), m in self.bms_maps.items() if mn == map_name),
                 None,
             )
             if found is not None:
                 mapset, bms_map = found
+        return mapset, bms_map
+
+    def _send_map(self, args: dict[str, str]) -> tuple[int, dict[str, str]]:
+        map_name = args.get("MAP", "").upper()
+        mapset = args.get("MAPSET", map_name).upper()
+        mapset, bms_map = self._resolve_map(
+            map_name, mapset, allow_map_name_fallback="MAPSET" not in args
+        )
         if bms_map is None:
             # CICS cannot load the mapset (APCT) or find the map in it.
             return RESP_INVREQ, {"UNKNOWN MAP": f"{mapset}({map_name})"}
-        fields = {k: v for k, v in args.items() if k not in _SEND_MAP_OPTIONS}
         previous = self._active_screen
+        erase = bool(args.get("ERASE"))
+        data_only = bool(args.get("DATAONLY"))
+        map_only = bool(args.get("MAPONLY"))
+        fields = (
+            {}
+            if map_only
+            else {k: v for k, v in args.items() if k not in _SEND_MAP_OPTIONS}
+        )
+        same_map = self._shows(mapset, map_name)
         self._reset_typed_mdt(args, fields, mapset, map_name)
-        if (
-            args.get("DATAONLY")
-            and previous is not None
-            and not self._shows(mapset, map_name)
-        ):
-            # DATAONLY sends the data fields alone: the other map's
-            # constants stay on the screen, and so does that map.
-            _, _, grid = _render_bms_grid(bms_map, fields, base=previous.grid)
+        if data_only and not erase and previous is not None and not same_map:
+            # DATAONLY without ERASE sends the data fields alone: the other
+            # map's constants stay on the screen, and so does that map.
+            _, _, grid = _render_bms_grid(
+                bms_map, fields, base=previous.grid, data_only=True
+            )
             screen = replace(previous, fields={**previous.fields, **fields}, grid=grid)
             self._active_screen = screen
             self.screens.append(screen)
             return RESP_NORMAL, {"MAP": map_name, "MAPSET": mapset}
-        base = None
-        if not args.get("ERASE") and self._shows(mapset, map_name):
-            fields = _overlay(self._active_screen, bms_map, fields)
-        elif not args.get("ERASE") and previous is not None:
-            # A write with no ERASE leaves whatever the new map does not
-            # overwrite: the other map's text stays on the screen.
-            base = previous.grid
-        rows, cols, grid = _render_bms_grid(bms_map, fields, base=base, data_only=False)
+        base = None if erase or previous is None else previous.grid
+        if not erase and not map_only and same_map:
+            fields = _overlay(previous, bms_map, fields)
+        rows, cols, grid = _render_bms_grid(
+            bms_map, fields, base=base, data_only=data_only
+        )
         screen = CicsScreenState(
             mapset=mapset,
             map_name=map_name,
@@ -648,34 +665,37 @@ class CicsSession:
     def _receive_map(self, args: dict[str, str]) -> tuple[int, dict[str, str]]:
         map_name = args.get("MAP", "").upper()
         mapset = args.get("MAPSET", map_name).upper()
+        mapset, bms_map = self._resolve_map(
+            map_name, mapset, allow_map_name_fallback="MAPSET" not in args
+        )
+        if bms_map is None:
+            return RESP_INVREQ, {"UNKNOWN MAP": f"{mapset}({map_name})"}
         if self.eibaid in ("DFHCLEAR", "DFHPA1", "DFHPA2", "DFHPA3"):
             # a short read: the terminal sends no data, typed or not
             return RESP_MAPFAIL, {"EIBAID": self.eibaid}
-        bms_map = self.bms_maps.get((mapset, map_name))
-        if bms_map is not None and not self._sends_data(bms_map, mapset, map_name):
+        if not self._sends_data(bms_map, mapset, map_name):
             # Nothing typed and no field with its modified tag on: the
             # terminal sends no data, whatever key was pressed.
             return RESP_MAPFAIL, {"EIBAID": self.eibaid}
         out: dict[str, str] = {"EIBAID": self.eibaid}
-        if bms_map is not None:
-            on_screen = self._shows(mapset, map_name)
-            shown = self._shown_fields(mapset, map_name)
-            typed_now: dict[str, str] = {}
-            for fld in bms_map.fields:
-                if not fld.name:
-                    continue
-                fname = fld.name.upper()
-                val = self._received_value(fld, shown, on_screen)
-                if val is None:
-                    continue
-                val = _justified(fld, val)
-                if fname in self._active_inputs or f"{fname}I" in self._active_inputs:
-                    self._check_typed(fld, shown.get(f"{fname}A"), val)
-                    typed_now[f"{fname}O"] = val
-                out[f"{fname}I"] = val
-                out[f"{fname}L"] = str(len(val))
-                out[fname] = val
-            self._keep_typed(typed_now, on_screen)
+        on_screen = self._shows(mapset, map_name)
+        shown = self._shown_fields(mapset, map_name)
+        typed_now: dict[str, str] = {}
+        for fld in bms_map.fields:
+            if not fld.name:
+                continue
+            fname = fld.name.upper()
+            val = self._received_value(fld, shown, on_screen)
+            if val is None:
+                continue
+            val = _justified(fld, val)
+            if fname in self._active_inputs or f"{fname}I" in self._active_inputs:
+                self._check_typed(fld, shown.get(f"{fname}A"), val)
+                typed_now[f"{fname}O"] = val
+            out[f"{fname}I"] = val
+            out[f"{fname}L"] = str(len(val))
+            out[fname] = val
+        self._keep_typed(typed_now, on_screen)
         for key, val in self._active_inputs.items():
             out.setdefault(key, val)
             if not key.endswith(("I", "L", "F")):
@@ -689,10 +709,12 @@ class CicsSession:
         """A SEND MAP that erases or replaces the screen, or says FRSET,
         turns off the modified tags typing set; a new attribute byte for a
         field decides that field's tag itself."""
-        if args.get("ERASE") or args.get("FRSET") or not self._shows(mapset, name):
-            if not (args.get("DATAONLY") and not self._shows(mapset, name)):
-                self._typed_mdt = set()
-                return
+        if args.get("ERASE") or args.get("FRSET") or args.get("MAPONLY"):
+            self._typed_mdt = set()
+            return
+        if not self._shows(mapset, name) and not args.get("DATAONLY"):
+            self._typed_mdt = set()
+            return
         for key in fields:
             if key.upper().endswith("A"):
                 self._typed_mdt.discard(key.upper()[:-1])
@@ -822,19 +844,28 @@ class CicsSession:
                 except KeyError:
                     return  # an unknown file: the command fails on its own
 
+    def next_task_number(self) -> int:
+        """Advance and return the monotonic EIBTASKN for a new top-level task."""
+        self._task_seq += 1
+        self.task_number = self._task_seq
+        return self.task_number
+
     def commit(self) -> None:
         """End the unit of work: its changes stay, and the records READ
         UPDATE held are let go."""
         self.unit_of_work.commit()
         self._held.clear()
+        if self._on_syncpoint is not None:
+            self._on_syncpoint()
 
     def backout(self) -> list[str]:
         """Put back every recoverable resource the unit of work changed, as
         CICS does when a task abends or rolls back; what was put back."""
         self._held.clear()
-        positions = dict(self.unit_of_work.ts_pos)
         datasets = set(self.unit_of_work.files)
-        restored = self.unit_of_work.backout(self.vsam_store, self.tsq, self.tdq)
+        restored = self.unit_of_work.backout(
+            self.vsam_store, self.tsq, self.tdq, self._tsq_pos
+        )
         # Putting a data set back ends its browses in the store; end them
         # here too, so ENDBR answers INVREQ as for any browse not begun.
         self._browsing = {
@@ -842,13 +873,8 @@ class CicsSession:
             for cics_file in self._browsing
             if self._browse_dataset(cics_file) not in datasets
         }
-        for name, pos in positions.items():
-            # The read position goes back with the queue; a queue put back to
-            # before it existed is read from its start, as after DELETEQ TS.
-            if pos is None or name not in self.tsq:
-                self._tsq_pos.pop(name, None)
-            else:
-                self._tsq_pos[name] = pos
+        if self._on_rollback is not None:
+            self._on_rollback()
         return restored
 
     def _browse_dataset(self, browse: str) -> str:
@@ -862,15 +888,12 @@ class CicsSession:
         if cmd == "SYNCPOINT":
             if args.get("ROLLBACK"):
                 self.backout()
-                if self._on_rollback is not None:
-                    self._on_rollback()
             else:
                 self.commit()
-                if self._on_syncpoint is not None:
-                    self._on_syncpoint()
             return RESP_NORMAL, {}
         if cmd == "ABEND":
             self.backout()
+            self._task_ended = True
             code = args.get("ABCODE", "LUAB").upper()
             self.pending_transition = CicsTransition(
                 kind="ABEND",
@@ -902,6 +925,7 @@ class CicsSession:
         # program returns to its caller.
         if self.link_depth == 0:
             self.commit()
+            self._task_ended = True
             self._end_task_channels(args)
         next_tid = args.get("TRANSID", "").upper() or None
         self.pending_transition = CicsTransition(
@@ -949,6 +973,8 @@ class CicsSession:
             hops = 1
             while (onward := self._pending_xctl_target()) is not None:
                 if hops >= self.max_link_hops:
+                    self.backout()
+                    self._task_ended = True
                     self.pending_transition = CicsTransition(
                         kind="ABEND",
                         from_program=self.current_program,
@@ -1103,7 +1129,7 @@ class CicsSession:
                 "USERID": self.userid,
                 "SYSID": self.sysid,
                 "APPLID": self.applid,
-                "FACILITY": "T001",
+                "FACILITY": self.termid,
                 "NETNAME": "LUNETS01",
                 "STARTCODE": "TD",
                 "PROGRAM": self.current_program,
@@ -1153,9 +1179,16 @@ class CicsSession:
         if cics_file in self.file_key_names and not args.get("KEY_NAME"):
             args = {**args, "KEY_NAME": self.file_key_names[cics_file]}
         browse = cics_file or target
-        if cmd in _BROWSE_COMMANDS and args.get("REQID", "0").strip() not in ("", "0"):
-            # CICS keeps one browse of a file per REQID
-            browse = f"{browse}{_REQID_MARK}{int(args['REQID'])}"
+        if cmd in _BROWSE_COMMANDS:
+            raw_reqid = args.get("REQID", "").strip()
+            if raw_reqid:
+                try:
+                    reqid_num = int(raw_reqid)
+                except ValueError:
+                    return RESP_INVREQ, {}
+                if reqid_num != 0:
+                    # CICS keeps one browse of a file per REQID
+                    browse = f"{browse}{_REQID_MARK}{reqid_num}"
         try:
             res = self._run_vsam_for_cics(cmd, target, args, browse)
         except KeyError:
@@ -1192,6 +1225,7 @@ class CicsSession:
             if browse not in self._browsing:
                 return _INVALID_REQUEST
             self._browsing.discard(browse)
+            store.end_browse(target, browse=browse)
             return VsamResult("00")
         if target not in store._open_modes:
             store.open(target, "I-O")
@@ -1412,31 +1446,11 @@ class CicsSession:
         """DELETE RIDFLD KEYLENGTH(n) GENERIC: every record whose key starts
         with the first *n* bytes; NUMREC says how many. None is NOTFND."""
         assert self.vsam_store is not None
-        store = self.vsam_store
-        count = 0
-        while True:
-            # a cursor of its own: the program's browses keep their place
-            found = store.read_key(
-                target, key, key_name=key_name, generic=length, browse=_GENERIC_SCAN
-            )
-            if found.record is None:
-                break
-            pk = store.key_of(target, found.record)
-            if pk is None:
-                break
-            deleted = store.delete(target, pk)
-            if deleted.status not in ("00", "02"):
-                self.numrec = count
-                return deleted  # NOTOPEN and the like, as a plain DELETE says
-            count += 1
+        result, count = self.vsam_store.delete_generic(
+            target, key, length, key_name=key_name
+        )
         self.numrec = count
-        if count == 0:
-            return VsamResult("23", message="no record has the generic key")
-        return VsamResult("00")
-
-
-#: The store cursor a DELETE GENERIC finds its records with.
-_GENERIC_SCAN = "\x00generic-delete"
+        return result
 
 
 def _generic_length(args: Mapping[str, str]) -> int | None:
@@ -1574,6 +1588,7 @@ class CicsChainRunner:
         self.session.invoking_program = ""
         # Browses belong to the task that started them.
         self.session.end_browses()
+        self.session._task_ended = False
         while current_prog is not None and hops < self.max_hops_per_turn:
             hops += 1
             programs.append(current_prog)
@@ -1603,11 +1618,12 @@ class CicsChainRunner:
                 break
             break
         # The task is over: an abend backs out its unit of work, any other
-        # end commits it.
-        if abend_code is not None:
-            self.session.backout()
-        else:
-            self.session.commit()
+        # end commits it (skipped if ABEND or top-level RETURN already did).
+        if not self.session._task_ended:
+            if abend_code is not None:
+                self.session.backout()
+            else:
+                self.session.commit()
         turn_screens = tuple(self.session.screens[screen_start:])
         return (
             CicsTurnTranscript(

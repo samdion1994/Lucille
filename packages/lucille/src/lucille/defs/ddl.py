@@ -60,6 +60,7 @@ class DdlTable:
     like: str | None = None
     comment: str | None = None
     label: str | None = None
+    name_parts: tuple[str, ...] = field(default=(), repr=False)
 
     def column(self, name: str) -> DdlColumn | None:
         for col in self.columns:
@@ -67,11 +68,19 @@ class DdlTable:
                 return col
         return None
 
-    def to_dict(self) -> dict[str, Any]:
+    def _split_name(self) -> tuple[str | None, str]:
+        if self.name_parts:
+            if len(self.name_parts) == 1:
+                return None, self.name_parts[0]
+            return ".".join(self.name_parts[:-1]), self.name_parts[-1]
         schema, _, table = self.name.rpartition(".")
+        return schema or None, table
+
+    def to_dict(self) -> dict[str, Any]:
+        schema, table = self._split_name()
         return {
             "name": self.name,
-            "schema": schema or None,
+            "schema": schema,
             "table": table,
             "line": self.line,
             "columns": [c.to_dict() for c in self.columns],
@@ -221,83 +230,114 @@ def _statements(
             )
 
 
+@dataclass
+class _LexState:
+    stray: set[tuple[int, int]]
+    statements: list[list[_Tok]] = field(default_factory=list)
+    current: list[_Tok] = field(default_factory=list)
+    terminator: str = ";"
+    in_block_comment: bool = False
+    open_string: _OpenString | None = None
+
+
+def _continue_open_string(
+    state: _LexState, text: str, line_no: int, full: bool
+) -> int | None:
+    """Resume an open multi-line string on *text*; return next position or None."""
+    open_string = state.open_string
+    assert open_string is not None
+    close = _closing_quote(text, 0, open_string.quote)
+    if close < 0:
+        open_string.parts.append((text, full))
+        return None
+    open_string.parts.append((text[:close], False))
+    state.current.append(open_string.token(line_no, close + 1))
+    state.open_string = None
+    return close + 1
+
+
+def _lex_token_at(
+    state: _LexState, text: str, line_no: int, position: int, full: bool
+) -> int | None:
+    """Lex one non-comment, non-blank item at *position*; return next position or None."""
+    quote = text[position]
+    if quote == state.terminator:
+        if state.current:
+            state.statements.append(state.current)
+        state.current = []
+        return position + 1
+    if (line_no, position) in state.stray:
+        state.current.append(
+            _Tok(quote, "other", line_no, position, line_no, position + 1)
+        )
+        return position + 1
+    if quote in "'\"" and _closing_quote(text, position + 1, quote) < 0:
+        state.open_string = _OpenString(quote, line_no, position)
+        state.open_string.parts.append((text[position + 1 :], full))
+        return None
+    tok = _match_token(text, position, line_no, state.terminator)
+    if tok is None:  # pragma: no cover - _TOKEN matches any non-blank character
+        return position + 1
+    state.current.append(tok)
+    return tok.end_column
+
+
+def _lex_line(
+    state: _LexState, text: str, line_no: int, position: int, full: bool
+) -> None:
+    """Scan tokens from *text* starting at *position* into *state*."""
+    while position < len(text):
+        if state.in_block_comment:
+            end = text.find("*/", position)
+            if end < 0:
+                return
+            state.in_block_comment = False
+            position = end + 2
+            continue
+        if text.startswith("--", position):
+            return
+        if text.startswith("/*", position):
+            state.in_block_comment = True
+            position += 2
+            continue
+        if text[position].isspace():
+            position += 1
+            continue
+        next_pos = _lex_token_at(state, text, line_no, position, full)
+        if next_pos is None:
+            return
+        position = next_pos
+
+
 def _lex(
     source: str, stray: set[tuple[int, int]]
 ) -> tuple[list[list[_Tok]], tuple[int, int] | None]:
     """The statements of *source*, reading a quote at a (line, column) in
     *stray* as a plain character; plus the position of a quote whose string
     runs to the end of the member, or None."""
-    statements: list[list[_Tok]] = []
-    current: list[_Tok] = []
-    terminator = ";"
-    in_block_comment = False
-    open_string: _OpenString | None = None
+    state = _LexState(stray=stray)
     lines = split_source_lines(source)
     deck = is_card_deck(lines)
     for line_no, raw in enumerate(lines, start=1):
-        if open_string is None:
+        if state.open_string is None and not state.in_block_comment:
             directive = _TERMINATOR_DIRECTIVE.match(raw)
             if directive:
-                terminator = directive.group(1)
+                state.terminator = directive.group(1)
                 continue
         text, sequenced = strip_sequence_field(raw, deck)
         full = sequenced or len(raw) in _CARD_WIDTHS
         position = 0
-        if open_string is not None:
-            close = _closing_quote(text, 0, open_string.quote)
-            if close < 0:
-                open_string.parts.append((text, full))
+        if state.open_string is not None:
+            resumed = _continue_open_string(state, text, line_no, full)
+            if resumed is None:
                 continue
-            open_string.parts.append((text[:close], False))
-            current.append(open_string.token(line_no, close + 1))
-            open_string = None
-            position = close + 1
-        while position < len(text):
-            if in_block_comment:
-                end = text.find("*/", position)
-                if end < 0:
-                    position = len(text)
-                    continue
-                in_block_comment = False
-                position = end + 2
-                continue
-            if text.startswith("--", position):
-                break
-            if text.startswith("/*", position):
-                in_block_comment = True
-                position += 2
-                continue
-            if text[position] == terminator:
-                if current:
-                    statements.append(current)
-                current = []
-                position += 1
-                continue
-            if text[position].isspace():
-                position += 1
-                continue
-            quote = text[position]
-            if (line_no, position) in stray:
-                current.append(
-                    _Tok(quote, "other", line_no, position, line_no, position + 1)
-                )
-                position += 1
-                continue
-            if quote in "'\"" and _closing_quote(text, position + 1, quote) < 0:
-                open_string = _OpenString(quote, line_no, position)
-                open_string.parts.append((text[position + 1 :], full))
-                break
-            tok = _match_token(text, position, line_no, terminator)
-            if tok is None:  # pragma: no cover - _TOKEN matches any non-blank character
-                position += 1
-                continue
-            current.append(tok)
-            position = tok.end_column
-    if open_string is not None:
-        return statements, (open_string.line, open_string.column)
-    if current:
-        statements.append(current)
-    return statements, None
+            position = resumed
+        _lex_line(state, text, line_no, position, full)
+    if state.open_string is not None:
+        return state.statements, (state.open_string.line, state.open_string.column)
+    if state.current:
+        state.statements.append(state.current)
+    return state.statements, None
 
 
 def _match_token(
@@ -352,19 +392,25 @@ class _Cursor:
             return True
         return False
 
-    def qualified_name(self) -> str | None:
-        """``A.B.C`` -> ``A.B.C`` (unquoted parts upper-cased)."""
+    def qualified_parts(self) -> list[str]:
+        """``A.B.C`` -> ``["A", "B", "C"]`` (unquoted parts upper-cased;
+        quoted identifiers keep their case and any embedded dots intact)."""
         tok = self.next()
         if tok is None or tok.kind not in ("word", "quoted"):
-            return None
+            return []
         parts = [_name_text(tok)]
         while self.peek_upper() == "." and self.peek(1) is not None:
-            self.index += 1
-            nxt = self.next()
-            if nxt is None:  # pragma: no cover - guarded by peek(1)
+            nxt = self.peek(1)
+            if nxt is None or nxt.kind not in ("word", "quoted"):
                 break
+            self.index += 2
             parts.append(_name_text(nxt))
-        return ".".join(parts)
+        return parts
+
+    def qualified_name(self) -> str | None:
+        """``A.B.C`` -> ``A.B.C`` (unquoted parts upper-cased)."""
+        parts = self.qualified_parts()
+        return ".".join(parts) if parts else None
 
     def paren_group(self) -> list[_Tok]:
         """The tokens inside the parenthesised group at the cursor (cursor moves past it)."""
@@ -479,6 +525,8 @@ def _column(
         elif word == "UNIQUE":
             unique = True
         elif word == "DEFAULT":
+            if offset >= 2 and words[offset - 2 : offset] == ["GENERATED", "BY"]:
+                continue
             column.default, column.default_is_string = _default_value(
                 rest[offset + 1 :]
             )
@@ -642,11 +690,12 @@ class _DdlBuilder:
         self.result = DdlDefinitions()
 
     def ignore(self, words: list[str]) -> None:
-        key = (
-            " ".join(words[:2])
-            if words[:1] in (["CREATE"], ["DROP"], ["ALTER"])
-            else words[0]
-        )
+        if words[:3] == ["CREATE", "OR", "REPLACE"] and len(words) >= 4:
+            key = f"CREATE {words[3]}"
+        elif words[:1] in (["CREATE"], ["DROP"], ["ALTER"]):
+            key = " ".join(words[:2])
+        else:
+            key = words[0]
         self.result.ignored_statements[key] = (
             self.result.ignored_statements.get(key, 0) + 1
         )
@@ -679,7 +728,7 @@ class _DdlBuilder:
         if unique and cursor.accept("WHERE"):
             cursor.accept("NOT")
             cursor.accept("NULL")
-        cursor.accept("GLOBAL", "AUXILIARY", "LOB")
+        cursor.accept("GLOBAL", "AUXILIARY", "LOB", "PUBLIC")
         cursor.accept("TEMPORARY")
         kind = cursor.next()
         kind_word = kind.upper if kind else ""
@@ -690,11 +739,7 @@ class _DdlBuilder:
         elif kind_word == "VIEW":
             self.create_view(cursor, line)
         elif kind_word in ("ALIAS", "SYNONYM"):
-            name = cursor.qualified_name()
-            target = cursor.qualified_name() if cursor.accept("FOR") else None
-            self.result.aliases.append(
-                {"name": name, "kind": kind_word, "target": target, "line": line}
-            )
+            self.create_alias(cursor, kind_word, line)
         elif kind_word in (
             "TABLESPACE",
             "DATABASE",
@@ -710,12 +755,28 @@ class _DdlBuilder:
         else:
             self.ignore(words)
 
-    def create_table(self, cursor: _Cursor, line: int) -> None:
+    def create_alias(self, cursor: _Cursor, kind_word: str, line: int) -> None:
         name = cursor.qualified_name()
-        if not name:
+        target: str | None = None
+        if cursor.accept("FOR"):
+            nxt = cursor.peek(1)
+            if (
+                cursor.peek_upper() in ("TABLE", "SEQUENCE", "MODULE")
+                and nxt is not None
+                and nxt.kind in ("word", "quoted")
+            ):
+                cursor.next()
+            target = cursor.qualified_name()
+        self.result.aliases.append(
+            {"name": name, "kind": kind_word, "target": target, "line": line}
+        )
+
+    def create_table(self, cursor: _Cursor, line: int) -> None:
+        parts = cursor.qualified_parts()
+        if not parts:
             self.warn(line, "CREATE TABLE without a name")
             return
-        table = DdlTable(name=name, line=line)
+        table = DdlTable(name=".".join(parts), line=line, name_parts=tuple(parts))
         if cursor.accept("LIKE"):
             table.like = cursor.qualified_name()
         else:
@@ -751,7 +812,8 @@ class _DdlBuilder:
 
     def create_index(self, cursor: _Cursor, line: int, unique: bool) -> None:
         name = cursor.qualified_name()
-        table_name = cursor.qualified_name() if cursor.accept("ON") else None
+        table_parts = cursor.qualified_parts() if cursor.accept("ON") else []
+        table_name = ".".join(table_parts) if table_parts else None
         columns = _column_names(cursor.paren_group())
         tail = cursor.tokens[cursor.index :]
         clustered = _is_clustered(tail)
@@ -764,7 +826,7 @@ class _DdlBuilder:
             "line": line,
         }
         self.result.indexes.append(index)
-        table = self.result.table(table_name) if table_name else None
+        table = self._find_table(table_parts)
         if table is not None:
             table.indexes.append({k: v for k, v in index.items() if k != "table"})
 
@@ -818,8 +880,9 @@ class _DdlBuilder:
         self.table_element(table, remainder)
 
     def alter_table(self, cursor: _Cursor, line: int) -> None:
-        name = cursor.qualified_name()
-        table = self.result.table(name) if name else None
+        parts = cursor.qualified_parts()
+        name = ".".join(parts) if parts else None
+        table = self._find_table(parts)
         if table is None:
             self.warn(line, f"ALTER TABLE {name}, which this member does not create")
             return
@@ -836,28 +899,30 @@ class _DdlBuilder:
         target_kind = cursor.peek_upper()
         if target_kind in ("TABLE", "COLUMN", "ALIAS", "INDEX", "VIEW"):
             cursor.next()
-            name = cursor.qualified_name() or ""
+            parts = cursor.qualified_parts()
             if target_kind == "TABLE" and cursor.peek_upper() == "(":
-                self._column_comments(name, cursor, attr)
+                self._column_comments(parts, cursor, attr)
                 return
             text = self.is_text(cursor)
             if target_kind == "COLUMN":
-                table_name, _, column_name = name.rpartition(".")
-                self.set_column_text(table_name, column_name, attr, text)
+                if len(parts) >= 2:
+                    self.set_column_text(parts[:-1], parts[-1], attr, text)
             elif target_kind == "TABLE":
-                table = self.result.table(name)
+                table = self._find_table(parts)
                 if table is not None:
                     setattr(table, attr, text)
             return
         # COMMENT ON tbl (col IS 'x', col2 IS 'y')
-        name = cursor.qualified_name() or ""
-        self._column_comments(name, cursor, attr)
+        parts = cursor.qualified_parts()
+        self._column_comments(parts, cursor, attr)
 
-    def _column_comments(self, table_name: str, cursor: _Cursor, attr: str) -> None:
+    def _column_comments(
+        self, table_parts: list[str], cursor: _Cursor, attr: str
+    ) -> None:
         for part in _split_commas(cursor.paren_group()):
             sub = _Cursor(part)
             column_name = sub.qualified_name() or ""
-            self.set_column_text(table_name, column_name, attr, self.is_text(sub))
+            self.set_column_text(table_parts, column_name, attr, self.is_text(sub))
 
     @staticmethod
     def is_text(cursor: _Cursor) -> str | None:
@@ -866,10 +931,22 @@ class _DdlBuilder:
         tok = cursor.next()
         return _string_text(tok) if tok and tok.kind == "string" else None
 
+    def _find_table(self, parts: list[str]) -> DdlTable | None:
+        if not parts:
+            return None
+        target = tuple(parts)
+        for tbl in self.result.tables:
+            if tbl.name_parts:
+                if tbl.name_parts == target:
+                    return tbl
+            elif tbl.name == ".".join(parts):
+                return tbl
+        return None
+
     def set_column_text(
-        self, table_name: str, column_name: str, attr: str, text: str | None
+        self, table_parts: list[str], column_name: str, attr: str, text: str | None
     ) -> None:
-        table = self.result.table(table_name)
+        table = self._find_table(table_parts)
         column = table.column(column_name) if table else None
         if column is not None:
             setattr(column, attr, text)
@@ -967,7 +1044,7 @@ def _from_tables(tokens: list[_Tok]) -> list[str]:
         elif word == "," and expecting is False and _in_from_list(tokens, index):
             expecting = True
         elif expecting and tok.kind in ("word", "quoted") and word not in _JOIN_WORDS:
-            if word in ("SELECT", "VALUES"):
+            if tok.kind == "word" and word in ("SELECT", "VALUES", "WITH"):
                 expecting = False
             elif word in ("TABLE", "LATERAL") and _next_upper(tokens, index) == "(":
                 expecting = False
@@ -1010,9 +1087,8 @@ def _is_from_clause(tokens: list[_Tok], index: int) -> bool:
     return False
 
 
-def _common_table_names(tokens: list[_Tok]) -> list[str]:
-    """The names a ``WITH [RECURSIVE] name [(cols)] AS (...) [, ...]`` prefix defines."""
-    cursor = _Cursor(tokens)
+def _cte_clause_names(cursor: _Cursor) -> list[str]:
+    """Names defined by a ``WITH [RECURSIVE] name [(cols)] AS (...) [, ...]`` clause."""
     if not cursor.accept("WITH"):
         return []
     cursor.accept("RECURSIVE")
@@ -1021,14 +1097,26 @@ def _common_table_names(tokens: list[_Tok]) -> list[str]:
         name = cursor.qualified_name()
         if name is None:
             return names
-        names.append(name)
         if cursor.peek_upper() == "(":
             cursor.paren_group()
-        if not cursor.accept("AS"):
+        if not cursor.accept("AS") or cursor.peek_upper() != "(":
             return names
+        names.append(name)
         cursor.paren_group()
         if not cursor.accept(","):
             return names
+
+
+def _common_table_names(tokens: list[_Tok]) -> list[str]:
+    """Every CTE name defined at top level or inside subqueries."""
+    names: list[str] = []
+    for index, tok in enumerate(tokens):
+        if tok.kind == "word" and tok.upper == "WITH":
+            names.extend(_cte_clause_names(_Cursor(tokens[index:])))
+    return names
+
+
+_FROM_LIST_STOP = _FROM_STOP - {"ON"}
 
 
 def _in_from_list(tokens: list[_Tok], index: int) -> bool:
@@ -1044,7 +1132,7 @@ def _in_from_list(tokens: list[_Tok], index: int) -> bool:
             depth -= 1
         elif depth == 0 and text == "FROM":
             return True
-        elif depth == 0 and (text in _FROM_STOP or text == "SELECT"):
+        elif depth == 0 and (text in _FROM_LIST_STOP or text == "SELECT"):
             return False
     return False
 

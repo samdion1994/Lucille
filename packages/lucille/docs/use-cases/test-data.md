@@ -73,7 +73,7 @@ That matters only for some characters. Digits, signs, packed and binary fields a
 
 The CardDemo files above hold none, and every one of them reads as the same text under code page 500 as under 037.
 
-`--rows N` sets the records per file and `--seed N` gives another set of values; the same seed always writes the same files.
+`--rows N` sets the records per file, `--seed N` gives another set of values (the same seed always writes the same files), and `--mask` masks non-key PII fields.
 
 ## What was checked, and what was not
 
@@ -81,4 +81,4 @@ Checked on this run, from the bytes of the files: decoded with `lu cobol generat
 
 Not checked: Lucille has not uploaded these files to z/OS or run a job on them. The values are made up to fit each field's PICTURE, USAGE and level 88 values and nothing more, so a program can still turn a record away on a rule of its own. CardDemo's posting program rejects a transaction over the credit limit or after the account's expiry date, and nothing here aims the values at passing that.
 
-Left out, and said so in the output: a file whose record is one block with no fields in the program that reads it (CardDemo's `DATEPARM`, two dates in an 80-byte line), a file holding several record layouts under `REDEFINES`, and variable-length records. Fields are matched across files only where one program moves a field into another file's key: a key handed to a called program (CardDemo's statement programs look up the customer that way) is not followed, so customer ids do not match the cross-reference file, and nothing links the card file to it either. Files only CICS programs read are not generated.
+Left out, and said so in the output: a file whose record is mostly one opaque field (such as CardDemo's `DATEPARM`, two dates in an 80-byte line, or a single block redefined elsewhere), and variable-length records. A record with an inline `REDEFINES` overlay is generated through one overlay, with a note naming it. Fields are matched across files where a program moves a field into another file's key, passes a key to a called program, or uses it as an `EXEC CICS` `RIDFLD` bound to a dataset in a CSD. Files only CICS programs read are not generated.

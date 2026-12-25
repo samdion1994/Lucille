@@ -242,7 +242,7 @@ def test_every_pipeline_that_builds_reset_lines_resets_the_captures():
 
     commands = root / "cli" / "commands"
     for path in (
-        commands / "run.py",
+        root / "engine" / "run_suite.py",
         commands / "debug.py",
         commands / "export.py",
         root / "mutation" / "runner.py",

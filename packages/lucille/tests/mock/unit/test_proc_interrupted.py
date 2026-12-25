@@ -38,6 +38,19 @@ _CHILD = textwrap.dedent(
     def command():
         if runner == "run":
             _proc._run(cmd, cwd=Path("."), env=env, timeout=600, text=True)
+        elif runner == "broker":
+            from lucille.mock.runtime.broker import (
+                RouterBrokerHandler,
+                run_brokered_process,
+            )
+
+            run_brokered_process(
+                cmd,
+                cwd=Path("."),
+                env=env,
+                handler=RouterBrokerHandler(),
+                timeout_seconds=600,
+            )
         else:
             _proc._run_capped(cmd, cwd=Path("."), env=env, timeout=600)
         return 0
@@ -62,7 +75,7 @@ def _alive(pid: int) -> bool:
     return state != "Z"
 
 
-@pytest.mark.parametrize("runner", ["run", "binary"])
+@pytest.mark.parametrize("runner", ["run", "binary", "broker"])
 @pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
 def test_the_child_dies_with_lu_mock(tmp_path: Path, runner: str, signum: int) -> None:
     pid_file = tmp_path / "pid"

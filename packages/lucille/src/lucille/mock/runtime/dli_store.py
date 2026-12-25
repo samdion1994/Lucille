@@ -392,6 +392,127 @@ class DliDatabase:
             for node in self.walk()
         ]
 
+    def dump_bytes(self) -> bytes:
+        """Deterministic preorder unload matching `load_segments`:
+        ``<segname 8><data>\\n`` per segment, or ``b""`` when empty."""
+        lines = self.dump()
+        if not lines:
+            return b""
+        return b"\n".join(lines) + b"\n"
+
+
+@dataclass(frozen=True)
+class SegmentChange:
+    """One differing segment position between two preorder segment dumps."""
+
+    index: int
+    segment_type: str
+    expected: bytes | None
+    actual: bytes | None
+
+
+def _first_diff_offset(left: bytes, right: bytes) -> int:
+    limit = min(len(left), len(right))
+    for i in range(limit):
+        if left[i] != right[i]:
+            return i
+    return limit
+
+
+def _show_segment(raw: bytes, *, start: int = 0) -> str:
+    text = raw.decode("latin-1")
+    shown = "".join(ch if 32 <= ord(ch) < 127 else "." for ch in text)
+    head = "..." if start > 0 else ""
+    chunk = shown[start : start + 80]
+    tail = "..." if start + 80 < len(shown) else ""
+    return f'{head}"{chunk}"{tail}'
+
+
+def _segment_lines(data: bytes) -> list[bytes]:
+    out: list[bytes] = []
+    for raw in data.split(b"\n"):
+        line = raw.rstrip(b"\r").rstrip(b" ")
+        if line.strip():
+            out.append(line)
+    return out
+
+
+def _segment_name(raw: bytes | None) -> str:
+    if raw is None:
+        return ""
+    return raw[:8].decode("latin-1").strip().upper()
+
+
+@dataclass(frozen=True)
+class SegmentDiff:
+    """Structured diff between two preorder segment sequences."""
+
+    changes: tuple[SegmentChange, ...]
+    expected_count: int
+    actual_count: int
+
+    @property
+    def same(self) -> bool:
+        return not self.changes and self.expected_count == self.actual_count
+
+    def format(self, dbd_name: str = "") -> str | None:
+        """None when identical, else a concise human-readable diff."""
+        if self.same:
+            return None
+        prefix = f"{dbd_name}: " if dbd_name else ""
+        first = self.changes[0]
+        if first.expected is not None and first.actual is not None:
+            offset = _first_diff_offset(first.expected, first.actual)
+            start = max(0, offset - 16) if offset >= 70 else 0
+            where = f" at byte {offset + 1}" if start > 0 else ""
+            summary = (
+                f"{prefix}segment {first.index} differs{where}: "
+                f"expected {_show_segment(first.expected, start=start)}, "
+                f"got {_show_segment(first.actual, start=start)}"
+            )
+            if len(self.changes) > 1:
+                summary += f" ({len(self.changes)} differences total)"
+            return summary
+        return (
+            f"{prefix}expected {self.expected_count} segment(s), "
+            f"got {self.actual_count}"
+        )
+
+
+def dump_segments_bytes(db: DliDatabase) -> bytes:
+    """Deterministic preorder ``<segname 8><data>`` unload of *db*."""
+    return db.dump_bytes()
+
+
+def diff_segments(actual: Sequence[bytes], expected: Sequence[bytes]) -> SegmentDiff:
+    """Compare two preorder segment sequences (``<segname 8><data>``)."""
+    got = [line.rstrip(b"\r\n").rstrip(b" ") for line in actual if line.strip()]
+    want = [line.rstrip(b"\r\n").rstrip(b" ") for line in expected if line.strip()]
+    changes: list[SegmentChange] = []
+    limit = max(len(got), len(want))
+    for idx in range(limit):
+        a = got[idx] if idx < len(got) else None
+        b = want[idx] if idx < len(want) else None
+        if a != b:
+            seg_type = _segment_name(a) or _segment_name(b)
+            changes.append(SegmentChange(idx + 1, seg_type, b, a))
+    return SegmentDiff(tuple(changes), len(want), len(got))
+
+
+def diff_segment_dumps(
+    actual: bytes, expected: bytes, *, dbd_name: str = ""
+) -> str | None:
+    """Compare two preorder segment dump byte blobs (`dump_bytes` format)."""
+    return diff_segments(_segment_lines(actual), _segment_lines(expected)).format(
+        dbd_name
+    )
+
+
+def diff_databases(actual: DliDatabase, expected: DliDatabase) -> str | None:
+    """Compare two `DliDatabase` instances in deterministic preorder."""
+    name = actual.name or expected.name
+    return diff_segments(actual.dump(), expected.dump()).format(name)
+
 
 def _command_codes(text: str, ssa: Ssa) -> int:
     """Read ``*codes`` after the segment name; the index after them."""
@@ -457,6 +578,7 @@ class DliCall:
     status: str
     io_area: bytes | None = None
     problem: str | None = None
+    emulation_gap: bool = False
 
 
 class DliPcb:
@@ -484,6 +606,8 @@ class DliPcb:
         self.position: DliSegment | None = None
         #: After a DLET: the segment the next GN starts from (None: the end).
         self.after_delete: DliSegment | None = None
+        #: After a DLET: the parent of the removed segment (for *F rewind).
+        self.deleted_parent: DliSegment | None = None
         self.deleted = False
         self.parentage: DliSegment | None = None
         self.held: DliSegment | None = None
@@ -517,6 +641,7 @@ class DliPcb:
         self.parentage = None
         self.held = None
         self.after_delete = None
+        self.deleted_parent = None
         self.deleted = False
 
     # -- calls ------------------------------------------------------------------------
@@ -526,7 +651,13 @@ class DliPcb:
     ) -> DliCall:
         function = function.strip().upper()
         if function not in DB_CALLS:
-            return self._done(DliCall(AD, problem=f"DL/I {function} on a database PCB"))
+            return self._done(
+                DliCall(
+                    AD,
+                    problem=f"DL/I {function} on a database PCB",
+                    emulation_gap=True,
+                )
+            )
         held, self.held = self.held, None
         try:
             ssas = [parse_ssa(raw, self.database) for raw in ssa_bytes]
@@ -555,7 +686,9 @@ class DliPcb:
         if not unknown:
             return None
         what = "a path call (D)" if unknown == "D" else f"command code {unknown}"
-        return DliCall(AJ, problem=f"{function}: {what} is not emulated")
+        return DliCall(
+            AJ, problem=f"{function}: {what} is not emulated", emulation_gap=True
+        )
 
     def _done(self, result: DliCall) -> DliCall:
         self.status = result.status
@@ -600,15 +733,21 @@ class DliPcb:
                 group_holds = True
         return bool(ssa.qualifications) and group_holds
 
-    def _candidates(self, function: str) -> Iterator[DliSegment] | None:
+    def _candidates(
+        self, function: str, ssas: Sequence[Ssa] = ()
+    ) -> Iterator[DliSegment] | None:
         """The segments a get call looks through, in order (None: GP)."""
         database = self.database
         base = function.replace("GH", "G")
         if base == "GU":
             return database.walk(visible=self._visible)
+        if base == "GNP" and self.parentage is None:
+            return None
+        f_ssa = next((s for s in ssas if "F" in s.codes), None)
+        if f_ssa is not None:
+            return self._rewind_candidates(base, f_ssa)
         if base == "GNP":
-            if self.parentage is None:
-                return None
+            assert self.parentage is not None
             below = database.walk(self.parentage.children, visible=self._visible)
             if not self.deleted and (
                 self.position is self.parentage or not self._gnp_started()
@@ -616,6 +755,71 @@ class DliPcb:
                 return below
             return self._after(below)
         return self._after(database.walk(visible=self._visible))
+
+    def _rewind_candidates(self, base: str, f_ssa: Ssa) -> Iterator[DliSegment]:
+        """Candidate segments when an SSA carries command code *F (First):
+        back up to the first occurrence of the segment type under its current
+        parent (staying within parentage for GNP)."""
+        parent_type = self.database.types[f_ssa.segment].parent
+        anchor = self.deleted_parent if self.deleted else self.position
+        if base == "GNP":
+            assert self.parentage is not None
+            below = self.database.walk(self.parentage.children, visible=self._visible)
+            if parent_type is None:
+                return below
+            scope = self._ancestor_of_type(anchor, parent_type)
+            if (
+                scope is not None
+                and scope is not self.parentage
+                and self._inside(scope, self.parentage)
+            ):
+                return self._from_node(below, scope)
+            return below
+        full = self.database.walk(visible=self._visible)
+        if parent_type is None:
+            return full
+        scope = self._ancestor_of_type(anchor, parent_type)
+        if scope is None and self.deleted and self.parentage is not None:
+            scope = self._ancestor_of_type(self.parentage, parent_type)
+        if scope is not None:
+            return self._from_node(full, scope)
+        if not self.deleted and self.position is None:
+            return full
+        return self._after(full)
+
+    @staticmethod
+    def _ancestor_of_type(node: DliSegment | None, seg_type: str) -> DliSegment | None:
+        current = node
+        while current is not None:
+            if current.type == seg_type:
+                return current
+            current = current.parent
+        return None
+
+    @staticmethod
+    def _from_node(
+        segments: Iterator[DliSegment], target: DliSegment
+    ) -> Iterator[DliSegment]:
+        for node in segments:
+            if node is target:
+                yield node
+                yield from segments
+                return
+
+    def _has_child_types(self, seg_type: str) -> bool:
+        return any(t.parent == seg_type for t in self.database.types.values())
+
+    def _should_set_parentage(self, base: str, found: DliSegment) -> bool:
+        if base == "GNP":
+            return False
+        if (
+            base == "GN"
+            and self.parentage is not None
+            and found.parent is self.parentage
+            and not self._has_child_types(found.type)
+        ):
+            return False
+        return True
 
     def _after(self, segments: Iterator[DliSegment]) -> Iterator[DliSegment]:
         """`segments` from the one after the current position."""
@@ -650,7 +854,7 @@ class DliPcb:
                 AM,
                 problem=f"{function} through PROCOPT={self.procopt}: nothing readable",
             )
-        candidates = self._candidates(function)
+        candidates = self._candidates(function, ssas)
         if candidates is None:
             return DliCall(GP)
         if any("L" in s.codes for s in ssas):
@@ -673,7 +877,7 @@ class DliPcb:
         status = OK
         if base != "GU" and not ssas:
             status = self._move_status(found)
-        self._land(found, parentage=base != "GNP")
+        self._land(found, parentage=self._should_set_parentage(base, found))
         if function.startswith("GH"):
             self.held = found
         return DliCall(status, bytes(found.data))
@@ -684,10 +888,10 @@ class DliPcb:
         or level 00 and blanks when not even the first one was."""
         self.level, self.segment_name, self.key_feedback = 0, "", b""
         for depth in range(len(ssas) - 1, 0, -1):
-            candidates = self._candidates(function)
+            prefix = ssas[:depth]
+            candidates = self._candidates(function, prefix)
             if candidates is None:
                 return
-            prefix = ssas[:depth]
             if any("L" in s.codes for s in prefix):
                 found = self._last_path(list(candidates), prefix)
             else:
@@ -786,6 +990,7 @@ class DliPcb:
         self.position = node
         self.deleted = False
         self.after_delete = None
+        self.deleted_parent = None
         if parentage:
             self.parentage = node
         kind = self.database.types[node.type]
@@ -843,24 +1048,26 @@ class DliPcb:
             return DliCall(
                 AM, problem=f"{function} of {held.type} through PROCOPT={options}"
             )
-        kind = self.database.types[held.type]
-        new = bytes(io_area[: kind.length]).ljust(kind.length, b" ")
-        if kind.key is not None:
-            offset, length, _ = kind.key
-            if new[offset : offset + length] != bytes(
-                held.data[offset : offset + length]
-            ):
-                return DliCall(DA)
         if function == "REPL":
+            kind = self.database.types[held.type]
+            new = bytes(io_area[: kind.length]).ljust(kind.length, b" ")
+            if kind.key is not None:
+                offset, length, _ = kind.key
+                if new[offset : offset + length] != bytes(
+                    held.data[offset : offset + length]
+                ):
+                    return DliCall(DA)
             held.data[:] = new
             return DliCall(OK)
         following = self._next_after(held)
+        deleted_parent = held.parent
         self._move_others_past(held)
         self.database.remove(held)
         self.position = None
         self.deleted = True
         self.after_delete = following
-        if self.parentage is not None and self._inside(self.parentage, held):
+        self.deleted_parent = deleted_parent
+        if self._inside(self.parentage, held):
             self.parentage = None
         return DliCall(OK)
 
@@ -873,18 +1080,19 @@ class DliPcb:
         for other in list(self.database.pcbs):
             if other is self:
                 continue
-            if other.held is not None and self._inside(other.held, removed):
+            if self._inside(other.held, removed):
                 other.held = None
-            position = other.position
-            if position is not None and self._inside(position, removed):
+            if self._inside(other.position, removed):
                 other.position = None
                 other.deleted = True
                 other.after_delete = other._next_after(removed)
-            elif other.deleted and other.after_delete is not None:
+                other.deleted_parent = removed.parent
+            elif other.deleted:
                 if self._inside(other.after_delete, removed):
                     other.after_delete = other._next_after(removed)
-            parentage = other.parentage
-            if parentage is not None and self._inside(parentage, removed):
+                if self._inside(other.deleted_parent, removed):
+                    other.deleted_parent = removed.parent
+            if self._inside(other.parentage, removed):
                 other.parentage = None
 
     def _next_after(self, node: DliSegment) -> DliSegment | None:
@@ -898,7 +1106,7 @@ class DliPcb:
         return None
 
     @staticmethod
-    def _inside(node: DliSegment, ancestor: DliSegment) -> bool:
+    def _inside(node: DliSegment | None, ancestor: DliSegment) -> bool:
         current: DliSegment | None = node
         while current is not None:
             if current is ancestor:

@@ -44,6 +44,7 @@ from lucille.core.cli_flags import is_option_like
 from lucille.core.paths import find_executable
 from lucille.core.source_io import read_source
 from lucille.jcl.api import has_job_card
+from lucille.mock.engine.suite_engine import SuiteEngine
 
 #: Folders tried, in order, for the datasets from outside the module when
 #: neither --inputs nor an app.toml names one.
@@ -290,7 +291,7 @@ def app_diff(
     base: str = "HEAD",
     inputs: str | None = None,
     order: list[str] | None = None,
-    command: Callable[[list[str]], int] | None = None,
+    engine: SuiteEngine | None = None,
     work_dir: Path | None = None,
     keep: bool = False,
     progress: Callable[[str], None] | None = None,
@@ -315,7 +316,7 @@ def app_diff(
         return result
     scratch = Path(tempfile.mkdtemp(prefix="lucille-mock-app-diff-", dir=work_dir))
     try:
-        run = _Run(result, top, scratch, command, progress)
+        run = _Run(result, top, scratch, engine, progress)
         if _map_new_tree(run, inputs, list(order or []), all_jobs):
             _run_both(run)
         return result
@@ -358,7 +359,7 @@ class _Run:
     result: AppDiff
     top: Path
     scratch: Path
-    command: Callable[[list[str]], int] | None
+    engine: SuiteEngine | None
     progress: Callable[[str], None] | None
     #: The jobs to run when the checkout's own app.toml maps more of them.
     only: list[str] | None = None
@@ -469,7 +470,7 @@ def _map_new_tree(
         app = map_application(
             new_root,
             inputs_dir=folder,
-            command=run.command,
+            engine=run.engine,
             order=order,
             only_jobs=only_jobs,
         )
@@ -582,7 +583,7 @@ def _run_both(run: _Run) -> None:
     recorded = run_application(
         base_app,
         record=True,
-        command=run.command,
+        engine=run.engine,
         work_dir=scratch,
         only=run.only,
         progress=run.progress,
@@ -604,7 +605,7 @@ def _run_both(run: _Run) -> None:
     run.say("running the module with the change")
     compared = run_application(
         new_app,
-        command=run.command,
+        engine=run.engine,
         work_dir=scratch,
         only=run.only,
         progress=run.progress,

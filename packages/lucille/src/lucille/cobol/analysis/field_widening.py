@@ -174,37 +174,43 @@ class Capacity:
     def digits(self) -> int:
         return self.integer_digits + self.decimal_digits
 
+    def _numeric_to_numeric_losses(self, receiver: Capacity) -> list[str]:
+        lost: list[str] = []
+        if receiver.integer_digits < self.integer_digits:
+            lost.append("high-order digits")
+        if receiver.decimal_digits < self.decimal_digits:
+            lost.append("decimal places")
+        if self.signed and not receiver.signed:
+            lost.append("sign")
+        return lost
+
+    def _numeric_to_char_losses(self, receiver: Capacity) -> list[str]:
+        # A numeric value moved to an alphanumeric item is its digits.
+        lost: list[str] = []
+        if receiver.chars < self.digits:
+            lost.append("characters")
+        if not receiver.group:
+            # An elementary receiver gets the digits only: the sign is
+            # lost (#765), and a noninteger sender makes the MOVE itself
+            # invalid (IBM, GnuCOBOL: "invalid MOVE statement", #822).
+            # A group receiver copies the bytes as they are.
+            if self.signed:
+                lost.append("sign")
+            if self.decimal_digits:
+                lost.append(INVALID_MOVE)
+        return lost
+
     def losses(self, receiver: Capacity) -> list[str]:
         """What part of a value this capacity holds *receiver* cannot keep
         (MOVE rules: numeric aligns on the decimal point, alphanumeric on
         the left)."""
-        lost: list[str] = []
         if self.numeric and receiver.numeric:
-            if receiver.integer_digits < self.integer_digits:
-                lost.append("high-order digits")
-            if receiver.decimal_digits < self.decimal_digits:
-                lost.append("decimal places")
-            if self.signed and not receiver.signed:
-                lost.append("sign")
-        elif self.numeric:
-            # A numeric value moved to an alphanumeric item is its digits.
-            if receiver.chars < self.digits:
-                lost.append("characters")
-            if not receiver.group:
-                # An elementary receiver gets the digits only: the sign is
-                # lost (#765), and a noninteger sender makes the MOVE itself
-                # invalid (IBM, GnuCOBOL: "invalid MOVE statement", #822).
-                # A group receiver copies the bytes as they are.
-                if self.signed:
-                    lost.append("sign")
-                if self.decimal_digits:
-                    lost.append(INVALID_MOVE)
-        elif receiver.numeric:
-            if receiver.integer_digits < self.chars:
-                lost.append("high-order digits")
-        elif receiver.chars < self.chars:
-            lost.append("characters")
-        return lost
+            return self._numeric_to_numeric_losses(receiver)
+        if self.numeric:
+            return self._numeric_to_char_losses(receiver)
+        if receiver.numeric:
+            return ["high-order digits"] if receiver.integer_digits < self.chars else []
+        return ["characters"] if receiver.chars < self.chars else []
 
     def through(self, receiver: Capacity) -> Capacity:
         """What of a value this capacity holds is left once it has passed
@@ -224,7 +230,12 @@ class Capacity:
 
 
 def capacity_of(
-    picture: str | None, usage: str | None, length: int | None, is_group: bool
+    picture: str | None,
+    usage: str | None,
+    length: int | None,
+    is_group: bool,
+    *,
+    decimal_point_is_comma: bool = False,
 ) -> Capacity | None:
     """The capacity of an item from its PICTURE / USAGE (a group holds its
     bytes as characters); None when it cannot be known."""
@@ -232,7 +243,11 @@ def capacity_of(
         return Capacity(False, chars=int(length or 0), group=True) if length else None
     if str(usage or "").upper() in _FLOAT_OR_POINTER or not picture:
         return None
-    clause = PictureClause(normalize_picture(picture), SourceLocation(0, 0))
+    clause = PictureClause(
+        normalize_picture(picture),
+        SourceLocation(0, 0),
+        decimal_point_is_comma=decimal_point_is_comma,
+    )
     if not clause.is_valid and clause.size is None:
         return None
     if clause.is_alphanumeric_edited or clause.integer_digits is None:
@@ -258,8 +273,14 @@ def _edited_sign(pattern: str) -> bool:
     return "+" in upper or "-" in upper or "CR" in upper or "DB" in upper
 
 
-def _byte_size(picture: str, usage: str | None) -> int | None:
-    clause = PictureClause(normalize_picture(picture), SourceLocation(0, 0))
+def _byte_size(
+    picture: str, usage: str | None, *, decimal_point_is_comma: bool = False
+) -> int | None:
+    clause = PictureClause(
+        normalize_picture(picture),
+        SourceLocation(0, 0),
+        decimal_point_is_comma=decimal_point_is_comma,
+    )
     if clause.size is None:
         return None
     return storage_size(
@@ -733,6 +754,16 @@ class FieldWideningAnalyzer:
         old_len = int(items.get(record, {}).get("length") or 0)
         return record, old_len, old_len + start.delta * self._occurrences(start, items)
 
+    def _decimal_point_is_comma(
+        self, program: str, item: dict[str, Any] | None = None
+    ) -> bool:
+        """Whether *program* (or *item* specifically) declared ``DECIMAL-POINT IS COMMA``."""
+        if item and item.get("decimal_point_is_comma"):
+            return True
+        return bool(
+            (self.graph.reports.get(program) or {}).get("decimal_point_is_comma")
+        )
+
     def _start(
         self,
         program: str,
@@ -752,9 +783,16 @@ class FieldWideningAnalyzer:
             return None
         old_picture = item.get("picture")
         usage = new_usage or item.get("usage")
-        old = capacity_of(old_picture, item.get("usage"), item.get("length"), False)
-        new = capacity_of(picture, usage, None, False)
-        new_bytes = _byte_size(picture, usage)
+        comma = self._decimal_point_is_comma(program, item)
+        old = capacity_of(
+            old_picture,
+            item.get("usage"),
+            item.get("length"),
+            False,
+            decimal_point_is_comma=comma,
+        )
+        new = capacity_of(picture, usage, None, False, decimal_point_is_comma=comma)
+        new_bytes = _byte_size(picture, usage, decimal_point_is_comma=comma)
         if new is None or new_bytes is None:
             report.caveats.append(f"PIC {picture}: not a PICTURE this check can size")
             return None
@@ -765,7 +803,9 @@ class FieldWideningAnalyzer:
                 "pointer item): not checked"
             )
             return None
-        old_bytes = _byte_size(str(old_picture), item.get("usage"))
+        old_bytes = _byte_size(
+            str(old_picture), item.get("usage"), decimal_point_is_comma=comma
+        )
         return _Start(
             program,
             qname,
@@ -887,8 +927,75 @@ class FieldWideningAnalyzer:
             item.get("usage"),
             item.get("length"),
             bool(item.get("is_group")),
+            decimal_point_is_comma=self._decimal_point_is_comma(program, item),
         )
         return "?" if cap is None else cap
+
+    def _walk_truncation_path(
+        self,
+        start: _Start,
+        hit: ImpactHit,
+        carried_old: Capacity,
+        carried_new: Capacity,
+    ) -> tuple[Capacity, Capacity, Capacity | None | str]:
+        previous: tuple[str | None, str] | None = None
+        last: Capacity | None | str = None
+        for hop in hit.path:
+            here = (hop.program, _base(hop.node))
+            if here == previous or here == (start.program, start.qname):
+                continue
+            previous = here
+            cap = self._capacity(hop.program, hop.node)
+            last = cap
+            if hop is hit.path[-1] or here == (hit.program, _base(hit.field)):
+                break
+            if isinstance(cap, Capacity):
+                carried_new = carried_new.through(cap)
+                carried_old = carried_old.through(cap)
+        return carried_old, carried_new, last
+
+    def _truncation_finding(
+        self,
+        hit: ImpactHit,
+        last: Capacity,
+        carried_old: Capacity,
+        carried_new: Capacity,
+    ) -> WideningFinding | None:
+        lost = carried_new.losses(last)
+        if not lost:
+            return None
+        # Only what the old value kept is the change's doing.
+        new_losses = [x for x in lost if x not in carried_old.losses(last)]
+        pre_existing = not new_losses
+        derived = hit.derived
+        if pre_existing and _not_the_changes(hit):
+            return None
+        line, statement = self._at(hit.path)
+        if pre_existing:
+            severity = "info"
+        elif new_losses == ["decimal places"] or derived or hit.confidence != "exact":
+            severity = "warning"
+        else:
+            severity = "error"
+        verb = "a value computed from it" if derived else "the value"
+        message = (
+            f"{verb} reaches a field holding {last.describe()}; the new "
+            f"PICTURE carries {carried_new.describe()}: loses " + ", ".join(lost)
+        )
+        if pre_existing:
+            message += " (it could not hold the old value either)"
+        return WideningFinding(
+            "truncation",
+            severity,
+            hit.program,
+            hit.field,
+            message,
+            line,
+            statement,
+            pre_existing,
+            hit.confidence,
+            hit.path,
+        )
 
     def _truncations(
         self, start: _Start, hits: list[ImpactHit], report: WideningReport
@@ -909,20 +1016,9 @@ class FieldWideningAnalyzer:
             carried_old, carried_new = (
                 windowed if isinstance(windowed, tuple) else (start.old, start.new)
             )
-            previous: tuple[str | None, str] | None = None
-            last: Capacity | None | str = None
-            for hop in hit.path:
-                here = (hop.program, _base(hop.node))
-                if here == previous or here == (start.program, start.qname):
-                    continue
-                previous = here
-                cap = self._capacity(hop.program, hop.node)
-                last = cap
-                if hop is hit.path[-1] or here == (hit.program, _base(hit.field)):
-                    break
-                if isinstance(cap, Capacity):
-                    carried_new = carried_new.through(cap)
-                    carried_old = carried_old.through(cap)
+            carried_old, carried_new, last = self._walk_truncation_path(
+                start, hit, carried_old, carried_new
+            )
             if last == "?":
                 report.unchecked.append(
                     f"{hit.program}:{hit.field}: no PICTURE in its report"
@@ -934,45 +1030,9 @@ class FieldWideningAnalyzer:
                 # Bytes laid over it by a MOVE to an enclosing group: a group
                 # move, sign and decimal point included (#822).
                 last = dataclasses.replace(last, group=True)
-            lost = carried_new.losses(last)
-            if not lost:
-                continue
-            # Only what the old value kept is the change's doing.
-            new_losses = [x for x in lost if x not in carried_old.losses(last)]
-            pre_existing = not new_losses
-            derived = hit.derived
-            if pre_existing and _not_the_changes(hit):
-                continue
-            line, statement = self._at(hit.path)
-            if pre_existing:
-                severity = "info"
-            elif (
-                new_losses == ["decimal places"] or derived or hit.confidence != "exact"
-            ):
-                severity = "warning"
-            else:
-                severity = "error"
-            verb = "a value computed from it" if derived else "the value"
-            message = (
-                f"{verb} reaches a field holding {last.describe()}; the new "
-                f"PICTURE carries {carried_new.describe()}: loses " + ", ".join(lost)
-            )
-            if pre_existing:
-                message += " (it could not hold the old value either)"
-            found.append(
-                WideningFinding(
-                    "truncation",
-                    severity,
-                    hit.program,
-                    hit.field,
-                    message,
-                    line,
-                    statement,
-                    pre_existing,
-                    hit.confidence,
-                    hit.path,
-                )
-            )
+            finding = self._truncation_finding(hit, last, carried_old, carried_new)
+            if finding is not None:
+                found.append(finding)
         return found
 
     def _narrowings(
@@ -1036,14 +1096,13 @@ class FieldWideningAnalyzer:
 
     # -- layout ------------------------------------------------------------
 
-    def _layout(self, start: _Start) -> list[WideningFinding]:
-        """Every layout that meets the start's record byte for byte."""
-        found: list[WideningFinding] = []
-        program, items = start.program, self._items[start.program]
-        data = self.graph.reports[program]
-        record, old_len, new_len = self._record_size(start)
-        grow = "grows" if start.delta > 0 else "shrinks"
-        size = f"{record} {grow} from {old_len} to {new_len} bytes"
+    @staticmethod
+    def _layout_shifted(
+        start: _Start,
+        items: dict[str, dict[str, Any]],
+        record: str,
+        size: str,
+    ) -> list[WideningFinding]:
         offset = start.item.get("offset")
         end = (offset or 0) + start.old_bytes
         shifted = sorted(
@@ -1055,20 +1114,30 @@ class FieldWideningAnalyzer:
             and offset is not None
             and item["offset"] >= end
         )
-        if shifted:
-            found.append(
-                WideningFinding(
-                    "layout",
-                    "info",
-                    program,
-                    record,
-                    f"{size}; {len(shifted)} field(s) after "
-                    f"{start.qname} move by {start.delta:+d} bytes: "
-                    + ", ".join(shifted[:8])
-                    + (" ..." if len(shifted) > 8 else ""),
-                )
+        if not shifted:
+            return []
+        return [
+            WideningFinding(
+                "layout",
+                "info",
+                start.program,
+                record,
+                f"{size}; {len(shifted)} field(s) after "
+                f"{start.qname} move by {start.delta:+d} bytes: "
+                + ", ".join(shifted[:8])
+                + (" ..." if len(shifted) > 8 else ""),
             )
+        ]
+
+    def _layout_redefines(
+        self,
+        start: _Start,
+        items: dict[str, dict[str, Any]],
+        record: str,
+        size: str,
+    ) -> list[WideningFinding]:
         # REDEFINES over the record (or the record over another).
+        found: list[WideningFinding] = []
         for qname, item in items.items():
             redefined = str(item.get("redefines") or "").upper()
             if not redefined:
@@ -1098,13 +1167,24 @@ class FieldWideningAnalyzer:
                 WideningFinding(
                     "layout",
                     "warning",
-                    program,
+                    start.program,
                     other,
                     f"{qname} REDEFINES {redefined}: {size}, and {other} still "
                     "describes the old layout of the same bytes",
                 )
             )
+        return found
+
+    @staticmethod
+    def _layout_overlays(
+        program: str,
+        items: dict[str, dict[str, Any]],
+        data: dict[str, Any],
+        record: str,
+        size: str,
+    ) -> list[WideningFinding]:
         # Group moves against another record.
+        found: list[WideningFinding] = []
         for overlay in data.get("overlays") or []:
             src, tgt = str(overlay["source"]).upper(), str(overlay["target"]).upper()
             src_root = str(items.get(src, {}).get("record") or src)
@@ -1127,6 +1207,18 @@ class FieldWideningAnalyzer:
                     str(overlay["statement"]),
                 )
             )
+        return found
+
+    def _layout(self, start: _Start) -> list[WideningFinding]:
+        """Every layout that meets the start's record byte for byte."""
+        program, items = start.program, self._items[start.program]
+        data = self.graph.reports[program]
+        record, old_len, new_len = self._record_size(start)
+        grow = "grows" if start.delta > 0 else "shrinks"
+        size = f"{record} {grow} from {old_len} to {new_len} bytes"
+        found = self._layout_shifted(start, items, record, size)
+        found += self._layout_redefines(start, items, record, size)
+        found += self._layout_overlays(program, items, data, record, size)
         found += self._interfaces(start, record, size)
         return found
 

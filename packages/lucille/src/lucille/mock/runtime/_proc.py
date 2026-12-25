@@ -9,6 +9,7 @@ this module and not each other's internals."""
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -19,6 +20,29 @@ from typing import Any
 
 from lucille.core.interrupt import Stopped
 from lucille.core.paths import windows_system_program
+
+#: Environment variable names a child `lu mock` process never inherits:
+#: runner and service credentials (an API key, a token, a password) that
+#: a COBOL run has no use for and a suite's own code could print.
+SENSITIVE_ENV_RE = re.compile(
+    r"(?:^RUNNER_|^LEGACYLENS_|TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY"
+    r"|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL)",
+    re.IGNORECASE,
+)
+
+
+def scrubbed_env(**extra: str) -> dict[str, str]:
+    """This process's environment without the variables
+    `SENSITIVE_ENV_RE` names, plus *extra*: the environment of a child
+    `lu mock` process."""
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not SENSITIVE_ENV_RE.search(key)
+    }
+    env.update(extra)
+    return env
+
 
 #: Seconds `kill_tree` gives `taskkill /T` before killing the process alone.
 _TASKKILL_TIMEOUT = 10
@@ -218,6 +242,13 @@ def _wait(
             return True
 
 
+def _session_kwargs() -> dict[str, Any]:
+    """Platform-specific Popen kwargs putting a child in its own process tree."""
+    if sys.platform == "win32":
+        return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+    return {"start_new_session": True}
+
+
 def _run_capped(
     cmd: list[str],
     *,
@@ -237,11 +268,7 @@ def _run_capped(
     past `limit` bytes. Once it does, the tree is killed and
     `FileCapReached` raised (the native toolchain's trace on Windows, where
     no FIFO can cap it as it is written: a disk-safety limit)."""
-    kwargs: dict[str, Any] = {}
-    if sys.platform == "win32":
-        kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    else:
-        kwargs["start_new_session"] = True
+    kwargs = _session_kwargs()
     stdout = _CappedStdout(
         STDOUT_CAPTURE_BYTES, MARKER_CAPTURE_BYTES, CONTINUATION_CAPTURE_BYTES
     )
@@ -335,11 +362,10 @@ def _run(
     """`subprocess.run` that kills the child's whole process group on
     timeout, so a test binary that forked (`CALL "SYSTEM"`) leaves no
     orphan behind -- the job `timeout -k` does inside the container."""
-    kwargs: dict[str, Any] = {}
-    if sys.platform == "win32":
-        kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    else:
-        kwargs["start_new_session"] = True
+    kwargs = _session_kwargs()
+    if text:
+        kwargs["encoding"] = "utf-8"
+        kwargs["errors"] = "replace"
     with subprocess.Popen(
         cmd,
         cwd=cwd,

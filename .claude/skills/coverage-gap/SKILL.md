@@ -14,5 +14,5 @@ python tools/coverage_floors.py
 
 Then:
 1. List the modules below 95% coverage, sorted from lowest to highest.
-2. For each under-covered module, name the corresponding test file in `tests/jcl/unit/` and suggest 2-3 specific scenarios that are likely missing (based on the module's purpose from `src/lucille/jcl/CLAUDE.md`).
+2. For each under-covered module, name the corresponding test file in `tests/jcl/unit/` and suggest 2-3 specific scenarios that are likely missing (based on the module's purpose from `src/lucille/jcl/AGENTS.md`).
 3. Remind the user they can run `/gen-test src/lucille/jcl/<module>.py` to generate tests for any of these modules.

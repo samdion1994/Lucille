@@ -534,7 +534,7 @@ def _records_of(data: bytes, lrecl: int, line_sequential: bool | None) -> list[b
     not known), else *lrecl*-byte records. Empty when neither fits."""
     framed = line_framed(data, lrecl) if line_sequential is None else line_sequential
     if framed and data.endswith(b"\n"):
-        return [line + b"\n" for line in data[:-1].split(b"\n")]
+        return [line.removesuffix(b"\r") + b"\n" for line in data[:-1].split(b"\n")]
     return _slice_fixed(data, lrecl)
 
 

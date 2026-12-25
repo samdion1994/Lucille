@@ -427,7 +427,13 @@ def _item_capacity(item: CobolDataItem) -> Capacity | None:
         return None
     if str(item.usage or "").upper() in _UNSAFE_USAGES:
         return None
-    return capacity_of(item.picture_clause.pattern, item.usage, None, False)
+    return capacity_of(
+        item.picture_clause.pattern,
+        item.usage,
+        None,
+        False,
+        decimal_point_is_comma=item.picture_clause.decimal_point_is_comma,
+    )
 
 
 #: Usages whose PICTURE does not bound the value: a COMP-5 item holds the
@@ -1502,33 +1508,33 @@ def _section_of(item: CobolDataItem) -> str | None:
     return str(node.section_name).upper()
 
 
+def _walk_statement_value(value: Any, nested: set[int], depth: int) -> Iterator[str]:
+    if depth > 6:
+        return
+    if isinstance(value, str):
+        yield QUOTED_LITERAL_RE.sub('""', value)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _walk_statement_value(item, nested, depth + 1)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            if id(item) not in nested:
+                yield from _walk_statement_value(item, nested, depth + 1)
+    elif isinstance(value, CobolStatement):
+        return
+    elif hasattr(value, "to_dict"):
+        try:
+            serialized = value.to_dict()
+        except Exception:
+            logger.debug("cannot serialize %s", type(value).__name__, exc_info=True)
+            return
+        yield from _walk_statement_value(serialized, nested, depth + 1)
+
+
 def _statement_strings(stmt: Any) -> Iterator[str]:
     """The operand text a statement carries itself (nested statements are
     visited on their own), with quoted literals blanked out."""
     nested = {id(s) for block in _nested_lists(stmt) for s in block}
-
-    def walk(value: Any, depth: int) -> Iterator[str]:
-        if depth > 6:
-            return
-        if isinstance(value, str):
-            yield QUOTED_LITERAL_RE.sub('""', value)
-        elif isinstance(value, dict):
-            for item in value.values():
-                yield from walk(item, depth + 1)
-        elif isinstance(value, (list, tuple)):
-            for item in value:
-                if id(item) in nested:
-                    continue
-                yield from walk(item, depth + 1)
-        elif isinstance(value, CobolStatement):
-            return
-        elif hasattr(value, "to_dict") and not isinstance(value, CobolStatement):
-            try:
-                yield from walk(value.to_dict(), depth + 1)
-            except Exception:  # noqa: BLE001 - a node that cannot serialize
-                logger.debug("cannot serialize %s", type(value).__name__, exc_info=True)
-                return
-
     for name, value in vars(stmt).items():
         if name in ("parent", "children", "location", "_metadata") or name.startswith(
             "_"
@@ -1536,7 +1542,7 @@ def _statement_strings(stmt: Any) -> Iterator[str]:
             continue
         if name in NESTED_BODY_ATTRS:
             continue
-        yield from walk(value, 0)
+        yield from _walk_statement_value(value, nested, 0)
 
 
 def _container(stmt: Any) -> tuple[Any, list[Any]] | None:

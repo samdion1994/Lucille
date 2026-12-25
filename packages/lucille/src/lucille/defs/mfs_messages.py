@@ -87,14 +87,17 @@ class MfsDeviceField:
     attributes: list[str]
     literal: str | None
     line: int
+    div_type: str = "INOUT"
 
     @property
     def kind(self) -> str:
         """``input`` (a named field the user can type in), ``output`` (named,
-        protected) or ``constant`` (a literal)."""
+        protected or in ``DIV TYPE=OUTPUT``) or ``constant`` (a literal)."""
         if self.literal is not None or not self.name:
             return "constant"
-        return "output" if "PROT" in self.attributes else "input"
+        if "PROT" in self.attributes or self.div_type == "OUTPUT":
+            return "output"
+        return "input"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -353,6 +356,7 @@ class _MfsBuilder:
         self.segment: MfsSegment | None = None
         self.pages = 0
         self.divisions = 0
+        self.div_type = "INOUT"
 
     def warn(self, stmt: AsmStatement, message: str) -> None:
         self.result.warnings.append({"line": stmt.line, "message": message})
@@ -374,6 +378,7 @@ class _MfsBuilder:
         self.devices = 0
         self.pages = 0
         self.divisions = 0
+        self.div_type = "INOUT"
         self.result.formats.append(self.format)
 
     def dev(self, stmt: AsmStatement) -> None:
@@ -390,6 +395,7 @@ class _MfsBuilder:
         self.format.pfk_field, self.format.pfk_literals = _pfk(stmt)
         sysmsg = stmt.text("SYSMSG")
         self.format.sysmsg_field = sysmsg.upper() if sysmsg else None
+        self.div_type = "INOUT"
 
     def div(self, stmt: AsmStatement) -> None:
         if self.format is None:
@@ -397,7 +403,9 @@ class _MfsBuilder:
             return
         if self.devices <= 1:
             self.divisions += 1
-            if self.divisions > 1:
+            if self.divisions == 1:
+                self.div_type = (stmt.text("TYPE") or "INOUT").upper()
+            elif self.divisions > 1:
                 self.warn(
                     stmt, f"format {self.format.name}: only the first DIV is read"
                 )
@@ -436,6 +444,7 @@ class _MfsBuilder:
                 attributes=attributes,
                 literal=literal,
                 line=stmt.line,
+                div_type=self.div_type,
             )
         )
 
@@ -444,6 +453,7 @@ class _MfsBuilder:
         self.devices = 0
         self.pages = 0
         self.divisions = 0
+        self.div_type = "INOUT"
 
     # -- messages -------------------------------------------------------------
 

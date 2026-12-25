@@ -16,7 +16,7 @@ Each page is one question, the command that answers it, and the output of a real
 | [Can I test this without a mainframe?](unit-test.md) | A unit test with calls, files and SQL replaced by test data, run under GnuCOBOL |
 | [My AI agent keeps guessing](agent-setup.md) | One command, and the agent runs Lucille for the facts instead of reading code by eye |
 | [What breaks if I widen this field?](widen-field.md) | Before any edit: programs to change and recompile, records and files that change size, jobs to rerun |
-| [Who writes and reads this dataset?](dataset-users.md) | Every job step that writes or reads a dataset, and which jobs must run first |
+| [Who writes and reads this dataset?](dataset-users.md) | Every job step and program that writes or reads a dataset, split into jobs that change it and jobs that only read it |
 | [If this input value changes, which outputs change?](value-reach.md) | A value followed through every job that reads the dataset, with the line of each step |
 | [Which paragraphs can never run?](dead-paragraphs.md) | The paragraphs nothing reaches in a program |
 | [Where does each field sit in the record?](record-offsets.md) | The byte offset and length of every field |

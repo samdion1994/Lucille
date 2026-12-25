@@ -136,6 +136,95 @@ def is_self_defining(text: str) -> bool:
     return self_defining_value(text) is not None
 
 
+_SINGLE_CHAR_TOKENS: dict[str, str] = {
+    "+": "OP",
+    "-": "OP",
+    "*": "OP",
+    "/": "OP",
+    "(": "LP",
+    ")": "RP",
+    ",": "COMMA",
+    ".": "DOT",
+}
+
+
+def _scan_string(text: str, i: int) -> tuple[_Tok, int]:
+    j = i + 1
+    n = len(text)
+    buf: list[str] = []
+    while j < n:
+        if text[j] == "'":
+            if j + 1 < n and text[j + 1] == "'":
+                buf.append("'")
+                j += 2
+                continue
+            break
+        buf.append(text[j])
+        j += 1
+    if j >= n:
+        raise ExpressionError(f"unterminated string in {text!r}")
+    return _Tok("STR", "".join(buf)), j + 1
+
+
+def _scan_var(text: str, i: int) -> tuple[_Tok, int]:
+    m = _NAME_RE.match(text, i + 1)
+    if not m:
+        raise ExpressionError(f"bad variable symbol in {text!r}")
+    return _Tok("VAR", m.group(0).upper()), m.end()
+
+
+def _scan_decimal(text: str, i: int) -> tuple[_Tok, int]:
+    j = i
+    n = len(text)
+    while j < n and "0" <= text[j] <= "9":
+        j += 1
+    if int(text[i:j]) > _SETA_MAX:
+        raise ExpressionError(f"decimal term {text[i:j]} is over {_SETA_MAX}")
+    return _Tok("NUM", text[i:j]), j
+
+
+def _scan_self_defining(text: str, i: int) -> tuple[_Tok, int]:
+    c_upper = text[i].upper()
+    n = len(text)
+    j = text.find("'", i + 2)
+    while j != -1 and c_upper == "C" and j + 1 < n and text[j + 1] == "'":
+        j = text.find("'", j + 2)
+    if j == -1:
+        raise ExpressionError(f"unterminated self-defining term in {text!r}")
+    value = self_defining_value(text[i : j + 1])
+    if value is None:
+        raise ExpressionError(f"bad self-defining term {text[i : j + 1]!r}")
+    return _Tok("NUM", str(value)), j + 1
+
+
+def _scan_attribute(text: str, i: int) -> tuple[_Tok, int]:
+    kind = text[i].upper()
+    if kind not in _SUPPORTED_ATTRIBUTES:
+        raise ExpressionError(f"{kind}' attribute is not supported")
+    if i + 2 < len(text) and text[i + 2] == "&":
+        m = _NAME_RE.match(text, i + 3)
+        if not m:
+            raise ExpressionError(f"bad attribute reference in {text!r}")
+        return _Tok("ATTR", m.group(0).upper(), kind), m.end()
+    raise ExpressionError(f"{kind}' of an ordinary symbol is not supported")
+
+
+def _scan_word_or_special(text: str, i: int) -> tuple[_Tok, int]:
+    c = text[i]
+    c_upper = c.upper()
+    has_quote = i + 1 < len(text) and text[i + 1] == "'"
+    # Self-defining term X'..' / B'..' / C'..'
+    if c_upper in "XBC" and has_quote:
+        return _scan_self_defining(text, i)
+    # Attribute reference K'&P / T'&P / N'&SYSLIST(...)
+    if c_upper in _ALL_ATTRIBUTES and has_quote:
+        return _scan_attribute(text, i)
+    m = _NAME_RE.match(text, i)
+    if m is None:
+        raise ExpressionError(f"unexpected {c!r} in {text!r}")
+    return _Tok("WORD", m.group(0).upper()), m.end()
+
+
 def _tokenize(text: str) -> list[_Tok]:
     toks: list[_Tok] = []
     i, n = 0, len(text)
@@ -145,88 +234,24 @@ def _tokenize(text: str) -> list[_Tok]:
             i += 1
             continue
         if c == "'":
-            j = i + 1
-            buf: list[str] = []
-            while j < n:
-                if text[j] == "'":
-                    if j + 1 < n and text[j + 1] == "'":
-                        buf.append("'")
-                        j += 2
-                        continue
-                    break
-                buf.append(text[j])
-                j += 1
-            if j >= n:
-                raise ExpressionError(f"unterminated string in {text!r}")
-            toks.append(_Tok("STR", "".join(buf)))
-            i = j + 1
-            continue
-        if c == "&":
-            m = _NAME_RE.match(text, i + 1)
-            if not m:
-                raise ExpressionError(f"bad variable symbol in {text!r}")
-            toks.append(_Tok("VAR", m.group(0).upper()))
-            i = m.end()
-            continue
-        if "0" <= c <= "9":
-            j = i
-            while j < n and "0" <= text[j] <= "9":
-                j += 1
-            if int(text[i:j]) > _SETA_MAX:
-                raise ExpressionError(f"decimal term {text[i:j]} is over {_SETA_MAX}")
-            toks.append(_Tok("NUM", text[i:j]))
-            i = j
-            continue
+            tok, i = _scan_string(text, i)
+            toks.append(tok)
+        elif c == "&":
+            tok, i = _scan_var(text, i)
+            toks.append(tok)
+        elif "0" <= c <= "9":
+            tok, i = _scan_decimal(text, i)
+            toks.append(tok)
         # str.isalpha() also takes "Ä" or "§" (a national code page's "@" / "#"),
         # which _NAME_RE does not.
-        if (c.isascii() and c.isalpha()) or c in "@#$_":
-            # Self-defining term X'..' / B'..' / C'..'
-            if c.upper() in "XBC" and i + 1 < n and text[i + 1] == "'":
-                j = text.find("'", i + 2)
-                while j != -1 and c.upper() == "C" and j + 1 < n and text[j + 1] == "'":
-                    j = text.find("'", j + 2)
-                if j == -1:
-                    raise ExpressionError(
-                        f"unterminated self-defining term in {text!r}"
-                    )
-                value = self_defining_value(text[i : j + 1])
-                if value is None:
-                    raise ExpressionError(f"bad self-defining term {text[i : j + 1]!r}")
-                toks.append(_Tok("NUM", str(value)))
-                i = j + 1
-                continue
-            # Attribute reference K'&P / T'&P / N'&SYSLIST(...)
-            if c.upper() in _ALL_ATTRIBUTES and i + 1 < n and text[i + 1] == "'":
-                kind = c.upper()
-                if kind not in _SUPPORTED_ATTRIBUTES:
-                    raise ExpressionError(f"{kind}' attribute is not supported")
-                if i + 2 < n and text[i + 2] == "&":
-                    m = _NAME_RE.match(text, i + 3)
-                    if not m:
-                        raise ExpressionError(f"bad attribute reference in {text!r}")
-                    toks.append(_Tok("ATTR", m.group(0).upper(), kind))
-                    i = m.end()
-                    continue
-                raise ExpressionError(f"{kind}' of an ordinary symbol is not supported")
-            m = _NAME_RE.match(text, i)
-            if m is None:
-                raise ExpressionError(f"unexpected {c!r} in {text!r}")
-            toks.append(_Tok("WORD", m.group(0).upper()))
-            i = m.end()
-            continue
-        if c in "+-*/":
-            toks.append(_Tok("OP", c))
-        elif c == "(":
-            toks.append(_Tok("LP", c))
-        elif c == ")":
-            toks.append(_Tok("RP", c))
-        elif c == ",":
-            toks.append(_Tok("COMMA", c))
-        elif c == ".":
-            toks.append(_Tok("DOT", c))
+        elif (c.isascii() and c.isalpha()) or c in "@#$_":
+            tok, i = _scan_word_or_special(text, i)
+            toks.append(tok)
+        elif (kind := _SINGLE_CHAR_TOKENS.get(c)) is not None:
+            toks.append(_Tok(kind, c))
+            i += 1
         else:
             raise ExpressionError(f"unexpected {c!r} in {text!r}")
-        i += 1
     return toks
 
 
@@ -518,23 +543,43 @@ class _Parser:
             subs = self.subscripts_for(tok.value)
             return self.env.attribute(tok.extra, tok.value, subs)
         if tok.kind == "LP":
-            saved = self._bare_arith
-            inner = self.expr()
+            return self._paren_primary()
+        raise ExpressionError(f"unexpected {tok.value!r}")
+
+    def _is_duplication_factor(self) -> bool:
+        """True when the current ``(`` closes right before a ``STR`` token."""
+        depth = 1
+        idx = self.pos
+        n = len(self.toks)
+        while idx < n:
+            kind = self.toks[idx].kind
+            if kind == "LP":
+                depth += 1
+            elif kind == "RP":
+                depth -= 1
+                if depth == 0:
+                    return idx + 1 < n and self.toks[idx + 1].kind == "STR"
+            idx += 1
+        return False
+
+    def _paren_primary(self) -> Value:
+        saved = self._bare_arith
+        if self._is_duplication_factor():
+            count_val = self.arithmetic_expr()
             self._bare_arith = saved
             self.expect("RP")
-            nxt = self.peek()
-            if nxt is not None and nxt.kind == "STR":
-                # Duplication factor: (3)'AB'
-                self.take()
-                text = self.substring(self.env.substitute(nxt.value))
-                count = max(0, to_int(inner))
-                if text and count > MAX_SETC_LENGTH // len(text):
-                    raise ExpressionError(_TOO_LONG)
-                return text * count
-            if isinstance(inner, str):
-                return self.substring(inner)
-            return inner
-        raise ExpressionError(f"unexpected {tok.value!r}")
+            nxt = self.take()
+            text = self.substring(self.env.substitute(nxt.value))
+            count = max(0, count_val)
+            if text and count > MAX_SETC_LENGTH // len(text):
+                raise ExpressionError(_TOO_LONG)
+            return text * count
+        inner = self.expr()
+        self._bare_arith = saved
+        self.expect("RP")
+        if isinstance(inner, str):
+            return self.substring(inner)
+        return inner
 
     def subscripts_for(self, name: str) -> list[int]:
         return self.subscripts()

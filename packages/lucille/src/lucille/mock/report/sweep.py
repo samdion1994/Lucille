@@ -104,14 +104,7 @@ def _bump(counts: dict[str, int], key: str, by: int = 1) -> None:
     counts[key] = counts.get(key, 0) + by
 
 
-def classify_output(label: str, exit_code: int, stdout: str) -> ProgramResult:
-    """Tally what one `lu mock generate` run printed. Blockers are
-    recorded only for a non-zero exit: a clean run can still print a
-    refusal-shaped line for a case it wrote on purpose (`--per-paragraph`
-    scaffolds are meant to be pruned)."""
-    result = ProgramResult(label=label, exit_code=exit_code)
-    lines = stdout.splitlines()
-
+def _tally_boundaries(lines: list[str], result: ProgramResult) -> None:
     in_boundary_block = False
     for line in lines:
         if _BOUNDARY_HEADER_RE.search(line):
@@ -125,9 +118,8 @@ def classify_output(label: str, exit_code: int, stdout: str) -> ProgramResult:
             nested_prefix, name = boundary_match.groups()
             _bump(result.boundaries, f"nested {name}" if nested_prefix else name)
 
-    if exit_code == 0:
-        return result
 
+def _tally_blockers(lines: list[str], stdout: str, result: ProgramResult) -> None:
     header_match = _PARSE_ERROR_HEADER_RE.search(stdout)
     if header_match:
         _bump(result.blockers, PARSE_ERROR, int(header_match.group(1)))
@@ -141,10 +133,22 @@ def classify_output(label: str, exit_code: int, stdout: str) -> ProgramResult:
             _bump(result.blockers, NO_TEST_CASE)
         elif _NO_SCENARIO in line:
             _bump(result.blockers, NO_SCENARIO)
-
     if not result.blockers:
         _bump(result.blockers, OTHER)
         result.detail = _first_message(lines)
+
+
+def classify_output(label: str, exit_code: int, stdout: str) -> ProgramResult:
+    """Tally what one `lu mock generate` run printed. Blockers are
+    recorded only for a non-zero exit: a clean run can still print a
+    refusal-shaped line for a case it wrote on purpose (`--per-paragraph`
+    scaffolds are meant to be pruned)."""
+    result = ProgramResult(label=label, exit_code=exit_code)
+    lines = stdout.splitlines()
+    _tally_boundaries(lines, result)
+    if exit_code == 0:
+        return result
+    _tally_blockers(lines, stdout, result)
     return result
 
 

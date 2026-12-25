@@ -6,7 +6,7 @@ Create, lint and list test files. Run these from `examples/mock/custprog`, which
 
 ## `lu mock`
 
-Shows the verbs of `lu mock`. Every verb has its own `--help`.
+Shows the main verbs of `lu mock` and names the others. Every verb has its own `--help`.
 
 ```bash
 lu mock --help
@@ -19,37 +19,22 @@ usage: lu mock <verb> [options]
 
 COBOL unit tests with mocked boundaries
 
-  setup      Check that GnuCOBOL is installed and say what to install when it is not (or, with Docker selected, bui...
-  init       One command from a COBOL program to a .cut file with real, golden-recorded assertions
-  suites     List which program each .cut suite tests (no Docker)
-  affected   Run the suites a change to programs or copybooks can break
-  generate   Scaffold a starter .cut file from a COBOL program
-  fixtures   Print a FixtureBundle (scenarios, mock data, expectations) as JSON for editor integrations
-  run        Splice, compile, run, and assert a COBOL program against a .cut file
-  debug      Start an interactive Debug Adapter Protocol session for a single test case (breakpoints, stepping, varia...
-  lint       Run every static refusal check on a program + .cut pair without Docker (fast, editor/CI friendly)
-  mutate     Mutation-test a program against its .cut suite: mutate statements one at a time and report which mutants...
-  collect    List a .cut file's suite and test cases (names, line numbers, tags) without running anything
-  explain    Print the catalogued explanation for a refusal code
-  dashboard  Serve a local web page showing whether Docker and the GnuCOBOL toolchain are up (read-only; does not bui...
-  doctor     Terminal-native readiness report (Docker/GnuCOBOL toolchain, lu cobol, config file) -- read-only, nev...
-  report     Write one HTML (and optional JSON) report for a program and its .cut suite: every analysis step, a verif...
-  journal    Append one assistant step to a suite's journal for 'lu mock report'
-  clean      Remove the reports and saved run/mutation results lu mock wrote (the .lucille/ folders); journals are k...
-  runner     Claim LegacyLens change-impact oracle jobs, run each load module's suites with --record-baseline / --bas...
-  job        Run a whole JCL job end to end: COBOL steps on real files, IEFBR14/IEBGENER/SORT emulated, COND/IF on th...
-  app        Map a whole batch application (every job, program and outside dataset, in run order, with every mock in ...
-  datasets   Write every dataset a COBOL program or JCL job reads, records built from the copybooks that map each file
-  screens    Run a .screens scenario: a user session at a CICS terminal, turn by turn, against the real compiled programs
-  export     Write the instrumented COBOL source to a file, adjusted for a real fixed-format COBOL compile (e.g. z/OS...
-  skills     Manage the packaged agent skills (Claude Code, GitHub Copilot)
+  setup    Check GnuCOBOL is ready (--check only reports)
+  init     Write a first .cut test suite for a program
+  run      Compile and run a program's .cut suites
+  report   One HTML report: results, coverage, mutation score
+  app      Map a batch application's jobs and run it end to end
+  screens  Run a CICS or IMS terminal session, screen by screen
+
+More: generate, lint, suites, affected, mutate, job, datasets, carve,
+  dependencies, explain, export, clean, skills, dashboard.
 
 Run `lu mock <verb> --help` for a verb's flags.
 ```
 
 ## `lu mock init`
 
-Writes a starter test file (`.cut`) for a program, with one test case per branch it can reach.
+Writes a starter test file (`.cut`) for a program with generated data and recorded expected values (one happy-path case by default; pass `--scenarios branches` for one case per reachable branch arm, or `--scenarios all`).
 
 ```bash
 cd examples/mock/raterte
@@ -105,9 +90,15 @@ map fields the program fills, the text of a `SEND TEXT`, the COMMAREA it
 passes on, and the next transaction or program when a data item names it.
 The values are the ones the first run left in the program's storage after
 the turn, labelled `CHARACTERIZATION`: they pin what the program does, not
-what it should do. A map field that still holds LOW-VALUES is skipped with
-the reason. Each test is one program for one turn; following a chain of
-screens (XCTL, RETURN TRANSID) is not part of this.
+what it should do. A map field the program left empty is checked as
+`EXPECT CRDSEL2O TO BE LOW-VALUES`. The mocked `RECEIVE MAP` types only into
+the fields the program reads and leaves the rest LOW-VALUES, as CICS does
+for a field the user did not change. Each test is one program for one turn;
+following a chain of screens (XCTL, RETURN TRANSID) is `lu mock screens`.
+
+With `--scenarios branches`, a case whose generated data does not reach the
+arm it is named for gets its reach check turned into a `*> NOTE:` while
+recording, and `init` still finishes: the recorded suite passes.
 
 ## `lu mock generate`
 
@@ -125,7 +116,7 @@ lu mock generate: wrote 1 test case(s) -> GEN.cut
 lu mock generate: data-driven from a fixture bundle (seed=1)
 ```
 
-`--real FILE.cbl` keeps a called program real and `--real-file FILE` keeps one sequential file real (repeat either); everything else stays mocked. `lu mock dependencies` lists what can be kept real:
+`--real FILE.cbl` keeps a called program real and `--real-file FILE` keeps a sequential or indexed file real (repeat either; relative files stay mocked); everything else stays mocked. `lu mock dependencies` lists what can be kept real:
 
 ```bash
 cd examples/mock/invupdt
@@ -235,7 +226,7 @@ lu mock dependencies INVUPDT.cbl
 
 ```text
 INVUPDT (INVUPDT.cbl): 5 dependencies
-  call:MQPUT               CALL MQPUT (MQ) [line 67] -- mocked: MQPUT is an MQ entry point: the test run has no queue manager
+  call:MQPUT               CALL MQPUT (MQ) [line 67] -- mocked: an MQ entry point is always mocked: the test run has no queue manager
   file:INV-FILE            FILE INV-FILE LINE SEQUENTIAL: OPEN INPUT, CLOSE, READ [lines 36, 41, 44] -- real with --real-file INV-FILE (together with RPT-FILE)
   file:RPT-FILE            FILE RPT-FILE LINE SEQUENTIAL: OPEN OUTPUT, CLOSE, WRITE [lines 36, 41, 54] -- real with --real-file RPT-FILE (together with INV-FILE)
   sql:57                   SQL UPDATE INVENTORY [line 57] -- mocked: EXEC SQL is always mocked: the test run has no DB2
@@ -245,6 +236,7 @@ generate with every dependency that can be real kept real
 ```
 
 On a map served by `lu floorplan serve`, in Developer mode, a COBOL program's details have a "Unit test with mocks" section that shows the same list with a Mock / Real switch per dependency and writes the suite.
+
 ## `lu mock suites`
 
 Lists the test suites (`.cut` files) found in the project and the program each one tests.
@@ -314,7 +306,7 @@ lu mock fixtures CUSTPROG.cbl --seed 1 --copybook-path copybooks
 
 ## `lu mock export`
 
-Writes a copy of the program that compiles on the mainframe, with the test harness taken out.
+Writes the instrumented program (with its test harness and mocks spliced in), adjusted for a fixed-format mainframe (z/OS) compile instead of GnuCOBOL-only.
 
 ```bash
 cd examples/mock/custprog

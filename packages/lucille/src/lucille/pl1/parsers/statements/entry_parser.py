@@ -42,6 +42,7 @@ class EntryStatementParser:
 
         pos += 3  # past NAME : ENTRY
         params, pos = parse_paren_list(tokens, pos)
+        pos = _skip_to_statement_end(tokens, pos)
         raw = raw_between(source, name_tok.offset, tokens, pos) if self.keep_raw else ""
 
         return (
@@ -84,6 +85,7 @@ class EntryStatementParser:
         pos += 1
 
         params, pos = parse_paren_list(tokens, pos)
+        pos = _skip_to_statement_end(tokens, pos)
         raw = (
             raw_between(source, entry_tok.offset, tokens, pos) if self.keep_raw else ""
         )
@@ -97,3 +99,13 @@ class EntryStatementParser:
             ),
             pos,
         )
+
+
+def _skip_to_statement_end(tokens: list[Token], pos: int) -> int:
+    """Advance past ENTRY header options (RETURNS/OPTIONS/...) to ``;`` or EOF."""
+    while pos < len(tokens) and tokens[pos].type not in (
+        TokenType.SEMICOLON,
+        TokenType.EOF,
+    ):
+        pos += 1
+    return pos

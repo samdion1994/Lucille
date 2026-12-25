@@ -148,6 +148,77 @@ def _placeholder_body_for(
     return list(_PLACEHOLDER_BODIES.get(category, []))
 
 
+def _call_directive_for(
+    site: BoundarySite, context: ProgramContext | None
+) -> tuple[str, list[str]] | None:
+    if not site.keys:
+        # a static CALL whose literal never parsed: emitting
+        # `MOCK CALL ""` would be rejected at parse time (empty key),
+        # so skip it like the file-op/ACCEPT branches do; run's
+        # refusal gate will name the unmocked site.
+        return None
+    key = site.keys[0]
+    if '"' in key:
+        # The .cut grammar cannot represent a quote inside a quoted
+        # key, and _quote_safe's substitution is no fix for a KEY --
+        # the directive would silently stop matching its site. Skip
+        # it like an unparsed key: run's refusal gate names the
+        # unmocked site loudly (2026-08-12 audit Finding 20).
+        return None
+    keyword = "MQ" if site.is_mq else "CALL"
+    # A bundle-less MQI placeholder answers the call's own CompCode and
+    # Reason (its last two USING arguments), as the data-driven path
+    # does: RETURN-CODE alone left a program's `IF WS-COMPCODE = 0`
+    # test reading whatever the field held before the call.
+    body = _dli_success_reply(
+        _mq_success_reply(_placeholder_body_for(MockCategory.CALL, key), site),
+        site,
+        context,
+    ) + _call_loop_end_lines(site, context, None)
+    return (
+        f'MOCK {keyword} "{key}"',
+        _with_captures(MockCategory.CALL, key, body, context),
+    )
+
+
+def _accept_directive_for(
+    site: BoundarySite, context: ProgramContext | None
+) -> tuple[str, list[str]] | None:
+    if not site.keys:
+        return None
+    key = site.keys[0]
+    end_lines = _accept_loop_end_lines(site, context, None)
+    body = _placeholder_body_for(MockCategory.ACCEPT, key, site)
+    if end_lines and not end_lines[0].startswith("*>"):
+        body = end_lines  # the sentinel replaces the placeholder value
+    else:
+        body = body + end_lines
+    return f"MOCK ACCEPT {key}", body
+
+
+def _exec_directive_for(
+    category: MockCategory,
+    site: BoundarySite,
+    surface: MockSurface,
+    context: ProgramContext | None,
+) -> tuple[str, list[str]] | None:
+    # SQL / CICS / DLI: shortest word-prefix of this site's normalized text
+    # that is unique among the program's sites of the same category, so the
+    # scaffold never generates an AMBIGUOUS_MOCK pair.
+    prefix = _unique_prefix(site, surface)
+    if '"' in prefix:
+        # Same unrepresentable-quote skip as the CALL branch above: an
+        # EXEC statement whose unique prefix runs into a string literal
+        # containing a double quote cannot be written as a quoted key.
+        return None
+    body = _placeholder_body_for(category, prefix)
+    if category is MockCategory.DLI:
+        body = body + _dli_loop_end_lines(site, context, None)
+    if category is MockCategory.CICS:
+        body = body + _cics_loop_end_lines(site, context, None)
+    return f'MOCK {category.value} "{prefix}"', body
+
+
 def _directive_for(
     site: BoundarySite,
     surface: MockSurface,
@@ -160,31 +231,7 @@ def _directive_for(
         return None
 
     if category is MockCategory.CALL:
-        if not site.keys:
-            # a static CALL whose literal never parsed: emitting
-            # `MOCK CALL ""` would be rejected at parse time (empty key),
-            # so skip it like the file-op/ACCEPT branches do; run's
-            # refusal gate will name the unmocked site.
-            return None
-        key = site.keys[0]
-        if '"' in key:
-            # The .cut grammar cannot represent a quote inside a quoted
-            # key, and _quote_safe's substitution is no fix for a KEY --
-            # the directive would silently stop matching its site. Skip
-            # it like an unparsed key: run's refusal gate names the
-            # unmocked site loudly (2026-08-12 audit Finding 20).
-            return None
-        keyword = "MQ" if site.is_mq else "CALL"
-        # A bundle-less MQI placeholder answers the call's own CompCode and
-        # Reason (its last two USING arguments), as the data-driven path
-        # does: RETURN-CODE alone left a program's `IF WS-COMPCODE = 0`
-        # test reading whatever the field held before the call.
-        body = _dli_success_reply(
-            _mq_success_reply(_placeholder_body_for(category, key), site),
-            site,
-            context,
-        ) + _call_loop_end_lines(site, context, None)
-        return f'MOCK {keyword} "{key}"', _with_captures(category, key, body, context)
+        return _call_directive_for(site, context)
 
     if category is MockCategory.DYNCALL:
         # bare key = dynamic CALL through this identifier; quoting it would
@@ -202,16 +249,7 @@ def _directive_for(
         ) + _end_of_file_placeholder(site, context, file_status_fields)
 
     if category is MockCategory.ACCEPT:
-        if not site.keys:
-            return None
-        key = site.keys[0]
-        end_lines = _accept_loop_end_lines(site, context, None)
-        body = _placeholder_body_for(category, key, site)
-        if end_lines and not end_lines[0].startswith("*>"):
-            body = end_lines  # the sentinel replaces the placeholder value
-        else:
-            body = body + end_lines
-        return f"MOCK ACCEPT {key}", body
+        return _accept_directive_for(site, context)
 
     if category in REPORT_WRITER_CATEGORIES:
         # INITIATE/GENERATE/TERMINATE: bare report name, empty body (the
@@ -221,18 +259,4 @@ def _directive_for(
         key = site.keys[0]
         return f"MOCK {category.value} {key}", _placeholder_body_for(category, key)
 
-    # SQL / CICS / DLI: shortest word-prefix of this site's normalized text
-    # that is unique among the program's sites of the same category, so the
-    # scaffold never generates an AMBIGUOUS_MOCK pair.
-    prefix = _unique_prefix(site, surface)
-    if '"' in prefix:
-        # Same unrepresentable-quote skip as the CALL branch above: an
-        # EXEC statement whose unique prefix runs into a string literal
-        # containing a double quote cannot be written as a quoted key.
-        return None
-    body = _placeholder_body_for(category, prefix)
-    if category is MockCategory.DLI:
-        body = body + _dli_loop_end_lines(site, context, None)
-    if category is MockCategory.CICS:
-        body = body + _cics_loop_end_lines(site, context, None)
-    return f'MOCK {category.value} "{prefix}"', body
+    return _exec_directive_for(category, site, surface, context)

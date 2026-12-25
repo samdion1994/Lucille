@@ -359,7 +359,98 @@ class ComplexityAnalyzer:
         return fan_in, fan_out
 
     @staticmethod
-    def _analyze_paragraph(para: CobolParagraph) -> tuple[int, int, int]:
+    def _evaluate_bool_ops(node: EvaluateStatement) -> int:
+        # ``EVALUATE TRUE WHEN A = 1 AND B = 2`` keeps its condition
+        # as raw text on the selector, never as a LogicalExpression
+        # the child walk below could count.
+        total = 0
+        for when_clause in node.when_clauses:
+            for selector in when_clause.selectors:
+                if isinstance(selector, dict) and selector.get("type") == "Condition":
+                    total += _text_bool_ops(selector.get("text"))
+        return total
+
+    @classmethod
+    def _score_node(cls, node: Any, depth: int, counts: dict[str, int]) -> int:
+        if isinstance(node, IfStatement):
+            counts["decisions"] += 1
+            counts["max_depth"] = max(counts["max_depth"], depth + 1)
+            return depth + 1
+        if isinstance(node, EvaluateStatement):
+            counts["decisions"] += len(node.when_clauses)
+            counts["max_depth"] = max(counts["max_depth"], depth + 1)
+            counts["bool_ops"] += cls._evaluate_bool_ops(node)
+            return depth + 1
+        if isinstance(node, SearchStatement):
+            counts["decisions"] += len(node.when_clauses)
+            counts["max_depth"] = max(counts["max_depth"], depth + 1)
+            # SEARCH WHEN conditions are raw text too.
+            for search_clause in node.when_clauses:
+                counts["bool_ops"] += _text_bool_ops(search_clause.get("condition"))
+            return depth + 1
+        if (
+            isinstance(node, PerformStatement)
+            and node.perform_type in _LOOP_PERFORM_TYPES
+        ):
+            # Each AFTER phrase is a loop nested inside the previous one,
+            # with its own UNTIL test: score it as the nested inline
+            # PERFORM VARYING it is equivalent to (#514).
+            loops = 1 + len(node.after_clauses or ())
+            counts["decisions"] += loops
+            counts["max_depth"] = max(counts["max_depth"], depth + loops)
+            return depth + loops
+        if isinstance(node, GoStatement) and node.depending_on_variable:
+            # A computed GO TO is an N-way branch (plus fall-through when
+            # the variable is out of range): one decision per target, the
+            # same count a WHEN-per-target EVALUATE gets. GO TO opens no
+            # block, so nesting depth is unchanged.
+            counts["decisions"] += len(node.target_paragraphs)
+        elif isinstance(node, LogicalExpression) and (
+            str(node.operator).upper() in ("AND", "OR")
+        ):
+            # A unary NOT adds no path; only AND/OR do.
+            counts["bool_ops"] += 1
+        return depth
+
+    @classmethod
+    def _walk_handler_clauses(
+        cls,
+        node: CobolStatement,
+        child_depth: int,
+        visited: set[int],
+        counts: dict[str, int],
+    ) -> None:
+        for pair in HANDLER_CLAUSE_PAIRS:
+            clauses = [getattr(node, attr, None) for attr in pair]
+            if not any(clauses):
+                continue
+            # SEARCH's not-found path exists with or without an
+            # AT END body; its WHENs are already counted above.
+            if not isinstance(node, SearchStatement):
+                counts["decisions"] += 1
+            for clause in clauses:
+                for stmt in clause or ():
+                    cls._walk_node(stmt, child_depth, visited, counts)
+
+    @classmethod
+    def _walk_node(
+        cls,
+        node: Any,
+        depth: int,
+        visited: set[int],
+        counts: dict[str, int],
+    ) -> None:
+        if not hasattr(node, "node_type") or id(node) in visited:
+            return
+        visited.add(id(node))
+        child_depth = cls._score_node(node, depth, counts)
+        if isinstance(node, CobolStatement):
+            cls._walk_handler_clauses(node, child_depth, visited, counts)
+        for child in getattr(node, "children", []):
+            cls._walk_node(child, child_depth, visited, counts)
+
+    @classmethod
+    def _analyze_paragraph(cls, para: CobolParagraph) -> tuple[int, int, int]:
         """Walk one paragraph's statement tree.
 
         Returns ``(decision_points, extra_boolean_operators, max_nesting_depth)``.
@@ -372,80 +463,6 @@ class ComplexityAnalyzer:
         """
         visited: set[int] = set()
         counts = {"decisions": 0, "bool_ops": 0, "max_depth": 0}
-
-        def walk(node: Any, depth: int) -> None:
-            if not hasattr(node, "node_type"):
-                return
-            if id(node) in visited:
-                return
-            visited.add(id(node))
-
-            child_depth = depth
-            if isinstance(node, IfStatement):
-                counts["decisions"] += 1
-                counts["max_depth"] = max(counts["max_depth"], depth + 1)
-                child_depth = depth + 1
-            elif isinstance(node, EvaluateStatement):
-                counts["decisions"] += len(node.when_clauses)
-                counts["max_depth"] = max(counts["max_depth"], depth + 1)
-                child_depth = depth + 1
-                # ``EVALUATE TRUE WHEN A = 1 AND B = 2`` keeps its condition
-                # as raw text on the selector, never as a LogicalExpression
-                # the child walk below could count.
-                for when_clause in node.when_clauses:
-                    for selector in when_clause.selectors:
-                        if (
-                            isinstance(selector, dict)
-                            and selector.get("type") == "Condition"
-                        ):
-                            counts["bool_ops"] += _text_bool_ops(selector.get("text"))
-            elif isinstance(node, SearchStatement):
-                counts["decisions"] += len(node.when_clauses)
-                counts["max_depth"] = max(counts["max_depth"], depth + 1)
-                child_depth = depth + 1
-                # SEARCH WHEN conditions are raw text too.
-                for search_clause in node.when_clauses:
-                    counts["bool_ops"] += _text_bool_ops(search_clause.get("condition"))
-            elif (
-                isinstance(node, PerformStatement)
-                and node.perform_type in _LOOP_PERFORM_TYPES
-            ):
-                # Each AFTER phrase is a loop nested inside the previous one,
-                # with its own UNTIL test: score it as the nested inline
-                # PERFORM VARYING it is equivalent to (#514).
-                loops = 1 + len(node.after_clauses or ())
-                counts["decisions"] += loops
-                counts["max_depth"] = max(counts["max_depth"], depth + loops)
-                child_depth = depth + loops
-            elif isinstance(node, GoStatement) and node.depending_on_variable:
-                # A computed GO TO is an N-way branch (plus fall-through when
-                # the variable is out of range): one decision per target, the
-                # same count a WHEN-per-target EVALUATE gets. GO TO opens no
-                # block, so nesting depth is unchanged.
-                counts["decisions"] += len(node.target_paragraphs)
-            elif isinstance(node, LogicalExpression) and (
-                str(node.operator).upper() in ("AND", "OR")
-            ):
-                # A unary NOT adds no path; only AND/OR do.
-                counts["bool_ops"] += 1
-
-            if isinstance(node, CobolStatement):
-                for pair in HANDLER_CLAUSE_PAIRS:
-                    clauses = [getattr(node, attr, None) for attr in pair]
-                    if not any(clauses):
-                        continue
-                    # SEARCH's not-found path exists with or without an
-                    # AT END body; its WHENs are already counted above.
-                    if not isinstance(node, SearchStatement):
-                        counts["decisions"] += 1
-                    for clause in clauses:
-                        for stmt in clause or ():
-                            walk(stmt, child_depth)
-
-            for child in getattr(node, "children", []):
-                walk(child, child_depth)
-
         for stmt in para.statements:
-            walk(stmt, 0)
-
+            cls._walk_node(stmt, 0, visited, counts)
         return counts["decisions"], counts["bool_ops"], counts["max_depth"]

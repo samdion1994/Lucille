@@ -225,6 +225,49 @@ class SetStatementParser(IStatementParser):
             skip_whitespace(token_stream)
         return targets, False, address_of
 
+    @staticmethod
+    def _consume_optional_set_value(token_stream: ITokenStream) -> str | None:
+        """Consume a SET value operand if the next token is not a period."""
+        tok = token_stream.peek()
+        if tok and tok.type != TokenType.PERIOD:
+            return _consume_set_value(token_stream)
+        return None
+
+    def _parse_to_action(
+        self, token_stream: ITokenStream
+    ) -> tuple[str, str | None, bool]:
+        """Parse the operand after ``TO`` in a SET statement."""
+        token_stream.consume()
+        skip_whitespace(token_stream)
+        v = token_stream.peek()
+        if not v:
+            return ("TO", None, False)
+        vv = _val(v)
+        if vv in ("TRUE", "FALSE"):
+            token_stream.consume()
+            return (vv, None, False)
+        if vv == "ADDRESS":
+            # SET pointer-var TO ADDRESS OF identifier -- ADDRESS OF
+            # is a prefix on the *value* here (mirrors the target-side
+            # ADDRESS OF handling in the target-collection loop above).
+            token_stream.consume()
+            skip_whitespace(token_stream)
+            of_token = token_stream.peek()
+            if of_token and _val(of_token) == "OF":
+                token_stream.consume()
+                skip_whitespace(token_stream)
+            return ("TO", self._consume_optional_set_value(token_stream), True)
+        if vv == "ENTRY":
+            # SET procedure-pointer TO ENTRY literal|identifier. The
+            # value recorded is the entry name; ``value_is_entry``
+            # metadata marks the form (previously the literal was
+            # dropped as an unparsed trailing token).
+            token_stream.consume()
+            skip_whitespace(token_stream)
+            self._entry_form = True
+            return ("TO", self._consume_optional_set_value(token_stream), False)
+        return ("TO", self._consume_optional_set_value(token_stream), False)
+
     def _parse_action(
         self,
         token_stream: ITokenStream,
@@ -241,47 +284,7 @@ class SetStatementParser(IStatementParser):
 
         val = _val(token)
         if val == "TO":
-            token_stream.consume()
-            skip_whitespace(token_stream)
-            v = token_stream.peek()
-            if not v:
-                return ("TO", None, False)
-            vv = _val(v)
-            if vv == "TRUE":
-                token_stream.consume()
-                return ("TRUE", None, False)
-            if vv == "FALSE":
-                token_stream.consume()
-                return ("FALSE", None, False)
-            if vv == "ADDRESS":
-                # SET pointer-var TO ADDRESS OF identifier -- ADDRESS OF
-                # is a prefix on the *value* here (mirrors the target-side
-                # ADDRESS OF handling in the target-collection loop above).
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                of_token = token_stream.peek()
-                if of_token and _val(of_token) == "OF":
-                    token_stream.consume()
-                    skip_whitespace(token_stream)
-                v2 = token_stream.peek()
-                if v2 and v2.type != TokenType.PERIOD:
-                    return ("TO", _consume_set_value(token_stream), True)
-                return ("TO", None, True)
-            if vv == "ENTRY":
-                # SET procedure-pointer TO ENTRY literal|identifier. The
-                # value recorded is the entry name; ``value_is_entry``
-                # metadata marks the form (previously the literal was
-                # dropped as an unparsed trailing token).
-                token_stream.consume()
-                skip_whitespace(token_stream)
-                self._entry_form = True
-                v2 = token_stream.peek()
-                if v2 and v2.type != TokenType.PERIOD:
-                    return ("TO", _consume_set_value(token_stream), False)
-                return ("TO", None, False)
-            if v.type != TokenType.PERIOD:
-                return ("TO", _consume_set_value(token_stream), False)
-            return ("TO", None, False)
+            return self._parse_to_action(token_stream)
         if val in ("UP", "DOWN"):
             token_stream.consume()
             skip_whitespace(token_stream)
@@ -290,10 +293,7 @@ class SetStatementParser(IStatementParser):
                 token_stream.consume()
                 skip_whitespace(token_stream)
             set_type = "UP_BY" if val == "UP" else "DOWN_BY"
-            v = token_stream.peek()
-            if v and v.type != TokenType.PERIOD:
-                return (set_type, _consume_set_value(token_stream), False)
-            return (set_type, None, False)
+            return (set_type, self._consume_optional_set_value(token_stream), False)
         return None
 
     @staticmethod

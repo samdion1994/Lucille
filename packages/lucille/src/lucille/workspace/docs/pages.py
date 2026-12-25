@@ -23,6 +23,7 @@ the source's hash, so a page changes only when what it says does.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable
 from typing import Any
 
@@ -97,7 +98,7 @@ def _lines_of(links: list[Link]) -> str:
 
 
 def _purpose(book: Book, member: Member) -> str:
-    if book.root is None:
+    if book.root is None or member.synthetic:
         return ""
     return purpose(book.root, member.path, member.language, member.name)
 
@@ -128,6 +129,37 @@ def _warnings(book: Book, member: Member) -> list[str]:
     return [*lines, ""] if lines else []
 
 
+_MD_BLOCK_START = re.compile(r"^([#\-*+_=~`]|\d+[.)](?=\s))")
+
+
+def _safe_ai_prose(text: str) -> str:
+    """Escape raw HTML and leading Markdown block syntax in AI-generated prose."""
+    clean = " ".join(text.split())
+    clean = clean.replace("<", "&lt;").replace(">", "&gt;")
+    clean = clean.replace("```", "\\`\\`\\`").replace("~~~", "\\~\\~\\~")
+    return _MD_BLOCK_START.sub(r"\\\1", clean)
+
+
+def _ai_label(engine: str, model: str | None) -> str:
+    raw = f"{engine} / {model}" if model else engine
+    return " ".join(raw.replace("`", "").split())
+
+
+def _ai_overview(book: Book, member: Member) -> list[str]:
+    found = book.enrichments.get(member.id)
+    if found is None or not found.summary:
+        return []
+    who = _ai_label(found.engine, found.model)
+    return [
+        "## Plain-language overview",
+        "",
+        f"> *AI-generated from scanned facts (`{who}`, content `{member.sha[:12]}`).*",
+        "",
+        _safe_ai_prose(found.summary),
+        "",
+    ]
+
+
 def _head(book: Book, member: Member, what: str) -> list[str]:
     lines = [MARKER, "", f"# {member.name}", "", f"*{what} · `{member.path}`*", ""]
     said = _purpose(book, member)
@@ -136,7 +168,8 @@ def _head(book: Book, member: Member, what: str) -> list[str]:
     summary = _summary(book, member)
     if summary:
         lines += [summary, ""]
-    return lines + _warnings(book, member)
+    lines += _warnings(book, member)
+    return lines + _ai_overview(book, member)
 
 
 def _foot(book: Book, member: Member) -> list[str]:
@@ -170,7 +203,7 @@ def _direct_starts(book: Book, member: Member) -> tuple[list[str], set[object]]:
     files of the jobs, the names of the transactions)."""
     lines: list[str] = []
     named: set[object] = set()
-    runs = [link for link in book.into[member.id] if link.type == "executes"]
+    runs = [link for link in book.into.get(member.id, ()) if link.type == "executes"]
     for group in _grouped(runs, lambda r: (r.source, r.source_kind, r.source_name)):
         link = group[0]
         starter = book.members[link.source]
@@ -184,19 +217,19 @@ def _direct_starts(book: Book, member: Member) -> tuple[list[str], set[object]]:
         named.add(link.source)
         steps = sorted({str(r.detail["step"]) for r in group if r.detail.get("step")})
         where = f", step {', '.join(_code(s) for s in steps)}" if steps else ""
-        label = _ref(book, member.page, starter.id, starter.name)
+        label = _ref(book, member.page, starter.id, link.source_name or starter.name)
         lines.append(f"- Run by {starter.kind} {label}{where}")
     return lines, named
 
 
 def _started(book: Book, member: Member) -> list[str]:
     lines, named = _direct_starts(book, member)
-    for entry in book.entries_of[member.id]:
+    for entry in book.entries_of.get(member.id, ()):
         kind = _ENTRY_KIND.get(entry.kind, entry.kind)
         lines.append(f"- It is an entry point itself ({kind} {_code(entry.name)})")
     reached = [
         entry
-        for entry in book.reached_by[member.id]
+        for entry in book.reached_by.get(member.id, ())
         if entry.file_id not in named | {member.id} and entry.name not in named
     ]
     by_kind: dict[str, list[str]] = {}
@@ -221,7 +254,7 @@ def _how_called(link: Link) -> str:
 
 
 def _calls(book: Book, member: Member) -> list[str]:
-    calls = [link for link in book.out[member.id] if link.type == "calls"]
+    calls = [link for link in book.out.get(member.id, ()) if link.type == "calls"]
     rows = [
         (_target(book, member.page, group[0]), _how_called(group[0]), _lines_of(group))
         for group in _grouped(
@@ -234,7 +267,7 @@ def _calls(book: Book, member: Member) -> list[str]:
 
 
 def _called_by(book: Book, member: Member) -> list[str]:
-    callers = [link for link in book.into[member.id] if link.type == "calls"]
+    callers = [link for link in book.into.get(member.id, ()) if link.type == "calls"]
     rows = []
     for group in _grouped(callers, lambda link: (link.source, _how_called(link))):
         source = book.members[group[0].source]
@@ -258,7 +291,7 @@ def _screens(book: Book, member: Member) -> list[str]:
     it starts next (the scan's ``sends_map``, ``receives_map`` and
     ``starts_transaction`` rows)."""
     out: list[str] = []
-    maps = [link for link in book.out[member.id] if link.type in _SCREEN_HOW]
+    maps = [link for link in book.out.get(member.id, ()) if link.type in _SCREEN_HOW]
     rows = [
         (
             _target(book, member.page, link),
@@ -270,7 +303,9 @@ def _screens(book: Book, member: Member) -> list[str]:
     ]
     if rows:
         out += ["## Screens", "", *_table(("Mapset", "Maps", "How", "Lines"), rows)]
-    starts = [link for link in book.out[member.id] if link.type == "starts_transaction"]
+    starts = [
+        link for link in book.out.get(member.id, ()) if link.type == "starts_transaction"
+    ]
     nxt = [
         (
             _target(book, member.page, link),
@@ -299,7 +334,7 @@ def _copybooks(book: Book, member: Member) -> list[str]:
     rows = []
     includes = [
         link
-        for link in book.out[member.id]
+        for link in book.out.get(member.id, ())
         if link.type == "includes" and link.target_kind == "copybook"
     ]
     for group in _grouped(includes, lambda link: (link.target, link.target_id)):
@@ -327,7 +362,7 @@ def _data_detail(link: Link) -> str:
 
 def _data(book: Book, member: Member) -> list[str]:
     used: dict[tuple[str, str], tuple[list[str], list[str]]] = {}
-    for link in book.out[member.id]:
+    for link in book.out.get(member.id, ()):
         use = data_use(link)
         if use is None:
             continue
@@ -349,14 +384,32 @@ def _data(book: Book, member: Member) -> list[str]:
 
 
 def _rules(book: Book, member: Member) -> list[str]:
-    rows = []
-    for rule in book.rules[member.id]:
+    enrichment = book.enrichments.get(member.id)
+    plain_rules = enrichment.rules if enrichment is not None else {}
+    rows: list[tuple[object, ...]] = []
+    for idx, rule in enumerate(book.rules.get(member.id, ())):
         where = rule["paragraph"]
         if rule["copybook"]:
             where = f"{where} (copybook {rule['copybook']})".strip()
-        rows.append((rule["text"], rule["kind"], rule["line"] or "", where))
+        if plain_rules:
+            rows.append(
+                (
+                    rule["text"],
+                    _safe_ai_prose(plain_rules.get(idx, "")),
+                    rule["kind"],
+                    rule["line"] or "",
+                    where,
+                )
+            )
+        else:
+            rows.append((rule["text"], rule["kind"], rule["line"] or "", where))
     if not rows:
         return []
+    if plain_rules and enrichment is not None:
+        enriched_head = ("Rule", "Plain English", "Kind", "Line", "Where")
+        who = _ai_label(enrichment.engine, enrichment.model)
+        note = f"*Plain-language descriptions generated by AI (`{who}`) from the scanned rules.*"
+        return ["## Business rules", "", *_table(enriched_head, rows), note, ""]
     head = ("Rule", "Kind", "Line", "Where")
     return ["## Business rules", "", *_table(head, rows)]
 
@@ -486,7 +539,7 @@ def _step_data(book: Book, member: Member) -> list[str]:
     rows = []
     steps = book.steps(member.id)
     order = {run.detail.get("step"): at for at, run in enumerate(steps)}
-    links = [link for link in book.out[member.id] if is_step_data(link)]
+    links = [link for link in book.out.get(member.id, ()) if is_step_data(link)]
     # Job-level DDs first, then each step's in the order the steps run.
     last = len(steps)
 
@@ -513,7 +566,7 @@ def _step_data(book: Book, member: Member) -> list[str]:
 def _procs(book: Book, member: Member) -> list[str]:
     procs = [
         link
-        for link in book.out[member.id]
+        for link in book.out.get(member.id, ())
         if link.type == "includes" and link.target_kind in ("proc", "include")
     ]
     names = []
@@ -528,7 +581,7 @@ def _procs(book: Book, member: Member) -> list[str]:
 def _defines(book: Book, member: Member) -> list[str]:
     rows = [
         (_code(link.source_name), _target(book, member.page, link), link.line or "")
-        for link in book.out[member.id]
+        for link in book.out.get(member.id, ())
         if link.type == "executes" and link.source_kind == "transaction"
     ]
     if not rows:
@@ -551,8 +604,12 @@ def job_page(book: Book, member: Member) -> str:
 
 def _line_for(book: Book, member: Member) -> str:
     """What the index says a member is for: its header comment, else its
-    stored summary."""
-    return _purpose(book, member) or _summary(book, member)
+    stored summary, else its AI-enriched overview when ``--enrich`` ran."""
+    base = _purpose(book, member) or _summary(book, member)
+    if base:
+        return base
+    enrichment = book.enrichments.get(member.id)
+    return _safe_ai_prose(enrichment.summary) if enrichment is not None else ""
 
 
 def _not_whole(book: Book) -> list[str]:
@@ -560,7 +617,7 @@ def _not_whole(book: Book) -> list[str]:
     copybook is one line, not one per program including it."""
     reasons: dict[str, list[str]] = {}
     for member in sorted(book.members.values(), key=lambda m: m.path):
-        if member.status != "ok":
+        if member.status != "ok" and not member.synthetic:
             why = f"{member.status}: {member.error}" if member.error else member.status
             reasons.setdefault(why, []).append(_code(member.path))
     lines = [
@@ -662,10 +719,11 @@ def _contents(book: Book) -> list[str]:
 def _scanned(book: Book) -> str:
     programs, jobs = book.paged("programs"), book.paged("jobs")
     where = f" of `{book.root.name}`" if book.root is not None else ""
-    partial = sum(member.status != "ok" for member in book.members.values())
+    real_files = [member for member in book.members.values() if not member.synthetic]
+    partial = sum(member.status != "ok" for member in real_files)
     text = (
         f"{_count(len(programs), 'program')} and {_count(len(jobs), 'job')}{where}, "
-        f"from {_count(len(book.members), 'file')} scanned "
+        f"from {_count(len(real_files), 'file')} scanned "
         f"{book.scanned_at or 'at an unknown time'} by Lucille {book.version}. "
         "Every page is written from the scan database: run `lu docs` again "
         "after a change."

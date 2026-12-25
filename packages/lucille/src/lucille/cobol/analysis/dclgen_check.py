@@ -941,17 +941,9 @@ def _violation_order(violation: DclgenViolation) -> tuple[int, int, str, str]:
 # ---------------------------------------------------------------------------
 
 
-def _ddl_overrides(
-    ast: CobolProgram, ddl: list[DdlDefinitions]
-) -> tuple[dict[str, DeclareTableStatement], dict[str, Any]]:
-    """The DDL tables the program declares or uses, as DECLARE TABLE nodes.
-
-    Keyed by the name the *program* uses (``ACCOUNT`` when the DDL says
-    ``BANK.ACCOUNT``), so a statement's table list still picks the binding.
-    A program name matches a DDL table by full name, then through a ``CREATE
-    ALIAS|SYNONYM``, then by its unqualified name when exactly one DDL table
-    has it -- never by guessing between two.
-    """
+def _collect_program_sql_tables(
+    ast: CobolProgram,
+) -> tuple[dict[str, DeclareTableStatement], list[str]]:
     declared: dict[str, DeclareTableStatement] = {}
     used: list[str] = []
     for stmt in _sql_statements(ast):
@@ -963,35 +955,43 @@ def _ddl_overrides(
             name = str(used_table).upper()
             if name not in used:
                 used.append(name)
+    return declared, used
 
-    tables: dict[str, DdlTable] = {}
-    views: set[str] = set()
-    aliases: dict[str, str] = {}
-    for definitions in ddl:
-        for ddl_table in definitions.tables:
-            tables.setdefault(ddl_table.name.upper(), ddl_table)
-        for view in definitions.views:
-            views.add(str(view.get("name", "")).upper())
-        for alias in definitions.aliases:
-            target = alias.get("target")
-            if alias.get("name") and target:
-                aliases.setdefault(str(alias["name"]).upper(), str(target).upper())
-    by_short: dict[str, list[str]] = {}
-    for full in tables:
-        by_short.setdefault(full.rpartition(".")[2], []).append(full)
 
-    def lookup(name: str) -> tuple[str | None, str | None]:
+class _DdlIndex:
+    """Indexed DDL tables, views, aliases, and unqualified short names."""
+
+    def __init__(self, ddl: list[DdlDefinitions]) -> None:
+        self.tables: dict[str, DdlTable] = {}
+        self.views: set[str] = set()
+        self.aliases: dict[str, str] = {}
+        for definitions in ddl:
+            for ddl_table in definitions.tables:
+                self.tables.setdefault(ddl_table.name.upper(), ddl_table)
+            for view in definitions.views:
+                self.views.add(str(view.get("name", "")).upper())
+            for alias in definitions.aliases:
+                target = alias.get("target")
+                if alias.get("name") and target:
+                    self.aliases.setdefault(
+                        str(alias["name"]).upper(), str(target).upper()
+                    )
+        self.by_short: dict[str, list[str]] = {}
+        for full in self.tables:
+            self.by_short.setdefault(full.rpartition(".")[2], []).append(full)
+
+    def lookup(self, name: str) -> tuple[str | None, str | None]:
         """``(DDL table, None)`` or ``(None, reason it has none)``."""
-        if name in tables:
+        if name in self.tables:
             return name, None
-        if name in aliases and aliases[name] in tables:
-            return aliases[name], None
+        if name in self.aliases and self.aliases[name] in self.tables:
+            return self.aliases[name], None
         short = name.rpartition(".")[2]
-        if short in aliases and aliases[short] in tables:
-            return aliases[short], None
-        if short in views or name in views:
+        if short in self.aliases and self.aliases[short] in self.tables:
+            return self.aliases[short], None
+        if short in self.views or name in self.views:
             return None, "a view: the DDL gives its columns no types"
-        candidates = by_short.get(short, [])
+        candidates = self.by_short.get(short, [])
         if len(candidates) == 1:
             return candidates[0], None
         if len(candidates) > 1:
@@ -1001,19 +1001,40 @@ def _ddl_overrides(
             )
         return None, "no CREATE TABLE in the DDL"
 
-    overrides: dict[str, DeclareTableStatement] = {}
-    info: dict[str, Any] = {"tables": {}, "not_in_ddl": {}, "drift": []}
-    for name in [*declared, *(n for n in used if n not in declared)]:
-        found, reason = lookup(name)
-        table = tables.get(found) if found else None
+    def resolve_source(
+        self, name: str
+    ) -> tuple[DdlTable | None, DdlTable | None, str | None]:
+        """Resolve *name* to ``(table, column_source, failure_reason)``."""
+        found, reason = self.lookup(name)
+        table = self.tables.get(found) if found else None
         source = table
         if table is not None and not table.columns and table.like:
             # ``CREATE TABLE H LIKE T``: T's columns, when the DDL has T.
-            liked, _ = lookup(table.like.upper())
-            source = tables.get(liked) if liked else None
+            liked, _ = self.lookup(table.like.upper())
+            source = self.tables.get(liked) if liked else None
             if source is None or not source.columns:
-                reason = f"LIKE {table.like}, which the DDL does not define"
-                table = None
+                return None, None, f"LIKE {table.like}, which the DDL does not define"
+        return table, source, reason
+
+
+def _ddl_overrides(
+    ast: CobolProgram, ddl: list[DdlDefinitions]
+) -> tuple[dict[str, DeclareTableStatement], dict[str, Any]]:
+    """The DDL tables the program declares or uses, as DECLARE TABLE nodes.
+
+    Keyed by the name the *program* uses (``ACCOUNT`` when the DDL says
+    ``BANK.ACCOUNT``), so a statement's table list still picks the binding.
+    A program name matches a DDL table by full name, then through a ``CREATE
+    ALIAS|SYNONYM``, then by its unqualified name when exactly one DDL table
+    has it -- never by guessing between two.
+    """
+    declared, used = _collect_program_sql_tables(ast)
+    index = _DdlIndex(ddl)
+
+    overrides: dict[str, DeclareTableStatement] = {}
+    info: dict[str, Any] = {"tables": {}, "not_in_ddl": {}, "drift": []}
+    for name in [*declared, *(n for n in used if n not in declared)]:
+        table, source, reason = index.resolve_source(name)
         if table is None or source is None:
             info["not_in_ddl"][name] = reason or "no columns in the DDL"
             continue

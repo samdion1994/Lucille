@@ -117,14 +117,27 @@ def supplied_copies_only(scan: ScanData) -> set[int]:
     return out
 
 
+def _plural(count: int, singular: str, plural: str | None = None) -> str:
+    """Format *count* with singular or plural noun (e.g. ``1 finding``, ``4 findings``)."""
+    word = singular if count == 1 else (plural or f"{singular}s")
+    return f"{count} {word}"
+
+
+def _verb(count: int, singular: str, plural: str) -> str:
+    """Return *singular* when *count* is 1, else *plural*."""
+    return singular if count == 1 else plural
+
+
 def _supplied_issue(scan: ScanData, ids: set[int]) -> _Issue | None:
     if not ids:
         return None
+    n = len(ids)
     issue = _Issue(
         "scan:supplied-copybooks",
         "supplied-copybooks",
         "low",
-        f"{len(ids)} program(s) copy IBM-supplied or generated copybooks",
+        f"{_plural(n, 'program')} {_verb(n, 'copies', 'copy')} "
+        "IBM-supplied or generated copybooks",
         "These programs COPY members no application repository holds: those "
         "IBM or a vendor ships with CICS, DB2 or MQ (DFHAID, DFHBMSCA, SQLCA, "
         "CMQV...) and the symbolic maps generated from a BMS map. That is "
@@ -147,7 +160,7 @@ def _parse_issue(files: Iterable[ScanFile], fine: set[int]) -> _Issue | None:
         "scan:parse",
         "parse",
         "medium",
-        f"{len(broken)} member(s) could not be read completely",
+        f"{_plural(len(broken), 'member')} could not be read completely",
         "lucille could not parse these members in full, so their calls, copies "
         "and data use may be missing from the map.",
         "Look at the lu scan errors for these members and tell me whether "
@@ -176,11 +189,13 @@ def _missing_issue(
     if not links:
         return None
     names = sorted({link.target_name for link in links})
+    n = len(names)
     issue = _Issue(
         f"scan:missing-{word}",
         f"missing-{word}",
         "medium" if word == "copybook" else "low",
-        f"{len(names)} {word}(s) named in the code are not in the repository",
+        f"{_plural(n, word)} named in the code {_verb(n, 'is', 'are')} "
+        "not in the repository",
         f"These {word}s are {'copied' if word == 'copybook' else 'called'} but "
         f"no member defines them: {', '.join(names[:20])}"
         f"{', ...' if len(names) > 20 else ''}. "
@@ -212,7 +227,7 @@ def _dynamic_issue(scan: ScanData, by_id: dict[int, ScanFile]) -> _Issue | None:
         "scan:dynamic-call",
         "dynamic-call",
         "low",
-        f"{len(links)} CALL(s) through a variable the scan could not follow",
+        f"{_plural(len(links), 'CALL')} through a variable the scan could not follow",
         "The program to call is held in a data item whose value the scan could "
         "not work out, so these calls are missing from the map.",
         "For each dynamic CALL listed, find which programs the variable can "
@@ -280,7 +295,7 @@ def _lint_issues(scan: ScanData, root: Path, lint: LintFn) -> list[_Issue]:
             counts[rule] += 1
             issue.add(f.path, message, line)
     for rule, issue in by_rule.items():
-        issue.title = f"Lint: {rule} ({counts[rule]} finding(s))"
+        issue.title = f"Lint: {rule} ({_plural(counts[rule], 'finding')})"
     return list(by_rule.values())
 
 
@@ -312,7 +327,7 @@ def _stored_lint_issues(scan: ScanData) -> list[_Issue]:
         note = f"{where}: {message}" if where else message
         issue.add(paths[file_id], note, line, path or None)
     for rule, issue in by_rule.items():
-        issue.title = f"Lint: {rule} ({counts[rule]} finding(s))"
+        issue.title = f"Lint: {rule} ({_plural(counts[rule], 'finding')})"
     return list(by_rule.values())
 
 
@@ -326,11 +341,12 @@ def _unused_issue(scan: ScanData) -> _Issue | None:
     if not found:
         return None
     programs = sum(1 for _, kind, _ in found if kind == "program")
+    copybooks = len(found) - programs
     issue = _Issue(
         "scan:unused",
         "unused",
         "low",
-        f"{programs} program(s) and {len(found) - programs} copybook(s) "
+        f"{_plural(programs, 'program')} and {_plural(copybooks, 'copybook')} "
         "nothing in the repository uses",
         "No job, transaction or entry point reaches these programs, and no "
         "member COPYs these copybooks. That is not proof they are dead: a "

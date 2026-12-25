@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from lucille.core import workdir
+from lucille.core.ai import AIError, add_ai_flags, resolve_ai_config
+from lucille.core.config import ConfigError
 from lucille.scan import api as scan_api
 from lucille.workspace.floorplan import saved
 from lucille.workspace.floorplan.architecture import (
@@ -18,6 +20,11 @@ from lucille.workspace.floorplan.architecture import (
     load_descriptions,
 )
 from lucille.workspace.floorplan.describe import write_worksheets
+from lucille.workspace.floorplan.describe_fill import (
+    DEFAULT_BATCH_SIZE,
+    FillReport,
+    fill_descriptions,
+)
 from lucille.workspace.floorplan.graph import build_graph
 from lucille.workspace.floorplan.health import cobol_lint
 from lucille.workspace.floorplan.modes import MODES
@@ -112,21 +119,52 @@ def _parser(prog: str) -> argparse.ArgumentParser:
         "architecture.json's audience, else analyst. Viewers can switch, and "
         "the map remembers each viewer's choice",
     )
-    _common(
-        verbs.add_parser(
-            "describe",
-            help="Write worksheets for naming the members not described yet",
-            description=(
-                "Scan as build does, then write <out>/.cache/worksheets/<part>.md "
-                "(a digest of every member and transaction no "
-                "descriptions/*.json describes yet) and an empty entry for each "
-                "in <out>/descriptions/<part>.json, to fill in and build again."
-            ),
-        )
-    )
+    _describe_verb(verbs)
     _query_verb(verbs)
     _serve_verb(verbs)
     return parser
+
+
+def _describe_verb(verbs: Any) -> None:
+    describe = verbs.add_parser(
+        "describe",
+        help="Write worksheets for naming the members not described yet",
+        description=(
+            "Scan as build does, then write <out>/.cache/worksheets/<part>.md "
+            "(a digest of every member and transaction no "
+            "descriptions/*.json describes yet) and an empty entry for each "
+            "in <out>/descriptions/<part>.json, to fill in and build again. "
+            "Pass --fill to fill the worksheets automatically using Claude Code "
+            "or GitHub Copilot CLI."
+        ),
+    )
+    _common(describe)
+    describe.add_argument(
+        "--fill",
+        action="store_true",
+        help="fill empty and changed descriptions/*.json entries using the "
+        "configured local AI CLI (claude or copilot)",
+    )
+    describe.add_argument(
+        "--architecture",
+        action="store_true",
+        help="with --fill, also propose <out>/architecture.json when none "
+        "exists yet (written only if valid)",
+    )
+    describe.add_argument(
+        "--build",
+        action="store_true",
+        help="with --fill, rebuild <out>/graph.json and <out>/index.html "
+        "after filling descriptions",
+    )
+    describe.add_argument(
+        "--batch-size",
+        type=int,
+        default=DEFAULT_BATCH_SIZE,
+        metavar="N",
+        help=f"members per AI CLI call with --fill (default: {DEFAULT_BATCH_SIZE})",
+    )
+    add_ai_flags(describe)
 
 
 def _query_verb(verbs: Any) -> None:
@@ -209,10 +247,10 @@ def _serve_verb(verbs: Any) -> None:
     serve.add_argument(
         "--engine",
         choices=("auto", "claude", "copilot"),
-        default="auto",
+        default=None,
         help="who answers the Ask bar: claude (Claude Code), copilot (GitHub "
         "Copilot) or auto (Claude Code if installed, else GitHub Copilot; the "
-        "default)",
+        "default, or [ai] engine in lucille.toml)",
     )
     serve.add_argument("--model", help="the model the CLI answers with")
     serve.add_argument(
@@ -443,14 +481,7 @@ def _build(args: argparse.Namespace, prog: str) -> str:
     saved.add_custom_flows(out, graph, warnings)
     saved.add_dismissed(out, graph["health"], warnings)
     saved.add_recent(out, graph, now, warnings)
-    stale = saved.stale_descriptions(out, found.files, now)
-    if stale:
-        more = ", ..." if len(stale) > 5 else ""
-        warnings.append(
-            f"{len(stale)} described member(s) changed since they were described "
-            f"({', '.join(stale[:5])}{more}); lu floorplan describe lists them "
-            "for review"
-        )
+    _warn_stale_descriptions(out, found.files, now, warnings)
     from lucille.workspace.floorplan.refresh import map_lock
 
     # the page, graph and snapshot as one step against a serve refresh
@@ -460,13 +491,140 @@ def _build(args: argparse.Namespace, prog: str) -> str:
     return _report(graph, page, warnings)
 
 
+def _warn_stale_descriptions(
+    out: Path,
+    described: dict[str, dict[str, str]],
+    now: dict[str, str],
+    warnings: list[str],
+) -> None:
+    stale = saved.stale_descriptions(out, described, now)
+    if stale:
+        more = ", ..." if len(stale) > 5 else ""
+        warnings.append(
+            f"{len(stale)} described member(s) changed since they were described "
+            f"({', '.join(stale[:5])}{more}); lu floorplan describe lists them "
+            "for review"
+        )
+
+
+def _format_fill_report(report: FillReport, out: Path, rebuilt: bool) -> list[str]:
+    model = f" ({report.model})" if report.model else ""
+    parts = [f"{report.files_filled} files", f"{report.routes_filled} transactions"]
+    if report.reviewed_updated:
+        parts.append(f"{report.reviewed_updated} refreshed")
+    lines = [
+        f"filled {', '.join(parts)} via {report.engine}{model} "
+        f"in {report.batches} batch(es)"
+    ]
+    if report.facts_verified or report.facts_unverified:
+        lines.append(
+            f"facts checked: {report.facts_verified} confirmed, "
+            f"{report.facts_unverified} unverified"
+        )
+    if report.rejected_keys:
+        sample = ", ".join(report.rejected_keys[:5])
+        more = ", ..." if len(report.rejected_keys) > 5 else ""
+        lines.append(
+            f"ignored {len(report.rejected_keys)} unrecognized key(s): {sample}{more}"
+        )
+    if report.architecture_written:
+        lines.append(f"architecture: {out / 'architecture.json'}")
+    lines += [f"warning: {w}" for w in report.architecture_warnings]
+    lines += [f"warning: {w}" for w in report.warnings]
+    if not rebuilt:
+        lines.append(
+            "run `lu floorplan build` to update the map with these descriptions"
+        )
+    return lines
+
+
+def _rebuild_after_fill(
+    repo: Path, out: Path, scan: ScanData, now: dict[str, str]
+) -> str:
+    warnings: list[str] = []
+    found = load_descriptions(out)
+    graph = build_graph(scan, repo, load_architecture(out), found, warnings)
+    saved.add_custom_flows(out, graph, warnings)
+    saved.add_dismissed(out, graph["health"], warnings)
+    saved.add_recent(out, graph, now, warnings)
+    _warn_stale_descriptions(out, found.files, now, warnings)
+    from lucille.workspace.floorplan.refresh import map_lock
+
+    with map_lock(out):
+        page = _write(out, graph)
+        saved.save_snapshot(out, now)
+    return _report(graph, page, warnings)
+
+
+def _describe_db_target(args: argparse.Namespace, out: Path) -> Path | str | None:
+    if args.db:
+        return (
+            str(args.db).strip() if scan_api.is_postgres_url(args.db) else Path(args.db)
+        )
+    return map_scan_db(out)
+
+
+def _describe_fill(
+    args: argparse.Namespace,
+    repo: Path,
+    out: Path,
+    scan: ScanData,
+    graph: dict[str, Any],
+    sheets: list[Any],
+    now: dict[str, str],
+) -> str:
+    if args.batch_size <= 0:
+        raise ScanDataError("--batch-size must be a positive integer")
+    need_arch = (
+        bool(args.architecture)
+        and bool(graph.get("files"))
+        and not (out / "architecture.json").is_file()
+    )
+    if not sheets and not need_arch:
+        if args.build:
+            return "\n".join(
+                [
+                    "every file and transaction is described",
+                    _rebuild_after_fill(repo, out, scan, now),
+                ]
+            )
+        return "every file and transaction is described"
+    ai_cfg = resolve_ai_config(
+        start_dir=repo,
+        engine=args.engine,
+        model=args.model,
+        claude=args.claude,
+        copilot=args.copilot,
+        timeout=args.ai_timeout,
+    )
+    report = fill_descriptions(
+        sheets,
+        graph,
+        out,
+        repo,
+        ai_cfg,
+        db=_describe_db_target(args, out),
+        batch_size=args.batch_size,
+        generate_architecture=bool(args.architecture),
+        now=now,
+    )
+    lines = _format_fill_report(report, out, rebuilt=bool(args.build))
+    if args.build:
+        lines.append(_rebuild_after_fill(repo, out, scan, now))
+    return "\n".join(lines)
+
+
 def _describe(args: argparse.Namespace, prog: str) -> str:
+    if not args.fill and (args.architecture or args.build):
+        raise ScanDataError("--architecture and --build require --fill")
     repo, out, scan = _prepare(args, prog)
     found = load_descriptions(out)
     graph = build_graph(scan, repo, load_architecture(out))
     now = saved.snapshot(scan)
     stale = saved.stale_descriptions(out, found.files, now)
     sheets = write_worksheets(graph, scan, found, repo, out, stale)
+    if args.fill:
+        return _describe_fill(args, repo, out, scan, graph, sheets, now)
     saved.mark_reviewed(out, stale, now)
     files = sum(len(s.files) for s in sheets)
     routes = sum(len(s.routes) for s in sheets)
@@ -527,7 +685,7 @@ def _scan_name(graph: dict[str, Any], name: str, scan: ScanFacts) -> str:
     of route 0; any other name as given."""
     if name.startswith("f:"):
         return scan.name_of_path(name[2:]) or Path(name[2:]).stem.upper() or name
-    if name.startswith("r:") and name[2:].isdigit():
+    if name.startswith("r:") and name[2:].isascii() and name[2:].isdigit():
         routes = graph.get("routes") or []
         index = int(name[2:])
         if index < len(routes) and routes[index].get("p"):
@@ -555,7 +713,14 @@ def _serve(args: argparse.Namespace, prog: str) -> str:
             f"a map server already serves this map at {already}: open it, or "
             f"stop it first with lu floorplan serve {repo} --stop"
         )
-    engine, cli = agents.pick_engine(args.engine, args.claude, args.copilot, repo)
+    ai_cfg = resolve_ai_config(
+        start_dir=repo,
+        engine=args.engine,
+        model=args.model,
+        claude=args.claude,
+        copilot=args.copilot,
+    )
+    engine, cli = agents.pick_engine(ai_cfg.engine, ai_cfg.claude, ai_cfg.copilot, repo)
     db: Path | str | None
     if args.db:
         db = (
@@ -567,11 +732,11 @@ def _serve(args: argparse.Namespace, prog: str) -> str:
         repo,
         out,
         cli,
-        args.model,
+        ai_cfg.model,
         engine,
         db=db,
         cache=not args.no_cache,
-        given={"claude": args.claude, "copilot": args.copilot},
+        given={"claude": ai_cfg.claude, "copilot": ai_cfg.copilot},
         auto_refresh=args.auto_refresh,
     )
     label = agents.LABELS[engine]
@@ -620,7 +785,14 @@ def main(argv: list[str] | None = None, prog: str = "lu floorplan") -> int:
     except ArchitectureError as exc:
         print(f"{verb_prog}: error: invalid map files:\n{exc}", file=sys.stderr)
         return 2
-    except (ScanDataError, OSError, sqlite3.Error, scan_api.DatabaseError) as exc:
+    except (
+        AIError,
+        ConfigError,
+        ScanDataError,
+        OSError,
+        sqlite3.Error,
+        scan_api.DatabaseError,
+    ) as exc:
         print(f"{verb_prog}: error: {exc}", file=sys.stderr)
         return 2
     return 0

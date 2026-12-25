@@ -9,9 +9,11 @@ name: gnucobol-trees
 # The SHA-256 of each tree is pinned in
 # packages/lucille/src/lucille/mock/runtime/gnucobol_download.py: after a new
 # build, copy SHA256SUMS from the release into that module's ASSETS and bump
-# RELEASE_TAG. A re-run replaces the assets (--clobber), which changes the
-# Linux tree's hash (a compiled build is not bit-for-bit reproducible), so
-# never re-run a tag a lucille release already pins: cut a new build number.
+# RELEASE_TAG. A re-run of a failed build replaces its partial assets
+# (--clobber); a release that already has SHA256SUMS is complete and the run
+# refuses it, since a rebuild changes the Linux tree's hash (a compiled build
+# is not bit-for-bit reproducible) and a lucille may pin it: cut a new build
+# number instead.
 #
 # Scripts: packages/lucille/scripts/mock/gnucobol/ (ported from the mocky-mock
 # VS Code extension, which bundles the same trees in its vsix files).
@@ -34,30 +36,50 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  linux-x64:
+  linux:
     # Debian 11 so the tree runs on any Linux with glibc 2.31 or newer.
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - key: linux-x64
+            runner: ubuntu-latest
+          - key: linux-arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     container: debian:11
     steps:
       - name: Install build dependencies
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends build-essential libgmp-dev \
-            libdb5.3-dev curl ca-certificates xz-utils
+          # Bullseye moved to archive.debian.org after LTS ended; deb.debian.org
+          # returns 404 for bullseye-security .deb packages.
+          sed -i 's|http://deb.debian.org|http://archive.debian.org|g' /etc/apt/sources.list
+          apt-get -o Acquire::Check-Valid-Until=false update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential libgmp-dev libdb5.3-dev patchelf curl ca-certificates xz-utils
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build the relocatable GnuCOBOL tree
         run: packages/lucille/scripts/mock/gnucobol/build-linux.sh build
+      # The tree must compile and run a program on its own, from a folder
+      # other than the one it was built in, with no GnuCOBOL installed.
+      - name: Smoke test the tree
+        run: packages/lucille/scripts/mock/gnucobol/smoke-test.sh build/gnucobol
       # A tarball, not the bare tree: upload-artifact drops the execute bit.
       - name: Pack it
         run: |
           tar -C build --sort=name --owner=0 --group=0 --numeric-owner \
-            --mtime=@0 -cf - gnucobol | gzip -n -9 > gnucobol-3.2-linux-x64.tar.gz
+            --mtime=@0 -cf - gnucobol | gzip -n -9 > gnucobol-3.2-${{ matrix.key }}.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: gnucobol-linux-x64
-          path: |
-            gnucobol-3.2-linux-x64.tar.gz
-            build/gnucobol-3.2.tar.xz
+          name: gnucobol-${{ matrix.key }}
+          path: gnucobol-3.2-${{ matrix.key }}.tar.gz
+          if-no-files-found: error
+      # The GnuCOBOL source the trees were built from (the GPL's
+      # corresponding source), once.
+      - if: matrix.key == 'linux-x64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gnucobol-source
+          path: build/gnucobol-3.2.tar.xz
           if-no-files-found: error
 
   win32-x64:
@@ -77,7 +99,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [linux-x64, win32-x64]
+    needs: [linux, win32-x64]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -94,21 +116,30 @@ jobs:
       - name: Checksums
         working-directory: assets
         run: |
-          mv build/gnucobol-3.2.tar.xz .
-          rmdir build
-          sha256sum gnucobol-3.2-linux-x64.tar.gz gnucobol-3.2-win32-x64.tar.gz \
-            gnucobol-3.2.tar.xz > SHA256SUMS
+          sha256sum gnucobol-3.2-linux-x64.tar.gz gnucobol-3.2-linux-arm64.tar.gz \
+            gnucobol-3.2-win32-x64.tar.gz gnucobol-3.2.tar.xz > SHA256SUMS
           cat SHA256SUMS
       - name: Create the release if it does not exist yet
         run: |
           case "$TAG" in gnucobol-*) ;; *) echo "::error::tag $TAG is not gnucobol-*"; exit 1 ;; esac
+          # SHA256SUMS goes up last, so a release carrying it is complete and
+          # a lucille may already pin its hashes: re-uploading would change
+          # them (the Linux build is not reproducible) and break every
+          # `lu mock setup` on that lucille. A run that failed before it is
+          # re-run freely. A new build gets a new tag.
+          if gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null \
+              | grep -qx SHA256SUMS; then
+            echo "::error::release $TAG is already complete (it has SHA256SUMS): cut a new tag (gnucobol-3.2-<n+1>) instead of replacing pinned assets"
+            exit 1
+          fi
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" \
             --target "$GITHUB_SHA" --latest=false --title "GnuCOBOL trees ($TAG)" \
             --notes "Relocatable GnuCOBOL trees downloaded by \`lu mock setup\`. Not a lucille release. gnucobol-3.2.tar.xz is the GnuCOBOL source they were built from; each tree's licenses/ folder lists every component and its license."
       - name: Upload
         run: |
           gh release upload "$TAG" --clobber assets/gnucobol-3.2-linux-x64.tar.gz \
-            assets/gnucobol-3.2-win32-x64.tar.gz assets/gnucobol-3.2.tar.xz assets/SHA256SUMS
+            assets/gnucobol-3.2-linux-arm64.tar.gz assets/gnucobol-3.2-win32-x64.tar.gz assets/gnucobol-3.2.tar.xz
+          gh release upload "$TAG" assets/SHA256SUMS
           {
             echo '### SHA256SUMS'
             echo '```'

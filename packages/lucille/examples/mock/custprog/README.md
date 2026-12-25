@@ -39,7 +39,7 @@ Things this example demonstrates on purpose:
 Run it:
 
 ```bash
-lu mock run examples/custprog/CUSTPROG.cbl --cut examples/custprog/CUSTPROG.cut --copybook-path examples/custprog/copybooks
+lu mock run examples/mock/custprog/CUSTPROG.cbl --cut examples/mock/custprog/CUSTPROG.cut --copybook-path examples/mock/custprog/copybooks
 ```
 
 Without `--copybook-path`, `EXEC SQL INCLUDE CUSTREC` can't resolve and

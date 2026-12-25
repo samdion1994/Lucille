@@ -26,7 +26,7 @@ order listed.
 - Editing a module (or the list) makes the next `lu scan` read every file
   again.
 - `LUCILLE_NO_PREPROCESS=1` turns every preprocessor off for one run.
-- Data files (`lu testdata`, `lu convert` inputs) are not passed through
+- Data files (`lu testdata`, `lu cobol convert` inputs) are not passed through
   preprocessors.
 - The modules run as your own code, with your rights, like a `conftest.py`
   in pytest. Check a checkout's `[preprocess]` table before scanning a

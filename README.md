@@ -40,7 +40,7 @@ Each one has its own page: the question, the command, and the output of a real r
 | [Can I test this without a mainframe?](packages/lucille/docs/use-cases/unit-test.md) | A unit test with calls, files and SQL replaced by test data, run under GnuCOBOL |
 | [My AI agent keeps guessing](packages/lucille/docs/use-cases/agent-setup.md) | One command, and the agent runs Lucille for the facts instead of reading code by eye |
 | [What breaks if I widen this field?](packages/lucille/docs/use-cases/widen-field.md) | Before any edit: programs to change and recompile, records and files that change size, jobs to rerun |
-| [Who writes and reads this dataset?](packages/lucille/docs/use-cases/dataset-users.md) | Every job step that writes or reads a dataset, and which jobs must run first |
+| [Who writes and reads this dataset?](packages/lucille/docs/use-cases/dataset-users.md) | Every job step and program that writes or reads a dataset, split into jobs that change it and jobs that only read it |
 | [If this input value changes, which outputs change?](packages/lucille/docs/use-cases/value-reach.md) | A value followed through every job that reads the dataset, with the line of each step |
 | [Which paragraphs can never run?](packages/lucille/docs/use-cases/dead-paragraphs.md) | The paragraphs nothing reaches in a program |
 | [Where does each field sit in the record?](packages/lucille/docs/use-cases/record-offsets.md) | The byte offset and length of every field |
@@ -58,20 +58,20 @@ lu --help
 
 Standalone single-file binaries for Linux, macOS, and Windows (no Python required) are also attached to [GitHub Releases](https://github.com/samdion1994/Lucille/releases). They hold every command except the MCP server (`lu mcp`): for that, install with the `[mcp]` extra as above.
 
-Running COBOL unit tests (`lu mock run` and the other commands that compile) also needs GnuCOBOL 3.2 or later, which Lucille does not download:
+Running COBOL unit tests (`lu mock run` and the other commands that compile) also needs GnuCOBOL 3.2 or later:
 
-- Windows: install the [GnuCOBOL 4.0 All-in-One for Windows](https://superbol.eu/en/resources/windows-aio-40/) (one `.msi`, C compiler included).
-- macOS: `brew install gnucobol`.
-- Linux: `sudo apt install gnucobol3 gcc` (Debian 13 or later) or `sudo dnf install gnucobol gcc` (Fedora). Ubuntu 24.04's package is too old; [build 3.2 from source](packages/lucille/docs/mock/install-gnucobol.md#linux).
+- Linux (x64, arm64) and Windows: run `lu mock setup` to download a pinned, SHA-256-verified GnuCOBOL 3.2 tree automatically (Linux needs `gcc` on PATH; Windows carries its own C compiler and `gcov`). Any GnuCOBOL 3.2+ already on PATH always wins.
+- macOS: `brew install gnucobol` (plus `xcode-select --install`).
+- Docker (any platform): set `LUCILLE_MOCK_TOOLCHAIN=docker` and run `lu mock setup`.
 
-`lu mock setup --check` says whether it was found. More in [Install GnuCOBOL](packages/lucille/docs/mock/install-gnucobol.md).
+`lu mock setup --check` says what was found. More in [Install GnuCOBOL](packages/lucille/docs/mock/install-gnucobol.md).
 
 ## Getting started
 
 Lucille has a command-line interface, a Python API and can assist your favorite AI agent through MCP. Add a `lucille.toml` if your copybooks live elsewhere, or let your AI set it up via included skills.
 
 ```bash
-lu cobol analyze tests/cobol/samples/lineage/WRITER.cbl
+lu cobol analyze packages/lucille/tests/cobol/samples/lineage/WRITER.cbl
 ```
 
 See [Getting started](packages/lucille/docs/getting-started.md) for the command line, the Python API, MCP setup and configuring your environment examples.
@@ -104,13 +104,13 @@ Each page has every command with a short example, a sample input and its real ou
 
 | Language | What you can do | Examples |
 | --- | --- | --- |
-| COBOL | parse, lint, analyze, check, generate test data | [docs/cobol](packages/lucille/docs/cobol/README.md) |
+| COBOL | parse, lint, analyze, check, convert, generate test data and schemas | [docs/cobol](packages/lucille/docs/cobol/README.md) |
 | JCL | parse, lint, analyze jobs and their run order | [docs/jcl](packages/lucille/docs/jcl/README.md) |
 | PL/I | parse, list dependencies | [docs/pl1](packages/lucille/docs/pl1/README.md) |
 | Assembler (HLASM) | parse, list dependencies | [docs/asm](packages/lucille/docs/asm/README.md) |
 | COBOL unit tests | write and run tests with mocked calls, files and SQL | [docs/mock](packages/lucille/docs/mock/README.md) |
-| A whole checkout | `scan` (structured [SQLite database](packages/lucille/docs/general/scan-database.md) of files, connections, flows, metrics, and COBOL analysis), `floorplan` (an interactive map), `entry-points`, `call-tree`, `metrics` (risk, blast radius, size, tests), `docs` (a Markdown page per program and job) | [docs/general](packages/lucille/docs/general/README.md) |
-| Utilities | `init`, `config`, `defs`, `ask`, `mcp` | [docs/general](packages/lucille/docs/general/README.md) |
+| A whole checkout | `scan` (structured [SQLite or PostgreSQL database](packages/lucille/docs/general/scan-database.md) of files, connections, flows, metrics, and COBOL analysis), `floorplan` (an interactive map), `entry-points`, `call-tree`, `metrics` (risk, blast radius, size, tests), `docs` (a Markdown page per program and job), `testdata` (EBCDIC/ASCII test datasets), `bench` (offline self-benchmark) | [docs/general](packages/lucille/docs/general/README.md) |
+| Utilities | `init`, `config`, `cache`, `defs`, `ask`, `mcp` | [docs/general](packages/lucille/docs/general/README.md) |
 
 The full index is [packages/lucille/docs/README.md](packages/lucille/docs/README.md).
 
@@ -123,6 +123,7 @@ Lucille's most involved feature: write and run COBOL unit tests with calls, file
 - [Install GnuCOBOL](packages/lucille/docs/mock/install-gnucobol.md)
 - [Project setup and housekeeping](packages/lucille/docs/mock/project.md)
 - [Jobs and applications](packages/lucille/docs/mock/jobs-and-apps.md)
+- [Test CICS and IMS screens end to end](packages/lucille/docs/mock/screens.md)
 - [Use case: run a whole application and record what executed](packages/lucille/docs/mock/whole-app.md)
 
 ## AI agents
@@ -187,7 +188,7 @@ Optional. The plugins add five skills and the MCP server.
 Contributions, bug reports and parser edge cases are welcome!
 
 - [Contributing guide](CONTRIBUTING.md): local setup, checks and pull request workflow.
-- [Repository layout and checks](CLAUDE.md): how the code is organised and which gates CI runs.
+- [Repository layout and checks](AGENTS.md): how the code is organised and which gates CI runs.
 - [Design notes](packages/lucille/design/): why things work the way they do, audits, plans, changelogs and guides (MCP server, GitHub Action, CI lint, project config).
 - [Code of Conduct](CODE_OF_CONDUCT.md) and [Security Policy](SECURITY.md).
 

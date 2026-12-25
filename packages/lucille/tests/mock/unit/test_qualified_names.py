@@ -100,7 +100,7 @@ def test_qualified_numeric_edited_expect_compares_by_value() -> None:
         ExpectDirective("BAL-ED OF IN-REC", "1.50"),
         numeric_edited={"IN-REC.BAL-ED"},
     )
-    assert "MOVE BAL-ED OF IN-REC TO UT-DEEDIT-VALUE" in code
+    assert "COMPUTE UT-DEEDIT-VALUE = FUNCTION NUMVAL-C(BAL-ED OF IN-REC)" in code
     assert "IF UT-DEEDIT-VALUE NOT = 1.50" in code
 
 
@@ -113,7 +113,7 @@ def test_combined_condition_on_a_numeric_edited_field_compares_by_value() -> Non
         numeric_edited={"WS-ED"},
     )
     assert "01  UT-DEEDIT-VALUE" in code
-    assert code.count("MOVE WS-ED TO UT-DEEDIT-VALUE") == 2
+    assert code.count("COMPUTE UT-DEEDIT-VALUE = FUNCTION NUMVAL-C(WS-ED)") == 2
     assert "IF NOT (UT-DEEDIT-VALUE > 0 AND LESS THAN 10)" in code
     assert "IF (UT-DEEDIT-VALUE = 7 OR 8)" in code
 

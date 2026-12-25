@@ -430,6 +430,31 @@ def baseline_tree(
     )
 
 
+def _materialize_missing_members(
+    listings: list[dict[str, list[str]]],
+    missing: set[str],
+    dest: Path,
+    root_in_top: Path,
+    top: Path,
+    ref: str,
+) -> bool:
+    """Write any missing revision copybook members into *dest*; return True if any added."""
+    added = False
+    for members in listings:
+        for member in missing:
+            for rel in members.get(member, ()):
+                target = dest / Path(rel).relative_to(root_in_top)
+                if target.exists():
+                    continue
+                blob = _git(["show", f"{ref}:{rel}"], top)
+                if blob is None:
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(blob)
+                added = True
+    return added
+
+
 def _add_revision_copybooks(
     program: Path,
     copybook_paths: Sequence[str],
@@ -451,11 +476,11 @@ def _add_revision_copybooks(
     copy = dest / rel_program
     if not copy.is_file():
         return
-    folders: list[Path] = []
-    for text in effective_copybook_paths(program, list(copybook_paths)):
-        folder = _resolve(root / text)
-        if folder.is_relative_to(root):
-            folders.append(folder)
+    folders = [
+        folder
+        for text in effective_copybook_paths(program, list(copybook_paths))
+        if (folder := _resolve(root / text)).is_relative_to(root)
+    ]
     if not folders:
         return
     search = rebase_paths([str(f) for f in folders], root, dest)
@@ -463,20 +488,9 @@ def _add_revision_copybooks(
     root_in_top = root.relative_to(top)
     while True:
         _found, _note, missing = _copybooks_and_missing(copy, search)
-        added = False
-        for members in listings:
-            for member in missing:
-                for rel in members.get(member, ()):
-                    target = dest / Path(rel).relative_to(root_in_top)
-                    if target.exists():
-                        continue
-                    blob = _git(["show", f"{ref}:{rel}"], top)
-                    if blob is None:
-                        continue
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(blob)
-                    added = True
-        if not added:
+        if not _materialize_missing_members(
+            listings, missing, dest, root_in_top, top, ref
+        ):
             return
 
 

@@ -199,3 +199,72 @@ def test_pii_postal_zip_write_from_qualified_operands_and_lint_caveats() -> None
         "REC-A.CUST-SSN",
         "REC-B.CUST-SSN",
     }
+
+
+def test_pii_exposes_through_redefines_fd_implicit_redef_and_renames() -> None:
+    prog = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PIIALIAS.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT OUTFILE ASSIGN TO OUTDD.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  OUTFILE.
+       01  OUT-STRUCT.
+           05  OUT-ID          PIC 9(6).
+           05  OUT-SSN         PIC X(11).
+       01  OUT-RAW             PIC X(17).
+       WORKING-STORAGE SECTION.
+       01  WS-CUST-REC.
+           05  WS-CUST-ID      PIC 9(6).
+           05  WS-CUST-SSN     PIC X(11).
+       66  WS-REN-ALL RENAMES WS-CUST-ID THRU WS-CUST-SSN.
+       66  WS-REN-ID  RENAMES WS-CUST-ID.
+       01  WS-RAW-ALIAS REDEFINES WS-CUST-REC PIC X(17).
+       01  WS-CHAIN-ALIAS REDEFINES WS-RAW-ALIAS.
+           05  WS-ALT-ID       PIC X(6).
+           05  WS-ALT-TAIL     PIC X(11).
+       01  WS-BASE-BUF         PIC X(11).
+       01  WS-OVERLAY-SSN REDEFINES WS-BASE-BUF PIC X(11).
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           OPEN OUTPUT OUTFILE
+           DISPLAY WS-RAW-ALIAS
+           DISPLAY WS-ALT-ID
+           DISPLAY WS-ALT-TAIL
+           DISPLAY WS-REN-ID
+           DISPLAY WS-REN-ALL
+           DISPLAY WS-BASE-BUF
+           WRITE OUT-RAW
+           CLOSE OUTFILE
+           GOBACK.
+"""
+    ast = parse_cobol(prog).ast
+    assert ast is not None
+    report = PiiAnalyzer().analyze(ast)
+
+    # Non-PII alias names must not pollute classified_fields.
+    classified_names = {c.field_name for c in report.classified_fields}
+    assert classified_names == {"OUT-SSN", "WS-CUST-SSN", "WS-OVERLAY-SSN"}
+
+    from lucille.core.lines import split_source_lines
+
+    by_line = {(e.line, e.field_name, e.sink) for e in report.exposures}
+    lines = {
+        text.strip(): idx
+        for idx, text in enumerate(split_source_lines(prog), start=1)
+        if text.strip()
+    }
+    # REDEFINES whole-record alias, overlapping subfield, RENAMES range,
+    # reverse REDEFINES base, and FD implicit 01 alias are all detected.
+    assert (lines["DISPLAY WS-RAW-ALIAS"], "WS-CUST-SSN", "DISPLAY") in by_line
+    assert (lines["DISPLAY WS-ALT-TAIL"], "WS-CUST-SSN", "DISPLAY") in by_line
+    assert (lines["DISPLAY WS-REN-ALL"], "WS-CUST-SSN", "DISPLAY") in by_line
+    assert (lines["DISPLAY WS-BASE-BUF"], "WS-OVERLAY-SSN", "DISPLAY") in by_line
+    assert (lines["WRITE OUT-RAW"], "OUT-SSN", "WRITE") in by_line
+
+    # Non-overlapping REDEFINES subfield and non-overlapping RENAMES stay clean.
+    assert not any(e.line == lines["DISPLAY WS-ALT-ID"] for e in report.exposures)
+    assert not any(e.line == lines["DISPLAY WS-REN-ID"] for e in report.exposures)

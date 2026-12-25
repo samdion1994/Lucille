@@ -18,10 +18,13 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from lucille.jcl import api as jcl_api
 from lucille.scan import api as scan_api
+
+if TYPE_CHECKING:
+    from lucille.workspace.docs.enrich import MemberEnrichment
 
 PROGRAM_KINDS = ("program", "exec")
 JOB_KIND = "job"
@@ -45,6 +48,9 @@ class Member:
     error: str
     #: Its page, relative to the output folder; '' when it gets none.
     page: str = ""
+    #: True for a secondary job split out of a multi-job JCL file (shares
+    #: ``path`` with the file's primary member and is not a second file).
+    synthetic: bool = False
 
 
 @dataclass
@@ -121,6 +127,8 @@ class Book:
     #: The cross-reference pages being written (``data.md``, ``copybooks.md``),
     #: so other pages link only to the ones that exist.
     extra_pages: set[str] = field(default_factory=set)
+    #: Optional AI-generated plain-language enrichments (``lu docs --enrich``).
+    enrichments: dict[int, MemberEnrichment] = field(default_factory=dict)
 
     def steps(self, file_id: int) -> list[Link]:
         """The program each step of a job runs, in the order the job runs
@@ -128,7 +136,7 @@ class Book:
         job's own, with the line of the call, so they are put back by line."""
         found = [
             link
-            for link in self.out[file_id]
+            for link in self.out.get(file_id, ())
             if link.type == "executes" and link.source_kind in STEP_KINDS
         ]
         last = max((link.line or 0 for link in found), default=0) + 1
@@ -157,17 +165,21 @@ class Book:
         It says more than the DISP: a file opened I-O under DISP=SHR is
         written."""
         found: dict[tuple[str, str], set[str]] = {}
-        for link in self.out[job.id]:
+        for link in self.out.get(job.id, ()):
             if link.detail.get("written_by"):
                 key = (
                     str(link.detail.get("step", "")),
                     str(link.detail.get("ddname", "")),
                 )
                 found.setdefault(key, set()).add("writes")
+        job_upper = job.name.upper()
         for run in self.steps(job.id):
-            for link in self.out[run.target_id] if run.target_id else []:
+            for link in self.out.get(run.target_id, ()) if run.target_id else ():
                 how = _DATASET_USE.get(link.type)
                 if how is None or link.detail.get("jcl_file") != job.path:
+                    continue
+                link_job = str(link.detail.get("job") or "")
+                if link_job and link_job.upper() != job_upper:
                     continue
                 key = (
                     str(link.detail.get("step", "")),
@@ -202,7 +214,7 @@ def _assign_pages(members: dict[int, Member]) -> None:
     paged = [m for m in members.values() if m.kind in folders]
     shared = Counter((folders[m.kind], m.name.upper()) for m in paged)
     taken: Counter[str] = Counter()
-    for member in sorted(paged, key=lambda m: m.path):
+    for member in sorted(paged, key=lambda m: (m.path, m.name.upper())):
         folder = folders[member.kind]
         stem = _slug(member.name)
         if shared[folder, member.name.upper()] > 1:
@@ -231,7 +243,67 @@ def _load_members(con: scan_api.DbConnection, book: Book) -> None:
             status=row["parse_status"],
             error=row["error"] or "",
         )
-    _assign_pages(book.members)
+
+
+def _split_job_file(
+    book: Book,
+    member: Member,
+    next_id: int,
+    job_ids: dict[tuple[int, str], int],
+) -> int:
+    """Split secondary jobs defined in multi-job JCL *member* into synthetic
+    :class:`Member` records and partition *member*'s outgoing links."""
+    links = book.out.get(member.id)
+    if not links:
+        return next_id
+    primary = member.name.upper()
+    extra_names: dict[str, str] = {}
+    for link in links:
+        if link.source_kind == JOB_KIND and link.source_name:
+            upper = link.source_name.upper()
+            if upper != primary and upper not in extra_names:
+                extra_names[upper] = link.source_name
+    if not extra_names:
+        return next_id
+    for upper, name in extra_names.items():
+        book.members[next_id] = Member(
+            id=next_id,
+            path=member.path,
+            language=member.language,
+            kind=JOB_KIND,
+            name=name,
+            sha=member.sha,
+            status=member.status,
+            error=member.error,
+            synthetic=True,
+        )
+        job_ids[(member.id, upper)] = next_id
+        next_id -= 1
+    kept: list[Link] = []
+    for link in links:
+        target_id = (
+            job_ids.get((member.id, link.source_name.upper()))
+            if link.source_kind == JOB_KIND and link.source_name
+            else None
+        )
+        if target_id is not None:
+            link.source = target_id
+            book.out[target_id].append(link)
+        else:
+            kept.append(link)
+    book.out[member.id] = kept
+    return next_id
+
+
+def _split_multijob(book: Book) -> dict[tuple[int, str], int]:
+    """Create synthetic :class:`Member` records for secondary jobs in
+    multi-job JCL files, returning ``(file_id, JOB_NAME) -> member_id``."""
+    job_ids: dict[tuple[int, str], int] = {}
+    next_id = -1
+    for member in list(book.members.values()):
+        if member.kind == JOB_KIND:
+            next_id = _split_job_file(book, member, next_id, job_ids)
+    return job_ids
 
 
 def _load_links(con: scan_api.DbConnection, book: Book) -> None:
@@ -279,16 +351,24 @@ def _load_stored(con: scan_api.DbConnection, book: Book) -> None:
         book.tests[row["file_id"]] = row
 
 
-def _load_entry_points(con: scan_api.DbConnection, book: Book) -> None:
+def _load_entry_points(
+    con: scan_api.DbConnection,
+    book: Book,
+    job_ids: dict[tuple[int, str], int] | None = None,
+) -> None:
+    remapped = job_ids or {}
     by_id = {}
     for row in _rows(
         con,
         "SELECT id, kind, name, file_id, programs_json FROM entry_points ORDER BY id",
     ):
+        file_id = row["file_id"]
+        if row["kind"] == "batch_job" and file_id is not None:
+            file_id = remapped.get((file_id, str(row["name"]).upper()), file_id)
         by_id[row["id"]] = EntryPoint(
             row["kind"],
             row["name"],
-            row["file_id"],
+            file_id,
             json.loads(row["programs_json"] or "[]"),
         )
     book.entry_points = list(by_id.values())
@@ -308,8 +388,13 @@ def load(con: scan_api.DbConnection) -> Book:
     book = Book()
     _load_members(con, book)
     _load_links(con, book)
+    job_ids = _split_multijob(book)
+    _assign_pages(book.members)
     _load_stored(con, book)
-    _load_entry_points(con, book)
+    for file_id in {fid for fid, _ in job_ids}:
+        # The stored summary describes the whole multi-job JCL file, not one job.
+        book.summaries.pop(file_id, None)
+    _load_entry_points(con, book, job_ids)
     scan = con.execute(
         "SELECT repo_root, lucille_version FROM scans ORDER BY id DESC LIMIT 1"
     ).fetchone()

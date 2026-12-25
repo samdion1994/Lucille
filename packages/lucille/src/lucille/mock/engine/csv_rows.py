@@ -249,6 +249,52 @@ def float_fields(program: Any) -> dict[str, str]:
     }
 
 
+def _alpha_cobol_value(field: str, cell: str, picture: str, shape: _Picture) -> str:
+    if not cell:
+        return "SPACES"
+    # A PIC X position is a byte, and the literal is UTF-8 in the source;
+    # a PIC N / G position holds one character.
+    size = len(cell) if shape.national else len(cell.encode("utf-8"))
+    unit = "characters" if shape.national else "bytes"
+    if size > shape.length:
+        raise CsvRowsError(
+            f"{cell!r} is {size} {unit}, but {field} is PIC "
+            f"{picture} ({shape.length}): a MOVE would cut it short"
+        )
+    return _quoted(cell)
+
+
+def _numeric_cobol_value(
+    field: str,
+    cell: str,
+    text: str,
+    picture: str,
+    shape: _Picture,
+    decimal_comma: bool,
+) -> str:
+    if not text:
+        return "0"
+    number = _NUMBER_RE.match(text)
+    if number is None or not (number.group("int") or number.group("frac")):
+        if shape.kind == "edited":
+            if len(text.encode("utf-8")) > shape.length:
+                raise CsvRowsError(
+                    f"{cell!r} is longer than {field}'s PIC {picture}: a MOVE "
+                    "would cut it short"
+                )
+            return _quoted(text)
+        raise CsvRowsError(
+            f"{field} is numeric (PIC {picture}), but {cell!r} is not a number"
+        )
+    if shape.kind in ("numeric", "edited"):
+        _check_capacity(field, text, number, shape, picture)
+    sign = "-" if number.group("sign") == "-" else ""
+    digits = number.group("int") or "0"
+    if number.group("frac"):
+        digits += "." + number.group("frac")
+    return localize_numeric(sign + digits, decimal_comma)
+
+
 def cobol_value(
     field: str,
     cell: str,
@@ -291,53 +337,13 @@ def cobol_value(
         )
     shape = _shape(picture)
     if shape.kind == "alpha":
-        if not cell:
-            return "SPACES"
-        # A PIC X position is a byte, and the literal is UTF-8 in the source;
-        # a PIC N / G position holds one character.
-        size = len(cell) if shape.national else len(cell.encode("utf-8"))
-        unit = "characters" if shape.national else "bytes"
-        if size > shape.length:
-            raise CsvRowsError(
-                f"{cell!r} is {size} {unit}, but {field} is PIC "
-                f"{picture} ({shape.length}): a MOVE would cut it short"
-            )
-        return _quoted(cell)
-    if not text:
-        return "0"
-    number = _NUMBER_RE.match(text)
-    if number is None or not (number.group("int") or number.group("frac")):
-        if shape.kind == "edited":
-            if len(text.encode("utf-8")) > shape.length:
-                raise CsvRowsError(
-                    f"{cell!r} is longer than {field}'s PIC {picture}: a MOVE "
-                    "would cut it short"
-                )
-            return _quoted(text)
-        raise CsvRowsError(
-            f"{field} is numeric (PIC {picture}), but {cell!r} is not a number"
-        )
-    if shape.kind in ("numeric", "edited"):
-        _check_capacity(field, text, number, shape, picture)
-    sign = "-" if number.group("sign") == "-" else ""
-    digits = number.group("int") or "0"
-    if number.group("frac"):
-        digits += "." + number.group("frac")
-    return localize_numeric(sign + digits, decimal_comma)
+        return _alpha_cobol_value(field, cell, picture, shape)
+    return _numeric_cobol_value(field, cell, text, picture, shape, decimal_comma)
 
 
-def read_csv_rows(
-    path: Path, header_row: bool = True
-) -> tuple[list[str], list[tuple[int, list[str]]]]:
-    """(header, [(file line, cells), ...]) of a CSV file; blank lines are
-    skipped. Without `header_row` every line is a row and the header comes
-    back empty. Raises CsvRowsError for a file that cannot be used."""
-    try:
-        text = path.read_text(encoding="utf-8-sig")
-    except FileNotFoundError:
-        raise CsvRowsError(f"{path} does not exist") from None
-    except (OSError, UnicodeDecodeError) as exc:
-        raise CsvRowsError(f"{path} cannot be read as UTF-8 text ({exc})") from None
+def _parse_csv_records(
+    path: Path, text: str, header_row: bool
+) -> tuple[list[str] | None, list[tuple[int, list[str]]]]:
     reader = csv.reader(io.StringIO(text, newline=""))
     rows: list[tuple[int, list[str]]] = []
     header: list[str] | None = None if header_row else []
@@ -355,10 +361,12 @@ def read_csv_rows(
             rows.append((reader.line_num, cells))
     except csv.Error as exc:
         raise CsvRowsError(f"{path} line {reader.line_num}: {exc}") from None
-    if not header_row:
-        if not rows:
-            raise CsvRowsError(f"{path} has no rows")
-        return [], rows
+    return header, rows
+
+
+def _validate_csv_header(
+    path: Path, header: list[str] | None, rows: list[tuple[int, list[str]]]
+) -> list[str]:
     if header is None:
         raise CsvRowsError(f"{path} is empty -- its first row names the fields")
     for name in header:
@@ -371,7 +379,27 @@ def read_csv_rows(
         raise CsvRowsError(f"{path}: the header names a field twice")
     if not rows:
         raise CsvRowsError(f"{path} has a header but no rows")
-    return header, rows
+    return header
+
+
+def read_csv_rows(
+    path: Path, header_row: bool = True
+) -> tuple[list[str], list[tuple[int, list[str]]]]:
+    """(header, [(file line, cells), ...]) of a CSV file; blank lines are
+    skipped. Without `header_row` every line is a row and the header comes
+    back empty. Raises CsvRowsError for a file that cannot be used."""
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        raise CsvRowsError(f"{path} does not exist") from None
+    except (OSError, UnicodeDecodeError) as exc:
+        raise CsvRowsError(f"{path} cannot be read as UTF-8 text ({exc})") from None
+    header, rows = _parse_csv_records(path, text, header_row)
+    if not header_row:
+        if not rows:
+            raise CsvRowsError(f"{path} has no rows")
+        return [], rows
+    return _validate_csv_header(path, header, rows), rows
 
 
 def record_fields(

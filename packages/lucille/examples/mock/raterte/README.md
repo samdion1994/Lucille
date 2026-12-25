@@ -31,7 +31,7 @@ Things this example demonstrates on purpose:
 Run it:
 
 ```bash
-lu mock run examples/raterte/RATERTE.cbl --cut examples/raterte/RATERTE.cut
+lu mock run examples/mock/raterte/RATERTE.cbl --cut examples/mock/raterte/RATERTE.cut
 ```
 
 Try changing `EXPECT WS-INTEREST TO BE 300.00` to a wrong value and

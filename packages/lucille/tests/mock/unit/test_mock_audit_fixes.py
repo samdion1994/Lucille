@@ -53,6 +53,7 @@ from lucille.mock.splicer.real_files import (
     insert_case_staging,
 )
 from tests.cobol._builders import FAIL_FAST, parse
+from tests.mock.argv_engine import ArgvEngine
 
 # ---------------------------------------------------------------------------
 # Bug 1: Secret env-var leakage & arbitrary host file staging
@@ -1239,13 +1240,14 @@ def test_gap_step_does_not_unlink_prior_temp_or_clear_deleted_markers(
     assert run.datasets["&&TMP"].read_bytes() == b"KEEP-ME\n"
     assert "A.DS" in run.deleted
 
-    # UtilityGap step (IEBGENER with SYSIN control statements) must not reset either.
+    # UtilityGap step (IEBGENER with a control statement not emulated) must
+    # not reset either.
     utility_gap_step = SimpleNamespace(
         program="IEBGENER",
         dd_statements=[
             _make_dd("SYSUT1", "&&TMP", "SHR"),
             _make_dd("SYSUT2", "&&TMP", "(NEW,PASS)"),
-            _make_dd("SYSIN", instream_lines=["  GENERATE MAXFLDS=1"]),
+            _make_dd("SYSIN", instream_lines=["  LABELS DATA=YES"]),
         ],
     )
     gap2 = run._run_step("S3", utility_gap_step)
@@ -1466,7 +1468,7 @@ def test_idcams_parse_gap_and_cobol_prep_gap_preserve_prior_temp_and_deleted(
             sources=[tmp_path],
             data=tmp_path,
             work_dir=tmp_path / "work",
-            command=failing_command,
+            engine=ArgvEngine(failing_command),
         )
     )
     run._write_output(
@@ -1579,7 +1581,7 @@ def test_cobol_crash_preserves_deleted_marker_and_disp_new_never_stages_stale_by
             data=carry,
             carry=carry,
             work_dir=tmp_path / "work",
-            command=fake_command,
+            engine=ArgvEngine(fake_command),
         )
     )
     run._load_inputs()

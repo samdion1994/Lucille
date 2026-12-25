@@ -39,6 +39,7 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
+from lucille.mock._lines import strip_inline_comment
 from lucille.mock._source_edits import comment_and_replace, insert_lines_after
 from lucille.mock.analysis.cics_resp import EIB_RESP_NAMES
 from lucille.mock.analysis.clause_bodies import (
@@ -83,21 +84,6 @@ from lucille.mock.splicer.injector import (
 from lucille.mock.splicer.naming import TallyRegistry, site_marker_lines
 
 
-def _code_text(line: str) -> str:
-    """`line` with any `*>` comment (outside a quoted literal) cut off:
-    what the compiler actually reads on it."""
-    quote: str | None = None
-    for index, char in enumerate(line):
-        if quote is not None:
-            if char == quote:
-                quote = None  # a doubled quote just re-enters on the next char
-        elif char in "'\"":
-            quote = char
-        elif line.startswith("*>", index):
-            return line[:index]
-    return line
-
-
 def _span_ends_sentence(lines: list[str], start: int, end: int) -> bool:
     """True when the last code on lines [start, end] (1-indexed, inclusive)
     ends with a period, i.e. the replaced statement closed its sentence.
@@ -108,7 +94,7 @@ def _span_ends_sentence(lines: list[str], start: int, end: int) -> bool:
     instead dropped the period from the replacement, leaving an
     unterminated sentence that ran into the next paragraph header."""
     for index in range(end, start - 1, -1):
-        code = _code_text(lines[index - 1]).rstrip()
+        code = strip_inline_comment(lines[index - 1]).rstrip()
         if code.strip():
             return code.endswith(".")
     return False
@@ -116,6 +102,19 @@ def _span_ends_sentence(lines: list[str], start: int, end: int) -> bool:
 
 #: A reference to SQLSTATE as a COBOL word (not RETURNED_SQLSTATE).
 _SQLSTATE_RE = re.compile(r"(?<![\w-])SQLSTATE(?![\w-])", re.IGNORECASE)
+_DECIMAL_COMMA_RE = re.compile(r"\bDECIMAL-POINT\s+IS\s+COMMA\b", re.IGNORECASE)
+
+
+def _has_decimal_point_is_comma(lines: Sequence[str]) -> bool:
+    """Fallback scan for `DECIMAL-POINT IS COMMA` when callers invoke
+    `splice_program` directly without passing `decimal_comma`."""
+    for line in lines:
+        code = strip_inline_comment(line)
+        if code.lstrip().startswith("*"):
+            continue
+        if _DECIMAL_COMMA_RE.search(code):
+            return True
+    return False
 
 
 _SQL_WORD_RE = re.compile(r"[A-Za-z0-9_#@$-]+")
@@ -242,6 +241,7 @@ class _Splice:
     sqlwarn: tuple[str, ...] = ()
     real_cursors: dict[str, tuple[tuple[str, str | None], ...]] | None = None
     real_cursor_likes: dict[str, frozenset[str]] | None = None
+    decimal_comma: bool | None = None
     open_rewinds: dict[int, list[str]] = dataclasses.field(default_factory=dict)
     # Pass 1: which sites get a splice, and how ("mock", "exec", "trap").
     kinds: dict[int, tuple[BoundarySite, str]] = dataclasses.field(default_factory=dict)
@@ -250,10 +250,15 @@ class _Splice:
     enclosed: set[int] = dataclasses.field(default_factory=set)
     spans: list[tuple[int, int, list[str]]] = dataclasses.field(default_factory=list)
     insertions: list[tuple[int, list[str]]] = dataclasses.field(default_factory=list)
+    # Branch probes splitting the line their arm starts on:
+    # (line, 0-based column in the normalized source, counting lines).
+    splits: list[tuple[int, int, list[str]]] = dataclasses.field(default_factory=list)
 
     def __post_init__(self) -> None:
         lines = self.lines
         self.last_line = len(lines)
+        if self.decimal_comma is None:
+            self.decimal_comma = _has_decimal_point_is_comma(lines)
         # EIBRESP / EIBRESP2 exist only when the program has an EIB
         # (declared, or synthesized because it references one); every CICS
         # mock resets them only then (issue #320).
@@ -468,6 +473,7 @@ class _Splice:
             real_cursors=self.real_cursors,
             sqlwarn=self.sqlwarn,
             real_cursor_likes=self.real_cursor_likes,
+            decimal_comma=bool(self.decimal_comma),
         )
 
     def splice_sites(self, cics_terminators: dict[int, TerminatorPlan]) -> None:
@@ -631,7 +637,57 @@ class _Splice:
                 # first statement it is one more statement of the arm
                 # instead.
                 counting[-1] += "."
+            if probe.split_column is not None:
+                # The arm's first statement shares its line with the ELSE /
+                # WHEN / IF before it: split there, once every other splice
+                # is known (`_apply_splits`).
+                self.splits.append((probe.insert_after, probe.split_column, counting))
+                continue
             self.insertions.append((probe.insert_after, counting))
+
+    def _apply_splits(self) -> None:
+        """Put each split probe's counting lines between the code that opens
+        its line and the arm's first statement: the line is replaced by
+        [code before, counting..., the rest at its own column]. A site
+        spliced from that line already keeps the code before it on a line
+        of its own (`BoundarySite.span_lead`), so there the counting goes
+        right after that lead line. Several probes on one line (`ELSE IF A
+        = 1 MOVE ...`) split it right to left. Runs after `extend_loops`, so
+        a loop condition it rewrote on the line is kept."""
+        by_line: dict[int, list[tuple[int, list[str]]]] = {}
+        for line, column, counting in getattr(self, "splits", ()):
+            by_line.setdefault(line, []).append((column, counting))
+        for line, entries in by_line.items():
+            index = next(
+                (i for i, (start, _, _) in enumerate(self.spans) if start == line),
+                None,
+            )
+            if index is None:
+                start, end, replacement = line, line, [self.lines[line - 1]]
+            else:
+                start, end, replacement = self.spans[index]
+            original = self.lines[line - 1]
+            for column, counting in sorted(entries, key=lambda e: -e[0]):
+                width = self.column_offset + column
+                head = replacement[0]
+                if head[:width].rstrip() != original[:width].rstrip():
+                    raise ValueError(
+                        f"branch probe on line {line}: the splice of that line "
+                        f"no longer starts with the code before column "
+                        f"{column + 1} -- check_flow_probes should have "
+                        f"refused it"
+                    )
+                rest = head[width:]
+                replacement = [
+                    head[:width].rstrip(),
+                    *counting,
+                    *([" " * width + rest] if rest.strip() else []),
+                    *replacement[1:],
+                ]
+            if index is None:
+                self.spans.append((start, end, replacement))
+            else:
+                self.spans[index] = (start, end, replacement)
 
     def _chain_span(self, plan: TerminatorPlan, perform: Any) -> tuple[int, int]:
         # A PERFORM nested in an IF/EVALUATE branch or inline PERFORM body
@@ -685,24 +741,122 @@ class _Splice:
                 start, end = self._chain_span(plan, perform)
                 self.lines = prefix_loop_conditions(self.lines, start, end)
 
-    def apply(self) -> list[str]:
-        """Every replace and insert, in ONE position-sorted bottom-up pass."""
+    def _validate_ops(self) -> None:
+        """Guard against inverted spans, overlapping replacement spans, and
+        insertions that land strictly inside a replacement span."""
+        bounds: list[tuple[int, int]] = []
+        for start, end, _ in self.spans:
+            if start > end:
+                raise ValueError(f"invalid splice span [{start}, {end}]")
+            bounds.append((start, end))
+        bounds.sort()
+        for index in range(1, len(bounds)):
+            prev_start, prev_end = bounds[index - 1]
+            cur_start, cur_end = bounds[index]
+            if cur_start <= prev_end:
+                raise ValueError(
+                    f"overlapping splice spans: [{prev_start}, {prev_end}] "
+                    f"and [{cur_start}, {cur_end}]"
+                )
+        for line_number, _ in self.insertions:
+            for start, end in bounds:
+                if start <= line_number < end:
+                    raise ValueError(
+                        f"splice insertion at line {line_number} falls inside "
+                        f"replacement span [{start}, {end}]"
+                    )
+
+    def apply_with_origins(self) -> tuple[list[str], list[int | None]]:
+        """Every replace and insert, in ONE position-sorted bottom-up pass,
+        returning `(spliced_lines, origins)` where `origins[i]` is the 1-based
+        normalized source line number that `spliced_lines[i]` represents (or
+        None for purely synthesized insertions)."""
+        self._apply_splits()
+        self.splits = []  # applied: a second apply must not split again
+        self._validate_ops()
         lines = self.lines
+        origins: list[int | None] = list(range(1, len(lines) + 1))
         ops: list[tuple[int, str, int, int, list[str]]] = [
-            (start, "replace", start, end, replacement)
+            (end, "replace", start, end, replacement)
             for start, end, replacement in self.spans
         ] + [
             (line_number, "insert", line_number, line_number, new_lines)
             for line_number, new_lines in self.insertions
         ]
-        for _, kind, start, end, replacement in sorted(
-            ops, key=lambda o: o[0], reverse=True
+        # Tie-break on the same line: apply "insert" BEFORE "replace" in the
+        # bottom-up pass so post-line insertions land AFTER the replacement
+        # body, never between the commented-out original and its replacement.
+        for _, (_, kind, start, end, replacement) in sorted(
+            enumerate(ops),
+            key=lambda item: (
+                item[1][0],
+                1 if item[1][1] == "insert" else 0,
+                item[0],
+            ),
+            reverse=True,
         ):
             if kind == "replace":
                 lines = comment_and_replace(lines, start, end, replacement)
+                origins = origins[:end] + [start] * len(replacement) + origins[end:]
             else:
                 lines = insert_lines_after(lines, start, replacement)
-        return lines
+                origins = origins[:start] + [None] * len(replacement) + origins[start:]
+        return lines, origins
+
+    def apply(self) -> list[str]:
+        """Every replace and insert, in ONE position-sorted bottom-up pass."""
+        return self.apply_with_origins()[0]
+
+
+def splice_program_with_origins(
+    lines: list[str],
+    boundaries: list[int],
+    surface: MockSurface,
+    suite: MockTestSuite,
+    registry: TallyRegistry,
+    terminator_plans: Sequence[TerminatorPlan] = (),
+    flow_plans: Sequence[FlowMockPlan] = (),
+    file_status_fields: dict[str, str] | None = None,
+    trace: bool = False,
+    goto_exit_plans: Sequence[GotoExitPlan] = (),
+    column_offset: int = 0,
+    fallthrough_traps: frozenset[int] | set[int] = frozenset(),
+    behaviour: bool = False,
+    site_markers: bool = False,
+    probe_plans: Sequence[FlowProbePlan] = (),
+    decimal_comma: bool | None = None,
+) -> tuple[list[str], list[int | None]]:
+    """Like `splice_program`, also returning the exact 1-based normalized
+    source line origin (`int | None`) for every emitted line."""
+    splice = _Splice(
+        rewrite_foreign_record_keys(lines, surface),
+        boundaries,
+        surface,
+        suite,
+        registry,
+        file_status_fields,
+        trace,
+        column_offset,
+        behaviour,
+        site_markers,
+        decimal_comma=decimal_comma,
+    )
+    splice.classify_sites(fallthrough_traps)
+    splice.nest_sites()
+    # EXEC CICS RETURN/XCTL/ABEND plans (issue #215): the site keeps its
+    # ordinary dispatch, wrapped with the early exit.
+    splice.splice_sites(
+        {id(plan.site.statement): plan for plan in terminator_plans if plan.is_cics}
+    )
+    splice.splice_whenever()
+    splice.splice_answered()
+    splice.splice_terminators(terminator_plans)
+    splice.splice_gotos(goto_exit_plans)
+    splice.splice_flows(flow_plans)
+    splice.insert_probes(probe_plans)
+    splice.insert_chain_checks(terminator_plans)
+    splice.extend_loops(terminator_plans)
+    return splice.apply_with_origins()
 
 
 def splice_program(
@@ -721,6 +875,7 @@ def splice_program(
     behaviour: bool = False,
     site_markers: bool = False,
     probe_plans: Sequence[FlowProbePlan] = (),
+    decimal_comma: bool | None = None,
 ) -> list[str]:
     """`probe_plans` (`analysis.flow_probes`): a VERIFY on a PARAGRAPH /
     SECTION the case does not mock counts the real one's entries, through
@@ -744,34 +899,25 @@ def splice_program(
     A SELECT whose RECORD KEY is declared outside the file's FD record
     (CardDemo's CBEXPORT) is made compilable first
     (`splicer.file_keys`): the file is mocked, so its key is never used."""
-    splice = _Splice(
-        rewrite_foreign_record_keys(lines, surface),
+    spliced, _ = splice_program_with_origins(
+        lines,
         boundaries,
         surface,
         suite,
         registry,
-        file_status_fields,
-        trace,
-        column_offset,
-        behaviour,
-        site_markers,
+        terminator_plans=terminator_plans,
+        flow_plans=flow_plans,
+        file_status_fields=file_status_fields,
+        trace=trace,
+        goto_exit_plans=goto_exit_plans,
+        column_offset=column_offset,
+        fallthrough_traps=fallthrough_traps,
+        behaviour=behaviour,
+        site_markers=site_markers,
+        probe_plans=probe_plans,
+        decimal_comma=decimal_comma,
     )
-    splice.classify_sites(fallthrough_traps)
-    splice.nest_sites()
-    # EXEC CICS RETURN/XCTL/ABEND plans (issue #215): the site keeps its
-    # ordinary dispatch, wrapped with the early exit.
-    splice.splice_sites(
-        {id(plan.site.statement): plan for plan in terminator_plans if plan.is_cics}
-    )
-    splice.splice_whenever()
-    splice.splice_answered()
-    splice.splice_terminators(terminator_plans)
-    splice.splice_gotos(goto_exit_plans)
-    splice.splice_flows(flow_plans)
-    splice.insert_probes(probe_plans)
-    splice.insert_chain_checks(terminator_plans)
-    splice.extend_loops(terminator_plans)
-    return splice.apply()
+    return spliced
 
 
 #: The file statements a USE AFTER EXCEPTION procedure follows.

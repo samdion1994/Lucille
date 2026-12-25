@@ -3,7 +3,7 @@ type: Module
 title: Control-flow statement parsers
 description: Per-verb parsing rules for the control-flow statements -- IF, EVALUATE, PERFORM, GO TO, ALTER, SEARCH, CALL, ENTRY, INVOKE, STOP, EXIT, NEXT SENTENCE, CANCEL, USE, and the legacy / COBOL 2002 verbs (NOTE, TITLE, RAISE, RESUME, VALIDATE, ...).
 tags: [parser, statement, if, evaluate, perform, call, go-to, search]
-timestamp: 2026-11-24T00:00:00Z
+timestamp: 2026-12-23T00:00:00Z
 ---
 
 # Control-flow statement parsers
@@ -37,6 +37,9 @@ verb token's location first); there is no node factory (removed in R15).
 
 ## IF
 
+- `IfStatementParser.parse` delegates condition collection to
+  `_collect_condition_tokens` / `_is_condition_stop`, validation/attachment to
+  `_attach_condition`, and both THEN/ELSE bodies to `_parse_branch`.
 - The condition collector stops at any statement boundary (including value-only
   verbs such as `PURGE`) and reads `THEN` / `ELSE` / `END-IF` through
   `keyword_upper()`, so `IF X = "ELSE"` keeps its THEN body and `IF X =
@@ -68,10 +71,14 @@ verb token's location first); there is no node factory (removed in R15).
 
 ## EVALUATE
 
-**EVALUATE stacked WHENs (`evaluate_parser.py`, #314):** after a WHEN's
-selectors, `_at_stacked_when` sets `WhenClause.stacked` when the next
-meaningful token is another WHEN (not WHEN OTHER) and no unexpanded COPY was
-blanked on the lines between (`TokenStream.omitted_source_lines`, filled by
+**EVALUATE stacked WHENs (`evaluate_parser.py`, #314):** `parse` dispatches
+`WHEN OTHER` to `_parse_when_other_clause` and selector arms to
+`_parse_when_selector_clause` (`_parse_selectors` uses `_stops_selector_scan`,
+`_selector_token_pair`, `_flush_selector`, and `_build_selector` splits range
+and literal shapes into `_build_range_selector` / `_build_literal_selector`).
+After a WHEN's selectors, `_at_stacked_when` sets `WhenClause.stacked` when the
+next meaningful token is another WHEN (not WHEN OTHER) and no unexpanded COPY
+was blanked on the lines between (`TokenStream.omitted_source_lines`, filled by
 `CobolParser` from `strip_unexpanded_copy_statements`).
 `EvaluateStatement.when_groups()` groups on that flag; the AST keeps one
 `WhenClause` per phrase. Deciding it from an empty `statements` instead would
@@ -207,18 +214,18 @@ arm.
   cannot (`PERFORM P UNTIL ( )`), the node and the `PerformStatement` get the
   metadata caveat `expression_tree_unavailable = True` instead, never an error
   or warning (M12, #43; `tests/cobol/regression/test_expression_tree_caveat.py`).
-- **UNTIL collection.** `_collect_until_condition_tokens` stops (without
-  consuming) at `AFTER` only when `for_varying=True` -- a plain `PERFORM UNTIL`
-  condition may contain an `AFTER` token. Both UNTIL loops
-  (`_collect_until_condition_tokens`, `_parse_until_condition_only`) stop at
+- **UNTIL collection.** Both UNTIL loops (`_collect_until_condition_tokens` and
+  `_parse_until_condition_only`) share `_is_until_condition_boundary` to stop
+  (without consuming) at `AFTER` (only when `for_varying=True` -- a plain
+  `PERFORM UNTIL` condition may contain an `AFTER` token), at
   `STATEMENT_TOKEN_TYPES` (which holds `GO` as well as `GOTO`: the last `AFTER
-  ... UNTIL` used to swallow a following `GO TO X`) / `STATEMENT_KEYWORDS` and at
-  any `SCOPE_TERMINATORS`
-  word (an out-of-line PERFORM owns none: in `IF c PERFORM p UNTIL d END-IF STOP
-  RUN.` the `END-IF` belongs to the IF), read `AFTER` and terminators through
-  `keyword_upper()`, and drop WHITESPACE / NEWLINE / CONTINUATION / COMMENT
-  tokens (`_make_until_condition_expression` also drops whitespace-only strings).
-  Pinned by `tests/cobol/unit/test_perform_until_scope_terminator.py`,
+  ... UNTIL` used to swallow a following `GO TO X`) / `STATEMENT_KEYWORDS`, and
+  at any `SCOPE_TERMINATORS` word (an out-of-line PERFORM owns none: in `IF c
+  PERFORM p UNTIL d END-IF STOP RUN.` the `END-IF` belongs to the IF), reading
+  `AFTER` and terminators through `keyword_upper()`, and dropping WHITESPACE /
+  NEWLINE / CONTINUATION / COMMENT tokens (`_make_until_condition_expression`
+  also drops whitespace-only strings). Pinned by
+  `tests/cobol/unit/test_perform_until_scope_terminator.py`,
   `tests/cobol/unit/test_perform_until_newline.py`.
 - **WITH TEST.** `WITH`, `TEST` and `BEFORE` / `AFTER` may sit on separate lines;
   all three call sites (inline form, out-of-line form, inside
@@ -242,14 +249,20 @@ arm.
   computed-target scan, ALTER's from-paragraph. SORT/MERGE `THRU` procedure names
   remain IDENTIFIER-only. Pinned by `tests/cobol/unit/test_perform_thru_numeric.py`,
   `tests/cobol/regression/test_real_corpus_parse_failures.py`.
-- **GO TO** skips layout after `GO` and after `TO` (target on the next line).
+- **GO TO** skips layout after `GO` and after `TO` (target on the next line;
+  `_parse_depending_on_clause` uses `_peek_after_layout`).
   Computed form `GO TO a, b, c DEPENDING [ON] x`: targets are a comma / space
   list, `ON` is optional (NIST NC102A) and consumed only when present, and the
   variable may be subscripted (`DEPENDING ON X (7)`). Losing the variable turns a
   jump table into an unconditional GO TO and misleads dead-code, program-flow,
   unused-variables and complexity. `GO TO P IN SECTION` keeps the qualifier in
-  `metadata["target_qualifier"]`. Pinned by
-  `tests/cobol/regression/test_go_depending_without_on.py`.
+  `metadata["target_qualifier"]`. A computed GO TO whose targets are qualified
+  (`GO TO A OF S1 B C IN S3 DEPENDING ON X`) keeps every target and records one
+  qualifier per target, `None` when bare, in `metadata["target_qualifiers"]`
+  (2026-12-16: the lookahead used to stop at the first `OF`, dropping the rest
+  of the targets and the DEPENDING clause). Pinned by
+  `tests/cobol/regression/test_go_depending_without_on.py`,
+  `tests/cobol/unit/test_procedure_name_qualifiers.py`.
 - **ALTER** (`simple_statement_parsers.py::AlterStatementParser`): the
   from-paragraph may be all-digit (`ALTER 1000 TO PROCEED TO 2000`); several
   clauses separated by commas (`ALTER a TO ..., b TO ...`); a section qualifier
@@ -258,6 +271,10 @@ arm.
 
 ## SEARCH
 
+- `SearchStatementParser.parse` delegates header parsing to
+  `_parse_search_header`, `AT END` / bare `END` to `_parse_at_clause` /
+  `_parse_at_end_body`, and `WHEN` arms to `_parse_when_clause` /
+  `_collect_when_condition`.
 - The AT END / WHEN loop ends the SEARCH at any token other than AT / END / WHEN
   / END-SEARCH / a separator, so a SEARCH without END-SEARCH nested in an IF does
   not eat `ELSE ... END-IF`. `AT` is optional before `END` (a bare `END` that does
@@ -314,21 +331,24 @@ arm.
 ## ENTRY and INVOKE
 
 - **ENTRY** (`entry_parser.py`): the name may sit on the next line; the USING
-  list skips commas (never records `","` as a parameter) and checks
-  `is_statement_boundary()` before its catch-all branch.
+  list (`_parse_using_clause` with `_peek_next_using_token`) skips commas
+  (never records `","` as a parameter) and checks `is_statement_boundary()`
+  before its catch-all branch.
 - **INVOKE** (`invoke_parser.py` -> `InvokeStatement`): `INVOKE
   object-identifier-1 {identifier-2 | literal-1} [USING [BY
   REFERENCE|CONTENT|VALUE] {identifier-3 | literal-2} ...] [RETURNING
   identifier-4] [END-INVOKE]`. Fields: `object_name`, `method_name` +
   `method_is_literal`, `using_parameters` (`CallParameter`, same mode persistence
   as CALL), `returning_target`. No exception handlers (INVOKE's grammar has
-  none). Registered right after `EntryStatementParser`. The USING loop takes
-  CALL's argument forms (qualifier / subscript folding, `LENGTH OF` / `ADDRESS
-  OF`, `OMITTED`, figurative constants); RETURNING target and object reference
-  fold qualifiers too. A missing object or method name is reported via
-  `report_parse_error`; `set_method_name()` records the method name as an operand
-  whether literal or identifier (as `CallStatement.set_called_program()` does).
-  Pinned by `tests/cobol/regression/test_invoke_allocate_free_statements.py`.
+  none). Registered right after `EntryStatementParser`. The USING loop
+  (`_parse_using_clause` via `_consume_by_mode`, `_consume_using_argument`,
+  `_consume_identifier_argument`) takes CALL's argument forms (qualifier /
+  subscript folding, `LENGTH OF` / `ADDRESS OF`, `OMITTED`, figurative
+  constants); RETURNING target and object reference fold qualifiers too. A
+  missing object or method name is reported via `report_parse_error`;
+  `set_method_name()` records the method name as an operand whether literal or
+  identifier (as `CallStatement.set_called_program()` does). Pinned by
+  `tests/cobol/regression/test_invoke_allocate_free_statements.py`.
 
 ## STOP, EXIT, NEXT SENTENCE, CONTINUE
 
@@ -358,7 +378,8 @@ arm.
 ## USE, CANCEL and the legacy / COBOL 2002 verbs
 
 - **USE** (`UseStatementParser`): `USE [GLOBAL] BEFORE REPORTING group...`
-  (`use_type "REPORTING"`, `report_groups`); the word `FOR` is skipped.
+  (`use_type "REPORTING"`, `report_groups`, via `_record_use_token`); the word
+  `FOR` is skipped.
 - **CANCEL**: program-name list with commas, boundary and H9 checks.
   `CancelStatement.program_names_literal` (parallel to `program_names`, in
   `to_dict()` only when some name is a literal) tells `CANCEL 'X'` from

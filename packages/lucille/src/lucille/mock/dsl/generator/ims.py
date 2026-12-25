@@ -528,18 +528,50 @@ def _call_loop_end_lines(
         gated = _dli_end_lines_by_function(site, sites, replies, context, tally)
         if gated is not None:
             return gated
-        return [
-            f"*> TODO: a loop waits on this CALL's reply, but its "
-            f"{len(sites)} sites need different end-of-data replies -- "
-            f"end the loop by hand (e.g. MOCK CALL ... ROWS ... TERMINAL), "
-            f"or this mock never ends it"
-        ]
+        return _fallback_call_end_lines(
+            site, replies, watched, context, tally, len(sites)
+        )
     first = replies[0]
     assert first is not None  # one distinct reply, and some site has one
     moves = [f"MOVE {value} TO {target}" for value, target in first[0]]
     if tally is None:
         return moves
     return [f"IF {tally} > 1", *(f"    {move}" for move in moves), "END-IF"]
+
+
+def _fallback_call_end_lines(
+    site: BoundarySite,
+    replies: list[tuple[tuple[tuple[str, str], ...], set[str]] | None],
+    watched: list[bool],
+    context: ProgramContext,
+    tally: str | None,
+    site_count: int,
+) -> list[str]:
+    """Fallback reply for heterogeneous CALL loop sites.
+
+    DL/I sites with incompatible function-code layouts keep the TODO-only
+    contract (never guessing a PCB offset); non-DL/I CALL sites emit
+    deduplicated fallback moves alongside the TODO note so the scaffold does
+    not hang.
+    """
+    note = (
+        f"*> TODO: a loop waits on this CALL's reply, but its "
+        f"{site_count} sites need different end-of-data replies -- "
+        f"end the loop by hand (e.g. MOCK CALL ... ROWS ... TERMINAL)"
+    )
+    if site.keys[0].upper() in dli_interfaces(context):
+        return [note]
+    by_target: dict[str, str] = {}
+    for flag, reply in zip(watched, replies, strict=True):
+        if flag and reply is not None:
+            for value, target in reply[0]:
+                by_target.setdefault(target, value)
+    moves = [f"MOVE {value} TO {target}" for target, value in by_target.items()]
+    if not moves:
+        return [note]
+    if tally is None:
+        return [*moves, note]
+    return [f"IF {tally} > 1", *(f"    {move}" for move in moves), "END-IF", note]
 
 
 def call_reply_count_known(site: BoundarySite, context: ProgramContext | None) -> bool:

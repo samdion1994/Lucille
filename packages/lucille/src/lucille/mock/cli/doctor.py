@@ -166,11 +166,11 @@ def _fix_for(check: Check) -> str | None:
     """The fix line for a check that is not OK, or None. A Docker daemon
     that is down gets both ways out: start it, or install GnuCOBOL here."""
     if check.id == "daemon":
-        from lucille.mock.runtime.install_guide import install_hint
+        from lucille.mock.runtime.gnucobol_download import setup_hint
 
         return (
             "Start Docker, or compile with GnuCOBOL on this machine instead: "
-            f"{install_hint()}"
+            f"{setup_hint()}"
         )
     return _FIX_SUGGESTIONS.get(check.id)
 

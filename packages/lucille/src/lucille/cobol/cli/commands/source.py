@@ -263,11 +263,11 @@ def _unexpanded_members(warnings: list[str] | None) -> list[str]:
     return names
 
 
-def _cmd_batch(args: argparse.Namespace) -> None:
+def _collect_batch_files(args: argparse.Namespace) -> list[str]:
+    """Expand positional files/directories and ``--glob`` patterns, deduplicated."""
     import glob as _glob
     from pathlib import Path as _Path
 
-    from ...batch import parse_files
     from .. import _changed_files
 
     # Combine explicit file args with --glob expansions.
@@ -307,14 +307,11 @@ def _cmd_batch(args: argparse.Namespace) -> None:
 
     if not unique_files:
         _fail("No input files specified. Provide file arguments or use --glob.")
+    return unique_files
 
-    dialect = _DIALECT_MAP[args.dialect]
-    error_recovery = _get_error_recovery(args)
 
-    enable_profiling = _profiling_requested(args)
-    top_n = getattr(args, "profile_top_n", _DEFAULT_PROFILE_TOP_N)
-    prof_output = getattr(args, "profile_output", None)
-
+def _validate_batch_options(args: argparse.Namespace, prof_output: str | None) -> None:
+    """Validate batch profiling and worker flags."""
     if prof_output is not None and prof_output.endswith(".prof"):
         _fail(
             "--profile-output in batch mode must be a directory path, not a .prof file"
@@ -328,9 +325,84 @@ def _cmd_batch(args: argparse.Namespace) -> None:
             f"--profile-output {prof_output} is a file; batch mode writes "
             "one .prof per input into a directory"
         )
-
     if args.workers is not None and args.workers < 1:
         _fail("--workers must be >= 1")
+
+
+def _format_batch_entries(
+    results: list[Any], args: argparse.Namespace, enable_profiling: bool
+) -> tuple[list[dict[str, Any]], int]:
+    """Serialize batch parse results and count files with unexpanded copybooks."""
+    output: list[dict[str, Any]] = []
+    files_with_unexpanded = 0
+    for br in results:
+        entry: dict[str, Any] = {"path": str(br.path)}
+        if br.read_error:
+            entry["read_error"] = br.read_error
+        elif br.result is not None:
+            entry["success"] = br.result.success
+            if br.copybook_error:
+                entry["copybook_error"] = br.copybook_error
+            unexpanded = _unexpanded_members(br.result.warnings)
+            if unexpanded:
+                # Always present (not only with --errors): the AST covers
+                # the program without these members, and a consumer reading
+                # only `ast` would not otherwise know.
+                entry["unexpanded_copybooks"] = unexpanded
+                files_with_unexpanded += 1
+            if br.result.ast is not None:
+                entry["program_id"] = br.result.ast.program_name or None
+                entry["ast"] = br.result.ast.to_dict()
+            entry["caveats"] = _document_caveats(br.result)
+            if args.errors:
+                entry["errors"] = [str(e) for e in br.result.errors]
+                entry["warnings"] = br.result.warnings
+            if args.stats and br.result.statistics:
+                entry["statistics"] = _stats_dict(br.result.statistics)
+            if enable_profiling and br.profiling is not None:
+                entry["profiling"] = br.profiling.to_dict()
+        output.append(entry)
+    return output, files_with_unexpanded
+
+
+def _warn_batch_unexpanded(
+    files_with_unexpanded: int,
+    total_files: int,
+    copybook_paths: list[str],
+    strict_copybooks: bool,
+) -> None:
+    """Emit a stderr warning when batch files had unexpanded copybooks."""
+    if not files_with_unexpanded:
+        return
+    if not copybook_paths:
+        advice = "pass --copybook-path DIR or set project.copybook_path in lucille.toml"
+    elif strict_copybooks:
+        advice = (
+            "with --strict-copybooks a file with a missing member is parsed "
+            "with no COPY expanded and counts as failed (see copybook_error)"
+        )
+    else:
+        advice = "not found on the copybook path; each file was parsed without them"
+    print(
+        f"warning: {files_with_unexpanded} of {total_files} file(s) have "
+        f"copybooks that were not expanded (see unexpanded_copybooks); "
+        f"{advice}",
+        file=sys.stderr,
+    )
+
+
+def _cmd_batch(args: argparse.Namespace) -> None:
+    from ...batch import parse_files
+
+    unique_files = _collect_batch_files(args)
+
+    dialect = _DIALECT_MAP[args.dialect]
+    error_recovery = _get_error_recovery(args)
+
+    enable_profiling = _profiling_requested(args)
+    top_n = getattr(args, "profile_top_n", _DEFAULT_PROFILE_TOP_N)
+    prof_output = getattr(args, "profile_output", None)
+    _validate_batch_options(args, prof_output)
 
     limits = _limit_kwargs(args)
     common: dict[str, Any] = {
@@ -361,59 +433,17 @@ def _cmd_batch(args: argparse.Namespace) -> None:
     else:
         results = parse_files(unique_files, **common)
 
-    output = []
-    files_with_unexpanded = 0
-    for br in results:
-        entry: dict[str, Any] = {"path": str(br.path)}
-        if br.read_error:
-            entry["read_error"] = br.read_error
-        elif br.result is not None:
-            entry["success"] = br.result.success
-            if br.copybook_error:
-                entry["copybook_error"] = br.copybook_error
-            unexpanded = _unexpanded_members(br.result.warnings)
-            if unexpanded:
-                # Always present (not only with --errors): the AST covers
-                # the program without these members, and a consumer reading
-                # only `ast` would not otherwise know.
-                entry["unexpanded_copybooks"] = unexpanded
-                files_with_unexpanded += 1
-            if br.result.ast is not None:
-                entry["program_id"] = br.result.ast.program_name or None
-                entry["ast"] = br.result.ast.to_dict()
-            entry["caveats"] = _document_caveats(br.result)
-            if args.errors:
-                entry["errors"] = [str(e) for e in br.result.errors]
-                entry["warnings"] = br.result.warnings
-            if args.stats and br.result.statistics:
-                entry["statistics"] = _stats_dict(br.result.statistics)
-            if enable_profiling and br.profiling is not None:
-                entry["profiling"] = br.profiling.to_dict()
-        output.append(entry)
-
+    output, files_with_unexpanded = _format_batch_entries(
+        results, args, enable_profiling
+    )
     _json_out(output, args.compact, getattr(args, "output", None))
 
     # Surface per-file failures in the process exit code — the batch JSON
     # already records them, but scripts gating on $? previously saw 0 even
     # when every file failed.
-    if files_with_unexpanded:
-        if not copybook_paths:
-            advice = (
-                "pass --copybook-path DIR or set project.copybook_path in lucille.toml"
-            )
-        elif strict_copybooks:
-            advice = (
-                "with --strict-copybooks a file with a missing member is parsed "
-                "with no COPY expanded and counts as failed (see copybook_error)"
-            )
-        else:
-            advice = "not found on the copybook path; each file was parsed without them"
-        print(
-            f"warning: {files_with_unexpanded} of {len(results)} file(s) have "
-            f"copybooks that were not expanded (see unexpanded_copybooks); "
-            f"{advice}",
-            file=sys.stderr,
-        )
+    _warn_batch_unexpanded(
+        files_with_unexpanded, len(results), copybook_paths, strict_copybooks
+    )
     failed = [
         br
         for br in results
@@ -721,6 +751,41 @@ def _missing_members(warnings: list[str] | None) -> list[str]:
 # -- Path resolution ---------------------------------------------------------
 
 
+def _resolve_level3(
+    node: CobolSection | CobolParagraph, parts: list[str]
+) -> dict[str, Any] | list[dict[str, Any]]:
+    """Resolve the third component: a paragraph inside a section, or a statement type filter."""
+    level3 = parts[2].upper()
+
+    # If level 2 resolved to a section, try paragraph name first
+    if isinstance(node, CobolSection):
+        paragraph = node.get_paragraph_by_name(level3)
+        if paragraph is not None:
+            return paragraph.to_dict()
+        # Fall through to statement type filter across all section paragraphs
+
+    # Statement type filter
+    statements: list[Any] = []
+    if isinstance(node, CobolParagraph):
+        statements = node.statements
+    elif isinstance(node, CobolSection):
+        for para in node.paragraphs:
+            statements.extend(para.statements)
+
+    matched = [s for s in statements if s.statement_type.upper() == level3]
+    if not matched:
+        available_types = sorted({s.statement_type for s in statements})
+        hints: list[str] = []
+        if available_types:
+            hints.append(f"statement types: {', '.join(available_types)}")
+        if isinstance(node, CobolSection) and node.paragraphs:
+            para_names = [p.paragraph_name for p in node.paragraphs]
+            hints.append(f"paragraphs: {', '.join(para_names)}")
+        hint_str = "; ".join(hints) if hints else "(none)"
+        _fail(f"No {parts[2]!r} found in {parts[1]!r}. Available: {hint_str}")
+    return [s.to_dict() for s in matched]
+
+
 def _resolve_path(
     program: CobolProgram, path: str
 ) -> dict[str, Any] | list[dict[str, Any]]:
@@ -764,36 +829,7 @@ def _resolve_path(
         return node.to_dict()
 
     # --- Level 3: paragraph within section, OR statement type filter ---
-    level3 = parts[2].upper()
-
-    # If level 2 resolved to a section, try paragraph name first
-    if isinstance(node, CobolSection):
-        paragraph = node.get_paragraph_by_name(level3)
-        if paragraph is not None:
-            return paragraph.to_dict()
-        # Fall through to statement type filter across all section paragraphs
-
-    # Statement type filter
-    stmt_type = level3
-    statements: list[Any] = []
-    if isinstance(node, CobolParagraph):
-        statements = node.statements
-    elif isinstance(node, CobolSection):
-        for para in node.paragraphs:
-            statements.extend(para.statements)
-
-    matched = [s for s in statements if s.statement_type.upper() == stmt_type]
-    if not matched:
-        available_types = sorted({s.statement_type for s in statements})
-        hints: list[str] = []
-        if available_types:
-            hints.append(f"statement types: {', '.join(available_types)}")
-        if isinstance(node, CobolSection) and node.paragraphs:
-            para_names = [p.paragraph_name for p in node.paragraphs]
-            hints.append(f"paragraphs: {', '.join(para_names)}")
-        hint_str = "; ".join(hints) if hints else "(none)"
-        _fail(f"No {parts[2]!r} found in {parts[1]!r}. Available: {hint_str}")
-    return [s.to_dict() for s in matched]
+    return _resolve_level3(node, parts)
 
 
 def _list_section_and_paragraph_names(division: CobolDivision) -> list[str]:

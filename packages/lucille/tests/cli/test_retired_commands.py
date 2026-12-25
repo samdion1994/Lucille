@@ -59,7 +59,11 @@ def test_the_replacement_of_a_retired_command_is_a_listed_one() -> None:
             continue
         words = new.removeprefix("lu ").split(" (")[0].split()
         group = words[0]
-        listed = controller.command_help(group)
+        listed = list(controller.command_help(group))
+        if group == "mock":
+            from lucille.mock import api as mock_api
+
+            listed += mock_api.more_commands()
         assert any(" ".join(words[1 : 1 + n]) in listed for n in (2, 1)), (
             f"{path}: {new} is not a listed command"
         )

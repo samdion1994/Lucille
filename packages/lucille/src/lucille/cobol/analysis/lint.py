@@ -464,18 +464,21 @@ _DIRECTIVE_RE = re.compile(
 )
 
 
-def _is_comment_line(line: str) -> bool:
-    """A whole-line comment: column 7 ``*`` or ``/`` in fixed format, or a
-    line whose text starts with ``*>`` (or ``*``) in free format."""
+def _is_comment_line(line: str, *, fixed_format: bool = False) -> bool:
+    """A whole-line comment: column 7 ``*`` or ``/`` in fixed format, a line
+    starting with ``*>`` in either format, or ``*`` in column 1 in free
+    format (Micro Focus)."""
     if is_fixed_comment_line(line):
         return True
-    return line.lstrip().startswith("*>")
+    if line.lstrip().startswith("*>"):
+        return True
+    return not fixed_format and line.startswith("*")
 
 
-def _directive_in_comment(line: str, start: int) -> bool:
+def _directive_in_comment(line: str, start: int, *, fixed_format: bool = False) -> bool:
     """Whether the directive found at *start* sits in a comment: a comment
     line, or after a ``*>`` that is not inside a literal."""
-    if _is_comment_line(line):
+    if _is_comment_line(line, fixed_format=fixed_format):
         return True
     quote: str | None = None
     for position in range(min(start, len(line) - 1)):
@@ -538,14 +541,23 @@ def parse_suppressions(text: str) -> _FileDirectives:
 
     directives = _FileDirectives()
     lines = split_source_lines(text)
+    fixed = detect_fixed_format(strip_compiler_directives(text))
+    free_flags = free_format_flags(lines) if fixed else []
     pending_next: set[str] = set()
     for number, line in enumerate(lines, start=1):
+        fixed_line = fixed and not (
+            0 < number <= len(free_flags) and free_flags[number - 1]
+        )
         match = _DIRECTIVE_RE.search(line)
-        comment_only = _is_comment_line(line) or not line.strip()
+        comment_only = (
+            _is_comment_line(line, fixed_format=fixed_line) or not line.strip()
+        )
         if pending_next and not comment_only:
             directives.lines.setdefault(number, set()).update(pending_next)
             pending_next = set()
-        if match is None or not _directive_in_comment(line, match.start()):
+        if match is None or not _directive_in_comment(
+            line, match.start(), fixed_format=fixed_line
+        ):
             continue
         action = match.group(1).lower()
         rules = {r.strip() for r in (match.group(2) or "all").split(",") if r.strip()}
@@ -554,7 +566,7 @@ def parse_suppressions(text: str) -> _FileDirectives:
         elif action == "disable-next-line":
             pending_next |= rules
         elif action == "disable":
-            if _is_comment_line(line):
+            if _is_comment_line(line, fixed_format=fixed_line):
                 for rule in rules:
                     directives.blocks.append((number, None, {rule}))
             else:
@@ -847,6 +859,42 @@ def fixed_format_column_offset(parsed_fixed: bool, file_fixed: bool) -> int:
     return FIXED_FORMAT_COLUMN_OFFSET if parsed_fixed else 6
 
 
+def _read_source_for_offsets(path: str) -> str | None:
+    """Read *path* as the parse decoded it, or ``None`` if unreadable."""
+    # Decoded as the parse decoded it (#522): read as UTF-8, an EBCDIC
+    # file has no line breaks and no fixed-format columns to find.
+    try:
+        return read_program_source(path)
+    except (OSError, PreprocessingError):
+        return None
+
+
+def _same_source_file(path: str, main_file: str) -> bool:
+    try:
+        return bool(Path(path).resolve() == Path(main_file).resolve())
+    except OSError:
+        return bool(path == main_file)
+
+
+def _compute_file_layout(
+    path: str,
+    main_file: str,
+    main_source: str | None,
+    parsed_fixed: bool,
+) -> tuple[int, list[bool]] | None:
+    """Return ``(fixed_offset, free_format_flags)`` for *path*, or ``None``."""
+    main = _same_source_file(path, main_file)
+    text = main_source if main else _read_source_for_offsets(path)
+    if text is None:
+        return None
+    file_fixed = (
+        parsed_fixed if main else _looks_fixed_format(text, default=parsed_fixed)
+    )
+    offset = fixed_format_column_offset(parsed_fixed, file_fixed)
+    flags = free_format_flags(split_source_lines(text)) if file_fixed else []
+    return (offset, flags)
+
+
 def source_column_offsets(
     main_file: str, preprocess_fixed: bool | None = None
 ) -> Callable[[str, int], int | None]:
@@ -862,23 +910,7 @@ def source_column_offsets(
     cannot be read again answers ``None``, so its findings keep no column
     rather than a guessed one.
     """
-
-    def read(path: str) -> str | None:
-        # Decoded as the parse decoded it (#522): read as UTF-8, an EBCDIC
-        # file has no line breaks and no fixed-format columns to find.
-
-        try:
-            return read_program_source(path)
-        except (OSError, PreprocessingError):
-            return None
-
-    def same_file(path: str) -> bool:
-        try:
-            return bool(Path(path).resolve() == Path(main_file).resolve())
-        except OSError:
-            return bool(path == main_file)
-
-    main_source = read(main_file)
+    main_source = _read_source_for_offsets(main_file)
     if preprocess_fixed is not None:
         parsed_fixed = bool(preprocess_fixed)
     elif main_source is not None:
@@ -889,27 +921,12 @@ def source_column_offsets(
     # file -> (offset of a fixed-format line, per-line free-format flags)
     layouts: dict[str, tuple[int, list[bool]] | None] = {}
 
-    def layout(path: str) -> tuple[int, list[bool]] | None:
-        if path not in layouts:
-            main = same_file(path)
-            text = main_source if main else read(path)
-            if text is None:
-                layouts[path] = None
-            else:
-                file_fixed = (
-                    parsed_fixed
-                    if main
-                    else _looks_fixed_format(text, default=parsed_fixed)
-                )
-                offset = fixed_format_column_offset(parsed_fixed, file_fixed)
-                flags = (
-                    free_format_flags(split_source_lines(text)) if file_fixed else []
-                )
-                layouts[path] = (offset, flags)
-        return layouts[path]
-
     def column_offset(path: str, line: int) -> int | None:
-        known = layout(path)
+        if path not in layouts:
+            layouts[path] = _compute_file_layout(
+                path, main_file, main_source, parsed_fixed
+            )
+        known = layouts[path]
         if known is None:
             return None
         offset, free_flags = known
@@ -1005,6 +1022,144 @@ def _identification_shapes(lines: list[str]) -> set[str]:
     return {shape for shape, n in counts.items() if n >= MIN_ID_STAMP_EVIDENCE_LINES}
 
 
+class _LineLengthScanner:
+    """Lazy-cached scanner backing :func:`line_length_findings`."""
+
+    def __init__(
+        self, path: str, lines: list[str], free_lines: list[bool] | None
+    ) -> None:
+        self._path = path
+        self._lines = lines
+        self._free_lines = free_lines
+        self._stamps: bool | None = None
+        self._shapes: set[str] | None = None
+        self._entries: dict[int, int] | None = None
+        self.findings: list[LintFinding] = []
+
+    def _add(
+        self, line_no: int, column: int, severity: str, kind: str, message: str
+    ) -> None:
+        self.findings.append(
+            LintFinding(
+                rule=LINE_LENGTH_RULE,
+                severity=severity,
+                message=message,
+                location=SourceLocation(line=line_no, column=column),
+                kind=kind,
+                origin_file=self._path,
+                origin_line=line_no,
+                origin_column=column,
+            )
+        )
+
+    def _comment_at(self, index: int, line: str) -> int | None:
+        comment_at = _comment_start(line, ALL_COMMENT_INDICATORS)
+        if self._entries is None:
+            self._entries = _comment_entry_columns(
+                self._lines, ALL_COMMENT_INDICATORS, self._free_lines
+            )
+        entry_at = self._entries.get(index)
+        if entry_at is not None and (comment_at is None or entry_at < comment_at):
+            return entry_at
+        return comment_at
+
+    def _is_stamp_tail(self, dropped: str, width: int) -> bool:
+        if _is_numeric_id_stamp_text(dropped):
+            if width == IDENTIFICATION_END_COL:
+                return True
+            if self._stamps is None:
+                self._stamps = _has_identification_stamp_convention(self._lines)
+            if self._stamps and width <= IDENTIFICATION_END_COL:
+                return True
+        if self._shapes is None:
+            self._shapes = _identification_shapes(self._lines)
+        # The file's own identification-area convention (NIST's
+        # ``IX2094.2``): the stamp abuts column 72, nothing is cut.
+        return _id_shape(dropped.strip()) in self._shapes
+
+    def _check_past_col_80(
+        self, line_no: int, width: int, comment_at: int | None
+    ) -> None:
+        # Every line past column 80 is reported. When the text past column
+        # 80 is all comment (a comment line, an inline ``*>`` comment that
+        # starts before column 81, or a comment-entry such as ``AUTHOR.``'s
+        # text) the transfer to an LRECL=80 dataset still truncates it, but
+        # nothing the compiler reads is lost: a warning, not an error.
+        if width <= IDENTIFICATION_END_COL:
+            return
+        in_comment = comment_at is not None and comment_at < IDENTIFICATION_END_COL
+        lost = (
+            f"line is {width} columns long; a fixed-format record ends at "
+            f"column {IDENTIFICATION_END_COL}, so columns "
+            f"{IDENTIFICATION_END_COL + 1}-{width} are lost"
+        )
+        self._add(
+            line_no,
+            IDENTIFICATION_END_COL + 1,
+            "warning" if in_comment else "error",
+            "LINE_PAST_COLUMN_80",
+            (
+                f"{lost} (comment text only; the compiler reads none of it)"
+                if in_comment
+                else lost
+            ),
+        )
+
+    def _check_past_col_72(
+        self, line_no: int, line: str, width: int, comment_at: int | None
+    ) -> None:
+        if comment_at is not None and comment_at < TEXT_END_COL:
+            return
+        before, after = line[TEXT_END_COL - 1], line[TEXT_END_COL]
+        if before.isspace() or after.isspace():
+            return
+        dropped = line[TEXT_END_COL:IDENTIFICATION_END_COL].rstrip()
+        if dropped == "." or self._is_stamp_tail(dropped, width):
+            return
+        if before == "." and not _literal_open_before_col_72(line):
+            # The statement ends at column 72 with its period: nothing the
+            # compiler reads is cut, the text after it is stray (2026-11-13
+            # root-cause table, O3).
+            self._add(
+                line_no,
+                TEXT_END_COL + 1,
+                "info",
+                "TEXT_PAST_COLUMN_72",
+                f"text runs past column {TEXT_END_COL}: {dropped!r} is in the "
+                "identification area (columns 73-80), which the compiler "
+                "ignores; the statement's period is in column 72, so nothing "
+                "is cut, but the stray text may be a misplaced edit",
+            )
+            return
+        self._add(
+            line_no,
+            TEXT_END_COL + 1,
+            "warning",
+            "TEXT_PAST_COLUMN_72",
+            f"text runs past column {TEXT_END_COL}: {dropped!r} is in the "
+            "identification area (columns 73-80), which the compiler ignores, "
+            "so the word it ends is cut short",
+        )
+
+    def run(self) -> list[LintFinding]:
+        for index, raw in enumerate(self._lines):
+            if (
+                self._free_lines is not None
+                and index < len(self._free_lines)
+                and self._free_lines[index]
+            ):
+                continue
+            line = raw.rstrip("\r\n").expandtabs(8)
+            width = len(line.rstrip())
+            if width <= TEXT_END_COL:
+                continue
+            line_no = index + 1
+            comment_at = self._comment_at(index, line)
+            self._check_past_col_80(line_no, width, comment_at)
+            self._check_past_col_72(line_no, line, width, comment_at)
+        return self.findings
+
+
 def line_length_findings(
     path: str, text: str, free_lines: list[bool] | None = None
 ) -> list[LintFinding]:
@@ -1041,112 +1196,7 @@ def line_length_findings(
     column limit here. Every finding carries its on-disk file, line and
     column in both ``location`` and ``origin``, so no source map is needed.
     """
-
-    lines = split_source_lines(text)
-    stamps: bool | None = None
-    shapes: set[str] | None = None
-    entries: dict[int, int] | None = None
-    findings: list[LintFinding] = []
-
-    def found(
-        line_no: int, column: int, severity: str, kind: str, message: str
-    ) -> None:
-        findings.append(
-            LintFinding(
-                rule=LINE_LENGTH_RULE,
-                severity=severity,
-                message=message,
-                location=SourceLocation(line=line_no, column=column),
-                kind=kind,
-                origin_file=path,
-                origin_line=line_no,
-                origin_column=column,
-            )
-        )
-
-    for index, raw in enumerate(lines):
-        if free_lines is not None and index < len(free_lines) and free_lines[index]:
-            continue
-        line = raw.rstrip("\r\n").expandtabs(8)
-        width = len(line.rstrip())
-        if width <= TEXT_END_COL:
-            continue
-        line_no = index + 1
-        comment_at = _comment_start(line, ALL_COMMENT_INDICATORS)
-        if entries is None:
-            entries = _comment_entry_columns(lines, ALL_COMMENT_INDICATORS, free_lines)
-        entry_at = entries.get(index)
-        if entry_at is not None and (comment_at is None or entry_at < comment_at):
-            comment_at = entry_at
-        # Every line past column 80 is reported. When the text past column
-        # 80 is all comment (a comment line, an inline ``*>`` comment that
-        # starts before column 81, or a comment-entry such as ``AUTHOR.``'s
-        # text) the transfer to an LRECL=80 dataset still truncates it, but
-        # nothing the compiler reads is lost: a warning, not an error.
-        in_comment = comment_at is not None and comment_at < IDENTIFICATION_END_COL
-        if width > IDENTIFICATION_END_COL:
-            lost = (
-                f"line is {width} columns long; a fixed-format record ends at "
-                f"column {IDENTIFICATION_END_COL}, so columns "
-                f"{IDENTIFICATION_END_COL + 1}-{width} are lost"
-            )
-            found(
-                line_no,
-                IDENTIFICATION_END_COL + 1,
-                "warning" if in_comment else "error",
-                "LINE_PAST_COLUMN_80",
-                (
-                    f"{lost} (comment text only; the compiler reads none of it)"
-                    if in_comment
-                    else lost
-                ),
-            )
-        if comment_at is not None and comment_at < TEXT_END_COL:
-            continue
-        before, after = line[TEXT_END_COL - 1], line[TEXT_END_COL]
-        if before.isspace() or after.isspace():
-            continue
-        dropped = line[TEXT_END_COL:IDENTIFICATION_END_COL].rstrip()
-        if dropped == ".":
-            continue
-        if _is_numeric_id_stamp_text(dropped):
-            if width == IDENTIFICATION_END_COL:
-                continue
-            if stamps is None:
-                stamps = _has_identification_stamp_convention(lines)
-            if stamps and width <= IDENTIFICATION_END_COL:
-                continue
-        if shapes is None:
-            shapes = _identification_shapes(lines)
-        if _id_shape(dropped.strip()) in shapes:
-            # The file's own identification-area convention (NIST's
-            # ``IX2094.2``): the stamp abuts column 72, nothing is cut.
-            continue
-        if before == "." and not _literal_open_before_col_72(line):
-            # The statement ends at column 72 with its period: nothing the
-            # compiler reads is cut, the text after it is stray (2026-11-13
-            # root-cause table, O3).
-            found(
-                line_no,
-                TEXT_END_COL + 1,
-                "info",
-                "TEXT_PAST_COLUMN_72",
-                f"text runs past column {TEXT_END_COL}: {dropped!r} is in the "
-                "identification area (columns 73-80), which the compiler "
-                "ignores; the statement's period is in column 72, so nothing "
-                "is cut, but the stray text may be a misplaced edit",
-            )
-            continue
-        found(
-            line_no,
-            TEXT_END_COL + 1,
-            "warning",
-            "TEXT_PAST_COLUMN_72",
-            f"text runs past column {TEXT_END_COL}: {dropped!r} is in the "
-            "identification area (columns 73-80), which the compiler ignores, "
-            "so the word it ends is cut short",
-        )
-    return findings
+    return _LineLengthScanner(path, split_source_lines(text), free_lines).run()
 
 
 def _literal_open_before_col_72(line: str) -> bool:
@@ -1374,6 +1424,55 @@ def _is_exit_only(node: Any) -> bool:
     )
 
 
+class _UnitPatternRunner:
+    """Lazily shares one ``_Context`` and ``CompilerChecks`` across a unit's rules."""
+
+    def __init__(self, ctx: ProgramContext, report: LintReport) -> None:
+        self._ctx = ctx
+        self._report = report
+        self._bug_context: Any | None = None
+        self._compiler: Any | None = None
+
+    def _context(self) -> Any:
+        if self._bug_context is None:
+            self._bug_context = _Context(self._ctx)
+        return self._bug_context
+
+    @staticmethod
+    def _as_lint_findings(found: Iterable[Any]) -> list[LintFinding]:
+        return [
+            LintFinding(
+                rule=f.rule,
+                severity=f.severity,
+                message=f.message,
+                location=f.location,
+                symbol=f.symbol,
+                kind=f.kind,
+            )
+            for f in found
+        ]
+
+    def run_bug_pattern(self, rule: str) -> list[LintFinding]:
+        # One shared context per unit: the bug- and code-pattern rules reuse
+        # one data index, xref and CFG instead of building one each.
+        context = self._context()
+        if rule in CODE_PATTERN_RULES:
+            found = run_code_pattern(context, rule)
+        else:
+            found = context.run(rule)
+        return self._as_lint_findings(found)
+
+    def run_compiler_check(self, rule: str) -> list[LintFinding]:
+        # Shares the bug-pattern context (data index, xref, CFG).
+        if self._compiler is None:
+            self._compiler = CompilerChecks(self._context())
+        checks = self._compiler
+        found = checks.run(rule)
+        self._report.caveats.extend(checks.caveats)
+        checks.caveats.clear()
+        return self._as_lint_findings(found)
+
+
 class LintAnalyzer:
     """Runs several analyzers over one AST and flattens them into findings.
 
@@ -1518,67 +1617,20 @@ class LintAnalyzer:
             "sql-cics-check": lambda: self._sql_cics(ast, report),
             "pii-exposure": lambda: self._pii_exposure(ast, report),
         }
-        bug_context: list[Any] = []
-
-        def bug_patterns(rule: str) -> list[LintFinding]:
-            # One shared context per unit: the bug- and code-pattern rules reuse
-            # one data index, xref and CFG instead of building one each.
-
-            if not bug_context:
-                bug_context.append(_Context(ctx))
-            if rule in CODE_PATTERN_RULES:
-                found = run_code_pattern(bug_context[0], rule)
-            else:
-                found = bug_context[0].run(rule)
-            return [
-                LintFinding(
-                    rule=f.rule,
-                    severity=f.severity,
-                    message=f.message,
-                    location=f.location,
-                    symbol=f.symbol,
-                    kind=f.kind,
-                )
-                for f in found
-            ]
-
+        pattern_runner = _UnitPatternRunner(ctx, report)
         for bug_rule in BUG_PATTERN_RULES + CODE_PATTERN_RULES:
-            collectors[bug_rule] = functools.partial(bug_patterns, bug_rule)
-
-        compiler: list[Any] = []
-
-        def compiler_checks(rule: str) -> list[LintFinding]:
-            # Shares the bug-pattern context (data index, xref, CFG).
-
-            if not bug_context:
-                bug_context.append(_Context(ctx))
-            if not compiler:
-                compiler.append(CompilerChecks(bug_context[0]))
-            checks = compiler[0]
-            found = checks.run(rule)
-            report.caveats.extend(checks.caveats)
-            checks.caveats.clear()
-            return [
-                LintFinding(
-                    rule=f.rule,
-                    severity=f.severity,
-                    message=f.message,
-                    location=f.location,
-                    symbol=f.symbol,
-                    kind=f.kind,
-                )
-                for f in found
-            ]
-
+            collectors[bug_rule] = functools.partial(
+                pattern_runner.run_bug_pattern, bug_rule
+            )
         for compiler_rule in COMPILER_RULES:
             collectors[compiler_rule] = functools.partial(
-                compiler_checks, compiler_rule
+                pattern_runner.run_compiler_check, compiler_rule
             )
 
         for rule in self._rules:
             try:
                 report.findings.extend(collectors[rule]())
-            except Exception as exc:  # noqa: BLE001 - reported, not swallowed
+            except Exception as exc:  # reported, not swallowed
                 # One entry per rule however many units it failed on: the
                 # reader needs to know the concern went unexamined, not how
                 # many times the same exception was raised.

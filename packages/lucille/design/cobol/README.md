@@ -28,7 +28,7 @@ The full CLI reference, every subcommand with every flag, is
 `tools/okf_check.py` checks what these files say against the code (imports
 run, names and paths exist, links resolve, counts match), and the pre-commit
 hook blocks a source change whose OKF topic file was not touched. The same
-check covers the root `src/lucille/cobol/README.md`, `src/lucille/cobol/CLAUDE.md`, `design/cobol/interface-contract.md` and
+check covers the root `src/lucille/cobol/README.md`, `src/lucille/cobol/AGENTS.md`, `design/cobol/interface-contract.md` and
 the user guides above.
 
 ## Contracts

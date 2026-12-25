@@ -356,6 +356,56 @@ class ProgramSignatureExtractor:
         # Bare names xref split into one qualified entry per record.
         self._qualified_names: set[str] = set()
 
+    @staticmethod
+    def _index_linkage_declarations(
+        records: list[CobolDataItem],
+    ) -> dict[str, CobolDataItem]:
+        """Map upper-cased data-item names to declarations across *records*."""
+        # Name -> declaration, over the whole LINKAGE subtree: a USING
+        # clause may name a subordinate item, not only an 01-level record.
+        declarations: dict[str, CobolDataItem] = {}
+        for record in records:
+            for node in _flatten(record):
+                if node.name and not node.is_filler:
+                    declarations.setdefault(node.name.upper(), node)
+        return declarations
+
+    def _populate_entry_parameters(
+        self,
+        entry: EntryPoint,
+        declarations: dict[str, CobolDataItem],
+        directions: dict[str, str],
+        holed: set[int],
+        signature: ProgramSignature,
+        named: set[str],
+    ) -> None:
+        """Attach LINKAGE declaration details and directions to *entry*'s parameters."""
+        if entry.returning:
+            # The RETURNING item is part of the calling interface too,
+            # not an unreferenced LINKAGE record.
+            named.add(entry.returning.upper())
+        for parameter in entry.parameters:
+            key = parameter.name.upper()
+            named.add(key)
+            declaration = declarations.get(key)
+            if declaration is None:
+                if key not in signature.undeclared_parameters:
+                    signature.undeclared_parameters.append(key)
+                continue
+            self._apply_declaration(parameter, declaration)
+            if id(declaration) in holed:
+                parameter.byte_length = None
+                note = (
+                    f"{key}: its layout holds a COPY that was not expanded, "
+                    "so its length is not known"
+                )
+                if note not in signature.unchecked:
+                    signature.unchecked.append(note)
+            parameter.direction = _as_passed(
+                self._direction_for(key, declaration, directions, signature),
+                parameter.by_clause,
+            )
+
     def analyze(self, ast: CobolProgram | ProgramContext) -> ProgramSignature:
         """The external interface of *ast* (one program unit), or of a
         :class:`~.context.ProgramContext`'s unit, reusing its
@@ -369,50 +419,24 @@ class ProgramSignatureExtractor:
         self._duplicate_declarations = set()
 
         records = _linkage_records(ast)
-        # Name -> declaration, over the whole LINKAGE subtree: a USING
-        # clause may name a subordinate item, not only an 01-level record.
-        declarations: dict[str, CobolDataItem] = {}
-        for record in records:
-            for node in _flatten(record):
-                if node.name and not node.is_filler:
-                    declarations.setdefault(node.name.upper(), node)
-
+        declarations = self._index_linkage_declarations(records)
         directions = self._parameter_directions(ctx, signature)
         holed = items_with_copy_holes(ast)
 
         named: set[str] = set()
         for entry in self._entry_points(ast, signature):
-            if entry.returning:
-                # The RETURNING item is part of the calling interface too,
-                # not an unreferenced LINKAGE record.
-                named.add(entry.returning.upper())
-            for parameter in entry.parameters:
-                key = parameter.name.upper()
-                named.add(key)
-                declaration = declarations.get(key)
-                if declaration is None:
-                    if key not in signature.undeclared_parameters:
-                        signature.undeclared_parameters.append(key)
-                    continue
-                self._apply_declaration(parameter, declaration)
-                if id(declaration) in holed:
-                    parameter.byte_length = None
-                    note = (
-                        f"{key}: its layout holds a COPY that was not expanded, "
-                        "so its length is not known"
-                    )
-                    if note not in signature.unchecked:
-                        signature.unchecked.append(note)
-                parameter.direction = _as_passed(
-                    self._direction_for(key, declaration, directions, signature),
-                    parameter.by_clause,
-                )
+            self._populate_entry_parameters(
+                entry, declarations, directions, holed, signature, named
+            )
             signature.entry_points.append(entry)
 
         for record in records:
-            if record.name and not record.is_filler:
-                if record.name.upper() not in named:
-                    signature.unreferenced_linkage.append(record.name.upper())
+            if (
+                record.name
+                and not record.is_filler
+                and record.name.upper() not in named
+            ):
+                signature.unreferenced_linkage.append(record.name.upper())
 
         if not signature.entry_points:
             signature.unchecked.append(

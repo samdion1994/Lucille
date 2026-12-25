@@ -790,13 +790,24 @@ def run_screens(
     return result
 
 
-def ims_entry_using(program: object) -> tuple[str, ...]:
+def ims_entry_using(
+    program: object, *, expected_count: int | None = None
+) -> tuple[str, ...]:
     """The items an IMS program receives its PCBs in: ``ENTRY 'DLITCBL'
-    USING``, else ``PROCEDURE DIVISION USING``."""
+    USING``, else ``PROCEDURE DIVISION USING``.
+
+    When *expected_count* is given and a program declares both with
+    different arities (for example a BMP/CMPAT=YES program whose
+    ``PROCEDURE DIVISION USING`` lists ``IO-PCB`` plus DB PCBs while a
+    legacy ``ENTRY 'DLITCBL' USING`` omits ``IO-PCB``), prefer the list
+    whose length matches *expected_count*.
+    """
+    entry_using: tuple[str, ...] = ()
     entries = list(getattr(program, "get_entry_statements", lambda: [])())
     for entry in entries:
         if str(getattr(entry, "entry_name", "") or "").upper() == "DLITCBL":
-            return tuple(str(name).upper() for name in entry.using_parameters)
+            entry_using = tuple(str(name).upper() for name in entry.using_parameters)
+            break
     procedure = (
         program.get_division("PROCEDURE") if hasattr(program, "get_division") else None
     )
@@ -806,4 +817,10 @@ def ims_entry_using(program: object) -> tuple[str, ...]:
         else []
     )
     names = [getattr(item, "name", item) for item in raw]
-    return tuple(str(name).upper() for name in names if name)
+    proc_using = tuple(str(name).upper() for name in names if name)
+    if expected_count is not None:
+        if entry_using and len(entry_using) == expected_count:
+            return entry_using
+        if proc_using and len(proc_using) == expected_count:
+            return proc_using
+    return entry_using or proc_using

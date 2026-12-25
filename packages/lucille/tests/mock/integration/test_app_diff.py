@@ -12,6 +12,7 @@ import subprocess
 from pathlib import Path
 
 from lucille.mock.cli.main import main
+from lucille.mock.engine.suite_engine import ENGINE
 from lucille.mock.jobstream.app_diff import app_diff
 from tests.mock.integration._docker import requires_docker
 
@@ -40,7 +41,7 @@ def test_app_diff_names_the_dataset_the_edit_changes(tmp_path: Path):
     status = subprocess.run(
         ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True
     ).stdout
-    diff = app_diff(root, command=main)
+    diff = app_diff(root, engine=ENGINE)
     assert diff.problem is None, diff.problem
     assert diff.changed_files == ["src/CUSTRPT.cbl"]
     assert diff.differs == ["PROD.CUST.REPORT"]

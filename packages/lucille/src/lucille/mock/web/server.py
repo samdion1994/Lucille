@@ -73,6 +73,41 @@ _probe_lock = threading.Lock()
 _probe_cache: tuple[float, dict[str, Any]] | None = None
 
 
+# `/api/reports` walks the reports root (up to MAX_DEPTH levels); the page
+# asks for it on load and on every refresh, so a burst of requests shares
+# one walk. Keyed by the resolved root: a server whose root changes never
+# serves the other root's listing.
+_REPORTS_CACHE_TTL = 2.0
+_reports_lock = threading.Lock()
+_reports_cache: dict[Path, tuple[float, dict[str, Any]]] = {}
+
+
+def _cached_reports(root: Path) -> dict[str, Any]:
+    key = root.resolve()
+    with _reports_lock:
+        hit = _reports_cache.get(key)
+        if hit is not None and time.monotonic() - hit[0] < _REPORTS_CACHE_TTL:
+            return hit[1]
+        payload = reports.reports_payload(key)
+        for stale in [
+            k
+            for k, (at, _) in _reports_cache.items()
+            if time.monotonic() - at >= _REPORTS_CACHE_TTL
+        ]:
+            del _reports_cache[stale]
+        _reports_cache[key] = (time.monotonic(), payload)
+        return payload
+
+
+def _read_file(path: Path) -> bytes | None:
+    """`path`'s bytes, or None when it went away (or became unreadable)
+    between being found and being read."""
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
 def _cached_probe() -> dict[str, Any]:
     global _probe_cache
     with _probe_lock:
@@ -102,11 +137,14 @@ def resolve_static(url_path: str) -> Path | None:
     absolute drive path smuggled in as `/C:/...` both survive the join, so
     containment is checked after `resolve()` rather than by inspecting the
     string."""
-    relative = url_path.lstrip("/") or "index.html"
-    candidate = (STATIC_DIR / relative).resolve()
-    if not candidate.is_relative_to(STATIC_DIR):
+    if "\x00" in url_path:
         return None
-    if not candidate.is_file():
+    relative = url_path.lstrip("/") or "index.html"
+    try:
+        candidate = (STATIC_DIR / relative).resolve()
+        if not candidate.is_relative_to(STATIC_DIR) or not candidate.is_file():
+            return None
+    except (OSError, ValueError):
         return None
     return candidate
 
@@ -165,6 +203,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
     # Every response below sets Content-Length, which is what HTTP/1.1
     # keep-alive requires; without it the browser would hang on each poll.
     protocol_version = "HTTP/1.1"
+    # A client that opens a connection (or sends half a request body) and
+    # stalls would otherwise hold its handler thread forever: every socket
+    # read gives up after this many seconds and the connection is closed.
+    timeout = 30.0
 
     def _port(self) -> int:
         address = self.server.server_address
@@ -188,41 +230,56 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not self._host_ok():
             return
         path = unquote(urlparse(self.path).path)
-        if path == "/api/status":
-            self._send_json(_cached_probe())
-            return
-        if path == "/api/reports":
-            self._send_json(reports.reports_payload(self._reports_root()))
-            return
-        if path == "/api/plugin":
-            self._send_json(plugin.verify())
-            return
-        if path.startswith("/reports/"):
-            report = reports.resolve_report(
-                self._reports_root(), path[len("/reports/") :]
-            )
-            if report is None:
-                self._send(
-                    HTTPStatus.NOT_FOUND, b"not found", "text/plain; charset=utf-8"
-                )
-                return
-            # The report is a self-contained page with its own inline
-            # script. `sandbox allow-scripts` gives it an opaque origin, so
-            # even opened in its own tab it cannot call this server's API.
+        if "\x00" in path:
             self._send(
-                HTTPStatus.OK,
-                report.read_bytes(),
-                "text/html; charset=utf-8",
-                extra_headers={"Content-Security-Policy": "sandbox allow-scripts"},
+                HTTPStatus.BAD_REQUEST, b"bad request", "text/plain; charset=utf-8"
             )
             return
+        api = self._api_payload(path)
+        if api is not None:
+            self._send_json(api)
+        elif path.startswith("/reports/"):
+            self._send_report(path[len("/reports/") :])
+        else:
+            self._send_static(path)
+
+    def _api_payload(self, path: str) -> dict[str, Any] | None:
+        if path == "/api/status":
+            return _cached_probe()
+        if path == "/api/reports":
+            return _cached_reports(self._reports_root())
+        if path == "/api/plugin":
+            return plugin.verify()
+        return None
+
+    def _not_found(self) -> None:
+        self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain; charset=utf-8")
+
+    def _send_report(self, relative: str) -> None:
+        report = reports.resolve_report(self._reports_root(), relative)
+        body = _read_file(report) if report is not None else None
+        if body is None:
+            self._not_found()
+            return
+        # The report is a self-contained page with its own inline
+        # script. `sandbox allow-scripts` gives it an opaque origin, so
+        # even opened in its own tab it cannot call this server's API.
+        self._send(
+            HTTPStatus.OK,
+            body,
+            "text/html; charset=utf-8",
+            extra_headers={"Content-Security-Policy": "sandbox allow-scripts"},
+        )
+
+    def _send_static(self, path: str) -> None:
         target = resolve_static(path)
-        if target is None:
-            self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain; charset=utf-8")
+        body = _read_file(target) if target is not None else None
+        if target is None or body is None:
+            self._not_found()
             return
         self._send(
             HTTPStatus.OK,
-            target.read_bytes(),
+            body,
             _CONTENT_TYPES.get(target.suffix, "application/octet-stream"),
         )
 

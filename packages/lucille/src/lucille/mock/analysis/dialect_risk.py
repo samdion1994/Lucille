@@ -26,13 +26,14 @@ verification level L3 ("dialect-checked") -- see report/test_report.py.
 
 from __future__ import annotations
 
-import json
 import re
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
 from lucille.cobol.api import indicator_and_code_area, is_fixed_comment_line
 from lucille.cobol.ast import BRANCH_BODY_ATTRS, LOOP_BODY_ATTRS
+from lucille.mock._lines import strip_inline_comment
 
 HIGH = "high"
 MEDIUM = "medium"
@@ -47,7 +48,24 @@ _ORDERING_OPERATORS = frozenset(
 #: plus IF's arms and the inline PERFORM body (the statement models' names).
 _NESTED_STATEMENT_KEYS = frozenset({"statements", *BRANCH_BODY_ATTRS, *LOOP_BODY_ATTRS})
 _FUNCTION_RE = re.compile(r"\bFUNCTION\s+([A-Z][A-Z0-9-]*)", re.IGNORECASE)
-_HEX_LITERAL_RE = re.compile(r"""(?<![A-Z0-9-])X(['"])[0-9A-F]+\1""", re.IGNORECASE)
+_QUOTED_LITERAL_RE = re.compile(r'"(?:[^"]|"")*"|\'(?:[^\']|\'\')*\'')
+_NON_EXPRESSION_KEYS = frozenset(
+    {
+        "node_type",
+        "statement_type",
+        "expression_type",
+        "condition_type",
+        "location",
+        "called_program",
+        "sql_text",
+        "raw_text",
+    }
+)
+_HEX_OR_STRING_RE = re.compile(
+    r"""(?P<hex>(?<![A-Z0-9-])(?:[NG])?X(['"])[0-9A-F]+\2)"""
+    r"""|"(?:[^"]|"")*"|'(?:[^']|'')*'""",
+    re.IGNORECASE,
+)
 _CLOCK_FUNCTIONS = frozenset({"CURRENT-DATE", "WHEN-COMPILED", "RANDOM"})
 _ARITHMETIC_TYPES = frozenset({"ADD", "SUBTRACT", "MULTIPLY", "DIVIDE", "COMPUTE"})
 
@@ -138,7 +156,9 @@ class _Item:
     def alphanumeric(self) -> bool:
         if self.group:
             return True
-        return self.pattern is not None and bool(re.search(r"[XA]", self.pattern))
+        return self.pattern is not None and bool(
+            re.search(r"[XANG]", self.pattern, re.IGNORECASE)
+        )
 
     @property
     def zoned_signed(self) -> bool:
@@ -272,6 +292,236 @@ def apply_dialect_filter(
     return active, cleared
 
 
+def _is_literal_node(node: dict[str, Any]) -> bool:
+    if node.get("quoted") is True:
+        return True
+    node_type = str(node.get("type") or "").upper()
+    expr_type = str(node.get("expression_type") or "").upper()
+    return node_type == "LITERAL" or expr_type == "LITERAL"
+
+
+def _iter_code_strings(node: Any) -> Iterator[str]:
+    """Yield code/expression string leaves from a shallow statement dict,
+    skipping literal-tagged AST nodes and metadata/non-expression keys."""
+    if isinstance(node, dict):
+        if _is_literal_node(node):
+            return
+        for key, value in node.items():
+            if key not in _NON_EXPRESSION_KEYS:
+                yield from _iter_code_strings(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _iter_code_strings(item)
+    elif isinstance(node, str):
+        yield node
+
+
+def _find_intrinsic_functions(shallow: dict[str, Any]) -> list[str]:
+    """Return uppercase intrinsic FUNCTION names referenced outside string literals."""
+    found: list[str] = []
+    for text in _iter_code_strings(shallow):
+        masked = _QUOTED_LITERAL_RE.sub(" ", text)
+        for fn in _FUNCTION_RE.findall(masked):
+            found.append(fn.upper())
+    return found
+
+
+def _find_hex_literal(code: str) -> str | None:
+    """First COBOL hex literal in *code* outside quoted string literals."""
+    for match in _HEX_OR_STRING_RE.finditer(code):
+        hex_lit = match.group("hex")
+        if hex_lit is not None:
+            return hex_lit
+    return None
+
+
+def _scan_hex_literals(
+    original_lines: list[str],
+    line_map: dict[int, int] | None,
+    paragraph_at: Callable[[int], str | None],
+    seen: set[tuple[str, int]],
+) -> list[DialectRisk]:
+    """Scan PROCEDURE DIVISION lines for hex literals outside strings and *> comments."""
+    found: list[DialectRisk] = []
+    in_procedure = False
+    for number, raw in enumerate(original_lines, start=1):
+        if is_fixed_comment_line(raw):
+            continue
+        code = strip_inline_comment(indicator_and_code_area(raw))
+        if re.search(r"\bPROCEDURE\s+DIVISION\b", code, re.IGNORECASE):
+            in_procedure = True
+            continue
+        if not in_procedure:
+            continue
+        hex_lit = _find_hex_literal(code)
+        if hex_lit is not None and ("HEX_LITERAL", -number) not in seen:
+            seen.add(("HEX_LITERAL", -number))
+            expanded_line = next(
+                (k for k, v in (line_map or {}).items() if v == number), number
+            )
+            found.append(
+                # Positional, not `code=`: dialect risks are not refusal
+                # codes (tests/unit/test_refusal_explanations.py scans for
+                # that keyword).
+                DialectRisk(
+                    "HEX_LITERAL",
+                    HIGH,
+                    line=number,
+                    paragraph=paragraph_at(expanded_line),
+                    statement="literal",
+                    detail=hex_lit,
+                )
+            )
+    return found
+
+
+_RiskAdder = Callable[[str, str, int, str, str], None]
+
+
+def _paragraph_starts(ast: Any) -> list[tuple[int, str]]:
+    # Sections count as owners too: statements written directly under a
+    # SECTION header (lucille cobol's unnamed paragraph, left out here)
+    # belong to that section, not to the previous section's last
+    # paragraph (issue #292).
+    return sorted(
+        (p.location.line, name)
+        for p in ast.get_procedures()
+        if getattr(p, "location", None) is not None
+        and (
+            name := getattr(p, "paragraph_name", None)
+            or getattr(p, "section_name", None)
+            or ""
+        )
+    )
+
+
+def _paragraph_at_line(paragraphs: list[tuple[int, str]], line: int) -> str | None:
+    current: str | None = None
+    for start, name in paragraphs:
+        if start > line:
+            break
+        current = name
+    return current
+
+
+def _to_original_line(
+    line: int, original_lines: list[str], line_map: dict[int, int] | None
+) -> int | None:
+    if line_map is None:
+        return line if 0 < line <= len(original_lines) else None
+    return line_map.get(line)
+
+
+def _check_comparisons_and_intrinsics(
+    shallow: dict[str, Any],
+    line: int,
+    kind: str,
+    items: dict[str, _Item],
+    add: _RiskAdder,
+) -> None:
+    for comparison in _walk_comparisons(shallow):
+        left = comparison.get("left_operand")
+        right = comparison.get("right_operand")
+        if _is_alphanumeric_operand(left, items) or _is_alphanumeric_operand(
+            right, items
+        ):
+            add(
+                "EBCDIC_COLLATION",
+                MEDIUM,
+                line,
+                kind,
+                f"{left} {comparison.get('operator')} {right}",
+            )
+
+    for name in _find_intrinsic_functions(shallow):
+        if name in _CLOCK_FUNCTIONS:
+            add("CLOCK_DEPENDENT", MEDIUM, line, kind, f"FUNCTION {name}")
+        else:
+            add("INTRINSIC", LOW, line, kind, f"FUNCTION {name}")
+
+
+def _check_move_risks(
+    data: dict[str, Any],
+    target_items: list[tuple[str, _Item]],
+    line: int,
+    kind: str,
+    items: dict[str, _Item],
+    add: _RiskAdder,
+) -> None:
+    source = data.get("source")
+    source_name = _base_name(source)
+    source_item = items.get(source_name) if source_name else None
+    for target, item in target_items:
+        if item.edited:
+            add("NUMERIC_EDITED", LOW, line, kind, f"MOVE {source} TO {target}")
+        if source_item is None:
+            continue
+        if (source_item.zoned_signed and item.alphanumeric) or (
+            source_item.alphanumeric and item.zoned_signed
+        ):
+            add(
+                "SIGN_OVERPUNCH",
+                MEDIUM,
+                line,
+                kind,
+                f"MOVE {source} TO {target}",
+            )
+
+
+def _check_statement_targets(
+    data: dict[str, Any],
+    line: int,
+    kind: str,
+    items: dict[str, _Item],
+    add: _RiskAdder,
+) -> None:
+    targets = [t for t in (data.get("targets") or []) if isinstance(t, str)]
+    targets += [g for g in (data.get("givings") or []) if isinstance(g, str)]
+    target_items = [
+        (t, items[n]) for t in targets if (n := _base_name(t)) and n in items
+    ]
+    if kind in _ARITHMETIC_TYPES:
+        for target, item in target_items:
+            if item.binary:
+                add("BINARY_TRUNCATION", LOW, line, kind, f"into {target}")
+    if kind == "MOVE":
+        _check_move_risks(data, target_items, line, kind, items, add)
+
+
+def _check_statement_risks(
+    statement: Any,
+    items: dict[str, _Item],
+    add: _RiskAdder,
+) -> None:
+    location = getattr(statement, "location", None)
+    line = getattr(location, "line", 0) or 0
+    if line <= 0:
+        return
+    data = statement.to_dict()
+    kind = str(data.get("statement_type") or type(statement).__name__).upper()
+    shallow = _shallow_dict(data)
+
+    if kind in {"SORT", "MERGE"}:
+        add("SORT_COLLATION", MEDIUM, line, kind, f"{kind} statement")
+    # lu cobol flags SEARCH ALL in the statement's metadata; a
+    # substring test over the whole SEARCH matched any serial SEARCH
+    # naming WS-SMALL-K or displaying 'ALLOWED' (#453).
+    metadata = data.get("metadata") or {}
+    if kind == "SEARCH" and metadata.get("is_search_all"):
+        add("SEARCH_ALL_COLLATION", MEDIUM, line, kind, "SEARCH ALL")
+
+    _check_comparisons_and_intrinsics(shallow, line, kind, items, add)
+
+    if kind == "COMPUTE":
+        expression = str(data.get("expression") or "")
+        if "/" in expression or "**" in expression:
+            add("INTERMEDIATE_PRECISION", MEDIUM, line, kind, expression)
+    elif kind == "DIVIDE":
+        add("INTERMEDIATE_PRECISION", MEDIUM, line, kind, "DIVIDE")
+
+    _check_statement_targets(data, line, kind, items, add)
+
+
 def find_dialect_risks(
     ast: Any,
     original_lines: list[str],
@@ -293,35 +543,7 @@ def find_dialect_risks(
     ``INTERMEDIATE_PRECISION``, etc.) remain active.
     """
     items = _data_dictionary(ast)
-
-    def to_original(line: int) -> int | None:
-        if line_map is None:
-            return line if 0 < line <= len(original_lines) else None
-        return line_map.get(line)
-
-    # Sections count as owners too: statements written directly under a
-    # SECTION header (lucille cobol's unnamed paragraph, left out here)
-    # belong to that section, not to the previous section's last
-    # paragraph (issue #292).
-    paragraphs = sorted(
-        (p.location.line, name)
-        for p in ast.get_procedures()
-        if getattr(p, "location", None) is not None
-        and (
-            name := getattr(p, "paragraph_name", None)
-            or getattr(p, "section_name", None)
-            or ""
-        )
-    )
-
-    def paragraph_at(line: int) -> str | None:
-        current = None
-        for start, name in paragraphs:
-            if start > line:
-                break
-            current = name
-        return current
-
+    paragraphs = _paragraph_starts(ast)
     risks: list[DialectRisk] = []
     seen: set[tuple[str, int]] = set()
 
@@ -334,117 +556,24 @@ def find_dialect_risks(
             DialectRisk(
                 code=code,
                 severity=severity,
-                line=to_original(line),
-                paragraph=paragraph_at(line),
+                line=_to_original_line(line, original_lines, line_map),
+                paragraph=_paragraph_at_line(paragraphs, line),
                 statement=statement,
                 detail=detail,
             )
         )
 
     for statement in ast.get_all_statements():
-        location = getattr(statement, "location", None)
-        line = getattr(location, "line", 0) or 0
-        if line <= 0:
-            continue
-        data = statement.to_dict()
-        kind = str(data.get("statement_type") or type(statement).__name__).upper()
-        shallow = _shallow_dict(data)
+        _check_statement_risks(statement, items, add)
 
-        if kind in {"SORT", "MERGE"}:
-            add("SORT_COLLATION", MEDIUM, line, kind, f"{kind} statement")
-        # lu cobol flags SEARCH ALL in the statement's metadata; a
-        # substring test over the whole SEARCH matched any serial SEARCH
-        # naming WS-SMALL-K or displaying 'ALLOWED' (#453).
-        metadata = data.get("metadata") or {}
-        if kind == "SEARCH" and metadata.get("is_search_all"):
-            add("SEARCH_ALL_COLLATION", MEDIUM, line, kind, "SEARCH ALL")
-
-        for comparison in _walk_comparisons(shallow):
-            left = comparison.get("left_operand")
-            right = comparison.get("right_operand")
-            if _is_alphanumeric_operand(left, items) or _is_alphanumeric_operand(
-                right, items
-            ):
-                add(
-                    "EBCDIC_COLLATION",
-                    MEDIUM,
-                    line,
-                    kind,
-                    f"{left} {comparison.get('operator')} {right}",
-                )
-
-        for function in _FUNCTION_RE.findall(json.dumps(shallow)):
-            name = function.upper()
-            if name in _CLOCK_FUNCTIONS:
-                add("CLOCK_DEPENDENT", MEDIUM, line, kind, f"FUNCTION {name}")
-            else:
-                add("INTRINSIC", LOW, line, kind, f"FUNCTION {name}")
-
-        if kind == "COMPUTE":
-            expression = str(data.get("expression") or "")
-            if "/" in expression or "**" in expression:
-                add("INTERMEDIATE_PRECISION", MEDIUM, line, kind, expression)
-        elif kind == "DIVIDE":
-            add("INTERMEDIATE_PRECISION", MEDIUM, line, kind, "DIVIDE")
-
-        targets = [t for t in (data.get("targets") or []) if isinstance(t, str)]
-        targets += [g for g in (data.get("givings") or []) if isinstance(g, str)]
-        target_items = [
-            (t, items[n]) for t in targets if (n := _base_name(t)) and n in items
-        ]
-        if kind in _ARITHMETIC_TYPES:
-            for target, item in target_items:
-                if item.binary:
-                    add("BINARY_TRUNCATION", LOW, line, kind, f"into {target}")
-        if kind == "MOVE":
-            source = data.get("source")
-            source_name = _base_name(source)
-            source_item = items.get(source_name) if source_name else None
-            for target, item in target_items:
-                if item.edited:
-                    add("NUMERIC_EDITED", LOW, line, kind, f"MOVE {source} TO {target}")
-                if source_item is None:
-                    continue
-                if (source_item.zoned_signed and item.alphanumeric) or (
-                    source_item.alphanumeric and item.zoned_signed
-                ):
-                    add(
-                        "SIGN_OVERPUNCH",
-                        MEDIUM,
-                        line,
-                        kind,
-                        f"MOVE {source} TO {target}",
-                    )
-
-    in_procedure = False
-    for number, raw in enumerate(original_lines, start=1):
-        code = indicator_and_code_area(raw)
-        if is_fixed_comment_line(raw):
-            continue
-        if re.search(r"\bPROCEDURE\s+DIVISION\b", code, re.IGNORECASE):
-            in_procedure = True
-            continue
-        if not in_procedure:
-            continue
-        match = _HEX_LITERAL_RE.search(code)
-        if match and ("HEX_LITERAL", -number) not in seen:
-            seen.add(("HEX_LITERAL", -number))
-            expanded_line = next(
-                (k for k, v in (line_map or {}).items() if v == number), number
-            )
-            risks.append(
-                # Positional, not `code=`: dialect risks are not refusal
-                # codes (tests/unit/test_refusal_explanations.py scans for
-                # that keyword).
-                DialectRisk(
-                    "HEX_LITERAL",
-                    HIGH,
-                    line=number,
-                    paragraph=paragraph_at(expanded_line),
-                    statement="literal",
-                    detail=match.group(0),
-                )
-            )
+    risks.extend(
+        _scan_hex_literals(
+            original_lines,
+            line_map,
+            lambda ln: _paragraph_at_line(paragraphs, ln),
+            seen,
+        )
+    )
 
     risks, _ = apply_dialect_filter(risks, dialect)
     risks.sort(

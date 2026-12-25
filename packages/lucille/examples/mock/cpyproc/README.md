@@ -14,7 +14,7 @@ mechanism the data-copybook examples use. By the time `CALC-DISCOUNT` reaches
 analysis and splicing, it is an ordinary paragraph indistinguishable from one
 typed inline: nothing about reachability, boundary-mocking, or flow-target
 mocking is copybook-aware, because none of it runs until after expansion has
-already happened. That means both of mockymock's paragraph-testing strategies
+already happened. That means both of `lu mock`'s paragraph-testing strategies
 apply to a copybook-sourced paragraph exactly as they would to a local one.
 
 | Testing strategy | `.cut` shape | What it proves |
@@ -26,11 +26,11 @@ apply to a copybook-sourced paragraph exactly as they would to a local one.
 Run it:
 
 ```bash
-lu mock run examples/cpyproc/CPYPROC.cbl --cut examples/cpyproc/CPYPROC.cut --copybook-path examples/cpyproc/copybooks
+lu mock run examples/mock/cpyproc/CPYPROC.cbl --cut examples/mock/cpyproc/CPYPROC.cut --copybook-path examples/mock/cpyproc/copybooks
 ```
 
 Without `--copybook-path`, this refuses with `UNRESOLVED_COPYBOOK` before any
 splicing is attempted — same fail-closed behavior as every other copybook
 example, whether the copybook holds data or procedure logic.
 
-Try `lu mock generate examples/cpyproc/CPYPROC.cbl --copybook-path examples/cpyproc/copybooks` on a copy of this program with no `.cut` file: the scaffolder groups boundary sites by paragraph name *after* expansion, so it proposes a `TESTCASE "CALC-DISCOUNT boundaries: ..."` with `PERFORM CALC-DISCOUNT` and a placeholder `MOCK CALL "DISCRATE"` — it finds the copybook's own paragraph the same way it finds any other.
+Try `lu mock generate examples/mock/cpyproc/CPYPROC.cbl --per-paragraph --copybook-path examples/mock/cpyproc/copybooks` on a copy of this program with no `.cut` file: the scaffolder groups boundary sites by paragraph name *after* expansion, so it proposes a `TESTCASE "CALC-DISCOUNT boundaries: ..."` with `PERFORM CALC-DISCOUNT` and a placeholder `MOCK CALL "DISCRATE"` — it finds the copybook's own paragraph the same way it finds any other.

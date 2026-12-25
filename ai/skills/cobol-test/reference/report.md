@@ -6,8 +6,8 @@
 lu mock report PROGRAM.cbl [--cut PROGRAM.cut] [-o PATH] [--json-report PATH]
     [--execute] [--mutate] [--rerun]            # run now (GnuCOBOL)
     [--run-json R] [--coverage-json C] [--mutation-json M]   # or reuse results
-    [--journal FILE] [--scenarios happy|branches|all|none] [--seed N]
-    [--timeout S] [--mutation-threshold PCT] [--copybook-path DIR ...]
+    [--mainframe-output DIR] [--journal FILE] [--scenarios happy|branches|all|none]
+    [--seed N] [--timeout S] [--mutation-threshold PCT] [--copybook-path DIR ...]
 ```
 
 - Writes one self-contained HTML page (no network needed to open it) and
@@ -18,8 +18,9 @@ lu mock report PROGRAM.cbl [--cut PROGRAM.cut] [-o PATH] [--json-report PATH]
   `<cut stem>.<kind>`: `report.html` (default `-o`), `run.json` /
   `coverage.json` / `mutation.json` (saved by `run` and `mutate`, reused by
   `--execute` / `--mutate` while the program, suite and copybooks are
-  unchanged), `journal.jsonl`. `lu mock clean` removes them; journals are
-  kept unless `--all`.
+  unchanged), `journal.jsonl`. `lu mock clean` removes reports and saved
+  results (`--cache` also clears the compiled-binary cache; journals are
+  kept unless `--all`, which removes journals and the binary cache too).
 - The journal defaults to `.lucille/<cut stem>.journal.jsonl` (an older
   `<cut stem>.journal.jsonl` next to the `.cut` keeps being used).
 - Without `--execute`/`--run-json`, the run, coverage and verdict steps say

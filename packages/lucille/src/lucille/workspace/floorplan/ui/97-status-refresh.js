@@ -704,11 +704,17 @@
       : state === 'error'
         ? '<span class="zl-st-pill err">Error</span>'
         : '<span class="zl-st-pill ok">Idle</span>';
+    const repoBasename = (p) => {
+      if (!p) return '';
+      const trimmed = String(p).replace(/[\\/]+$/, '');
+      const parts = trimmed.split(/[\\/]/);
+      return parts[parts.length - 1] || trimmed;
+    };
     const stateSub = busy
       ? progressText(st?.progress)
       : state === 'error'
         ? 'Last refresh encountered an error'
-        : 'Ready to scan incremental changes';
+        : 'Ready for incremental scan';
 
     main.innerHTML = `
       <div class="zl-page" id="zl-status-root">
@@ -739,7 +745,7 @@
           <div class="zl-st-kpi">
             <div class="zl-st-kpi-label">Indexed Files</div>
             <div class="zl-st-kpi-val">${h(String(st ? st.fileCount : (G.files || []).length))}</div>
-            <div class="zl-st-kpi-sub" title="${hk(st?.repo || '')}">${h(st?.repo || 'Loading…')}</div>
+            <div class="zl-st-kpi-sub" title="${hk(st?.repo || '')}">${h(st?.repo ? repoBasename(st.repo) : 'Loading…')}</div>
           </div>
           <div class="zl-st-kpi">
             <div class="zl-st-kpi-label">Last Refresh</div>

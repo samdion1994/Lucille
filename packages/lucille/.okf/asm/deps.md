@@ -60,7 +60,7 @@ All 25 MQI verbs: `MQCONN`, `MQCONNX`, `MQOPEN`, `MQPUT`, `MQPUT1`, `MQGET`, `MQ
 ## Detection Flow
 
 `DependencyExtractor.extract(program)` (rewritten 2026-06-25, commit `0d77035`):
-1. Build a **symbol table** (`_build_symbol_table`) by walking all `ASSEMBLER_DIRECTIVE` nodes (outside macro definitions) for `DC` directives with a character constant, mapping `LABEL.upper() → VALUE.upper()`. `_DC_CHAR_CONST_RE` accepts a duplication factor, the type extensions `CA`/`CE`/`CU`, and a length `L8` or `L(8)`; an explicit length truncates the value as the assembler does (`CL4'PAYROLL1'` → `PAYR`), and a zero duplication factor (`0CL8'X'`) reserves no storage and resolves nothing (issue #21, 2026-10-28). `DS` (no initial value) is not resolvable. The table is used **only** for `EPLOC=`.
+1. Build a **symbol table** (`_build_symbol_table`) by walking all `ASSEMBLER_DIRECTIVE` nodes (outside macro definitions and outside `DSECT`/`COM` dummy/common sections, which resume on `CSECT`/`RSECT`/`START` and track named `LOCTR` ownership via `_next_dummy_section_state`) for `DC` directives with an EBCDIC character constant, mapping `LABEL.upper() → VALUE.upper()`. `_DC_CHAR_CONST_RE` accepts bare or parenthesized duplication factors (`2` or `(2)`), type extensions (`C`/`CE` accepted; non-EBCDIC `CA` ASCII and `CU` Unicode rejected via `ebcdic_only=True`), and a length `L8` or `L(8)`; an explicit length truncates or space-pads the value as the assembler does (`CL4'PAYROLL1'` → `PAYR`), a zero duplication factor (`0CL8'X'` / `(0)CL8'X'`) reserves no storage (issue #21, 2026-10-28), consecutive character-constant operands concatenate up to 8 bytes (`CL4'PAYR',CL4'OLL1'` → `PAYROLL1`), duplication factors `> 1` repeat the padded/truncated unit up to 8 bytes (`2CL4'ABCD'` / `(2)CL4'ABCD'` → `ABCDABCD`, `2CL8'DUPPGM'` → `DUPPGM`), and constants longer than 8 bytes are truncated to the 8-byte z/OS program-name width (`CL16'SUB1    TRAILING'` → `SUB1`). `DS` (no initial value) and `DC` inside `DSECT`/`COM` are not resolvable. The table is used **only** for `EPLOC=` and `EXEC CICS PROGRAM(...)`.
 2. Iterate over all `MACHINE_INSTRUCTION` / `MACRO_STATEMENT` nodes (`traverse_depth_first()`) that are not inside a `MACRO`…`MEND` definition (`in_macro_definition`, issue #13), dispatch each to `_check_node()`:
    - opcode `CALL` → `_extract_call_dep(operands, location, symbol_table)`
    - opcode in `HLASM_DYNAMIC_CALL_MACROS` (`LINK`, `LOAD`, `XCTL`, `ATTACH`, and the extended `LINKX`, `XCTLX`, `ATTACHX` since issue #35) → same resolution path, with `command=opcode`
@@ -75,7 +75,7 @@ All 25 MQI verbs: `MQCONN`, `MQCONNX`, `MQOPEN`, `MQPUT`, `MQPUT1`, `MQGET`, `MQ
 4. Once a target string is resolved, classification is unchanged: `IBM_MQI_CALLS` → `MQ`, `IBM_IMS_ENTRY_POINTS` → `IMS`, else → `SUBPROGRAM_CALL`.
 5. In the same walk, every `ASSEMBLER_DIRECTIVE` whose directive is `COPY` goes to `_extract_copy_dep()`: `target` = the first word of the operand, upper-cased; `command="COPY"`; `resolved_from=None`. A variable member (`COPY &MEMBER`, only meaningful inside a macro definition) and a `COPY` with no operand yield no dependency. Macro invocations (installation or system macros pulled from SYSLIB) are **not** reported. Verified by `tests/asm/integration/test_copy_members.py`.
 6. For `EXEC`: the first operand **word** (not a prefix: `EXEC CICSX`/`EXEC SQLITE` are nothing, issue #21) selects `CICS` → `CICS` (command = `EXEC CICS <verb>`), `SQL` → `DB2_SQL` (command = `EXEC SQL <stmt-type>`), `DLI` → `IMS` (command = `EXEC DLI <call>`, issue #34). `target` is `"CICS"` / `"SQL"` / `"DLI"`. Because the lexer keeps the whole EXEC operand text (past the first blank, across continuations — [lexer.md](lexer.md)), the verb is the real command word (`EXEC CICS LINK`, `EXEC SQL SELECT`). Verified by `tests/asm/unit/test_exec_operands.py`, `tests/asm/integration/test_exec_blocks.py`.
-7. `EXEC CICS LINK` / `XCTL` / `LOAD` also yield a `SUBPROGRAM_CALL` for their `PROGRAM(...)` operand, right after the `CICS` dependency (#48): a quoted literal or exact inline EBCDIC character literal (`=C'PGM'`, `=CL8'PGM'`, `=CL(8)'PGM'`, `=CE'PGM'`, with no trailing displacement such as `+1` and excluding non-EBCDIC `=CA'...'`/`=CU'...'`) is the target; a symbol is looked up among the `DC` character constants (`resolved_from` = the symbol); a `DS` field or `&var` yields none. `command` is `EXEC CICS <verb>`. `FILE(...)` / `DATASET(...)` are not extracted. Verified by `tests/asm/unit/test_cics_program_targets.py`. (`HLASM_CONDITIONAL_ASSEMBLY_OPS` also includes `AIFB` and `AGOB`.)
+7. `EXEC CICS LINK` / `XCTL` / `LOAD` also yield a `SUBPROGRAM_CALL` for their `PROGRAM(...)` operand, right after the `CICS` dependency (#48): `_find_cics_program_start` scans outside quoted literals and nested parentheses so `PROGRAM(...)` inside another option's string (e.g. `COMMAREA('PROGRAM(''FAKE'')') PROGRAM('REAL')`) is skipped; a quoted literal or exact inline EBCDIC character literal (`=C'PGM'`, `=CL8'PGM'`, `=CL(8)'PGM'`, `=CE'PGM'`, with no trailing displacement such as `+1` and excluding non-EBCDIC `=CA'...'`/`=CU'...'`) is the target; a symbol is looked up among the `DC` character constants (`resolved_from` = the symbol); a `DS` field or `&var` yields none. `command` is `EXEC CICS <verb>`. `FILE(...)` / `DATASET(...)` are not extracted. Verified by `tests/asm/unit/test_cics_program_targets.py`. (`HLASM_CONDITIONAL_ASSEMBLY_OPS` also includes `AIFB` and `AGOB`.)
 
 Statements are walked in source order. Since 2026-10-28 (issue #13) the bodies of `MACRO`…`MEND` definitions are **skipped** for CALL/LINK/EXEC dependencies and for the `DC` symbol table (a `COPY` in a definition is still reported: the member is copied in when the definition is read). Statements after the first `END` outside a definition are not built at all (issue #19). See [limitations.md](limitations.md) §4.
 
@@ -172,15 +172,15 @@ ATTACH   LINK   LOAD   XCTL
 
 > **Correction (2026-06-30):** This set **is** wired into `DependencyExtractor` — as of commit `0d77035` (2026-06-25), `_check_node()` checks `opcode in HLASM_DYNAMIC_CALL_MACROS` and routes to the same `_extract_call_dep()` path as `CALL`, with `EP=`/`EPLOC=` keyword parsing and symbol-table resolution. An earlier revision of this doc said the set was "not yet wired in" — that was true before 2026-06-25 but is stale now. See [Detection Flow](#detection-flow) above for the current behavior.
 
-## `HLASM_ASSEMBLER_DIRECTIVES` (30 values)
+## `HLASM_ASSEMBLER_DIRECTIVES` (32 values)
 
 Recognized HLASM assembler directives. Used by the parser to classify statements as `AssemblerDirective` nodes rather than machine instructions.
 
 ```
 AMODE   CNOP    COM     COPY    CSECT   DC      DROP    DS
-DSECT   DXD     EJECT   END     ENTRY   EQU     EXTRN   LTORG
-MACRO   MEND    MEXIT   ORG     POP     PRINT   PUSH    RMODE
-RSECT   SPACE   START   TITLE   USING   WXTRN
+DSECT   DXD     EJECT   END     ENTRY   EQU     EXTRN   LOCTR
+LTORG   MACRO   MEND    MEXIT   ORG     POP     PRINT   PUSH
+REPRO   RMODE   RSECT   SPACE   START   TITLE   USING   WXTRN
 ```
 
 ## `HLASM_BRANCH_MNEMONICS` (20 values)

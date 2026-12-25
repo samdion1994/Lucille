@@ -720,6 +720,22 @@ def test_postgres_end_to_end_scan_and_readers(
     assert (docs_out / "index.md").is_file()
 
 
+def test_postgres_target_guard_refuses_a_foreign_lucille_named_view(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = _FakePgServer(tmp_path)
+    con = sqlite3.connect(server.schema_path("public"))
+    try:
+        con.execute("CREATE VIEW program_overview AS SELECT 1 AS x")
+        con.commit()
+    finally:
+        con.close()
+    monkeypatch.setitem(sys.modules, "psycopg", server)
+    with pytest.raises(store.ForeignTablesError, match="program_overview") as exc:
+        store.check_postgres_target("postgresql://u@h/db")
+    assert "tables or views" in str(exc.value)
+
+
 # ---------------------------------------------------------------------------
 # 3. Optional real PostgreSQL integration test (runs when LUCILLE_TEST_PG_URL set)
 # ---------------------------------------------------------------------------

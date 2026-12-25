@@ -317,6 +317,22 @@ def _expected_names(suite: object) -> set[str]:
     return names
 
 
+def _mock_seeded_names(mock: object) -> set[str]:
+    """Every data name written by a mock's ROWS, TERMINAL row, or body lines."""
+    names: set[str] = set()
+    for row in (getattr(mock, "rows", None) or []) + [
+        getattr(mock, "terminal_row", None) or []
+    ]:
+        for field_name, _value in row:
+            names.add(str(field_name).upper())
+    for body_line in getattr(mock, "body_lines", []) or []:
+        for target in re.findall(
+            r"(?<![A-Z0-9-])TO\s+([A-Z0-9][A-Z0-9-]*)", body_line.upper()
+        ):
+            names.add(target)
+    return names
+
+
 def _seeded_names(suite: object) -> set[str]:
     """Every data name a test case writes before or while the program runs:
     setup MOVEs, mock ROWS/TERMINAL fields, and `TO <name>` in mock bodies.
@@ -336,14 +352,5 @@ def _seeded_names(suite: object) -> set[str]:
             if step.kind == "MOVE":
                 names.add(str(step.target).upper())
         for mock in getattr(case, "mocks", []) or []:
-            for row in (getattr(mock, "rows", None) or []) + [
-                getattr(mock, "terminal_row", None) or []
-            ]:
-                for field_name, _value in row:
-                    names.add(str(field_name).upper())
-            for body_line in getattr(mock, "body_lines", []) or []:
-                for target in re.findall(
-                    r"(?<![A-Z0-9-])TO\s+([A-Z0-9][A-Z0-9-]*)", body_line.upper()
-                ):
-                    names.add(target)
+            names.update(_mock_seeded_names(mock))
     return names

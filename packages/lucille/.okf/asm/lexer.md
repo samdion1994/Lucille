@@ -83,3 +83,7 @@ Source of truth: `src/lucille/asm/lexer.py`. Originally distilled from the pre-m
 2026-12-09 (bug hunt 1209): a comment record whose column 72 is not blank continues; one whose text only reaches column 71 does not, and an operand filling column 71 still continues as before. Tests: `tests/asm/unit/test_lexer.py`.
 
 2026-12-10 (bug hunt): blank records (blank columns 1–71) are skipped before checking column 72 continuation, so a stray character in column 72 on a blank line cannot swallow the next statement.
+
+2026-12-23 (complexity burndown): `_parse_line()` delegates label/opcode scanning to `_scan_label_and_opcode()`, comment/continuation token emission to `_emit_trailing_tokens()`, and continuation-record folding to `_parse_continuations()` with unchanged tokenization behavior.
+
+2026-12-23 (bug hunt): `_split_exec_field()` tracks single-quoted string state across continued `EXEC` records, preserving trailing spaces through column 71 (and leading spaces from column 16 on the continuation record) while joining directly without inserting an extra blank inside open quoted literals.

@@ -183,6 +183,24 @@ string inspection.** `..` traversal and (on Windows) an absolute drive path
 smuggled in as `/C:/...` both survive the `STATIC_DIR / relative` join;
 `is_relative_to(STATIC_DIR)` is what actually rejects them.
 
+**A stalled client cannot hold a thread (2026-12-15).** `DashboardHandler.timeout`
+is 30 seconds: every socket read (the request line, a half-sent POST body)
+gives up then, `BaseHTTPRequestHandler` logs the timeout and closes the
+connection. Before, a client that opened a connection and sent nothing kept
+its `ThreadingHTTPServer` thread forever.
+
+**A NUL byte and a vanished file are a 400 and a 404, not a 500.** A `%00` in
+the URL decodes to a NUL, which `Path.resolve()` rejects with `ValueError`:
+`do_GET` answers 400 first, and `resolve_static` / `reports.resolve_report`
+return None for one (and for any `OSError`/`ValueError` while resolving).
+A report or asset deleted between being found and being read
+(`_read_file`) is a 404.
+
+**`/api/reports` is cached for two seconds per root.** The page asks for the
+list on load and on each refresh; `_cached_reports` keys the walk by the
+resolved reports root, so a burst of requests shares one `find_reports`
+walk and a server whose root changes never serves the other root's list.
+
 **Polling pauses on a hidden tab.** Each poll shells out to `docker` three
 or four times; a background tab left open overnight would otherwise keep
 doing that. Re-showing the tab triggers an immediate refresh.

@@ -321,10 +321,11 @@ def _data_name(link: Any, command: str) -> tuple[str, bool] | None:
 def _code(root: Path, path: str) -> str:
     """A COBOL member's code, upper case, without sequence numbers,
     comment lines or what follows column 72."""
+    from lucille.core.lines import split_source_lines
     from lucille.core.source_io import read_source
 
     try:
-        lines = read_source(root / path).splitlines()
+        lines = split_source_lines(read_source(root / path))
     except OSError:
         return ""
     kept = [ln[7:72] for ln in lines if len(ln) > 7 and ln[6] not in "*/"]

@@ -4,13 +4,13 @@
 
 The output is a real run on [AWS CardDemo](https://github.com/aws-samples/aws-mainframe-modernization-carddemo), shortened where you see `...`.
 
-This is a question for your AI agent. Run `lu init` once in the checkout, then type the question in plain words: when it names a field, dataset or program of the checkout, Lucille runs the right command before the agent starts and hands it the answer. `lu ask "..." --format text` prints what the agent receives, which is what the example shows.
+This is a question for your AI agent. Run `lu init` once in the checkout, then type the question in plain words: when it names a field, dataset or program of the checkout, Lucille runs the right command before the agent starts and hands it the answer. `lu ask "..."` prints what the agent receives, which is what the example shows.
 
 Ask the agent: *"What breaks if I widen ACCT-ID to 12 digits?"* Lucille reads the new size from the question and answers before any edit:
 
 ```console
-$ lu ask "What breaks if I widen ACCT-ID to 12 digits?" --format text
-$ lu cobol analyze change-scope ACCT-ID --root . --to 9(12) --format text
+$ lu ask "What breaks if I widen ACCT-ID to 12 digits?"
+$ lu cobol analyze change-scope ACCT-ID --root . --to '9(12)' --format text
 ACCT-ID -> PIC 9(12)
   ACCOUNT-RECORD.ACCT-ID  PIC 9(11) (11 bytes) -> PIC 9(12) (12 bytes) in 11 programs
 Summary:

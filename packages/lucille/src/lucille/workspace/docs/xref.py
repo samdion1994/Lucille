@@ -19,6 +19,7 @@ Neither is written when it would be empty.
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable
 
 from lucille.workspace.docs.book import PROGRAM_KINDS, Book, Link
 from lucille.workspace.docs.markdown import (
@@ -81,7 +82,7 @@ def data_users(book: Book) -> dict[tuple[str, str], dict[str, dict[int, None]]]:
         lambda: {"reads": {}, "writes": {}}
     )
     online: list[tuple[str, str]] = []
-    for source, links in book.out.items():
+    for source, links in list(book.out.items()):
         member = book.members.get(source)
         steps = any(is_step_data(link) for link in links)
         dd_uses = book.dd_uses(member) if member and steps else {}
@@ -152,14 +153,14 @@ def data_page(book: Book) -> str:
     return "\n".join(lines)
 
 
-def _includers(book: Book, links: list[Link]) -> dict[int, None]:
+def _includers(book: Book, links: Iterable[Link]) -> dict[int, None]:
     return {link.source: None for link in links if link.type == "includes"}
 
 
 def _missing(book: Book) -> dict[str, dict[int, None]]:
     """The copybooks something includes that no scanned file answers to."""
     found: dict[str, dict[int, None]] = defaultdict(dict)
-    for source, links in book.out.items():
+    for source, links in list(book.out.items()):
         for link in links:
             if (
                 link.type == "includes"
@@ -187,7 +188,7 @@ def copybooks_page(book: Book) -> str:
     ]
     rows = []
     for member in sorted(books, key=lambda m: (m.name.upper(), m.path)):
-        users = _includers(book, book.into[member.id])
+        users = _includers(book, book.into.get(member.id, ()))
         used = _members(book, COPYBOOKS_PAGE, users) if users else "nothing scanned"
         rows.append((code(member.name), code(member.path), len(users), used))
     if rows:

@@ -48,16 +48,21 @@ from lucille.asm.lexer import is_attribute_reference
 from lucille.asm.models.ast_base import ASTNode, SourceLocation
 from lucille.asm.models.dependencies import DependencyNode, DependencyType
 
-# Matches the first character constant of a DC operand: an optional
-# duplication factor, type C with an optional type extension (A = ASCII,
-# E = EBCDIC, U = Unicode), an optional length modifier (L8 or L(8)), then the
-# quoted value (a doubled apostrophe is one apostrophe), e.g. CL8'TARGETPG',
-# C'TARGETPG', CE'TARGETPG', CAL8'X', CL(8)'X'.
+# Matches one character constant operand of a DC statement: an optional
+# duplication factor (2 or (2)), type C with an optional type extension
+# (A = ASCII, E = EBCDIC, U = Unicode), an optional length modifier (L8 or
+# L(8)), then the quoted value (a doubled apostrophe is one apostrophe), e.g.
+# CL8'TARGETPG', (2)CL4'ABCD', C'TARGETPG', CE'TARGETPG', CAL8'X', CL(8)'X'.
 _DC_CHAR_CONST_RE = re.compile(
-    r"^(?P<dup>\d*)C(?P<ext>[AEU])?(?:L(?:(?P<len>\d+)|\((?P<plen>\d+)\)))?"
+    r"^(?:(?P<dup>\d+)|\((?P<pdup>\d+)\))?"
+    r"C(?P<ext>[AEU])?(?:L(?:(?P<len>\d+)|\((?P<plen>\d+)\)))?"
     r"'(?P<value>(?:[^']|'')*)'",
     re.IGNORECASE,
 )
+# Section directives that start/resume real data sections vs dummy/common
+# sections (where DC reserves layout only and assembles no constant bytes).
+_DATA_SECTION_DIRECTIVES = frozenset({"CSECT", "RSECT", "START"})
+_NON_DATA_SECTION_DIRECTIVES = frozenset({"DSECT", "COM"})
 # A keyword operand (NAME=...): carries no positional program name.
 _KEYWORD_OPERAND_RE = re.compile(r"^[A-Z@#$][A-Z0-9@#$_]*=", re.IGNORECASE)
 
@@ -184,11 +189,20 @@ class DependencyExtractor:
     ) -> dict[str, str]:
         """Map labels of ``DC`` character constants to their literal value.
 
-        Only ``DC`` directives carry an initial value; ``DS`` reserves storage
-        without one and is therefore not resolvable.
+        Only ``DC`` directives in real sections (outside ``DSECT`` / ``COM``
+        dummy/common sections) carry an assembled initial value; ``DS`` and
+        ``DSECT``/``COM`` ``DC`` statements reserve layout without assembling
+        constant bytes and are therefore not resolvable.
         """
         table: dict[str, str] = {}
+        in_dummy_section = False
+        loctr_dummy: dict[str, bool] = {}
         for node in program.traverse_depth_first():
+            in_dummy_section = _next_dummy_section_state(
+                node, in_dummy_section, loctr_dummy
+            )
+            if in_dummy_section:
+                continue
             try:
                 entry = self._dc_entry(node)
             except Exception as exc:
@@ -217,29 +231,33 @@ class DependencyExtractor:
 
     @staticmethod
     def _extract_char_constant(
-        operands: str, *, ebcdic_only: bool = False
+        operands: str, *, ebcdic_only: bool = True
     ) -> str | None:
         """Return the value a DC character constant stores, or None if not one.
 
-        An explicit length shorter than the value truncates it, as the
-        assembler does (``CL4'PAYROLL1'`` holds ``PAYR``). A zero duplication
-        factor (``0CL8'X'``) reserves no storage and so holds no name. When
-        *ebcdic_only* is true, non-EBCDIC type extensions (``CA`` ASCII and
-        ``CU`` Unicode) are rejected because their stored bytes do not
-        represent an EBCDIC program name.
+        An explicit length shorter than the value truncates it, and a longer
+        length pads with spaces, as the assembler does (``CL4'PAYROLL1'`` holds
+        ``PAYR``). Consecutive character-constant operands are concatenated up
+        to the 8-byte program-name width (``CL4'PAYR',CL4'OLL1'`` ->
+        ``PAYROLL1``), and constants longer than 8 bytes are truncated to the
+        first 8 bytes (``CL16'SUB1    TRAILING'`` -> ``SUB1``). A zero
+        duplication factor (``0CL8'X'`` or ``(0)CL8'X'``) reserves no storage;
+        duplication factors > 1 (``2CL4'ABCD'`` or ``(2)CL4'ABCD'``) repeat the
+        padded/truncated field up to 8 bytes. When *ebcdic_only* is true,
+        non-EBCDIC type extensions (``CA`` ASCII and ``CU`` Unicode) are
+        rejected because their stored bytes do not represent an EBCDIC program
+        name.
         """
-        match = _DC_CHAR_CONST_RE.match(operands.strip())
-        if not match:
-            return None
-        if ebcdic_only and (match.group("ext") or "").upper() in ("A", "U"):
-            return None
-        if match.group("dup") and int(match.group("dup")) == 0:
-            return None
-        value = match.group("value").replace("''", "'")
-        length = match.group("len") or match.group("plen")
-        if length is not None:
-            value = value[: int(length)]
-        return value.strip().upper() or None
+        buf = ""
+        for part in _split_operands(operands):
+            remaining = 8 - len(buf)
+            if remaining <= 0:
+                break
+            unit = _extract_char_unit(part, ebcdic_only=ebcdic_only, limit=remaining)
+            if unit is None:
+                break
+            buf += unit
+        return buf[:8].strip().upper() or None
 
     def _extract_char_literal(self, operand: str) -> str | None:
         """Extract an inline EBCDIC character literal operand (the text after ``=``).
@@ -486,29 +504,67 @@ def _is_list_form(operands: str) -> bool:
     )
 
 
-def _extract_cics_program_arg(operands: str) -> str | None:
-    """Return the trimmed argument inside ``PROGRAM(...)``, handling nested parens."""
-    match = _CICS_PROGRAM_HEAD_RE.search(operands)
-    if match is None:
-        return None
-    start = match.end()
-    depth = 1
-    in_quotes = False
-    i = start
-    while i < len(operands):
-        ch = operands[i]
-        if ch == "'":
-            if in_quotes and i + 1 < len(operands) and operands[i + 1] == "'":
+def _skip_quoted(text: str, start: int) -> int:
+    """Return index right after the quoted string starting at *start*."""
+    quote = text[start]
+    i, n = start + 1, len(text)
+    while i < n:
+        if text[i] == quote:
+            if i + 1 < n and text[i + 1] == quote:
                 i += 2
                 continue
-            in_quotes = not in_quotes
-        elif not in_quotes:
-            if ch == "(":
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-                if depth == 0:
-                    return operands[start:i].strip()
+            return i + 1
+        i += 1
+    return n
+
+
+def _is_ident_char(ch: str) -> bool:
+    return ch.isalnum() or ch in "_@#$"
+
+
+def _find_cics_program_start(operands: str) -> int | None:
+    """Return index right after top-level ``PROGRAM(`` outside quoted strings."""
+    depth = 0
+    i, n = 0, len(operands)
+    while i < n:
+        ch = operands[i]
+        if (ch == "'" and not is_attribute_reference(operands, i)) or ch == '"':
+            i = _skip_quoted(operands, i)
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(depth - 1, 0)
+        elif (
+            depth == 0
+            and ch in "Pp"
+            and (i == 0 or not _is_ident_char(operands[i - 1]))
+        ):
+            match = _CICS_PROGRAM_HEAD_RE.match(operands, i)
+            if match is not None:
+                return match.end()
+        i += 1
+    return None
+
+
+def _extract_cics_program_arg(operands: str) -> str | None:
+    """Return the trimmed argument inside ``PROGRAM(...)``, handling nested parens."""
+    start = _find_cics_program_start(operands)
+    if start is None:
+        return None
+    depth = 1
+    i, n = start, len(operands)
+    while i < n:
+        ch = operands[i]
+        if (ch == "'" and not is_attribute_reference(operands, i)) or ch == '"':
+            i = _skip_quoted(operands, i)
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return operands[start:i].strip()
         i += 1
     return None
 
@@ -551,6 +607,61 @@ def _split_operands(operands: str) -> list[str]:
         i += 1
     parts.append("".join(current).strip())
     return parts
+
+
+def _next_dummy_section_state(
+    node: ASTNode,
+    in_dummy_section: bool,
+    loctr_dummy: dict[str, bool],
+) -> bool:
+    """Update whether we are currently inside a ``DSECT``/``COM`` section."""
+    if node.node_type != "ASSEMBLER_DIRECTIVE" or getattr(
+        node, "in_macro_definition", False
+    ):
+        return in_dummy_section
+    directive = getattr(node, "directive", getattr(node, "opcode", "")).upper()
+    label = (getattr(node, "label", None) or "").upper()
+    if directive in _NON_DATA_SECTION_DIRECTIVES:
+        if label:
+            loctr_dummy.setdefault(label, True)
+        return True
+    if directive in _DATA_SECTION_DIRECTIVES:
+        if label:
+            loctr_dummy.setdefault(label, False)
+        return False
+    if directive == "LOCTR" and label:
+        return loctr_dummy.setdefault(label, in_dummy_section)
+    return in_dummy_section
+
+
+def _extract_char_unit(
+    operand: str, *, ebcdic_only: bool = True, limit: int = 8
+) -> str | None:
+    """Decode one DC character constant operand, capped at *limit* bytes.
+
+    Returns ``""`` for a zero duplication factor (no bytes stored) and ``None``
+    when *operand* is not a matching EBCDIC character constant.
+    """
+    match = _DC_CHAR_CONST_RE.fullmatch(operand.strip())
+    if not match:
+        return None
+    if ebcdic_only and (match.group("ext") or "").upper() in ("A", "U"):
+        return None
+    dup_str = match.group("dup") or match.group("pdup")
+    dup = int(dup_str) if dup_str is not None else 1
+    if dup == 0:
+        return ""
+    value = match.group("value").replace("''", "'")
+    length = match.group("len") or match.group("plen")
+    if length is not None:
+        size = int(length)
+        value = value[:size].ljust(size)
+    if not value:
+        return ""
+    if dup > 1:
+        copies = min(dup, (limit + len(value) - 1) // len(value))
+        value = value * copies
+    return value[:limit]
 
 
 __all__ = ["DependencyExtractor"]

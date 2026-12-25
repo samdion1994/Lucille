@@ -1091,8 +1091,8 @@ def _drop_repeated_layout_findings(linted: list[tuple[str, Any, Any]]) -> None:
         report.findings = kept
 
 
-def _lint_many(args: argparse.Namespace) -> None:
-    """Several files in one run; see the ``lint`` epilog for the shapes."""
+def _select_lint_many_files(args: argparse.Namespace) -> tuple[list[str], Any]:
+    """Select and filter input files for a multi-file lint run."""
     if _profiling_requested(args):
         print(
             "warning: --profile is only supported when linting one file; ignoring",
@@ -1118,6 +1118,114 @@ def _lint_many(args: argparse.Namespace) -> None:
                 file=sys.stderr,
             )
         files = kept_files
+    return files, selection
+
+
+def _emit_lint_many_text(
+    fmt: str,
+    linted: list[tuple[str, Any, Any]],
+    failures: list[tuple[str, str]],
+    summary_line: str,
+    output: str | None,
+) -> None:
+    """Emit multi-file lint results in text or GitHub workflow-command format."""
+    chunks: list[str] = []
+    for path, report, _ast in linted:
+        if fmt == "text":
+            chunks.append(_lint_text_report(report, path, summary=False))
+        else:
+            chunks.append(_lint_github_report(report, path, summary=False))
+    for path, why in failures:
+        if fmt == "text":
+            chunks.append(f"{path}: error [lint] could not be linted: {why}")
+        else:
+            chunks.append(
+                _github_command(
+                    "error", f"could not be linted: {why}", file=path, title="lint"
+                )
+            )
+    chunks.append(summary_line)
+    _text_out("\n".join(c for c in chunks if c), output)
+
+
+def _emit_lint_many_sarif(
+    args: argparse.Namespace,
+    linted: list[tuple[str, Any, Any]],
+    failures: list[tuple[str, str]],
+    output: str | None,
+) -> None:
+    """Emit multi-file lint results as a single SARIF 2.1.0 log."""
+    from ...analysis.sarif import (
+        SarifNotification,
+        lint_notifications,
+        lint_results,
+        sarif_log,
+    )
+
+    results = []
+    notes = []
+    for path, report, _ast in linted:
+        data = report.to_dict()
+        results += lint_results(data, path)
+        notes += lint_notifications(data, path)
+    notes += [
+        SarifNotification(
+            message=f"could not be linted: {why}", level="error", file=path
+        )
+        for path, why in failures
+    ]
+    _json_out(sarif_log(results, notes), args.compact, output)
+
+
+def _emit_lint_many_json(
+    args: argparse.Namespace,
+    files: list[str],
+    linted: list[tuple[str, Any, Any]],
+    failures: list[tuple[str, str]],
+    totals: dict[str, int],
+    hidden: dict[str, int],
+    total: int,
+    selection: Any,
+    new_code: Any,
+    output: str | None,
+) -> None:
+    """Emit multi-file lint results as JSON."""
+    entries = []
+    for _path, report, ident in linted:
+        entry = dict(ident)
+        entry.update(report.to_dict())
+        entries.append(entry)
+    document: dict[str, Any] = {
+        "files": entries,
+        "failures": [{"source_file": path, "error": why} for path, why in failures],
+        "summary": {
+            "file_count": len(files),
+            "linted": len(linted),
+            "failed": len(failures),
+            "total": total,
+            **totals,
+            **hidden,
+        },
+    }
+    if selection is not None:
+        document["changed_since"] = {
+            "ref": getattr(args, "changed_since", None) or args.new_code_since,
+            "changed_files": selection.changed,
+            "via_copybook": selection.via_copybook,
+        }
+    if new_code is not None:
+        document["new_code"] = {
+            "ref": new_code.ref,
+            "default_scope": args._scope_default,
+            "rule_scopes": dict(args._scope_rules),
+            "changed_files": new_code.changed_paths(),
+        }
+    _json_out(document, args.compact, output)
+
+
+def _lint_many(args: argparse.Namespace) -> None:
+    """Several files in one run; see the ``lint`` epilog for the shapes."""
+    files, selection = _select_lint_many_files(args)
 
     linted: list[tuple[str, Any, Any]] = []
     failures: list[tuple[str, str]] = []
@@ -1164,76 +1272,22 @@ def _lint_many(args: argparse.Namespace) -> None:
         _write_lint_summary(summary_file, args, linted, failures, totals, hidden)
 
     if fmt in ("text", "github"):
-        chunks: list[str] = []
-        for path, report, _ast in linted:
-            if fmt == "text":
-                chunks.append(_lint_text_report(report, path, summary=False))
-            else:
-                chunks.append(_lint_github_report(report, path, summary=False))
-        for path, why in failures:
-            if fmt == "text":
-                chunks.append(f"{path}: error [lint] could not be linted: {why}")
-            else:
-                chunks.append(
-                    _github_command(
-                        "error", f"could not be linted: {why}", file=path, title="lint"
-                    )
-                )
-        chunks.append(summary_line)
-        _text_out("\n".join(c for c in chunks if c), output)
+        _emit_lint_many_text(fmt, linted, failures, summary_line, output)
     elif fmt == "sarif":
-        from ...analysis.sarif import (
-            SarifNotification,
-            lint_notifications,
-            lint_results,
-            sarif_log,
-        )
-
-        results = []
-        notes = []
-        for path, report, _ast in linted:
-            data = report.to_dict()
-            results += lint_results(data, path)
-            notes += lint_notifications(data, path)
-        notes += [
-            SarifNotification(
-                message=f"could not be linted: {why}", level="error", file=path
-            )
-            for path, why in failures
-        ]
-        _json_out(sarif_log(results, notes), args.compact, output)
+        _emit_lint_many_sarif(args, linted, failures, output)
     else:
-        entries = []
-        for _path, report, ident in linted:
-            entry = dict(ident)
-            entry.update(report.to_dict())
-            entries.append(entry)
-        document: dict[str, Any] = {
-            "files": entries,
-            "failures": [{"source_file": path, "error": why} for path, why in failures],
-            "summary": {
-                "file_count": len(files),
-                "linted": len(linted),
-                "failed": len(failures),
-                "total": total,
-                **totals,
-                **hidden,
-            },
-        }
-        if selection is not None:
-            document["changed_since"] = {
-                "ref": getattr(args, "changed_since", None) or args.new_code_since,
-                "changed_files": selection.changed,
-                "via_copybook": selection.via_copybook,
-            }
-        if new_code is not None:
-            document["new_code"] = {
-                "ref": new_code.ref,
-                "default_scope": args._scope_default,
-                "rule_scopes": dict(args._scope_rules),
-                "changed_files": new_code.changed_paths(),
-            }
-        _json_out(document, args.compact, output)
+        _emit_lint_many_json(
+            args,
+            files,
+            linted,
+            failures,
+            totals,
+            hidden,
+            total,
+            selection,
+            new_code,
+            output,
+        )
 
     if fmt not in ("text", "github"):
         print(summary_line, file=sys.stderr)
@@ -1267,6 +1321,69 @@ _SUMMARY_FINDING_LIMIT = 200
 
 def _md_cell(text: Any) -> str:
     return str(text).replace("|", "\\|").replace("\n", " ")
+
+
+def _collect_summary_rows(
+    linted: list[tuple[str, Any, Any]],
+) -> tuple[dict[str, dict[str, int]], list[tuple[int, str, int, Any]]]:
+    """Aggregate per-rule counts and sortable finding rows for Markdown summaries."""
+    by_rule: dict[str, dict[str, int]] = {}
+    rows: list[tuple[int, str, int, Any]] = []
+    for source, report, _ident in linted:
+        for finding in report.findings:
+            counts = by_rule.setdefault(
+                finding.rule, {"error": 0, "warning": 0, "info": 0}
+            )
+            counts[finding.severity] = counts.get(finding.severity, 0) + 1
+            where = finding.origin_file or source
+            line = finding.origin_line or (
+                finding.location.line if finding.location is not None else None
+            )
+            rows.append(
+                (
+                    {"error": 0, "warning": 1, "info": 2}.get(finding.severity, 3),
+                    os.path.relpath(where) if os.path.isabs(where) else where,
+                    line or 0,
+                    finding,
+                )
+            )
+    return by_rule, rows
+
+
+def _format_summary_tables(
+    by_rule: dict[str, dict[str, int]],
+    failures: list[tuple[str, str]],
+    rows: list[tuple[int, str, int, Any]],
+) -> list[str]:
+    """Format the per-rule table, failure list, and findings table as Markdown lines."""
+    out: list[str] = []
+    if by_rule:
+        out += ["", "| Rule | Error | Warning | Info |", "|---|---:|---:|---:|"]
+        for rule in sorted(by_rule):
+            c = by_rule[rule]
+            out.append(f"| `{rule}` | {c['error']} | {c['warning']} | {c['info']} |")
+    if failures:
+        out += ["", "**Could not be linted:**", ""]
+        out += [f"* `{_md_cell(p)}`: {_md_cell(why)}" for p, why in failures]
+    if rows:
+        rows.sort(key=lambda r: (r[0], r[1], r[2]))
+        out += [
+            "",
+            "| Severity | File | Line | Rule | Message |",
+            "|---|---|---:|---|---|",
+        ]
+        for _rank, where, line, finding in rows[:_SUMMARY_FINDING_LIMIT]:
+            out.append(
+                f"| {finding.severity} | `{_md_cell(where)}` | {line or ''} | "
+                f"`{finding.rule}` | {_md_cell(finding.message)} |"
+            )
+        if len(rows) > _SUMMARY_FINDING_LIMIT:
+            out.append("")
+            out.append(
+                f"...and {len(rows) - _SUMMARY_FINDING_LIMIT} more (run with "
+                "--format json or sarif for the full list)."
+            )
+    return out
 
 
 def _write_lint_summary(
@@ -1311,52 +1428,8 @@ def _write_lint_summary(
         notes.append(f"{hidden['outside_new_code']} outside new code")
     if notes:
         out.append("Not shown: " + ", ".join(notes) + ".")
-    by_rule: dict[str, dict[str, int]] = {}
-    rows = []
-    for source, report, _ident in linted:
-        for finding in report.findings:
-            counts = by_rule.setdefault(
-                finding.rule, {"error": 0, "warning": 0, "info": 0}
-            )
-            counts[finding.severity] = counts.get(finding.severity, 0) + 1
-            where = finding.origin_file or source
-            line = finding.origin_line or (
-                finding.location.line if finding.location is not None else None
-            )
-            rows.append(
-                (
-                    {"error": 0, "warning": 1, "info": 2}.get(finding.severity, 3),
-                    os.path.relpath(where) if os.path.isabs(where) else where,
-                    line or 0,
-                    finding,
-                )
-            )
-    if by_rule:
-        out += ["", "| Rule | Error | Warning | Info |", "|---|---:|---:|---:|"]
-        for rule in sorted(by_rule):
-            c = by_rule[rule]
-            out.append(f"| `{rule}` | {c['error']} | {c['warning']} | {c['info']} |")
-    if failures:
-        out += ["", "**Could not be linted:**", ""]
-        out += [f"* `{_md_cell(p)}`: {_md_cell(why)}" for p, why in failures]
-    if rows:
-        rows.sort(key=lambda r: (r[0], r[1], r[2]))
-        out += [
-            "",
-            "| Severity | File | Line | Rule | Message |",
-            "|---|---|---:|---|---|",
-        ]
-        for _rank, where, line, finding in rows[:_SUMMARY_FINDING_LIMIT]:
-            out.append(
-                f"| {finding.severity} | `{_md_cell(where)}` | {line or ''} | "
-                f"`{finding.rule}` | {_md_cell(finding.message)} |"
-            )
-        if len(rows) > _SUMMARY_FINDING_LIMIT:
-            out.append("")
-            out.append(
-                f"...and {len(rows) - _SUMMARY_FINDING_LIMIT} more (run with "
-                "--format json or sarif for the full list)."
-            )
+    by_rule, rows = _collect_summary_rows(linted)
+    out.extend(_format_summary_tables(by_rule, failures, rows))
     try:
         with open(path, "a", encoding="utf-8") as handle:
             handle.write("\n".join(out) + "\n\n")

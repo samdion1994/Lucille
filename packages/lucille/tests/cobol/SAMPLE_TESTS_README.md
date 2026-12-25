@@ -99,17 +99,17 @@ python -m pytest tests/cobol/integration/test_sample_programs.py -v --no-cov
 python -m pytest tests/cobol/unit/test_sample_features.py -v --no-cov
 
 # Contract tests
-python -m pytest tests/contracts/test_sample_api_contracts.py -v
+python -m pytest tests/cobol/contracts/test_sample_api_contracts.py -v --no-cov
 ```
 
 ### Run Specific Test Class
 ```bash
-python -m pytest tests/integration/test_sample_programs.py::TestBasicSamples -v
+python -m pytest tests/cobol/integration/test_sample_programs.py::TestBasicSamples -v --no-cov
 ```
 
 ### Run Specific Test Method
 ```bash
-python -m pytest tests/integration/test_sample_programs.py::TestBasicSamples::test_figurative_constants -v
+python -m pytest tests/cobol/integration/test_sample_programs.py::TestBasicSamples::test_figurative_constants -v --no-cov
 ```
 
 ## Test Organization
@@ -252,17 +252,17 @@ def test_error_recovery(self):
 
 ### View Full Traceback
 ```bash
-python -m pytest tests/integration/test_sample_programs.py -v --tb=long
+python -m pytest tests/cobol/integration/test_sample_programs.py -v --tb=long --no-cov
 ```
 
 ### Run with Print Statements
 ```bash
-python -m pytest tests/integration/test_sample_programs.py -v -s
+python -m pytest tests/cobol/integration/test_sample_programs.py -v -s --no-cov
 ```
 
 ### Run Single Failing Test
 ```bash
-python -m pytest tests/integration/test_sample_programs.py::TestBasicSamples::test_figurative_constants -v
+python -m pytest tests/cobol/integration/test_sample_programs.py::TestBasicSamples::test_figurative_constants -v --no-cov
 ```
 
 ### Enable Parser Debug Output

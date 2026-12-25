@@ -93,6 +93,19 @@ class EntryStatementParser(IStatementParser):
 
         return stmt
 
+    @staticmethod
+    def _peek_next_using_token(token_stream: ITokenStream) -> Any:
+        """Skip whitespace/comments/newlines and return the next token or None."""
+        while not token_stream.is_empty():
+            next_token = token_stream.peek()
+            if not next_token or (
+                hasattr(next_token, "type")
+                and next_token.type.name not in ("WHITESPACE", "COMMENT", "NEWLINE")
+            ):
+                return next_token
+            token_stream.consume()
+        return None
+
     def _parse_using_clause(
         self, token_stream: ITokenStream, stmt: EntryStatement
     ) -> None:
@@ -129,20 +142,7 @@ class EntryStatementParser(IStatementParser):
 
         # Parse parameter list until period or next keyword
         while not token_stream.is_empty():
-            # Skip whitespace tokens (including newlines)
-            while not token_stream.is_empty():
-                next_token = token_stream.peek()
-                if not next_token or (
-                    hasattr(next_token, "type")
-                    and next_token.type.name not in ("WHITESPACE", "COMMENT", "NEWLINE")
-                ):
-                    break
-                token_stream.consume()
-
-            if token_stream.is_empty():
-                break
-
-            next_token = token_stream.peek()
+            next_token = self._peek_next_using_token(token_stream)
             if not next_token:
                 break
 
@@ -175,12 +175,6 @@ class EntryStatementParser(IStatementParser):
                 token_stream.consume()
                 continue
 
-            # Parse parameter name (should be identifier)
-            if next_token.type.name in ("IDENTIFIER", "PICTURE"):
-                param_name = next_token.value
-                stmt.add_using_parameter(param_name, passing_mode)
-                token_stream.consume()
-            else:
-                # Try to consume as parameter anyway
-                stmt.add_using_parameter(next_token.value, passing_mode)
-                token_stream.consume()
+            # Parse parameter name (identifier, PICTURE, or fallback value)
+            stmt.add_using_parameter(next_token.value, passing_mode)
+            token_stream.consume()

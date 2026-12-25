@@ -459,6 +459,27 @@ class TestDuplicateParameterWarning:
         params = _parse_parameters("DSN=A,DSN=B")
         assert params["DSN"] == "B"
 
+    def test_duplicate_symbolics_proc_exec_first_wins_and_set_last_wins(self):
+        from lucille.jcl import explode_job
+
+        jcl = (
+            "//DUPJOB   JOB (ACCT),'DUP'\n"
+            "//         SET S=FIRST,S=LAST\n"
+            "//P1       PROC A=FIRSTA,A=LASTA,B=DEF1,C=,C=LATER\n"
+            "//S1       EXEC PGM=MYPGM,PARM='&S/&A/&B/&C'\n"
+            "//         PEND\n"
+            "//C1       EXEC P1,B=FIRSTB,B=LASTB\n"
+        )
+        job = parse_jcl(jcl)
+        assert job.set_statements["S"] == "LAST"
+        proc = job.procedures[0]
+        assert proc.name == "P1"
+        assert proc.parameters["A"] == "FIRSTA"
+        assert proc.parameters["C"] == ""
+        assert job.steps[0].parameters["B"] == "FIRSTB"
+        exploded = explode_job(job)
+        assert exploded.steps[0].parameters["PARM"] == "LAST/FIRSTA/FIRSTB/"
+
 
 class TestValidateJclReturnsStructureErrors:
     """validate_jcl() must return a list of ParseError, never raise, even

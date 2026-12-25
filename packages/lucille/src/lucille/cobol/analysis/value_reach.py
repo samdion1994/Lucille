@@ -483,27 +483,35 @@ class _Storage:
             leaves.sort(key=lambda p: (p[0].offset, p[1]))
 
     def _index_files(self, ast: CobolProgram) -> None:
+        self._index_section_records(ast)
+        self._merge_same_record_areas(ast)
+        self._index_select_dds(ast)
+
+    def _index_section_records(self, ast: CobolProgram) -> None:
         data = ast.data_division
+        if data is None:
+            return
         record_file = record_to_file_map(ast)
-        if data is not None:
-            for section in data.sections:
-                if not isinstance(section, CobolSection):
+        for section in data.sections:
+            if not isinstance(section, CobolSection):
+                continue
+            kind = (section.section_name or "").upper()
+            for item in section.data_items:
+                root = self.records.root_of_item.get(id(item))
+                if root is None:
                     continue
-                kind = (section.section_name or "").upper()
-                for item in section.data_items:
-                    root = self.records.root_of_item.get(id(item))
-                    if root is None:
-                        continue
-                    self.section_of[root] = kind
-                    name = (item.name or "").upper()
-                    file_name = record_file.get(name) if kind == "FILE" else None
-                    if file_name:
-                        canon = f"FD:{file_name}"
-                        self.alias[root] = canon
-                        self.section_of[canon] = kind
-                        self.file_of_root[canon] = file_name
-                        self.root_of_file.setdefault(file_name, canon)
-                    self.record_items.setdefault(self.canon(root), []).append(item)
+                self.section_of[root] = kind
+                name = (item.name or "").upper()
+                file_name = record_file.get(name) if kind == "FILE" else None
+                if file_name:
+                    canon = f"FD:{file_name}"
+                    self.alias[root] = canon
+                    self.section_of[canon] = kind
+                    self.file_of_root[canon] = file_name
+                    self.root_of_file.setdefault(file_name, canon)
+                self.record_items.setdefault(self.canon(root), []).append(item)
+
+    def _merge_same_record_areas(self, ast: CobolProgram) -> None:
         for group in same_record_area_groups(ast):
             members = [str(g).upper() for g in group]
             first = self.root_of_file.get(members[0])
@@ -520,6 +528,8 @@ class _Storage:
                     self.record_items.pop(old, [])
                 )
                 self.root_of_file[other] = first
+
+    def _index_select_dds(self, ast: CobolProgram) -> None:
         for node in ast.traverse_depth_first():
             if isinstance(node, SelectStatement) and node.file_name:
                 raw = (
@@ -623,6 +633,48 @@ class _Storage:
             node = self.layout.parent.get(id(node))
         return list(reversed(chain))
 
+    @staticmethod
+    def _apply_subscripts(
+        found: _Field,
+        chain: list[tuple[int, int]],
+        subs: list[str],
+        value_of: Any,
+    ) -> tuple[list[int], bool]:
+        offsets = [found.offset]
+        exact = True
+        if not chain:
+            return offsets, exact
+        values = _subscripts(subs[0], value_of) if subs else []
+        if not subs or len(values) != len(chain):
+            values = [None] * len(chain)
+        for (stride, times), value in zip(chain, values, strict=True):
+            if value is not None and 1 <= value <= times:
+                offsets = [o + (value - 1) * stride for o in offsets]
+            else:
+                exact = False
+                offsets = [o + k * stride for o in offsets for k in range(times)]
+        return offsets, exact
+
+    @staticmethod
+    def _apply_refmod(
+        offsets: list[int],
+        length: int,
+        kind: str,
+        exact: bool,
+        mod_text: str,
+        value_of: Any,
+    ) -> tuple[list[int], int, str, bool]:
+        start_text, _, len_text = mod_text.partition(":")
+        start = _sub_value(start_text, value_of)
+        size = _sub_value(len_text, value_of) if len_text.strip() else None
+        if start is None or (len_text.strip() and size is None):
+            return offsets, length, kind, False
+        if size is None:
+            size = length - start + 1
+        if start < 1 or size < 1 or start - 1 + size > length:
+            return offsets, length, kind, False
+        return [o + start - 1 for o in offsets], size, _TEXT, exact
+
     def _place(
         self, found: _Field, groups: list[str], value_of: Any
     ) -> tuple[list[int], int, str, bool] | None:
@@ -637,33 +689,10 @@ class _Storage:
             return None
         if subs and not chain:
             return None  # a subscript on an item outside any table
-        offsets = [found.offset]
-        exact = True
-        if chain:
-            values = _subscripts(subs[0], value_of) if subs else []
-            if subs and len(values) != len(chain):
-                values = [None] * len(chain)
-            if not subs:
-                values = [None] * len(chain)
-            for (stride, times), value in zip(chain, values, strict=True):
-                if value is not None and 1 <= value <= times:
-                    offsets = [o + (value - 1) * stride for o in offsets]
-                else:
-                    exact = False
-                    offsets = [o + k * stride for o in offsets for k in range(times)]
+        offsets, exact = self._apply_subscripts(found, chain, subs, value_of)
         length, kind = found.length, found.kind
         if mods:
-            start_text, _, len_text = mods[0].partition(":")
-            start = _sub_value(start_text, value_of)
-            size = _sub_value(len_text, value_of) if len_text.strip() else None
-            if start is None or (len_text.strip() and size is None):
-                return offsets, length, kind, False
-            if size is None:
-                size = length - start + 1
-            if start < 1 or size < 1 or start - 1 + size > length:
-                return offsets, length, kind, False
-            offsets = [o + start - 1 for o in offsets]
-            length, kind = size, _TEXT
+            return self._apply_refmod(offsets, length, kind, exact, mods[0], value_of)
         return offsets, length, kind, exact
 
     def leaf_mask(self, f: _Field) -> int:
@@ -861,6 +890,52 @@ def operand_refs(text: str | None) -> list[tuple[str, bool]]:
     return out
 
 
+def _skip_spaces(text: str, pos: int) -> int:
+    n = len(text)
+    while pos < n and text[pos] == " ":
+        pos += 1
+    return pos
+
+
+def _consume_qualifiers(text: str, word: str, pos: int) -> tuple[str, int, int]:
+    """Consume ``OF``/``IN`` qualifier chains; return ``(word, end_i, next_j)``."""
+    i = pos
+    j = _skip_spaces(text, i)
+    while True:  # qualifiers
+        q = _REF_WORD_RE.match(text, j)
+        if q is None or q.group(0).upper() not in _QUALIFIERS:
+            break
+        k = _skip_spaces(text, q.end())
+        r = _REF_WORD_RE.match(text, k)
+        if r is None:
+            break
+        word = f"{word} OF {r.group(0).upper()}"
+        i = r.end()
+        j = _skip_spaces(text, i)
+    return word, i, j
+
+
+def _consume_paren_groups(text: str, pos: int, i: int) -> tuple[list[str], int]:
+    """Consume balanced ``(...)`` groups starting at *pos*; return ``(groups, next_i)``."""
+    n = len(text)
+    j = pos
+    groups: list[str] = []
+    while j < n and text[j] == "(":
+        depth, k = 0, j
+        while k < n:
+            if text[k] == "(":
+                depth += 1
+            elif text[k] == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        groups.append(text[j + 1 : k])
+        i = k + 1
+        j = _skip_spaces(text, i)
+    return groups, i
+
+
 def _scan_refs(text: str, out: list[tuple[str, bool]], inner: bool) -> None:
     i, n = 0, len(text)
     function = False
@@ -876,38 +951,8 @@ def _scan_refs(text: str, out: list[tuple[str, bool]], inner: bool) -> None:
         if word == "FUNCTION":
             function = True
             continue
-        j = i
-        while j < n and text[j] == " ":
-            j += 1
-        while True:  # qualifiers
-            q = _REF_WORD_RE.match(text, j)
-            if q is None or q.group(0).upper() not in _QUALIFIERS:
-                break
-            k = q.end()
-            while k < n and text[k] == " ":
-                k += 1
-            r = _REF_WORD_RE.match(text, k)
-            if r is None:
-                break
-            word = f"{word} OF {r.group(0).upper()}"
-            i = j = r.end()
-            while j < n and text[j] == " ":
-                j += 1
-        groups: list[str] = []
-        while j < n and text[j] == "(":
-            depth, k = 0, j
-            while k < n:
-                if text[k] == "(":
-                    depth += 1
-                elif text[k] == ")":
-                    depth -= 1
-                    if depth == 0:
-                        break
-                k += 1
-            groups.append(text[j + 1 : k])
-            i = j = k + 1
-            while j < n and text[j] == " ":
-                j += 1
+        word, i, j = _consume_qualifiers(text, word, i)
+        groups, i = _consume_paren_groups(text, j, i)
         if function:
             function = False
             for g in groups:  # a function's arguments are values
@@ -1300,90 +1345,114 @@ class _Pass:
 
     # -- transfer -------------------------------------------------------------
 
-    def _transfer(self, stmt: Any, state: State, node: int) -> State:
-        if isinstance(stmt, MoveStatement) and not stmt.is_corresponding:
-            for target in stmt.targets:
-                self._move(state, stmt.source, target)
-            return state
-        if isinstance(stmt, ComputeStatement):
-            expr = [n for n, _ in operand_refs(str(stmt.expression or ""))]
-            expr += [n for t in stmt.targets for n, i in operand_refs(t) if i]
-            depends = self._depends(state, expr)
-            for target in stmt.targets:
-                self._put(state, target, depends, keep=bool(stmt.on_size_error))
-            return state
-        if isinstance(stmt, ArithmeticStatement) and not stmt.is_corresponding:
-            self._arithmetic(stmt, state)
-            return state
-        if isinstance(stmt, IOReadStatement):
-            self._read(stmt, state)
-            return state
-        if isinstance(stmt, (IOWriteStatement, IORewriteStatement)):
-            source = getattr(stmt, "from_clause", None)
-            if source and stmt.record_name:
-                self._move(state, str(source), stmt.record_name)
-            return state
-        if isinstance(stmt, InitializeStatement):
-            self._initialize(stmt, state, node)
-            return state
-        if isinstance(stmt, SetStatement):
-            self._set_statement(stmt, state, node)
-            return state
-        if isinstance(stmt, IOAcceptStatement):
-            if stmt.target:
-                self._put(state, stmt.target, False, keep=False)
-            return state
-        if isinstance(stmt, StringStatement) and self._string(stmt, state):
-            return state
-        if isinstance(stmt, ExecSQLStatement) and self._select_into(stmt, state, node):
-            return state
-        if isinstance(stmt, StringStatement):
-            sources = [s for g in stmt.groups for s in g.get("sources", [])]
-            sources += [d for d in stmt.delimiters if d.upper() != "SIZE"]
-            depends = self._depends(
-                state, [n for s in sources for n, _ in operand_refs(s)]
-            )
-            if stmt.into_target:
-                self._put(state, stmt.into_target, depends, keep=True)
-            if stmt.pointer_variable:
-                self._put(state, stmt.pointer_variable, depends, keep=True)
-            return state
-        if isinstance(stmt, UnstringStatement):
-            sources = [stmt.source_operand or "", *stmt.delimiters]
-            depends = self._depends(
-                state, [n for s in sources for n, _ in operand_refs(s)]
-            )
-            for piece in stmt.into_targets:
-                for part in ("target", "delimiter_var", "count_var"):
-                    if piece.get(part):
-                        self._put(state, piece[part], depends, keep=True)
-            for extra in (stmt.pointer_variable, stmt.tallying_variable):
+    def _transfer_move(self, stmt: MoveStatement, state: State, _node: int) -> bool:
+        if stmt.is_corresponding:
+            return False
+        for target in stmt.targets:
+            self._move(state, stmt.source, target)
+        return True
+
+    def _transfer_compute(
+        self, stmt: ComputeStatement, state: State, _node: int
+    ) -> bool:
+        expr = [n for n, _ in operand_refs(str(stmt.expression or ""))]
+        expr += [n for t in stmt.targets for n, i in operand_refs(t) if i]
+        depends = self._depends(state, expr)
+        for target in stmt.targets:
+            self._put(state, target, depends, keep=bool(stmt.on_size_error))
+        return True
+
+    def _transfer_arithmetic(
+        self, stmt: ArithmeticStatement, state: State, _node: int
+    ) -> bool:
+        if stmt.is_corresponding:
+            return False
+        self._arithmetic(stmt, state)
+        return True
+
+    def _transfer_write(
+        self, stmt: IOWriteStatement | IORewriteStatement, state: State, _node: int
+    ) -> bool:
+        source = getattr(stmt, "from_clause", None)
+        if source and stmt.record_name:
+            self._move(state, str(source), stmt.record_name)
+        return True
+
+    def _transfer_accept(
+        self, stmt: IOAcceptStatement, state: State, _node: int
+    ) -> bool:
+        if stmt.target:
+            self._put(state, stmt.target, False, keep=False)
+        return True
+
+    def _transfer_string(self, stmt: StringStatement, state: State, _node: int) -> bool:
+        if self._string(stmt, state):
+            return True
+        sources = [s for g in stmt.groups for s in g.get("sources", [])]
+        sources += [d for d in stmt.delimiters if d.upper() != "SIZE"]
+        depends = self._depends(state, [n for s in sources for n, _ in operand_refs(s)])
+        if stmt.into_target:
+            self._put(state, stmt.into_target, depends, keep=True)
+        if stmt.pointer_variable:
+            self._put(state, stmt.pointer_variable, depends, keep=True)
+        return True
+
+    def _transfer_unstring(
+        self, stmt: UnstringStatement, state: State, _node: int
+    ) -> bool:
+        sources = [stmt.source_operand or "", *stmt.delimiters]
+        depends = self._depends(state, [n for s in sources for n, _ in operand_refs(s)])
+        for piece in stmt.into_targets:
+            for part in ("target", "delimiter_var", "count_var"):
+                if piece.get(part):
+                    self._put(state, piece[part], depends, keep=True)
+        for extra in (stmt.pointer_variable, stmt.tallying_variable):
+            if extra:
+                self._put(state, extra, depends, keep=True)
+        return True
+
+    def _transfer_call(self, stmt: CallStatement, state: State, node: int) -> bool:
+        names = [p.name for p in stmt.using_parameters]
+        depends = self._depends(state, [n for p in names for n, _ in operand_refs(p)])
+        if depends or self._ctl:
+            self._note_coarse(stmt, node)
+            for p in stmt.using_parameters:
+                if p.passing_mode.upper() == "REFERENCE":
+                    self._put(state, p.name, True, keep=True)
+            for extra in (stmt.returning_parameter, stmt.giving_parameter):
                 if extra:
-                    self._put(state, extra, depends, keep=True)
-            return state
-        if isinstance(stmt, InspectStatement):
-            self._inspect(stmt, state)
-            return state
-        if isinstance(stmt, CallStatement):
-            names = [p.name for p in stmt.using_parameters]
-            depends = self._depends(
-                state, [n for p in names for n, _ in operand_refs(p)]
-            )
-            if depends or self._ctl:
-                self._note_coarse(stmt, node)
-                for p in stmt.using_parameters:
-                    if p.passing_mode.upper() == "REFERENCE":
-                        self._put(state, p.name, True, keep=True)
-                for extra in (stmt.returning_parameter, stmt.giving_parameter):
-                    if extra:
-                        self._put(state, extra, True, keep=True)
-            return state
-        if isinstance(stmt, _READ_ONLY_TYPES) or isinstance(
-            stmt, (PerformStatement, SearchStatement)
-        ):
-            if isinstance(stmt, PerformStatement):
-                self._default(stmt, state, node, quiet=True)
-            return state
+                    self._put(state, extra, True, keep=True)
+        return True
+
+    def _transfer_read(self, stmt: IOReadStatement, state: State, _node: int) -> bool:
+        self._read(stmt, state)
+        return True
+
+    def _transfer_initialize(
+        self, stmt: InitializeStatement, state: State, node: int
+    ) -> bool:
+        self._initialize(stmt, state, node)
+        return True
+
+    def _transfer_set(self, stmt: SetStatement, state: State, node: int) -> bool:
+        self._set_statement(stmt, state, node)
+        return True
+
+    def _transfer_inspect(
+        self, stmt: InspectStatement, state: State, _node: int
+    ) -> bool:
+        self._inspect(stmt, state)
+        return True
+
+    def _transfer_read_only(self, stmt: Any, state: State, node: int) -> bool:
+        if isinstance(stmt, PerformStatement):
+            self._default(stmt, state, node, quiet=True)
+        return True
+
+    def _transfer(self, stmt: Any, state: State, node: int) -> State:
+        for stmt_type, handler in _TRANSFER_HANDLERS:
+            if isinstance(stmt, stmt_type) and handler(self, stmt, state, node):
+                return state
         self._default(stmt, state, node)
         return state
 
@@ -1440,6 +1509,47 @@ class _Pass:
                 return
         self._put(state, target, self._depends(state, names + index), keep=False)
 
+    def _string_source_piece(self, source: Any, state: State) -> tuple[int, int] | None:
+        """Return ``(length, dependent_bits_from_0)`` for one STRING source, or None."""
+        literal = _text_of_literal(str(source))
+        if literal is not None:
+            return (len(literal), 0)
+        refs = operand_refs(str(source))
+        main = [r for r, inner in refs if not inner]
+        if len(main) != 1:
+            return None
+        sspans, sexact = self._spans(state, main[0])
+        sf = sspans[0].field if sexact and len(sspans) == 1 else None
+        if sf is None or sf.kind not in (_TEXT, _NUM):
+            return None
+        full = (1 << sf.length) - 1
+        bits = (state.get(sspans[0].root, 0) & sspans[0].mask) >> sf.offset
+        if sf.kind != _TEXT and bits:
+            bits = full
+        if self._depends(state, [r for r, inner in refs if inner]):
+            bits = full
+        return (sf.length, bits & full)
+
+    def _write_string_pieces(
+        self,
+        state: State,
+        root: str,
+        mask: int,
+        tf: _Field,
+        pieces: list[tuple[int, int]],
+    ) -> None:
+        self._kill(state, root, mask)
+        have = state.get(root, 0)
+        at = 0
+        for length, bits in pieces:
+            room = min(length, tf.length - at)
+            if room <= 0:
+                break
+            span = ((1 << room) - 1) << (tf.offset + at)
+            have = (have & ~span) | ((bits & ((1 << room) - 1)) << (tf.offset + at))
+            at += room
+        self._set(state, root, have)
+
     def _string(self, stmt: StringStatement, state: State) -> bool:
         """``STRING ... DELIMITED BY SIZE ... INTO`` an exactly placed text
         item, without POINTER: each source fills the next bytes, the bytes
@@ -1459,40 +1569,52 @@ class _Pass:
         pieces: list[tuple[int, int]] = []  # (length, dependent bits from 0)
         for group in groups:
             for source in group.get("sources", []):
-                literal = _text_of_literal(str(source))
-                if literal is not None:
-                    pieces.append((len(literal), 0))
-                    continue
-                refs = operand_refs(str(source))
-                main = [r for r, inner in refs if not inner]
-                if len(main) != 1:
+                piece = self._string_source_piece(source, state)
+                if piece is None:
                     return False
-                sspans, sexact = self._spans(state, main[0])
-                sf = sspans[0].field if sexact and len(sspans) == 1 else None
-                if sf is None or sf.kind not in (_TEXT, _NUM):
-                    return False
-                full = (1 << sf.length) - 1
-                bits = (state.get(sspans[0].root, 0) & sspans[0].mask) >> sf.offset
-                if sf.kind != _TEXT and bits:
-                    bits = full
-                if self._depends(state, [r for r, inner in refs if inner]):
-                    bits = full
-                pieces.append((sf.length, bits & full))
+                pieces.append(piece)
         if self._depends(state, index):
             return False
-        root = tspans[0].root
-        self._kill(state, root, tspans[0].mask)
-        have = state.get(root, 0)
-        at = 0
-        for length, bits in pieces:
-            room = min(length, tf.length - at)
-            if room <= 0:
-                break
-            span = ((1 << room) - 1) << (tf.offset + at)
-            have = (have & ~span) | ((bits & ((1 << room) - 1)) << (tf.offset + at))
-            at += room
-        self._set(state, root, have)
+        self._write_string_pieces(state, tspans[0].root, tspans[0].mask, tf, pieces)
         return True
+
+    def _unroll_iteration(
+        self,
+        body: list[Any],
+        cond: Any,
+        var: str,
+        f: _Field,
+        value: int,
+        after: bool,
+        state: State,
+        node: int,
+    ) -> tuple[State, bool] | None:
+        """Execute one unrolled PERFORM VARYING iteration.
+
+        Returns ``(next_state, finished)`` or ``None`` if the loop cannot be unrolled.
+        """
+        text = str(value).zfill(f.length)
+        if value < 0 or len(text) > f.length:
+            return None
+        self._kill(state, self.storage.canon(f.root), -1 & self._mask_of(f))
+        state[_CONST + var] = _encode(text)
+        if not after:
+            done = self.decider._decide(cond, self._env(state))
+            if done is None:
+                return None
+            if done:
+                return state, True
+        for b in body:
+            state = self._transfer(b, state, node)
+        if _CONST + var not in state:
+            return None  # the body changes the counter
+        if after:
+            done = self.decider._decide(cond, self._env(state))
+            if done is None:
+                return None
+            if done:
+                return state, True
+        return state, False
 
     def _unroll(self, stmt: PerformStatement, state: State, node: int) -> State | None:
         """An inline ``PERFORM VARYING`` whose counter the known constants
@@ -1524,27 +1646,14 @@ class _Pass:
         after = (stmt.test_timing or "BEFORE").upper() == "AFTER"
         value = start
         for _ in range(_MAX_UNROLL):
-            text = str(value).zfill(f.length)
-            if value < 0 or len(text) > f.length:
+            stepped = self._unroll_iteration(
+                body, cond, var, f, value, after, state, node
+            )
+            if stepped is None:
                 return None
-            self._kill(state, self.storage.canon(f.root), -1 & self._mask_of(f))
-            state[_CONST + var] = _encode(text)
-            if not after:
-                done = self.decider._decide(cond, self._env(state))
-                if done is None:
-                    return None
-                if done:
-                    return state
-            for b in body:
-                state = self._transfer(b, state, node)
-            if _CONST + var not in state:
-                return None  # the body changes the counter
-            if after:
-                done = self.decider._decide(cond, self._env(state))
-                if done is None:
-                    return None
-                if done:
-                    return state
+            state, done = stepped
+            if done:
+                return state
             value += step
         return None
 
@@ -1892,18 +2001,13 @@ class _Pass:
                 found.add(node)
         return found
 
-    def _report(
-        self,
-        report: ValueReachReport,
-        states: dict[int, State],
-        controlled: set[int],
-        dependent: set[int],
-    ) -> None:
+    def _collect_reached_writes(
+        self, states: dict[int, State], controlled: set[int]
+    ) -> tuple[dict[int, ReachedWrite], dict[int, int]]:
         st = self.storage
-        graph = self.graph
         writes: dict[int, ReachedWrite] = {}
         masks: dict[int, int] = {}
-        for node, stmt in graph.node_stmt.items():
+        for node, stmt in self.graph.node_stmt.items():
             if not isinstance(stmt, (IOWriteStatement, IORewriteStatement)):
                 continue
             state = states.get(node)
@@ -1921,9 +2025,9 @@ class _Pass:
                 continue
             key = id(stmt)
             masks[key] = masks.get(key, 0) | bits
-            file_name = st.file_of_root.get(span.root)
             write = writes.get(key)
             if write is None:
+                file_name = st.file_of_root.get(span.root)
                 write = ReachedWrite(
                     line=stmt.location.line if stmt.location else None,
                     verb="REWRITE" if isinstance(stmt, IORewriteStatement) else "WRITE",
@@ -1940,7 +2044,17 @@ class _Pass:
                 write.origin = (file, line)
             write.fields = st.fields_of(span.root, masks[key], span.mask)
             write.ranges = _ranges(masks[key])
-        report.writes = sorted(writes.values(), key=lambda w: (w.line or 0, w.record))
+        return writes, masks
+
+    def _attach_write_evidence(
+        self,
+        writes: dict[int, ReachedWrite],
+        masks: dict[int, int],
+        states: dict[int, State],
+        dependent: set[int],
+    ) -> dict[int, _Hop]:
+        st = self.storage
+        graph = self.graph
         ipdom = _post_dominators(graph) if dependent else None
         controlled_by: dict[int, list[int]] = {}
         for d in sorted(dependent):
@@ -1959,9 +2073,14 @@ class _Pass:
                 write.evidence = self._decision_evidence(
                     preds, hops, states, controlled_by.get(node, [])
                 )
+        return hops
+
+    def _collect_dependent_decisions(
+        self, states: dict[int, State], dependent: set[int]
+    ) -> list[DependentDecision]:
         decisions: dict[int, DependentDecision] = {}
         for node in dependent:
-            stmt = graph.node_stmt[node]
+            stmt = self.graph.node_stmt[node]
             if id(stmt) in decisions:
                 continue
             state = states.get(node, {})
@@ -1979,8 +2098,16 @@ class _Pass:
                 reads=reads,
                 origin=(file, line) if file is not None and line is not None else None,
             )
-        report.decisions = sorted(decisions.values(), key=lambda d: d.line or 0)
-        exit_state = states.get(graph.exit, {})
+        return sorted(decisions.values(), key=lambda d: d.line or 0)
+
+    def _populate_report_tail(
+        self,
+        report: ValueReachReport,
+        states: dict[int, State],
+        hops: dict[int, _Hop],
+    ) -> None:
+        st = self.storage
+        exit_state = states.get(self.graph.exit, {})
         for root, bits in sorted(exit_state.items()):
             if st.section_of.get(root) != "LINKAGE":
                 continue
@@ -1998,6 +2125,19 @@ class _Pass:
                 f"{len(report.decisions)} decision(s) read a reached byte; what "
                 "they control is counted as reached (see decisions)"
             )
+
+    def _report(
+        self,
+        report: ValueReachReport,
+        states: dict[int, State],
+        controlled: set[int],
+        dependent: set[int],
+    ) -> None:
+        writes, masks = self._collect_reached_writes(states, controlled)
+        report.writes = sorted(writes.values(), key=lambda w: (w.line or 0, w.record))
+        hops = self._attach_write_evidence(writes, masks, states, dependent)
+        report.decisions = self._collect_dependent_decisions(states, dependent)
+        self._populate_report_tail(report, states, hops)
 
     # -- evidence -------------------------------------------------------------
 
@@ -2050,6 +2190,49 @@ class _Pass:
                     roots.add(root)
         return roots
 
+    def _build_hop_probe(
+        self,
+        stmt: Any,
+        before: State,
+        written: set[str],
+        source_spans: dict[str, list[_Span]],
+    ) -> State:
+        # Probe: the written records emptied (but for the bytes the statement
+        # reads), so the bytes that turn dependent are the ones it stores.
+        targets = _target_names(stmt)
+        probe = dict(before)
+        for r in written:
+            keep = 0
+            for name, spans_of in source_spans.items():
+                if name in targets:
+                    continue
+                for span in spans_of:
+                    if span.root == r:
+                        keep |= span.mask
+            self._set(probe, r, probe.get(r, 0) & keep)
+        return probe
+
+    def _hop_sources(
+        self,
+        stmt: Any,
+        node: int,
+        names: list[str],
+        source_spans: dict[str, list[_Span]],
+        probe: State,
+        produced: dict[str, int],
+    ) -> tuple[list[str], list[_Span]]:
+        sources: list[str] = []
+        spans: list[_Span] = []
+        for name in names:
+            alone = dict(probe)
+            for span in source_spans[name]:
+                self._set(alone, span.root, alone.get(span.root, 0) & ~span.mask)
+            again = self._apply(stmt, alone, node)
+            if any(again.get(r, 0) & bits != bits for r, bits in produced.items()):
+                sources.append(name)
+                spans += source_spans[name]
+        return sources, spans
+
     def _hop(self, node: int, stmt: Any, before: State) -> _Hop | None:
         written = self._written(stmt)
         if not written:
@@ -2068,19 +2251,7 @@ class _Pass:
             if self._depends(before, [n])
         ]
         source_spans = {n: self._spans(before, n)[0] for n in names}
-        # Probe: the written records emptied (but for the bytes the statement
-        # reads), so the bytes that turn dependent are the ones it stores.
-        targets = _target_names(stmt)
-        probe = dict(before)
-        for r in written:
-            keep = 0
-            for name, spans_of in source_spans.items():
-                if name in targets:
-                    continue
-                for span in spans_of:
-                    if span.root == r:
-                        keep |= span.mask
-            self._set(probe, r, probe.get(r, 0) & keep)
+        probe = self._build_hop_probe(stmt, before, written, source_spans)
         stored = self._apply(stmt, probe, node)
         produced = {
             r: bits
@@ -2089,16 +2260,9 @@ class _Pass:
         }
         if not produced:
             return _Hop(node, stmt, {}, [], [], False, lost) if lost else None
-        sources: list[str] = []
-        spans: list[_Span] = []
-        for name in names:
-            alone = dict(probe)
-            for span in source_spans[name]:
-                self._set(alone, span.root, alone.get(span.root, 0) & ~span.mask)
-            again = self._apply(stmt, alone, node)
-            if any(again.get(r, 0) & bits != bits for r, bits in produced.items()):
-                sources.append(name)
-                spans += source_spans[name]
+        sources, spans = self._hop_sources(
+            stmt, node, names, source_spans, probe, produced
+        )
         seed, self.read_seed = self.read_seed, {}
         try:
             no_seed = self._apply(stmt, probe, node) if seed else stored
@@ -2285,6 +2449,26 @@ class _Pass:
                 f"at the program's end, LINKAGE items still depend on it: {shown_exit}"
             )
         return out
+
+
+_TRANSFER_HANDLERS: tuple[
+    tuple[type | tuple[type, ...], Callable[[_Pass, Any, State, int], bool]], ...
+] = (
+    (MoveStatement, _Pass._transfer_move),
+    (ComputeStatement, _Pass._transfer_compute),
+    (ArithmeticStatement, _Pass._transfer_arithmetic),
+    (IOReadStatement, _Pass._transfer_read),
+    ((IOWriteStatement, IORewriteStatement), _Pass._transfer_write),
+    (InitializeStatement, _Pass._transfer_initialize),
+    (SetStatement, _Pass._transfer_set),
+    (IOAcceptStatement, _Pass._transfer_accept),
+    (StringStatement, _Pass._transfer_string),
+    (ExecSQLStatement, _Pass._select_into),
+    (UnstringStatement, _Pass._transfer_unstring),
+    (InspectStatement, _Pass._transfer_inspect),
+    (CallStatement, _Pass._transfer_call),
+    ((*_READ_ONLY_TYPES, PerformStatement, SearchStatement), _Pass._transfer_read_only),
+)
 
 
 @dataclass

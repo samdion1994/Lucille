@@ -356,6 +356,36 @@ class IOLogger:
                     )
                 )
 
+    @staticmethod
+    def _extract_sql_into_vars(stmt: ExecSQLStatement) -> list[str]:
+        # Fall back to regex extraction when the parser doesn't populate
+        # into_variables (can happen when SQL text has no space before colon)
+        into_vars = list(stmt.into_variables)
+        if into_vars or not stmt.sql_text:
+            return into_vars
+        # Scrub string literals/comments first, matching the real
+        # parser's own `_extract_into_variables` -- otherwise an
+        # "INTO :x"-shaped substring sitting inside a quoted string
+        # literal (which the parser correctly ignores) still matches
+        # here, fabricating a host-variable operation that was never
+        # actually present.
+        scrubbed_sql = _strip_sql_literals_and_comments(stmt.sql_text)
+        into_match = _SQL_INTO_HOST_VARS_RE.search(scrubbed_sql)
+        if into_match:
+            return _SQL_HOST_VAR_RE.findall(into_match.group(1))
+        set_match = _SQL_SET_TARGETS_RE.match(scrubbed_sql)
+        if set_match:
+            return _SQL_QUALIFIED_HOST_VAR_RE.findall(set_match.group(1))
+        return []
+
+    @staticmethod
+    def _sql_default_direction(sql_type: str) -> str:
+        if sql_type in ("SELECT", "FETCH"):
+            return "INPUT"
+        if sql_type in ("OPEN", "CLOSE", "COMMIT", "ROLLBACK"):
+            return "BIDIRECTIONAL"
+        return "OUTPUT"
+
     def _collect_sql_operations(self, statements: list[Any]) -> None:
         """Extract I/O from EXEC SQL statements."""
         for stmt in statements:
@@ -378,27 +408,7 @@ class IOLogger:
 
             # INTO variables are inputs: data fetched from DB2 enters the
             # program (#912)
-            # Fall back to regex extraction when the parser doesn't populate
-            # into_variables (can happen when SQL text has no space before colon)
-            into_vars = list(stmt.into_variables)
-            if not into_vars and stmt.sql_text:
-                # Scrub string literals/comments first, matching the real
-                # parser's own `_extract_into_variables` -- otherwise an
-                # "INTO :x"-shaped substring sitting inside a quoted string
-                # literal (which the parser correctly ignores) still matches
-                # here, fabricating a host-variable operation that was never
-                # actually present.
-                scrubbed_sql = _strip_sql_literals_and_comments(stmt.sql_text)
-                into_match = _SQL_INTO_HOST_VARS_RE.search(scrubbed_sql)
-                if into_match:
-                    into_vars = _SQL_HOST_VAR_RE.findall(into_match.group(1))
-                else:
-                    set_match = _SQL_SET_TARGETS_RE.match(scrubbed_sql)
-                    if set_match:
-                        into_vars = _SQL_QUALIFIED_HOST_VAR_RE.findall(
-                            set_match.group(1)
-                        )
-
+            into_vars = self._extract_sql_into_vars(stmt)
             into_set = set(into_vars)
             if into_vars:
                 self._operations.append(
@@ -431,16 +441,11 @@ class IOLogger:
 
             # If no host variables at all, still record the operation
             if not stmt.host_variables and not into_vars:
-                direction = "OUTPUT"
-                if sql_type in ("SELECT", "FETCH"):
-                    direction = "INPUT"
-                elif sql_type in ("OPEN", "CLOSE", "COMMIT", "ROLLBACK"):
-                    direction = "BIDIRECTIONAL"
                 self._operations.append(
                     IOOperation(
                         category="SQL",
                         operation=sql_type,
-                        direction=direction,
+                        direction=self._sql_default_direction(sql_type),
                         variables=[],
                         target=target,
                         line=line,
@@ -448,169 +453,164 @@ class IOLogger:
                     )
                 )
 
-    def _collect_file_io_operations(self, statements: list[Any]) -> None:
-        """Extract I/O from file operations."""
-        for stmt in statements:
-            line = stmt.location.line if stmt.location else None
+    def _record_read(self, stmt: IOReadStatement, line: int | None) -> None:
+        variables = []
+        if stmt.into_target:
+            variables.append(stmt.into_target)
+        elif stmt.record_name:
+            variables.append(stmt.record_name)
+        else:
+            # ``READ file`` with no INTO fills the FD's record area,
+            # which every 01 under that FD shares (#573).
+            variables.extend(self._records_of(stmt.file_name))
+        self._operations.append(
+            IOOperation(
+                category="FILE-IO",
+                operation="READ",
+                direction="INPUT",
+                variables=variables,
+                target=stmt.file_name,
+                line=line,
+                details={"access_mode": stmt.access_mode},
+            )
+        )
 
-            if isinstance(stmt, IOReadStatement):
-                variables = []
-                if stmt.into_target:
-                    variables.append(stmt.into_target)
-                elif stmt.record_name:
-                    variables.append(stmt.record_name)
-                else:
-                    # ``READ file`` with no INTO fills the FD's record area,
-                    # which every 01 under that FD shares (#573).
-                    variables.extend(self._records_of(stmt.file_name))
-                self._operations.append(
-                    IOOperation(
-                        category="FILE-IO",
-                        operation="READ",
-                        direction="INPUT",
-                        variables=variables,
-                        target=stmt.file_name,
-                        line=line,
-                        details={"access_mode": stmt.access_mode},
-                    )
+    def _record_write_or_rewrite(
+        self,
+        stmt: IOWriteStatement | IORewriteStatement,
+        operation: str,
+        line: int | None,
+    ) -> None:
+        # Same for WRITE and REWRITE: ``... rec FROM item`` sends ``item`` (#573).
+        variables = []
+        if stmt.from_clause:
+            variables.append(stmt.from_clause)
+        elif stmt.record_name:
+            variables.append(stmt.record_name)
+        self._operations.append(
+            IOOperation(
+                category="FILE-IO",
+                operation=operation,
+                direction="OUTPUT",
+                variables=variables,
+                target=self._file_for(stmt.file_name, stmt.record_name),
+                line=line,
+                details={"from_clause": stmt.from_clause},
+            )
+        )
+
+    def _record_open(self, stmt: IOOpenStatement, line: int | None) -> None:
+        # ``OPEN INPUT IN-FILE OUTPUT OUT-FILE`` opens each file under
+        # its own mode group; ``open_mode`` only ever holds the first
+        # one, so the per-file ``file_modes`` is authoritative and
+        # ``open_mode`` merely the fallback (same as crud_matrix.py).
+        file_modes = getattr(stmt, "file_modes", None) or {}
+        for file_name in stmt.file_names:
+            mode = (file_modes.get(file_name) or stmt.open_mode or "UNKNOWN").upper()
+            if mode == "I-O":
+                direction = "BIDIRECTIONAL"
+            elif mode in ("OUTPUT", "EXTEND"):
+                direction = "OUTPUT"
+            else:
+                direction = "INPUT"
+            self._operations.append(
+                IOOperation(
+                    category="FILE-IO",
+                    operation=f"OPEN {mode}",
+                    direction=direction,
+                    variables=[],
+                    target=file_name,
+                    line=line,
+                    details={"open_mode": mode},
                 )
+            )
 
-            elif isinstance(stmt, IOWriteStatement):
-                variables = []
-                if stmt.from_clause:
-                    variables.append(stmt.from_clause)
-                elif stmt.record_name:
-                    variables.append(stmt.record_name)
+    def _record_close(self, stmt: IOCloseStatement, line: int | None) -> None:
+        for file_name in stmt.file_names:
+            self._operations.append(
+                IOOperation(
+                    category="FILE-IO",
+                    operation="CLOSE",
+                    direction="BIDIRECTIONAL",
+                    variables=[],
+                    target=file_name,
+                    line=line,
+                    details={},
+                )
+            )
+
+    def _record_other_file_io(self, stmt: Any, line: int | None) -> None:
+        if isinstance(stmt, IODeleteStatement):
+            self._operations.append(
+                IOOperation(
+                    category="FILE-IO",
+                    operation="DELETE",
+                    direction="OUTPUT",
+                    variables=[],
+                    target=stmt.file_name,
+                    line=line,
+                    details={},
+                )
+            )
+        elif isinstance(stmt, IOStartStatement):
+            self._operations.append(
+                IOOperation(
+                    category="FILE-IO",
+                    operation="START",
+                    direction="INPUT",
+                    variables=[],
+                    target=stmt.file_name,
+                    line=line,
+                    details={"key_condition": stmt.key_condition},
+                )
+            )
+        elif report_files := report_writer_files(stmt, self._report_to_file):
+            # INITIATE / GENERATE / TERMINATE write the report file
+            # (headings, detail lines, footings) -- #499.
+            operand = getattr(stmt, "report_name", None) or ", ".join(
+                getattr(stmt, "report_names", None) or []
+            )
+            for file_name in report_files:
                 self._operations.append(
                     IOOperation(
                         category="FILE-IO",
                         operation="WRITE",
                         direction="OUTPUT",
-                        variables=variables,
-                        target=self._file_for(stmt.file_name, stmt.record_name),
+                        variables=[],
+                        target=file_name,
                         line=line,
-                        details={"from_clause": stmt.from_clause},
+                        details={"verb": stmt.statement_type, "report": operand},
                     )
                 )
+        elif isinstance(stmt, IOUnlockStatement):
+            self._operations.append(
+                IOOperation(
+                    category="FILE-IO",
+                    operation="UNLOCK",
+                    direction="BIDIRECTIONAL",
+                    variables=[],
+                    target=stmt.file_name,
+                    line=line,
+                    details={"record_scope": stmt.record_scope},
+                )
+            )
 
+    def _collect_file_io_operations(self, statements: list[Any]) -> None:
+        """Extract I/O from file operations."""
+        for stmt in statements:
+            line = stmt.location.line if stmt.location else None
+            if isinstance(stmt, IOReadStatement):
+                self._record_read(stmt, line)
+            elif isinstance(stmt, IOWriteStatement):
+                self._record_write_or_rewrite(stmt, "WRITE", line)
             elif isinstance(stmt, IOOpenStatement):
-                # ``OPEN INPUT IN-FILE OUTPUT OUT-FILE`` opens each file under
-                # its own mode group; ``open_mode`` only ever holds the first
-                # one, so the per-file ``file_modes`` is authoritative and
-                # ``open_mode`` merely the fallback (same as crud_matrix.py).
-                file_modes = getattr(stmt, "file_modes", None) or {}
-                for file_name in stmt.file_names:
-                    mode = (
-                        file_modes.get(file_name) or stmt.open_mode or "UNKNOWN"
-                    ).upper()
-                    if mode == "I-O":
-                        direction = "BIDIRECTIONAL"
-                    elif mode in ("OUTPUT", "EXTEND"):
-                        direction = "OUTPUT"
-                    else:
-                        direction = "INPUT"
-                    self._operations.append(
-                        IOOperation(
-                            category="FILE-IO",
-                            operation=f"OPEN {mode}",
-                            direction=direction,
-                            variables=[],
-                            target=file_name,
-                            line=line,
-                            details={"open_mode": mode},
-                        )
-                    )
-
+                self._record_open(stmt, line)
             elif isinstance(stmt, IOCloseStatement):
-                for file_name in stmt.file_names:
-                    self._operations.append(
-                        IOOperation(
-                            category="FILE-IO",
-                            operation="CLOSE",
-                            direction="BIDIRECTIONAL",
-                            variables=[],
-                            target=file_name,
-                            line=line,
-                            details={},
-                        )
-                    )
-
+                self._record_close(stmt, line)
             elif isinstance(stmt, IORewriteStatement):
-                # Same as WRITE: ``REWRITE rec FROM item`` sends ``item`` (#573).
-                variables = []
-                if stmt.from_clause:
-                    variables.append(stmt.from_clause)
-                elif stmt.record_name:
-                    variables.append(stmt.record_name)
-                self._operations.append(
-                    IOOperation(
-                        category="FILE-IO",
-                        operation="REWRITE",
-                        direction="OUTPUT",
-                        variables=variables,
-                        target=self._file_for(stmt.file_name, stmt.record_name),
-                        line=line,
-                        details={"from_clause": stmt.from_clause},
-                    )
-                )
-
-            elif isinstance(stmt, IODeleteStatement):
-                self._operations.append(
-                    IOOperation(
-                        category="FILE-IO",
-                        operation="DELETE",
-                        direction="OUTPUT",
-                        variables=[],
-                        target=stmt.file_name,
-                        line=line,
-                        details={},
-                    )
-                )
-
-            elif isinstance(stmt, IOStartStatement):
-                self._operations.append(
-                    IOOperation(
-                        category="FILE-IO",
-                        operation="START",
-                        direction="INPUT",
-                        variables=[],
-                        target=stmt.file_name,
-                        line=line,
-                        details={"key_condition": stmt.key_condition},
-                    )
-                )
-
-            elif report_files := report_writer_files(stmt, self._report_to_file):
-                # INITIATE / GENERATE / TERMINATE write the report file
-                # (headings, detail lines, footings) -- #499.
-                operand = getattr(stmt, "report_name", None) or ", ".join(
-                    getattr(stmt, "report_names", None) or []
-                )
-                for file_name in report_files:
-                    self._operations.append(
-                        IOOperation(
-                            category="FILE-IO",
-                            operation="WRITE",
-                            direction="OUTPUT",
-                            variables=[],
-                            target=file_name,
-                            line=line,
-                            details={"verb": stmt.statement_type, "report": operand},
-                        )
-                    )
-
-            elif isinstance(stmt, IOUnlockStatement):
-                self._operations.append(
-                    IOOperation(
-                        category="FILE-IO",
-                        operation="UNLOCK",
-                        direction="BIDIRECTIONAL",
-                        variables=[],
-                        target=stmt.file_name,
-                        line=line,
-                        details={"record_scope": stmt.record_scope},
-                    )
-                )
+                self._record_write_or_rewrite(stmt, "REWRITE", line)
+            else:
+                self._record_other_file_io(stmt, line)
 
     def _records_of(self, file_name: str | None) -> list[str]:
         """The FILE SECTION records an FD declares, in source order."""

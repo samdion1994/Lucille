@@ -317,6 +317,20 @@ def _affected(args: argparse.Namespace) -> int:
             print(message, file=sys.stderr)
         return FINDINGS
 
+    runs, new, pre_existing, stuck = _execute_affected_suites(
+        suites, layout, args, copybook_paths
+    )
+    return _report(args, root, found, runs, new, skipped, pre_existing, stuck)
+
+
+def _execute_affected_suites(
+    suites: list[SuiteDeps],
+    layout: ProjectLayout,
+    args: argparse.Namespace,
+    copybook_paths: list[str],
+) -> tuple[list[SuiteRun], list[SuiteRun], int, list[SuiteRun]]:
+    """Run each affected suite and compare failing ones against their baseline."""
+    root = layout.root
     explicit_paths = list(args.copybook_path or [])
     runs: list[SuiteRun] = []
     new: list[SuiteRun] = []
@@ -335,7 +349,7 @@ def _affected(args: argparse.Namespace) -> int:
             new.append(diff)
         elif now.problems:
             stuck.append(now)
-    return _report(args, root, found, runs, new, skipped, pre_existing, stuck)
+    return runs, new, pre_existing, stuck
 
 
 def _baseline_run(

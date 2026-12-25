@@ -38,6 +38,7 @@ from lucille.mock.analysis.flow_mocks import _header_line_problem
 from lucille.mock.analysis.flow_probes import (
     arm_insert_problem,
     boundary_clause_owner,
+    branch_paragraph,
     find_arm,
 )
 from lucille.mock.analysis.mock_surface import _all_paragraphs
@@ -83,6 +84,38 @@ def _perform_targets(statements: list[Any]) -> list[str]:
     ]
 
 
+def _arm_reach_checks(
+    key: str,
+    source: ProgramContext,
+    paragraphs: dict[str, list[Any]],
+    sections: dict[str, Any],
+) -> list[str]:
+    statements, problem = find_arm(source.program, key)
+    if problem is not None or statements is None:
+        return []
+    after, _ = arm_insert_problem(source.lines, statements, source.program)
+    # An arm in a clause body of a boundary statement (READ ... NOT AT
+    # END) cannot be counted in place once the case mocks that
+    # statement: probe the paragraphs it PERFORMs instead.
+    if after is not None and boundary_clause_owner(
+        source.program, key, surface=source.surface
+    ):
+        after = None
+    if after is not None:
+        return [f'VERIFY BRANCH "{key}" WAS TAKEN AT LEAST ONCE  {REACH_CHECK_MARK}']
+    checks: list[str] = []
+    for target in _perform_targets(statements):
+        category, header = _probe_header(target, paragraphs, sections)
+        if header is None or _header_line_problem(
+            source.lines, header, target, category == "SECTION"
+        ):
+            continue
+        checks.append(
+            f"VERIFY {category} {target} WAS PERFORMED AT LEAST ONCE  {REACH_CHECK_MARK}"
+        )
+    return checks
+
+
 def branch_reach_lines(
     scenario: Scenario,
     source: ProgramContext | None,
@@ -114,35 +147,16 @@ def branch_reach_lines(
         {name.upper() for name in reachable} if reachable is not None else None
     )
     for para, line, column, arm in arms:
-        if reachable_names is not None and para not in reachable_names:
-            continue
         key = f"{para}@{line}:{column}/{arm}"
-        statements, problem = find_arm(source.program, key)
-        if problem is not None or statements is None:
-            continue
-        after, _ = arm_insert_problem(source.lines, statements)
-        # An arm in a clause body of a boundary statement (READ ... NOT AT
-        # END) cannot be counted in place once the case mocks that
-        # statement: probe the paragraphs it PERFORMs instead.
-        if after is not None and boundary_clause_owner(
-            source.program, key, surface=source.surface
+        # Branch keys spell a paragraph's own name, `X` for one keyed `X OF
+        # S`: the paragraph holding the branch is the one that must be
+        # reachable, not every paragraph of that name.
+        if (
+            reachable_names is not None
+            and branch_paragraph(source.program, key) not in reachable_names
         ):
-            after = None
-        if after is not None:
-            check = f'VERIFY BRANCH "{key}" WAS TAKEN AT LEAST ONCE  {REACH_CHECK_MARK}'
-            if check not in lines:
-                lines.append(check)
             continue
-        for target in _perform_targets(statements):
-            category, header = _probe_header(target, paragraphs, sections)
-            if header is None or _header_line_problem(
-                source.lines, header, target, category == "SECTION"
-            ):
-                continue
-            check = (
-                f"VERIFY {category} {target} WAS PERFORMED AT LEAST ONCE  "
-                f"{REACH_CHECK_MARK}"
-            )
+        for check in _arm_reach_checks(key, source, paragraphs, sections):
             if check not in lines:
                 lines.append(check)
     return lines

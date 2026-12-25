@@ -1,12 +1,12 @@
 # fixtures/FIXTUREDEMO — the gen-fixtures worked example
 
-The end-to-end worked example for the cross-repo `gen-fixtures`
-program-scoped test-data initiative (Phase 9 of `Landparty/cobol-parser`'s
+The end-to-end worked example for the `gen-fixtures` program-scoped
+test-data initiative (see
 `design/cobol/plans/2026-08-02-program-data-generation-implementation.md`):
 `FIXTUREDEMO.cbl` and `FIXTUREDEMO.bundle.json` are copied verbatim from
-that repo's own `examples/mock/fixtures/` (see its own README there for the
+[`examples/cobol/fixtures/`](../../cobol/fixtures/) (see its own README there for the
 program walkthrough and the boundary/category table); `FIXTUREDEMO.cut`
-is generated here, from that exact bundle, and checked in as this repo's
+is generated here, from that exact bundle, and checked in as `lu mock`'s
 own golden.
 
 Unlike [`examples/mock/custprog/`](../custprog/) (which deliberately
@@ -17,22 +17,21 @@ case.
 ## Regenerating
 
 ```bash
-lu mock generate examples/fixtures/FIXTUREDEMO.cbl \
-    --fixtures examples/fixtures/FIXTUREDEMO.bundle.json \
-    -o examples/fixtures/FIXTUREDEMO.cut
+lu mock generate examples/mock/fixtures/FIXTUREDEMO.cbl \
+    --fixtures examples/mock/fixtures/FIXTUREDEMO.bundle.json \
+    -o examples/mock/fixtures/FIXTUREDEMO.cut
 ```
 
 Deliberately uses `--fixtures` (a checked-in bundle JSON), not
 `--with-data`: this example's `.cut` golden is pinned against the exact
-bundle cobol-parser's own repo golden-tests, decoupled from whatever
-cobol-parser commit `pyproject.toml` happens to have pinned at any given
-moment. See [`tests/mock/integration/test_fixturedemo_golden.py`](../../../tests/mock/integration/test_fixturedemo_golden.py)
+bundle `lucille.cobol` golden-tests, decoupling the `.cut` snapshot from
+any generator changes. See [`tests/mock/integration/test_fixturedemo_golden.py`](../../../tests/mock/integration/test_fixturedemo_golden.py)
 for the byte-identical regeneration check, the lint-clean check, and the
-Docker-gated real run.
+toolchain-gated real run.
 
-If `FIXTUREDEMO.cbl`/`FIXTUREDEMO.bundle.json` change upstream in
-cobol-parser, re-copy both files here and regenerate `FIXTUREDEMO.cut` in
-the same change.
+If `FIXTUREDEMO.cbl`/`FIXTUREDEMO.bundle.json` change in
+`examples/cobol/fixtures/`, re-copy both files here and regenerate
+`FIXTUREDEMO.cut` in the same change.
 
 The bundle was last regenerated with cobol-parser 4.0.0 (seed 42,
 `mode="happy"`, `FixtureBundle.to_json()`), so it is in bundle version 2's
@@ -42,6 +41,6 @@ cobol-parser 4.0's random values differ from 3.x's at the same seed.
 Run it:
 
 ```bash
-lu mock run examples/fixtures/FIXTUREDEMO.cbl --cut examples/fixtures/FIXTUREDEMO.cut
-lu mock lint examples/fixtures/FIXTUREDEMO.cbl --cut examples/fixtures/FIXTUREDEMO.cut
+lu mock run examples/mock/fixtures/FIXTUREDEMO.cbl --cut examples/mock/fixtures/FIXTUREDEMO.cut
+lu mock lint examples/mock/fixtures/FIXTUREDEMO.cbl --cut examples/mock/fixtures/FIXTUREDEMO.cut
 ```

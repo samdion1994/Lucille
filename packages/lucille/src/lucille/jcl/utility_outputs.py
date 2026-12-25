@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .utils import split_source_lines
+
 #: Program names of the sorts and of the copy utilities.
 SORT_PROGRAMS = frozenset({"SORT", "DFSORT", "ICEMAN", "SORTD", "SYNCSORT"})
 COPY_PROGRAMS = frozenset({"IEBGENER", "ICEGENER", "IEBUPDTE"})
@@ -153,21 +155,38 @@ _DB2_UNLDDN = re.compile(r"\bUNLDDN\s*(?:\(\s*)?([A-Z@#$][A-Z0-9@#$]{0,7})", re.
 _DB2_PUNCHDDN = re.compile(r"\bPUNCHDDN\s*(?:\(\s*)?([A-Z@#$][A-Z0-9@#$]{0,7})", re.I)
 
 
+def _dd_part_known(step: Any, part: Any, seen: frozenset[str]) -> bool:
+    if getattr(part, "is_dummy", False) or part.inline_data is not None:
+        return True
+    ref = getattr(part, "parameters", {}).get("DDNAME")
+    if not isinstance(ref, str):
+        return False
+    target = ref.strip().upper()
+    if not target or target in seen:
+        return False
+    return _dd_known(step, target, seen | {target})
+
+
+def _dd_known(step: Any, dd_name: str, seen: frozenset[str]) -> bool:
+    from .program_profiles.base import _concatenation
+
+    parts = _concatenation(step, dd_name)
+    if not parts:
+        return False
+    return all(_dd_part_known(step, part, seen) for part in parts)
+
+
 def _sysin_known(step: Any) -> bool:
     """False when a part of *step*'s SYSIN has no text: a member whose text
     was not found, or a PATH file: its statements are unknown, not absent."""
-    from .program_profiles.base import _concatenation
-
     dd = step.get_dd("SYSIN")
     if dd is None or getattr(dd, "is_dummy", False):
         return True
     # in-stream (DD *) parts are known, empty or not; a member is known once
     # its text is attached, even an empty member ("" is not None). A part
-    # with no text, a PATH file or an unread member, is unknown
-    return all(
-        getattr(part, "is_dummy", False) or part.inline_data is not None
-        for part in _concatenation(step, "SYSIN")
-    )
+    # with no text, a PATH file or an unread member, is unknown; DDNAME=
+    # forward references resolve to their target DD's concatenation.
+    return _dd_known(step, "SYSIN", frozenset({"SYSIN"}))
 
 
 def _runs_dsntiaul(step: Any) -> bool:
@@ -285,14 +304,24 @@ _TOOL_FROM = re.compile(r"\bFROM\s*\(([^)]*)\)", re.I)
 _TOOL_CONTINUED = re.compile(r"(?:^|(?<=[\s)]))-(?=\s|$)")
 
 
+_TOOL_LITERAL = re.compile(r"'(?:[^']|'')*'")
+
+
+def _mask_quotes(line: str) -> str:
+    """Replace single-quoted literals with spaces of the same length."""
+    return _TOOL_LITERAL.sub(lambda m: " " * len(m.group(0)), line)
+
+
 def _tool_statements(text: str) -> list[str]:
-    """ICETOOL operator statements of *text*, a line whose operands end in
-    ``-`` continued on the next (a remark after the hyphen is dropped)."""
+    """ICETOOL operator statements of *text*, skipping ``*`` comment lines
+    and joining lines whose operands end in ``-`` (dropping remarks after ``-``)."""
     statements: list[str] = []
     current = ""
-    for line in text.splitlines():
+    for line in split_source_lines(text):
         body = line.rstrip()
-        hyphen = _TOOL_CONTINUED.search(body)
+        if not body.strip() or body.lstrip().startswith("*"):
+            continue
+        hyphen = _TOOL_CONTINUED.search(_mask_quotes(body))
         if hyphen is not None:
             current += " " + body[: hyphen.start()]
             continue
@@ -425,42 +454,61 @@ def _composed_copy_sources(
     return {out: sorted(dds) for out, dds in composed.items()}
 
 
+def _apply_transfer_pair(
+    key: str,
+    srcs: list[tuple[str, str]],
+    tgts: list[tuple[str, str]],
+    dd_sources: dict[str, set[str]],
+    dsn_sources: dict[str, set[str]],
+    dsn_keys: dict[str, set[str]],
+    written: dict[tuple[str, str], set[str]],
+) -> None:
+    if not srcs:
+        return
+    feeds = {name if kind == "dd" else key for kind, name in srcs}
+    for src in srcs:
+        feeds |= written.get(src, set())
+    for kind, name in srcs:
+        if kind == "dsn":
+            dsn_keys.setdefault(name, set()).add(key)
+    for kind, name in tgts:
+        into = dd_sources if kind == "dd" else dsn_sources
+        into.setdefault(name, set()).update(feeds)
+        written.setdefault((kind, name), set()).update(feeds)
+
+
 def idcams_repro_links(
     step: Any,
 ) -> tuple[dict[str, list[str]], dict[str, list[str]], dict[str, list[str]]]:
-    """How an IDCAMS *step*'s ``REPRO`` commands pair their sources and
-    targets: ``(dd_sources, dataset_sources, dataset_keys)``.
+    """How an IDCAMS *step*'s ``REPRO`` and ``ALTER ... NEWNAME(...)``
+    commands pair their sources and targets: ``(dd_sources, dataset_sources,
+    dataset_keys)``.
 
     *dd_sources*: an ``OUTFILE`` DD -> what feeds it, the ``INFILE`` DD of its
     own REPRO or a ``#REPROn`` key for an ``INDATASET`` source (n counts the
     step's REPROs from 1). *dataset_sources*: the same for an ``OUTDATASET``
-    name. *dataset_keys*: an ``INDATASET`` name -> the ``#REPROn`` keys of
-    the REPROs that read it. A target whose REPRO names no source is left
-    out (every input of the step may feed it), and so is one another IDCAMS
-    command writes too (``PRINT ... OUTFILE``), whose sources are unknown."""
-    from .program_profiles.idcams import idcams_repro_pairs
+    or ``ALTER ... NEWNAME`` target (``#ALTERn`` keys for renames).
+    *dataset_keys*: an ``INDATASET`` or renamed ``ALTER`` entry name -> the
+    ``#REPROn`` / ``#ALTERn`` keys that read it. A target whose REPRO names no
+    source is left out (every input of the step may feed it), and so is one
+    another IDCAMS command writes too (``PRINT ... OUTFILE``), whose sources
+    are unknown."""
+    from .program_profiles.idcams import idcams_transfer_pairs
 
     dd_sources: dict[str, set[str]] = {}
     dsn_sources: dict[str, set[str]] = {}
     dsn_keys: dict[str, set[str]] = {}
-    #: what an earlier REPRO of the step wrote each target from: a REPRO
-    #: reading it (``INFILE(T)`` after ``OUTFILE(T)``, T a ``&&TMP``) is
-    #: fed by those sources too
+    #: what an earlier REPRO/ALTER of the step wrote each target from: a later
+    #: command reading it (``INFILE(T)`` after ``OUTFILE(T)``, or ``ALTER``)
+    #: is fed by those sources too
     written: dict[tuple[str, str], set[str]] = {}
-    for index, (srcs, tgts) in enumerate(idcams_repro_pairs(step), start=1):
-        key = f"#REPRO{index}"
-        if not srcs:
-            continue
-        feeds = {name if kind == "dd" else key for kind, name in srcs}
-        for src in srcs:
-            feeds |= written.get(src, set())
-        for kind, name in srcs:
-            if kind == "dsn":
-                dsn_keys.setdefault(name, set()).add(key)
-        for kind, name in tgts:
-            into = dd_sources if kind == "dd" else dsn_sources
-            into.setdefault(name, set()).update(feeds)
-            written.setdefault((kind, name), set()).update(feeds)
+    counts: dict[str, int] = {}
+    for kind_tag, srcs, tgts in idcams_transfer_pairs(step):
+        counts[kind_tag] = counts.get(kind_tag, 0) + 1
+        key = f"#{kind_tag}{counts[kind_tag]}"
+        _apply_transfer_pair(
+            key, srcs, tgts, dd_sources, dsn_sources, dsn_keys, written
+        )
     for kind, name in _unknown_repro_targets(step):
         (dd_sources if kind == "dd" else dsn_sources).pop(name, None)
     return (
@@ -472,12 +520,12 @@ def idcams_repro_links(
 
 def _unknown_repro_targets(step: Any) -> set[tuple[str, str]]:
     """Targets of an IDCAMS *step* whose sources are unknown: what another
-    command writes (``PRINT ... OUTFILE``), and what a REPRO writes from one
-    of those (``PRINT C->T`` then ``REPRO T->B``: C may feed B)."""
-    from .program_profiles.idcams import idcams_other_targets, idcams_repro_pairs
+    command writes (``PRINT ... OUTFILE``), and what a REPRO or ALTER writes
+    from one of those (``PRINT C->T`` then ``REPRO T->B``: C may feed B)."""
+    from .program_profiles.idcams import idcams_other_targets, idcams_transfer_pairs
 
     unknown = set(idcams_other_targets(step))
-    pairs = idcams_repro_pairs(step)
+    pairs = [(srcs, tgts) for _, srcs, tgts in idcams_transfer_pairs(step)]
     grew = True
     while grew:
         grew = False

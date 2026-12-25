@@ -424,7 +424,8 @@ def test_step_suite_keeps_one_case_and_declares_the_files():
     assert 'MOCK SQL "INSERT"' in text
     assert 'USE REAL FILE CUST-IN FROM "/w/in"' in text
     assert 'SAVE FILE CUST-OUT TO "out/CUST-OUT"' in text
-    assert text.count("EXPECT RETURN-CODE TO BE 0") == 1
+    # The return code is the step's (its RC marker), never a check.
+    assert "EXPECT RETURN-CODE" not in text
     parse_cut(text)
 
 
@@ -697,3 +698,52 @@ def test_unrelated_round_trip_groups_are_independent_issue_444():
     b = _plan_2("B", True, True, {"IN"}, round_trip=True)
     inp = _plan_2("IN", True, False, {"B"})
     assert [p.file for p in _round_trip_files([a, b, inp])] == ["A"]
+
+
+def test_plan_real_files_variable_length_indexed_and_relative_stay_non_variable():
+    """PR #233 review fix: variable-length INDEXED / RELATIVE FDs are staged
+    and unloaded without RDWs, so _is_variable_fd / plan_real_files must keep
+    variable=False."""
+    from lucille.mock.analysis.mock_surface import analyze
+    from lucille.mock.dsl.real_file_suite import _is_variable_fd, plan_real_files
+
+    indexed_var_cobol = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. IXVAR.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT IX-FILE ASSIGN TO IXDD
+               ORGANIZATION IS INDEXED
+               ACCESS MODE IS DYNAMIC
+               RECORD KEY IS IX-KEY
+               FILE STATUS IS WS-FS.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  IX-FILE
+           RECORD IS VARYING FROM 10 TO 80 DEPENDING ON WS-LEN.
+       01  IX-REC.
+           05  IX-KEY  PIC X(10).
+           05  IX-BODY PIC X(70).
+       WORKING-STORAGE SECTION.
+       01  WS-FS  PIC XX VALUE "00".
+       01  WS-LEN PIC 9(4) COMP VALUE 10.
+       PROCEDURE DIVISION.
+       MAIN-P.
+           OPEN OUTPUT IX-FILE
+           WRITE IX-REC
+           CLOSE IX-FILE
+           GOBACK.
+"""
+    ast = parse(indexed_var_cobol, recovery=FAIL_FAST).ast
+    plans, _ = plan_real_files(ast, analyze(ast), keyed=True)
+    assert len(plans) == 1
+    assert plans[0].keyed is True
+    assert plans[0].variable is False
+
+    var_facts = SimpleNamespace(record_contains_min=10, record_contains_max=80)
+    assert _is_variable_fd("INDEXED", var_facts) is False
+    assert _is_variable_fd("RELATIVE", var_facts) is False
+    assert _is_variable_fd("LINE SEQUENTIAL", var_facts) is False
+    assert _is_variable_fd("SEQUENTIAL", var_facts) is True
+    assert _is_variable_fd("RECORD SEQUENTIAL", var_facts) is True

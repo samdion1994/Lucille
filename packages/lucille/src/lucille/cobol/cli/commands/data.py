@@ -261,43 +261,39 @@ def _encoding_options(args: argparse.Namespace) -> Any:
     )
 
 
-def _cmd_gen_data(args: argparse.Namespace) -> None:
-    from ...generators.data import (
-        CopybookDataGenerator,
-        CopybookLayoutError,
-        DataGeneratorOptions,
-        parse_copybook_records,
+def _list_copybook_records(
+    args: argparse.Namespace, source: str, copybook_paths: list[str] | None
+) -> None:
+    """List top-level records in *source* as JSON for ``gen-data --list-records``."""
+    from ...generators.data import CopybookLayoutError, parse_copybook_records
+
+    layout_warnings: list[str] = []
+    try:
+        records = parse_copybook_records(
+            source,
+            filename=args.file,
+            copybook_paths=copybook_paths,
+            warnings=layout_warnings,
+        )
+    except CopybookLayoutError as exc:
+        _fail(str(exc))
+    _warn_layout(layout_warnings)
+    _json_out(
+        {
+            "source_file": args.file,
+            "records": [
+                {"name": r.name, "level": r.level, "size": r.calculate_size()}
+                for r in records
+            ],
+        },
+        args.compact,
+        getattr(args, "output", None),
     )
 
-    source = _read_source(args.file, getattr(args, "encoding", None))
-    copybook_paths = args.copybook_path or None
 
-    if args.list_records:
-        layout_warnings: list[str] = []
-        try:
-            records = parse_copybook_records(
-                source,
-                filename=args.file,
-                copybook_paths=copybook_paths,
-                warnings=layout_warnings,
-            )
-        except CopybookLayoutError as exc:
-            _fail(str(exc))
-        _warn_layout(layout_warnings)
-        _json_out(
-            {
-                "source_file": args.file,
-                "records": [
-                    {"name": r.name, "level": r.level, "size": r.calculate_size()}
-                    for r in records
-                ],
-            },
-            args.compact,
-            getattr(args, "output", None),
-        )
-        return
-
-    wants_record_image = args.output_format in ("record", "hex")
+def _build_gen_data_options(args: argparse.Namespace, wants_record_image: bool) -> Any:
+    """Construct and normalize DataGeneratorOptions from CLI arguments."""
+    from ...generators.data import DataGeneratorOptions
 
     try:
         options = DataGeneratorOptions(
@@ -335,25 +331,47 @@ def _cmd_gen_data(args: argparse.Namespace) -> None:
                 file=sys.stderr,
             )
         options = adjusted
+    return options
 
+
+def _emit_gen_data_record(
+    args: argparse.Namespace, dataset: Any, output_path: str | None
+) -> None:
+    """Encode *dataset* as raw records and write to *output_path* or stdout."""
+    from ...generators.data import CopybookLayoutError
+
+    # Encode once and reuse the bytes for whichever destination follows.
+    # Encoding here and then calling dataset.write_records() would encode
+    # the whole dataset a second time -- twice the CPU, and both copies
+    # resident at once, which is a real ceiling on a large --rows.
+    encoding = _encoding_options(args)
     try:
-        dataset = CopybookDataGenerator(options).generate_from_source(
-            source,
-            filename=args.file,
-            record=args.record,
-            copybook_paths=copybook_paths,
-            view=args.view,
-        )
+        raw = dataset.to_records(encoding)
     except CopybookLayoutError as exc:
         _fail(str(exc))
-    # Whatever the format: a --record-varying range clamped or ignored to
-    # fit the layout is otherwise invisible in CSV/JSON/record output.
-    for caveat in dataset.caveats:
-        print(f"warning: {caveat}", file=sys.stderr)
-    _apply_gen_data_mask(dataset, args)
+    for caveat in _record_caveats(dataset, encoding):
+        print(f"note: {caveat}", file=sys.stderr)
+    for note in _record_length_notes(dataset, encoding):
+        print(f"note: {note}", file=sys.stderr)
+    if output_path:
+        # Binary mode is not incidental: a COMP field routinely contains
+        # 0x0A, which a text-mode write would translate on Windows.
+        try:
+            with open(output_path, "wb") as handle:
+                handle.write(raw)
+        except OSError as e:
+            _fail(f"Cannot write output file: {e}")
+    else:
+        # Same reason, on the way to stdout: go through the buffer so
+        # nothing re-encodes or newline-translates the bytes.
+        sys.stdout.buffer.write(raw)
+        sys.stdout.buffer.flush()
 
-    output_path = getattr(args, "output", None)
 
+def _emit_gen_data_output(
+    args: argparse.Namespace, dataset: Any, output_path: str | None
+) -> None:
+    """Write generated *dataset* in JSON, hex, record, or CSV format."""
     if args.describe or args.output_format == "json":
         _json_out(
             {"source_file": args.file, **dataset.to_dict()},
@@ -375,32 +393,7 @@ def _cmd_gen_data(args: argparse.Namespace) -> None:
         return
 
     if args.output_format == "record":
-        # Encode once and reuse the bytes for whichever destination follows.
-        # Encoding here and then calling dataset.write_records() would encode
-        # the whole dataset a second time -- twice the CPU, and both copies
-        # resident at once, which is a real ceiling on a large --rows.
-        encoding = _encoding_options(args)
-        try:
-            raw = dataset.to_records(encoding)
-        except CopybookLayoutError as exc:
-            _fail(str(exc))
-        for caveat in _record_caveats(dataset, encoding):
-            print(f"note: {caveat}", file=sys.stderr)
-        for note in _record_length_notes(dataset, encoding):
-            print(f"note: {note}", file=sys.stderr)
-        if output_path:
-            # Binary mode is not incidental: a COMP field routinely contains
-            # 0x0A, which a text-mode write would translate on Windows.
-            try:
-                with open(output_path, "wb") as handle:
-                    handle.write(raw)
-            except OSError as e:
-                _fail(f"Cannot write output file: {e}")
-        else:
-            # Same reason, on the way to stdout: go through the buffer so
-            # nothing re-encodes or newline-translates the bytes.
-            sys.stdout.buffer.write(raw)
-            sys.stdout.buffer.flush()
+        _emit_gen_data_record(args, dataset, output_path)
         return
 
     if output_path:
@@ -411,6 +404,38 @@ def _cmd_gen_data(args: argparse.Namespace) -> None:
             _fail(f"Cannot write output file: {e}")
     else:
         print(dataset.to_csv(), end="")
+
+
+def _cmd_gen_data(args: argparse.Namespace) -> None:
+    from ...generators.data import CopybookDataGenerator, CopybookLayoutError
+
+    source = _read_source(args.file, getattr(args, "encoding", None))
+    copybook_paths = args.copybook_path or None
+
+    if args.list_records:
+        _list_copybook_records(args, source, copybook_paths)
+        return
+
+    wants_record_image = args.output_format in ("record", "hex")
+    options = _build_gen_data_options(args, wants_record_image)
+
+    try:
+        dataset = CopybookDataGenerator(options).generate_from_source(
+            source,
+            filename=args.file,
+            record=args.record,
+            copybook_paths=copybook_paths,
+            view=args.view,
+        )
+    except CopybookLayoutError as exc:
+        _fail(str(exc))
+    # Whatever the format: a --record-varying range clamped or ignored to
+    # fit the layout is otherwise invisible in CSV/JSON/record output.
+    for caveat in dataset.caveats:
+        print(f"warning: {caveat}", file=sys.stderr)
+    _apply_gen_data_mask(dataset, args)
+
+    _emit_gen_data_output(args, dataset, getattr(args, "output", None))
 
 
 def _parse_record_varying(raw: str | None) -> tuple[int, int] | None:
@@ -647,12 +672,9 @@ def _decode_encoding_options(args: argparse.Namespace) -> Any:
     )
 
 
-def _cmd_decode(args: argparse.Namespace) -> None:
-    from ...generators.data.decoding import (
-        RecordDecoder,
-        RecordDecodingError,
-        decoded_hex_dump,
-    )
+def _build_record_decoder(args: argparse.Namespace, encoding: Any) -> Any:
+    """Validate decode limits and build a RecordDecoder from ``args.copybook``."""
+    from ...generators.data.decoding import RecordDecoder
     from ...layout.errors import CopybookLayoutError
 
     # Checked here rather than left to the decoder: a negative --record-length
@@ -665,7 +687,6 @@ def _cmd_decode(args: argparse.Namespace) -> None:
         _fail("--max-records cannot be negative")
     if args.skip < 0:
         _fail("--skip cannot be negative")
-    encoding = _decode_encoding_options(args)
     try:
         decoder = RecordDecoder.from_copybook_file(
             args.copybook,
@@ -683,7 +704,36 @@ def _cmd_decode(args: argparse.Namespace) -> None:
         # --encoding names no codec: a one-line error, not a traceback.
         _fail(f"Cannot read copybook {args.copybook}: {exc}")
     _warn_layout(decoder.layout_warnings)
+    return decoder
 
+
+def _warn_decode_result(result: Any, decoder: Any) -> None:
+    """Emit decode caveats, trailing-byte warnings, and field-error counts to stderr."""
+    for caveat in result.caveats:
+        if caveat not in decoder.layout_warnings:  # already said, as a warning
+            print(f"note: {caveat}", file=sys.stderr)
+    if result.trailing:
+        # Never silent: a tail that is not a whole record almost always means
+        # the record length is wrong, and a table of plausible rows above it
+        # is exactly how that goes unnoticed.
+        print(
+            f"warning: {len(result.trailing)} trailing bytes are not a whole "
+            f"record -- check --record-length / --record-format",
+            file=sys.stderr,
+        )
+    if result.error_count:
+        print(
+            f"warning: {result.error_count} field(s) did not decode cleanly "
+            "-- run with --format json or hex to see which",
+            file=sys.stderr,
+        )
+
+
+def _cmd_decode(args: argparse.Namespace) -> None:
+    from ...generators.data.decoding import RecordDecodingError, decoded_hex_dump
+
+    encoding = _decode_encoding_options(args)
+    decoder = _build_record_decoder(args, encoding)
     output_path = getattr(args, "output", None)
 
     if args.list_views:
@@ -712,25 +762,7 @@ def _cmd_decode(args: argparse.Namespace) -> None:
     except OSError as exc:
         _fail(f"Cannot read data file: {exc}")
     _apply_decode_redact(result, decoder, args)
-
-    for caveat in result.caveats:
-        if caveat not in decoder.layout_warnings:  # already said, as a warning
-            print(f"note: {caveat}", file=sys.stderr)
-    if result.trailing:
-        # Never silent: a tail that is not a whole record almost always means
-        # the record length is wrong, and a table of plausible rows above it
-        # is exactly how that goes unnoticed.
-        print(
-            f"warning: {len(result.trailing)} trailing bytes are not a whole "
-            f"record -- check --record-length / --record-format",
-            file=sys.stderr,
-        )
-    if result.error_count:
-        print(
-            f"warning: {result.error_count} field(s) did not decode cleanly "
-            "-- run with --format json or hex to see which",
-            file=sys.stderr,
-        )
+    _warn_decode_result(result, decoder)
 
     if args.output_format == "json":
         _json_out(

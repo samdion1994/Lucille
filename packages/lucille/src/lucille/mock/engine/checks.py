@@ -28,10 +28,16 @@ from lucille.mock.debugging_lines import activate_debugging_lines
 if TYPE_CHECKING:
     from lucille.cobol import ParseResult
     from lucille.mock.analysis.cics_eib import CicsEibPlan
+    from lucille.mock.analysis.flow_mocks import FlowMockPlan
+    from lucille.mock.analysis.flow_probes import FlowProbePlan
     from lucille.mock.analysis.linkage import AddressOfSite, LinkagePlan
     from lucille.mock.analysis.mock_surface import MockSurface
     from lucille.mock.analysis.real_programs import PreparedReal
-    from lucille.mock.analysis.refusal import RefusalReason
+    from lucille.mock.analysis.refusal import (
+        GotoExitPlan,
+        RefusalReason,
+        TerminatorPlan,
+    )
     from lucille.mock.analysis.source_map import ScopeMap
     from lucille.mock.model import MockTestSuite
     from lucille.mock.splicer.captures import CapturePlan
@@ -47,6 +53,45 @@ REAL_CALL_UNSUPPORTED = (
     "support so far -- debug, export and mutate a unit suite of the entry "
     "program instead"
 )
+
+
+def unsupported_real_features(checked: StaticCheckResult, command: str) -> str | None:
+    """Return a refusal message when *checked* uses `USE REAL *` features
+    that *command* (`export`, `debug`, `mutate`) does not support, or None."""
+    has_real_call = bool(checked.real_programs)
+    has_cics = bool(checked.uses_cics_session)
+    has_broker = bool(checked.uses_broker)
+    has_real_files = bool(
+        checked.real_file_selects
+        or checked.real_file_deferred
+        or (
+            checked.suite is not None
+            and any(case.real_files for case in checked.suite.test_cases)
+        )
+    )
+    if not (has_real_call or has_cics or has_broker or has_real_files):
+        return None
+    if has_real_call and not (has_cics or has_broker or has_real_files):
+        return REAL_CALL_UNSUPPORTED
+    features: list[str] = []
+    if has_real_call:
+        features.append("USE REAL CALL")
+    if has_cics:
+        features.append("USE REAL CICS")
+    if has_broker and (
+        not has_cics
+        or (
+            checked.suite is not None
+            and any(c.real_sql is not None for c in checked.suite.test_cases)
+        )
+    ):
+        features.append("USE REAL SQL / runtime broker")
+    if has_real_files:
+        features.append("USE REAL FILE")
+    return (
+        f"this suite uses {', '.join(features)}, which `{command}` does not "
+        f"support -- use `lu mock run` or `lu mock lint` instead"
+    )
 
 
 @dataclass
@@ -131,6 +176,14 @@ class StaticCheckResult:
     uses_cics_session: bool = False
     #: Explicit opt-in mock profile names expanded from `USE PROFILE "<name>"`.
     active_profiles: list[str] = field(default_factory=list)
+    #: Cached splice plans computed during static checks so `engine.build`
+    #: reuses them without recomputation (None when constructed manually).
+    boundaries: list[int] | None = None
+    goto_exit_plans: list[GotoExitPlan] | None = None
+    terminator_plans: list[TerminatorPlan] | None = None
+    flow_mock_plans: list[FlowMockPlan] | None = None
+    flow_probe_plans: list[FlowProbePlan] | None = None
+    missing_branch_probes: dict[str, str] | None = None
 
     @property
     def ok(self) -> bool:
@@ -175,7 +228,15 @@ def extra_working_storage(checked: StaticCheckResult) -> list[str] | None:
         for _, mode_field in _open_mode_fields(checked)
     )
     if checked.uses_broker:
-        lines.extend(line.lstrip() for line in broker_working_storage_lines())
+        is_decimal_comma = (
+            decimal_point_is_comma(checked.parse_result.ast)
+            if checked.parse_result is not None
+            else False
+        )
+        lines.extend(
+            line.lstrip()
+            for line in broker_working_storage_lines(decimal_comma=is_decimal_comma)
+        )
     if checked.uses_cics_session:
         from lucille.mock.splicer.cics_wire import working_storage_lines
 
@@ -422,6 +483,7 @@ def run_static_checks(
     case_positions: list[int] | None = None,
     *,
     source_origin: Path | None = None,
+    cut_origin: Path | None = None,
     real_cics: bool = False,
     real_ims: bool = False,
 ) -> StaticCheckResult:
@@ -447,6 +509,7 @@ def run_static_checks(
         model_rebinds,
         case_positions,
         source_origin=source_origin,
+        cut_origin=cut_origin,
         real_cics=real_cics,
         real_ims=real_ims,
     )
@@ -489,6 +552,7 @@ class _StaticChecks:
     model_rebinds: bool
     case_positions: list[int] | None
     source_origin: Path | None = None
+    cut_origin: Path | None = None
     real_cics: bool = False
     real_ims: bool = False
     out: StaticCheckResult = field(default_factory=StaticCheckResult)
@@ -506,6 +570,10 @@ class _StaticChecks:
     transformed: list[str] = field(default_factory=list)
     _executed: set[str] | None = None
     _executed_computed: bool = False
+    _raw_normalized: str | None = None
+    _raw_normalized_lines: list[str] | None = None
+    _raw_tokens: list[Any] | None = None
+    _directives_stripped: bool = False
 
     def executed_paragraphs(self) -> set[str] | None:
         """The union of every SELECTED case's reachable set (GO TO
@@ -581,6 +649,7 @@ class _StaticChecks:
 
     def stage_parse(self) -> bool:
         from lucille.cobol import parse_cobol
+        from lucille.cobol.api import normalize_fixed_format
         from lucille.mock.analysis.cics_resp import expand_dfhvalue_source
         from lucille.mock.analysis.flow_targets import normalize_flow_targets
         from lucille.mock.analysis.refusal import (
@@ -590,6 +659,10 @@ class _StaticChecks:
 
         # WITH DEBUGGING MODE: D lines are code, as the compiler reads them.
         self.raw_source = activate_debugging_lines(self.raw_source)
+        self._raw_normalized = normalize_fixed_format(
+            split_source_lines(self.raw_source)
+        )
+        self._raw_normalized_lines = split_source_lines(self._raw_normalized)
         parse_source = expand_dfhvalue_source(self.raw_source)
         parse_result = parse_cobol(parse_source, filename=self.source_path.name)
         normalize_flow_targets(parse_result.ast)
@@ -605,7 +678,9 @@ class _StaticChecks:
         ):
             return False
         whole_program_reasons, self.scoped_warnings = check_whole_program_scoped(
-            parse_result, self.raw_source
+            parse_result,
+            self.raw_source,
+            normalized_lines=self._raw_normalized_lines,
         )
         if whole_program_reasons:
             self.out.problems.extend(_refused(whole_program_reasons))
@@ -619,10 +694,16 @@ class _StaticChecks:
     # step 4b; everything else refuses now.
 
     def stage_unresolved_copybooks(self) -> bool:
+        from lucille.cobol.api import CobolLexer
         from lucille.mock.analysis.refusal import check_unresolved_copybooks_scoped
 
+        assert self._raw_normalized is not None
+        self._raw_tokens = CobolLexer(self._raw_normalized, free_form=True).tokenize()
         copybook_reasons, self.scoped_copies = check_unresolved_copybooks_scoped(
-            self.raw_source, self.parse_result.ast
+            self.raw_source,
+            self.parse_result.ast,
+            normalized_lines=self._raw_normalized_lines,
+            tokens=self._raw_tokens,
         )
         return self._stop(_refused(copybook_reasons))
 
@@ -682,10 +763,11 @@ class _StaticChecks:
         # the program's PICTUREs, so every later check sees ordinary rows.
         from lucille.mock.engine.csv_rows import resolve_csv_rows
 
+        csv_root = (self.cut_origin or cut_path).parent
         return self._stop(
             resolve_csv_rows(
                 suite,
-                cut_path.parent,
+                csv_root,
                 self.parse_result.ast,
                 decimal_comma=is_decimal_comma,
             )
@@ -775,9 +857,10 @@ class _StaticChecks:
         from lucille.mock.engine.profiles import apply_profiles
         from lucille.mock.project.config import load_config
 
-        cfg = load_config(self.cut_path.parent)
+        origin_cut = self.cut_origin or self.cut_path
+        cfg = load_config(origin_cut.parent)
         problems, notes, active = apply_profiles(
-            self.suite, cfg.profiles, self.cut_path.resolve().parent
+            self.suite, cfg.profiles, origin_cut.resolve().parent
         )
         self.out.notes.extend(notes)
         self.out.active_profiles.extend(active)
@@ -789,7 +872,7 @@ class _StaticChecks:
 
         return resolve_csv_rows(
             self.suite,
-            self.cut_path.parent,
+            origin_cut.parent,
             self.parse_result.ast,
             decimal_comma=decimal_point_is_comma(self.parse_result.ast),
         )
@@ -818,7 +901,11 @@ class _StaticChecks:
         callees = self._mocked_callee_sources()
         if callees:
             issues += check_call_contracts(
-                self.parse_result.ast, self.surface, self.suite, callees
+                self.parse_result.ast,
+                self.surface,
+                self.suite,
+                callees,
+                copybook_paths=self.copybook_paths,
             )
         problems: list[str] = []
         for issue in issues:
@@ -876,16 +963,22 @@ class _StaticChecks:
         # never reach the toolchain -- unless the caller (lu mock export)
         # wants them preserved for a real IBM compile instead, which needs
         # them exactly where GnuCOBOL can't tolerate them.
-        if self.preserve_compiler_directives:
+        if self.preserve_compiler_directives and self._raw_normalized_lines is not None:
+            lines = list(self._raw_normalized_lines)
+        elif self.preserve_compiler_directives:
             lines = split_source_lines(
                 normalize_fixed_format(split_source_lines(self.raw_source))
             )
         else:
-            lines = split_source_lines(
-                normalize_fixed_format(
-                    split_source_lines(strip_compiler_directives(self.raw_source))
+            stripped = strip_compiler_directives(self.raw_source)
+            if stripped == self.raw_source and self._raw_normalized_lines is not None:
+                lines = list(self._raw_normalized_lines)
+            else:
+                self._directives_stripped = True
+                self._warn_stripped_directives(self.raw_source, stripped)
+                lines = split_source_lines(
+                    normalize_fixed_format(split_source_lines(stripped))
                 )
-            )
         # `PROGRAM-ID. NAME` with no period: lu cobol tolerates it and IBM
         # compiles it, GnuCOBOL does not. Appending the period at the end of
         # the name's line moves nothing the AST points at.
@@ -899,11 +992,31 @@ class _StaticChecks:
                 lines = comment_and_replace(lines, start, end, [])
         return lines
 
+    def _warn_stripped_directives(self, before: str, after: str) -> None:
+        removed = [
+            orig.strip()
+            for orig, kept in zip(
+                split_source_lines(before), split_source_lines(after), strict=False
+            )
+            if orig.strip() and not kept.strip()
+        ]
+        summary = "; ".join(removed[:3])
+        if len(removed) > 3:
+            summary += f" (+{len(removed) - 3} more)"
+        if summary:
+            self.out.warnings.append(
+                f"warning (COMPILER_DIRECTIVES_STRIPPED): stripped IBM "
+                f"compiler directive(s) ({summary}) before GnuCOBOL "
+                f"compilation -- mirror semantic options such as TRUNC, "
+                f"COLLATING, or SIGNS under [mock.dialect] in lucille.toml"
+            )
+
     def stage_linkage(self) -> bool:
         from lucille.mock.analysis.linkage import (
             linkage_plan,
             omitted_argument_tests,
             omitted_argument_warnings,
+            redirected_rebind_warnings,
         )
         from lucille.mock.analysis.refusal import check_linkage_layout
         from lucille.mock.splicer.linkage import neutralize
@@ -920,6 +1033,7 @@ class _StaticChecks:
         # before returning `lines`.
         self.lines = neutralize(self.lines, ast, linkage)
         rebound = self._rebind_address_of(linkage)
+        executed = self.executed_paragraphs()
         # The fold gives every parameter storage, and the driver PERFORMs
         # rather than CALLs, so an omitted-argument test the selected cases
         # reach can never be true -- say so instead of letting that branch
@@ -928,8 +1042,11 @@ class _StaticChecks:
             omitted_argument_warnings(
                 ast,
                 omitted_argument_tests(self.lines, linkage, rebound),
-                self.executed_paragraphs(),
+                executed,
             )
+        )
+        out.warnings.extend(
+            redirected_rebind_warnings(ast, out.linkage_address_of, executed)
         )
         return True
 
@@ -1027,7 +1144,7 @@ class _StaticChecks:
         # the same build (issue #269). Full-line comments are not spliced.
         suite_lines = [
             line
-            for line in split_source_lines(read_utf8_source(self.cut_path))
+            for line in split_source_lines(self.cut_text)
             if not line.lstrip().startswith("*>")
         ]
         out.cics_eib = cics_eib_plan(ast, self.lines, suite_lines)
@@ -1071,11 +1188,20 @@ class _StaticChecks:
         from lucille.mock.analysis.refusal import check_nested_exec
         from lucille.mock.analysis.source_map import (
             annotate_nested_sites,
+            collect_boundaries,
             collect_scope_map,
         )
 
-        self.scope_map = collect_scope_map(self.parse_result.ast, self.lines)
+        reusable_tokens = (
+            self._raw_tokens
+            if not self._directives_stripped and not self.scoped_copies
+            else None
+        )
+        self.scope_map = collect_scope_map(
+            self.parse_result.ast, self.lines, tokens=reusable_tokens
+        )
         self.out.scope_map = self.scope_map
+        self.out.boundaries = collect_boundaries(self.parse_result.ast)
         annotate_nested_sites(self.surface, self.scope_map, self.lines)
         return self._stop(_refused(check_nested_exec(self.surface)))
 
@@ -1204,15 +1330,23 @@ class _CaseGate:
     stepped_ids: set[int]
     matched_ids: set[int] = field(default_factory=set)
     direct_ids: set[int] = field(default_factory=set)
+    checked_shared: set[int] = field(default_factory=set)
     fallthrough_warnings: list[RefusalReason] = field(default_factory=list)
 
     @classmethod
     def build(cls, run: _StaticChecks) -> _CaseGate:
-        from lucille.mock.analysis.refusal import neutralized_goto_targets
+        from lucille.mock.analysis.refusal import (
+            find_goto_exit_plans,
+            neutralized_goto_targets,
+        )
 
         suite = run.suite
         shared_mocks = suite.before_each_mocks + suite.before_all_mocks
         shared_ids = frozenset(id(d) for d in shared_mocks)
+        goto_plans, _goto_notes = find_goto_exit_plans(
+            run.parse_result.ast, run.scope_map, run.lines
+        )
+        run.out.goto_exit_plans = goto_plans
         return cls(
             run=run,
             # Computed over the same (ast, scope_map, lines) every splicing
@@ -1222,7 +1356,10 @@ class _CaseGate:
             # PARAGRAPH no longer cascades fall-through reachability past
             # its exit label.
             neutralized_goto=neutralized_goto_targets(
-                run.parse_result.ast, run.scope_map, run.lines
+                run.parse_result.ast,
+                run.scope_map,
+                run.lines,
+                plans=goto_plans,
             ),
             shared_mocks=shared_mocks,
             shared_ids=shared_ids,
@@ -1249,6 +1386,7 @@ class _CaseGate:
                 shared=shared,
                 matched_out=self.matched_ids,
                 direct_matched_out=self.direct_ids,
+                checked_shared_out=self.checked_shared,
                 **extra,
             )
         )
@@ -1391,33 +1529,202 @@ class _CaseGate:
                 )
 
 
+_FIXED_HARNESS_DATA = frozenset(
+    {
+        "UT-CURRENT-CASE",
+        "UT-FAIL-COUNT",
+        "UT-EARLY-EXIT",
+        "UT-MOCK-STATUS",
+    }
+)
+_FIXED_HARNESS_PROCS = frozenset(
+    {
+        "UT-RESET-WORKING-STORAGE",
+        "UT-END-OF-PROGRAM",
+        "UT-END-OF-PROGRAM-PARA",
+    }
+)
+
+
+def _harness_data_names(run: _StaticChecks) -> set[str]:
+    """WORKING-STORAGE names the test harness will inject for *run*."""
+    from lucille.mock.splicer.linkage import DISCARD_POINTER
+    from lucille.mock.splicer.naming import ORDER_SEQUENCE, TallyRegistry
+    from lucille.mock.splicer.reset import RESET_INDEX_FIELD, needs_reset_index
+
+    out, suite = run.out, run.suite
+    registry = TallyRegistry(suite)
+    data = set(_FIXED_HARNESS_DATA)
+    if needs_reset_index(run.parse_result.ast):
+        data.add(RESET_INDEX_FIELD)
+    if any(case.verifications for case in suite.test_cases):
+        data.add("UT-TALLY-EDITED")
+    for _, tally in registry.items():
+        data.add(tally.upper())
+        data.add(tally.removesuffix("-TALLY").upper() + "-BASE")
+    ordered = registry.ordered_keys()
+    if ordered:
+        data.update({ORDER_SEQUENCE, "UT-ORDER-EDITED-1", "UT-ORDER-EDITED-2"})
+    for category, key in ordered:
+        data.add(registry.first_name(category, key).upper())
+        data.add(registry.last_name(category, key).upper())
+    if out.linkage_address_of:
+        data.add(DISCARD_POINTER)
+    if out.linkage is not None:
+        data.update(r.backing.upper() for r in out.linkage.rebindings)
+    data.update(field.upper() for _, field in _open_mode_fields(out))
+    return data
+
+
+def _harness_proc_names(run: _StaticChecks) -> set[str]:
+    """PROCEDURE DIVISION names the test harness will inject for *run*."""
+    from lucille.mock.analysis.refusal import needs_call_frame, program_end_thru
+    from lucille.mock.splicer.driver import CALL_FRAME_PARAGRAPH, suite_paragraph_name
+
+    out, suite = run.out, run.suite
+    procs = set(_FIXED_HARNESS_PROCS)
+    procs.add(suite_paragraph_name(suite.name).upper())
+    for index in range(1, len(suite.test_cases) + 1):
+        procs.add(f"UT-TESTCASE-{index:03d}")
+    if suite.before_all_steps:
+        procs.update({"UT-SAVE-STATE", "UT-RESTORE-STATE"})
+    plans = out.terminator_plans or []
+    if needs_call_frame(plans):
+        procs.add(CALL_FRAME_PARAGRAPH)
+    if program_end_thru(run.parse_result.ast, plans) is not None:
+        procs.add("UT-PROGRAM-END")
+    for flow_plan in out.flow_mock_plans or ():
+        procs.add(flow_plan.real_name.upper())
+    return procs
+
+
+def _harness_injected_names(run: _StaticChecks) -> tuple[set[str], set[str]]:
+    """(data names, procedure names) the test harness will inject for *run*."""
+    return _harness_data_names(run), _harness_proc_names(run)
+
+
+def _check_harness_name_collisions(run: _StaticChecks) -> list[str]:
+    """Refuse when the program declares a data item, paragraph, or section
+    with the same name as a harness-injected `UT-*` identifier."""
+    ast = run.parse_result.ast
+    injected_data, injected_procs = _harness_injected_names(run)
+    program_data = {
+        str(getattr(item, "name", "") or "").upper()
+        for item in ast.find_all_by_type("CobolDataItem")
+        if not getattr(item, "is_filler", False)
+    }
+    program_procs = {
+        str(
+            getattr(proc, "paragraph_name", None)
+            or getattr(proc, "section_name", None)
+            or ""
+        )
+        .strip(".")
+        .upper()
+        for proc in ast.get_procedures()
+    }
+    problems: list[str] = []
+    for name in sorted(program_data & injected_data):
+        problems.append(
+            f"refused (HARNESS_NAME_COLLISION): program declares data item "
+            f"'{name}', which collides with a test-harness WORKING-STORAGE "
+            f"identifier"
+        )
+    for name in sorted(program_procs & injected_procs):
+        problems.append(
+            f"refused (HARNESS_NAME_COLLISION): program declares paragraph "
+            f"or section '{name}', which collides with a test-harness "
+            f"PROCEDURE DIVISION identifier"
+        )
+    return problems
+
+
+def _site_is_mocked(suite: MockTestSuite, site: Any) -> bool:
+    """True when at least one selected test case answers *site* with a mock
+    directive (not `USE REAL FILE`)."""
+    from lucille.mock.analysis.refusal._gates import matching_directives
+
+    return any(
+        d.real_file is None
+        for case in suite.test_cases
+        for d in matching_directives(case.mocks, site)
+    )
+
+
+def _mixed_sort_warnings(run: _StaticChecks) -> list[str]:
+    """Warn when a selected test case reaches a mocked mixed-form SORT/MERGE
+    whose INPUT/OUTPUT PROCEDURE runs via plain PERFORM without sorting."""
+    executed = run.executed_paragraphs()
+    executed_upper = None if executed is None else {n.upper() for n in executed}
+    warnings: list[str] = []
+    for site in run.surface.boundary_sites:
+        if site.sort_procedure is None or not _site_is_mocked(run.suite, site):
+            continue
+        if (
+            executed_upper is not None
+            and (site.paragraph_name or "").upper() not in executed_upper
+        ):
+            continue
+        side, first, thru = site.sort_procedure
+        target = f"{first} THRU {thru}" if thru else first
+        warnings.append(
+            f"warning (MIXED_SORT_NOT_SORTED): line {site.line}: mocked "
+            f"mixed-form {site.label} runs its {side} PROCEDURE ({target}) "
+            f"via a plain PERFORM without sorting records by key"
+        )
+    return warnings
+
+
 def _check_suite_layout(run: _StaticChecks) -> None:
     """Step 8's whole-suite checks after the per-case gate: flow mocks
     (MOCK PARAGRAPH/SECTION), branch probes, terminator layout, clause
     bodies and mock body line length."""
-    from lucille.mock.analysis.flow_mocks import check_flow_mocks
+    from lucille.mock.analysis.flow_mocks import find_flow_mock_plans
     from lucille.mock.analysis.flow_probes import (
-        check_flow_probes,
+        find_flow_probe_plans,
         missing_branch_probes,
     )
     from lucille.mock.analysis.refusal import (
         check_clause_bodies,
         check_mock_body_line_length,
-        check_terminator_layout,
+        find_terminator_plans,
+        needs_call_frame,
     )
+    from lucille.mock.analysis.source_map import collect_boundaries
+    from lucille.mock.splicer.insertion import has_initial_clause
 
     out, suite, lines = run.out, run.suite, run.lines
     ast = run.parse_result.ast
-    out.problems.extend(_refused(check_flow_mocks(ast, suite, lines)))
-    out.problems.extend(_refused(check_flow_probes(ast, suite, lines)))
+    if out.boundaries is None:
+        out.boundaries = collect_boundaries(ast)
+    flow_mock_plans, flow_mock_reasons = find_flow_mock_plans(ast, suite, lines)
+    out.flow_mock_plans = flow_mock_plans
+    out.problems.extend(_refused(flow_mock_reasons))
+    flow_probe_plans, flow_probe_reasons = find_flow_probe_plans(ast, suite, lines)
+    out.flow_probe_plans = flow_probe_plans
+    out.problems.extend(_refused(flow_probe_reasons))
+    missing_branches = missing_branch_probes(ast, suite, lines)
+    out.missing_branch_probes = missing_branches
     out.notes.extend(
         f'VERIFY BRANCH "{key}" will fail: {problem} -- the program may have '
         "changed since the suite was written"
-        for key, problem in missing_branch_probes(ast, suite, lines).items()
+        for key, problem in missing_branches.items()
     )
-    out.problems.extend(
-        _refused(check_terminator_layout(run.surface, ast, suite, run.scope_map, lines))
+    terminator_plans, terminator_reasons = find_terminator_plans(
+        run.surface, ast, suite, run.scope_map, lines
     )
+    out.terminator_plans = terminator_plans
+    out.problems.extend(_refused(terminator_reasons))
+    if needs_call_frame(terminator_plans) and has_initial_clause(lines):
+        out.warnings.append(
+            "warning (PROGRAM_INITIAL_REWRITTEN_TO_RECURSIVE): PROGRAM-ID IS "
+            "INITIAL is rewritten to IS RECURSIVE because a reachable "
+            "terminator uses the call-frame driver; state still resets "
+            "between test cases, but intra-case recursive re-entry will not "
+            "re-initialize WORKING-STORAGE"
+        )
+    out.problems.extend(_check_harness_name_collisions(run))
+    out.warnings.extend(_mixed_sort_warnings(run))
     out.problems.extend(_refused(check_clause_bodies(run.surface, suite, lines)))
     out.problems.extend(_refused(check_mock_body_line_length(suite)))
 
@@ -1433,6 +1740,7 @@ def _run_static_checks(
     case_positions: list[int] | None = None,
     *,
     source_origin: Path | None = None,
+    cut_origin: Path | None = None,
     real_cics: bool = False,
     real_ims: bool = False,
 ) -> StaticCheckResult:
@@ -1446,6 +1754,7 @@ def _run_static_checks(
         model_rebinds,
         case_positions,
         source_origin=source_origin,
+        cut_origin=cut_origin,
         real_cics=real_cics,
         real_ims=real_ims,
     )
@@ -1628,42 +1937,10 @@ def _drop_shared_mocks(
     return []
 
 
-def expand_real_files(
-    suite: MockTestSuite,
-    units: list[tuple[str | None, Any, MockSurface]],
-    out: StaticCheckResult,
-    only: set[str] | None = None,
-    defer: bool = False,
-) -> list[str]:
-    """Answer every file-op site of each case's `USE REAL FILE` files with
-    a pass-through directive (`MockDirective.real_file`): the statement runs
-    as written. Refuses a file the program does not declare, an indexed or
-    relative file, a site a MOCK also answers, and a multi-file OPEN/CLOSE
-    mixing a real file with a mocked one (the statement runs once, so it
-    cannot be half real).
-
-    `units` are (owner, ast, surface): the entry program (owner None), or
-    the `USE REAL CALL` programs (owner their PROGRAM-ID), whose files are
-    real the same way -- AWS CardDemo's CBSTM03A does its file I/O in the
-    CBSTM03B it calls. With `defer`, a file no unit declares is left in
-    `out.real_file_deferred` for the real programs instead of refused;
-    `only` limits the pass to those files."""
-    from lucille.cobol.api import ProgramLayoutIndex
-    from lucille.mock.analysis.refusal._gates import matching_directives
-    from lucille.mock.model import (
-        FILE_OP_CATEGORIES,
-        MockDirective,
-    )
-
+def _check_file_checks_are_real(suite: MockTestSuite) -> list[str]:
+    """Ensure every EXPECT/SAVE FILE has a matching USE REAL FILE in its case."""
     problems: list[str] = []
-    if only is None:
-        problems += _add_real_sorts(suite, units)
-    wanted = {real.file for case in suite.test_cases for real in case.real_files}
-    checked = {check.file for case in suite.test_cases for check in case.file_checks}
-    if only is not None:
-        wanted &= only
-        checked &= only
-    for case in suite.test_cases if only is None else ():
+    for case in suite.test_cases:
         real_names = {real.file for real in case.real_files}
         for check in case.file_checks:
             if check.file not in real_names:
@@ -1672,8 +1949,15 @@ def expand_real_files(
                     f"{check.kind} FILE {check.file} (.cut line {check.line}) "
                     f"needs USE REAL FILE {check.file} in the case or BEFORE-EACH"
                 )
-    if not wanted:
-        return problems
+    return problems
+
+
+def _collect_unit_selects(
+    units: list[tuple[str | None, Any, MockSurface]],
+) -> tuple[dict[str, int], dict[str, str | None], dict[str, Any]]:
+    """Collect SELECT lines, owning program IDs, and layout indexes across *units*."""
+    from lucille.cobol.api import ProgramLayoutIndex
+
     selects: dict[str, int] = {}
     owners: dict[str, str | None] = {}
     indexes: dict[str, Any] = {}
@@ -1689,14 +1973,21 @@ def expand_real_files(
                 selects[name] = location.line
                 owners[name] = owner
                 indexes[name] = index_of_unit
-    if defer:
-        out.real_file_deferred = {f for f in wanted | checked if f not in selects}
-        wanted -= out.real_file_deferred
-        checked -= out.real_file_deferred
-        if not wanted:
-            return problems
+    return selects, owners, indexes
+
+
+def _validate_real_file_layouts(
+    files: set[str],
+    selects: dict[str, int],
+    indexes: dict[str, Any],
+    suite: MockTestSuite,
+    checked: set[str],
+    out: StaticCheckResult,
+) -> tuple[dict[str, set[str]], list[str]]:
+    """Validate declared organizations and populate layouts for *files*."""
     record_names: dict[str, set[str]] = {}
-    for file in sorted(wanted | checked):
+    problems: list[str] = []
+    for file in sorted(files):
         index = indexes.get(file)
         facts = index.file_facts(file) if index is not None else None
         if facts is None or file not in selects:
@@ -1726,6 +2017,125 @@ def expand_real_files(
             ),
             variable=_is_variable(organization, facts),
         )
+    return record_names, problems
+
+
+def _real_directives_for_site(
+    suite: MockTestSuite,
+    case: Any,
+    site: Any,
+    record_names: dict[str, set[str]],
+    own: list[Any],
+) -> list[str]:
+    """Attach pass-through directives for one boundary site in *case*."""
+    from lucille.mock.analysis.refusal._gates import matching_directives
+    from lucille.mock.model import MockDirective
+
+    problems: list[str] = []
+    keys = {key.upper() for key in site.keys}
+    for real in case.real_files:
+        if real.file not in record_names:
+            continue
+        names = {real.file} | record_names.get(real.file, set())
+        hit = sorted(keys & names)
+        if not hit:
+            continue
+        key = real.file if real.file in keys else hit[0]
+        mocked = [
+            d
+            for d in matching_directives(case.mocks, site)
+            if d.file_key.upper() in names
+        ]
+        mocked = _drop_shared_mocks(suite, case, mocked, names)
+        if mocked:
+            problems.append(
+                f"refused (REAL_FILE_ALSO_MOCKED): TESTCASE {case.name!r}: "
+                f"{site.label} at line {site.line} is answered by both "
+                f"USE REAL FILE {real.file} and MOCK {mocked[0].describe()}"
+            )
+            continue
+        if site.category is None:
+            continue
+        if any(d.category is site.category and d.key == key for d in own):
+            continue
+        own.append(MockDirective(category=site.category, key=key, real_file=real.file))
+    return problems
+
+
+def _attach_real_file_directives(
+    suite: MockTestSuite,
+    sites: list[Any],
+    record_names: dict[str, set[str]],
+) -> list[str]:
+    """Add pass-through real-file directives per case and refuse mixed statements."""
+    from lucille.mock.analysis.refusal._gates import matching_directives
+
+    problems: list[str] = []
+    for case in suite.test_cases:
+        if not case.real_files:
+            continue
+        own: list[Any] = []
+        for site in sites:
+            problems.extend(
+                _real_directives_for_site(suite, case, site, record_names, own)
+            )
+        case.mocks = [*case.mocks, *own]
+        for site in sites:
+            matches = matching_directives(case.mocks, site)
+            if matches and len({d.real_file is None for d in matches}) > 1:
+                problems.append(
+                    f"refused (REAL_FILE_MIXED_STATEMENT): TESTCASE {case.name!r}: "
+                    f"{site.label} at line {site.line} names a real file and a "
+                    "mocked one; a statement runs once, so make every file it "
+                    "names real, or none"
+                )
+    return problems
+
+
+def expand_real_files(
+    suite: MockTestSuite,
+    units: list[tuple[str | None, Any, MockSurface]],
+    out: StaticCheckResult,
+    only: set[str] | None = None,
+    defer: bool = False,
+) -> list[str]:
+    """Answer every file-op site of each case's `USE REAL FILE` files with
+    a pass-through directive (`MockDirective.real_file`): the statement runs
+    as written. Refuses a file the program does not declare, an indexed or
+    relative file, a site a MOCK also answers, and a multi-file OPEN/CLOSE
+    mixing a real file with a mocked one (the statement runs once, so it
+    cannot be half real).
+
+    `units` are (owner, ast, surface): the entry program (owner None), or
+    the `USE REAL CALL` programs (owner their PROGRAM-ID), whose files are
+    real the same way -- AWS CardDemo's CBSTM03A does its file I/O in the
+    CBSTM03B it calls. With `defer`, a file no unit declares is left in
+    `out.real_file_deferred` for the real programs instead of refused;
+    `only` limits the pass to those files."""
+    from lucille.mock.model import FILE_OP_CATEGORIES
+
+    problems: list[str] = []
+    if only is None:
+        problems += _add_real_sorts(suite, units)
+        problems += _check_file_checks_are_real(suite)
+    wanted = {real.file for case in suite.test_cases for real in case.real_files}
+    checked = {check.file for case in suite.test_cases for check in case.file_checks}
+    if only is not None:
+        wanted &= only
+        checked &= only
+    if not wanted:
+        return problems
+    selects, owners, indexes = _collect_unit_selects(units)
+    if defer:
+        out.real_file_deferred = {f for f in wanted | checked if f not in selects}
+        wanted -= out.real_file_deferred
+        checked -= out.real_file_deferred
+        if not wanted:
+            return problems
+    record_names, layout_problems = _validate_real_file_layouts(
+        wanted | checked, selects, indexes, suite, checked, out
+    )
+    problems.extend(layout_problems)
     if problems:
         return problems
     out.real_file_selects.update({file: selects[file] for file in wanted})
@@ -1739,50 +2149,7 @@ def expand_real_files(
         for s in surface.boundary_sites
         if s.category in FILE_OP_CATEGORIES
     ]
-    for case in suite.test_cases:
-        if not case.real_files:
-            continue
-        own: list[MockDirective] = []
-        for site in sites:
-            keys = {key.upper() for key in site.keys}
-            for real in case.real_files:
-                if real.file not in record_names:
-                    continue
-                names = {real.file} | record_names.get(real.file, set())
-                hit = sorted(keys & names)
-                if not hit:
-                    continue
-                key = real.file if real.file in keys else hit[0]
-                mocked = [
-                    d
-                    for d in matching_directives(case.mocks, site)
-                    if d.file_key.upper() in names
-                ]
-                mocked = _drop_shared_mocks(suite, case, mocked, names)
-                if mocked:
-                    problems.append(
-                        f"refused (REAL_FILE_ALSO_MOCKED): TESTCASE {case.name!r}: "
-                        f"{site.label} at line {site.line} is answered by both "
-                        f"USE REAL FILE {real.file} and MOCK {mocked[0].describe()}"
-                    )
-                    continue
-                if site.category is None:
-                    continue
-                if any(d.category is site.category and d.key == key for d in own):
-                    continue
-                own.append(
-                    MockDirective(category=site.category, key=key, real_file=real.file)
-                )
-        case.mocks = [*case.mocks, *own]
-        for site in sites:
-            matches = matching_directives(case.mocks, site)
-            if matches and len({d.real_file is None for d in matches}) > 1:
-                problems.append(
-                    f"refused (REAL_FILE_MIXED_STATEMENT): TESTCASE {case.name!r}: "
-                    f"{site.label} at line {site.line} names a real file and a "
-                    "mocked one; a statement runs once, so make every file it "
-                    "names real, or none"
-                )
+    problems.extend(_attach_real_file_directives(suite, sites, record_names))
     return problems
 
 
