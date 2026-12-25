@@ -30,7 +30,7 @@ timestamp: 2026-12-19T00:00:00Z
 | `floorplan/` | `lu floorplan build`, `describe`, `query`, `serve` via `lucille.workspace.api.floorplan_main` |
 | `docs/` | `lu docs` via `lucille.workspace.api.docs_main` |
 | `testdata/` | `lu testdata` via `lucille.workspace.api.testdata_main` (key-linked generation shared with `lucille.scan.api`; PII masking via `lucille.cobol.api.mask_rows`) |
-| `bench/` | `lu bench` via `lucille.workspace.api.bench_main` |
+| `bench/` | `lu bench` (plus `lu bench eval generate\|score` offline COBOL reading eval benchmark) via `lucille.workspace.api.bench_main` |
 
 ## Database URLs and cross-cutting invariants
 

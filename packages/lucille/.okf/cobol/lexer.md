@@ -179,6 +179,16 @@ COBOL word lists: `FIGURATIVE_CANONICAL`, `FIGURATIVE_CONSTANTS` (13 words, no
   spaced keys (`"KEY IS"`, `"WITH LOCK"`, `"NO REWIND"`, `"NO ADVANCING"`) can
   never match; parsers match phrases word by word.
 
+**Dialect keyword adjustment:** `CobolLexer.__init__` resolves
+`get_dialect(dialect)` and builds `self._keywords` via `_build_keywords()`. For
+default `DialectType.IBM_ENTERPRISE` (`extra_reserved_words` and
+`unreserved_words` both empty), `self._keywords` aliases `CobolLexer.KEYWORDS`
+with zero copy and zero behavior change. Other dialects remove
+`unreserved_words` (e.g. `ANSI_COBOL` unreserves `SERVICE`, `EJECT`, `SKIP1`-`SKIP3`)
+and map `extra_reserved_words` to `TokenType` members (e.g. `GNU_COBOL` maps
+`BINARY-CHAR`/`SHORT`/`LONG`/`DOUBLE` to `COMP`, `COMP-X` to `COMP_5`).
+`read_word_from_text` consults `self._keywords`. See [dialects.md](dialects.md).
+
 ## Inline comments & tokenize pipeline
 
 **Free-form `*>` inline comments:** `tokenize_program_text` delegates string

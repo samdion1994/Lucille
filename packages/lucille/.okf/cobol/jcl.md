@@ -191,10 +191,16 @@ dataset bind nothing there and are skipped, #547).
   `JclParser(..., ibm_templates=False)` turns the templates off.
   `INCLUDE MEMBER=` reads from the same directories. `JCLLIB ORDER` library
   lookup and the `JCL_PROCLIB_PATH` environment variable are **not** used.
+* **Backward references (`DSN=*.step.dd`, `DSN=*.dd`).**
+  `_resolve_backward_refs_in_steps` walks each job's (and in-stream PROC's)
+  steps in execution order using `lucille.jcl.api.resolve_dataset_reference`
+  and replaces resolvable `DSN=*.` references with the target DD's dataset
+  (following chains and PROC-call scopes). Only a backward reference whose
+  target step/DD does not exist stays as coded and is noted in `unresolved`.
 * **Notes in `unresolved`:** every lucille.jcl warning (unmatched ELSE/ENDIF,
   missing PEND, unrecognised statements, override naming no step, a symbol
-  substituted with nothing, ...); a DSN still holding `&SYM`; a backward
-  reference `DSN=*.step.dd`; a non-numeric LRECL; an IKJEFT01/1A/1B
+  substituted with nothing, ...); a DSN still holding `&SYM`; an unresolvable
+  backward reference `DSN=*.step.dd`; a non-numeric LRECL; an IKJEFT01/1A/1B
   `SYSTSIN` that is a dataset (the programs it runs are unknown, so
   `steps_running` cannot see them); a PROC defined twice in one
   job (EXEC runs the last definition); a member with no JOB card. A JOB card
@@ -233,17 +239,19 @@ See [cli.md](cli.md).
   IKJEFT01 `RUN PROGRAM`, DFSRRC00). Backs `field-impact --jcl`. See
   [analysis.md](analysis.md) (field lineage); tests in
   `tests/cobol/unit/analysis/test_lineage_jcl.py`.
-* **Not joined to the codebase graph.** `analysis/codebase.py` has no job,
-  step or dataset node, so `codebase-graph` cannot answer "which job
-  populates the dataset this program reads"; only field lineage joins
-  programs through datasets.
+* **Joined to `CodebaseGraph` via `analysis/_codebase_jcl.py`.**
+  `codebase-graph --jcl PATH [--proc-path DIR]` attaches `JobNode`, `StepNode`,
+  `DatasetNode`, and `JclEdge` (`executes`, `reads_dataset`, `writes_dataset`)
+  using this adapter (see [analysis/codebase.md](analysis/codebase.md)).
 
 ## Tests
 
 `tests/cobol/unit/test_jcl.py` (the shape and semantics through the adapter),
 `tests/cobol/unit/cli/` / `tests/cobol/unit/test_jcl_adapter.py` / `tests/cobol/unit/parser/` (programs
 under IKJEFT01 / DFSRRC00, `--program` matching nothing),
-`tests/cobol/unit/test_jcl_adapter.py` (what the adapter adds), the `lu jcl analyze programs` command in
+`tests/cobol/unit/test_jcl_adapter.py` (what the adapter adds),
+`tests/cobol/unit/analysis/test_codebase_jcl.py` (backward ref resolution and
+`CodebaseGraph` JCL nodes), the `lu jcl analyze programs` command in
 `tests/workspace/cli/test_jcl_cli.py` (the command is `lucille.workspace`'s), and `tests/cobol/unit/test_path_resolver_gaps.py` / `tests/cobol/unit/test_jcl_adapter.py` / `tests/cobol/unit/test_portfolio.py`.
 Sample decks: `tests/cobol/samples/jcl/` (`invupdt.jcl`, `payproc.jcl`).
 

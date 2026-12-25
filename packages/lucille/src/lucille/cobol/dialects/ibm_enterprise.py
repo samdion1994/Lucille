@@ -5,6 +5,16 @@ functions, Language Environment callable services and their categories,
 and the IMS / EXEC DLI function codes.
 """
 
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
+
+from ..models.program import CobolProgram
+from ..plugins.options import DialectType
+from .base import CobolDialect, DialectDiagnostic, register_dialect
+
 
 class IBMEnterpriseCobol:
     """IBM Enterprise COBOL lookup tables (used as class attributes)."""
@@ -294,3 +304,44 @@ class IBMEnterpriseCobol:
             "STAT",
         }
     )
+
+
+@dataclass(frozen=True)
+class IBMEnterpriseDialect(CobolDialect):
+    """IBM Enterprise COBOL for z/OS dialect specification.
+
+    Default dialect: ``validate_ast`` returns ``[]`` and keyword lookup is
+    unchanged from :attr:`CobolLexer.KEYWORDS`.
+    """
+
+    dialect_type: DialectType = DialectType.IBM_ENTERPRISE
+    name: str = "IBM Enterprise COBOL"
+    intrinsic_functions: frozenset[str] = field(
+        default_factory=lambda: frozenset(IBMEnterpriseCobol.IBM_INTRINSIC_FUNCTIONS)
+    )
+    extra_reserved_words: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+    unreserved_words: frozenset[str] = frozenset()
+    allows_exec_sql: bool = True
+    allows_exec_cics: bool = True
+    allows_exec_ims: bool = True
+    allows_screen_section: bool = False
+    allows_comp_3: bool = True
+    allows_comp_5: bool = True
+    allows_display_1: bool = True
+    allows_free_directives: bool = True
+    allows_dollar_set: bool = False
+
+    def validate_ast(self, ast: CobolProgram) -> list[DialectDiagnostic]:
+        """Default dialect preserves exact existing parser behavior."""
+        return []
+
+
+IBM_ENTERPRISE_DIALECT = register_dialect(IBMEnterpriseDialect())
+
+__all__ = [
+    "IBM_ENTERPRISE_DIALECT",
+    "IBMEnterpriseCobol",
+    "IBMEnterpriseDialect",
+]

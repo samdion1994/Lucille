@@ -129,3 +129,6 @@ bench	0	usage: lu bench
 docs	0	usage: lu docs
 testdata	0	usage: lu testdata
 mock improve	0	usage: lu mock improve
+cobol format	0	usage: lu cobol format
+cobol rename	0	usage: lu cobol rename
+cobol chunks	0	usage: lu cobol chunks

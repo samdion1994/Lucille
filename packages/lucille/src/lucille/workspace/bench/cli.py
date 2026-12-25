@@ -98,8 +98,13 @@ def _write_output(text: str, out_file: str | None) -> None:
 
 def main(argv: list[str] | None = None, prog: str = "lu bench") -> int:
     """Run ``lu bench``; 0 when complete, 2 on usage or I/O errors."""
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv[:1] == ["eval"]:
+        from lucille.workspace.bench.eval_cli import main as eval_main
+
+        return eval_main(raw_argv[1:], prog=f"{prog} eval")
     try:
-        args = _parser(prog).parse_args(argv)
+        args = _parser(prog).parse_args(raw_argv)
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 2
 

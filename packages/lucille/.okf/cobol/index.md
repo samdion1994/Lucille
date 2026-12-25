@@ -151,9 +151,9 @@ Two checks, both run by `.githooks/pre-commit` and the test suite:
   fails when a module has no entry.
 * **Content** — `tools/okf_check.py` verifies imports, dotted names, symbols,
   repo paths, links/anchors, page size budgets, the CLI table in `cli.md`, and
-  generated spans (<!-- okf:gen analysis-module-count -->50<!-- /okf:gen --> analysis
+  generated spans (<!-- okf:gen analysis-module-count -->55<!-- /okf:gen --> analysis
   modules, <!-- okf:gen tokentype-count -->220<!-- /okf:gen --> `TokenType`
-  members, <!-- okf:gen cli-subcommand-count -->57<!-- /okf:gen -->
+  members, <!-- okf:gen cli-subcommand-count -->60<!-- /okf:gen -->
   subcommands). Refresh spans with `python tools/okf_check.py --write`;
   `tests/cobol/test_okf_claims.py` runs the same checks. Declare external
   names with `<!-- okf:external Name ... -->`.

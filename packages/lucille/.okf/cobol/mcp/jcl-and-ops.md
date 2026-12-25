@@ -164,12 +164,14 @@ JCL tools import `lucille.jcl` at call time and read JCL through
   `started_by_transaction`. Both pass `--` before positional paths.
 * **`CommandTools` (`agent/tools/commands.py`):**
   * `run_command` (`readOnlyHint=True`, `_READS_ONLY`, sets
-    `LUCILLE_READ_ONLY=1`, restricts to `READ_COMMANDS`, refuses `WRITE_FLAGS`
-    incl. `--summary-file` and `--cache-dir` via `_writes()` using cached
-    `--help` option resolution `_parse_options()` / `_parse_valued()`, allows
-    `--help`/`-h` before `--`) and `run_write_command` (`destructiveHint=True`,
-    `_WRITES_FILES`, any `COMMANDS` entry, including write/AI commands such as
-    `mock improve`, `floorplan describe`, and `testdata`). Both run `python -P -m lucille ARGS`
+    `LUCILLE_READ_ONLY=1`, restricts to `READ_COMMANDS` — incl. `cobol chunks`,
+    `cobol format`, `cobol rename` — refuses `WRITE_FLAGS` incl.
+    `--summary-file`, `--cache-dir`, `--fix`, `--in-place`, and `-i` via
+    `_writes()` using cached `--help` option resolution `_parse_options()` /
+    `_parse_valued()`, allows `--help`/`-h` before `--`) and
+    `run_write_command` (`destructiveHint=True`, `_WRITES_FILES`, any
+    `COMMANDS` entry, including write/AI commands such as `mock improve`,
+    `floorplan describe`, and `testdata`). Both run `python -P -m lucille ARGS`
     (timeout up to `MAX_TIMEOUT` 3600 s). `NOT_SERVED` excludes daemons and
     global cache clears (`mcp`, `floorplan serve`, `mock dashboard`/`debug`/
     `runner`, `cache clear`); `PREFER` maps CLI commands to typed tools.

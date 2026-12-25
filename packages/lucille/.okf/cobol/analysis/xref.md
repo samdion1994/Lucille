@@ -137,6 +137,36 @@ inputs/outputs:
 Backs `lu cobol analyze xref` (which appends unexpanded-COPY warnings to
 `caveats`). Tests: `tests/cobol/unit/analysis/xref/`.
 
+## Symbol Rename (`analysis/rename.py`)
+
+`plan_rename(source, ast, old_name, new_name, *, kind="auto", source_map=None, source_file=None, fixed_format=None) -> RenamePlan`
+and `apply_rename(source, plan) -> str` rename a declared symbol across one
+COBOL file using `XrefAnalyzer` for namespace/declaration resolution and
+`CobolLexer` for exact 1-based token spans (`RenameEdit`, `RenamePlan` with
+`ok`, `edits`, `errors`, `caveats: list[str]`, `to_dict()`).
+
+* **Namespaces (`RENAME_KINDS`)**: `auto`, `data-item` (covers `data-item` and
+  level-88 `condition-name`), `paragraph`, `section`, and `file` (`SELECT`,
+  `FD`/`SD`, and I/O statements). Comments, string literals, `IDENTIFICATION
+  DIVISION` (`PROGRAM-ID`), `COPY` member names, and `ASSIGN TO` external names
+  are never edited; inside `EXEC SQL` only `:host` / `:struct.field` variables
+  are renamed (never SQL columns, tables, or `INCLUDE` members), and inside
+  `EXEC CICS`/`DLI`/`IMS` only parenthesized operands (excluding
+  `DFHRESP`/`DFHVALUE` arguments) are renamed.
+* **Refusal guards**: rejects invalid COBOL identifiers (>30 chars, missing
+  letter, bad hyphens), reserved words / figuratives / intrinsics / special
+  registers / `FILLER`, identical names, undeclared symbols, duplicate or
+  cross-namespace ambiguous declarations, collisions with existing declared or
+  undefined symbols, copybook-origin declarations or references (via
+  `source_map`), and fixed-format column-72 overflows (while preserving cols
+  1-6 and aligning cols 73-80).
+* **CLI**: `src/lucille/cobol/cli/commands/rename.py` (`_build_rename_parser`,
+  `_cmd_rename`): `lu cobol rename FILE OLD NEW [--kind ...] [--dry-run]
+  [--in-place|-i] [--format diff|source|json]`, writing atomically via
+  `lucille.core.atomic_write.write_text`.
+
+Tests: `tests/cobol/unit/analysis/test_rename.py`.
+
 ## See also
 
 * [../analysis.md](../analysis.md) -- routing page, calling conventions, module map

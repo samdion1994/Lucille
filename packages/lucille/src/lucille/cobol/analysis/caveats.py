@@ -39,6 +39,15 @@ import textwrap
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
+from lucille.core.caveats import (
+    CAVEAT_ENVELOPE_KEY,
+    CAVEAT_KINDS,
+    CaveatEnvelope,
+    StructuredCaveat,
+    build_caveat_envelope,
+    classify_caveat,
+)
+
 from ..models.program import CobolProgram
 
 if TYPE_CHECKING:
@@ -184,6 +193,20 @@ def with_caveats(
     return data
 
 
+def with_caveat_envelope(
+    data: dict[str, Any], *, key: str = CAVEAT_ENVELOPE_KEY
+) -> dict[str, Any]:
+    """Attach a structured :class:`CaveatEnvelope` to *data* alongside
+    ``data["caveats"]``.
+
+    Leaves ``data["caveats"]`` (``list[str]``) completely untouched so existing
+    report consumers and contract tests see no schema change. Returns *data*
+    itself, updated.
+    """
+    data[key] = build_caveat_envelope(data.get(CAVEATS_KEY)).to_dict()
+    return data
+
+
 _DROPPED = re.compile(
     r"^(?:Unparsed tokens starting at|Unsupported statement|Unparsed token) "
     r"'(?P<token>[^']*)'(?: at line (?P<line>\d+))?.* skipped"
@@ -255,13 +278,20 @@ def _line_range(first: int, last: int) -> str:
 
 __all__ = [
     "CAVEATS_KEY",
+    "CAVEAT_ENVELOPE_KEY",
+    "CAVEAT_KINDS",
+    "CaveatEnvelope",
+    "StructuredCaveat",
+    "build_caveat_envelope",
     "call_caveats",
+    "classify_caveat",
     "error_caveats",
     "flow_caveats",
     "input_caveats",
     "merge_caveats",
     "missing_procedure_caveats",
     "parse_caveats",
+    "with_caveat_envelope",
     "with_caveats",
 ]
 

@@ -208,6 +208,46 @@ ENVIRONMENT/IDENTIFICATION content, duplicate procedure names, near-miss
 renames, and statements outside named paragraphs. Tests:
 `tests/cobol/unit/analysis/ast_diff/`.
 
+### Diff Expectation Guardrail (`diff_expect.py`)
+
+`analysis/diff_expect.py` verifies that a `DiffReport` stays within a declared
+edit scope:
+
+```python
+from lucille.cobol.analysis.diff_expect import (
+    DiffExpectation, ExpectViolation, ExpectReport,
+    check_diff_expectations, expectation_from_cli, parse_expect_spec,
+)
+
+expectation = DiffExpectation(
+    allowed_paragraphs=("CALC-TAX",),
+    allowed_data_items=("WS-RATE",),
+    allowed_files=("CUST-FILE",),
+    allow_add=False, allow_remove=False, allow_reorder=False,
+    fail_on_caveats=False,
+)
+result = check_diff_expectations(diff_report, expectation)  # ExpectReport
+```
+
+* **Matching:** case-insensitive by category + symbol. Procedure specs match
+  paragraph/section names and `OLD -> NEW` renames (by old, new, or pair). Data
+  specs accept bare leaf names, group prefixes, qualified paths, and optional
+  section prefixes (`WORKING-STORAGE:WS-GROUP.WS-RATE`), stripping `#N`
+  disambiguators. File specs match SELECT/FD names.
+* **Structural gates:** structural additions (`paragraph-added`,
+  `data-item-added`, `file-added`, etc.) require `allow_add`; structural
+  removals require `allow_remove`; moves (`paragraph-moved`, `section-moved`,
+  `data-item-moved`) require `allow_reorder`. Statement edits inside an allowed
+  paragraph remain in scope without `allow_add`/`allow_remove`.
+  `fail_on_caveats=True` turns every `DiffReport.caveats` entry into a `caveat`
+  violation.
+* **CLI (`diff`):** `--expect SCOPE` (`paragraph:`, `data:`, `file:`, or bare),
+  `--expect-paragraph`, `--expect-data`, `--expect-file`, `--allow-add`,
+  `--allow-remove`, `--allow-reorder`, `--fail-on-caveats`. Attaches
+  `expectation` to JSON (or appends `ExpectReport.to_text()` to text) and exits
+  `1` (`FINDINGS`) on any violation. Tests:
+  `tests/cobol/unit/analysis/test_diff_expect.py`.
+
 ## Caveats
 
 `CallInterfaceReport` builds `caveats` from `unchecked`, unreadable files, and

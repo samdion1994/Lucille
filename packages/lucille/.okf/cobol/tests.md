@@ -58,7 +58,16 @@ aliases, and zero-hit `impact()` caveat preservation (`EXEC CICS` / `EXEC DLI`).
 capacity/truncation/widening, `GLOBAL`-filtered `undefined-name`, referenced-only
 level-66 `RENAMES` spans, category-aware `INITIALIZE ... REPLACING` lineage,
 path-preserving `CORRESPONDING`, `>>DEFINE` without `OVERRIDE`, and `Z"..."`
-null-terminated `value-clause` checks.
+null-terminated `value-clause` checks. Additional unit and contract suites cover
+real dialect classes (`tests/cobol/unit/test_dialects.py`), IMS DBD validation
+(`tests/cobol/unit/analysis/test_ims_dbd_check.py`), JCL nodes in `codebase-graph`
+(`tests/cobol/unit/analysis/test_codebase_jcl.py`), `diff --expect` guardrails
+(`tests/cobol/unit/analysis/test_diff_expect.py`), structured caveat envelopes
+(`tests/cobol/contracts/test_caveat_envelope.py`), structure-aware chunking
+(`tests/cobol/unit/analysis/test_chunks.py`), the AST formatter
+(`tests/cobol/unit/generators/test_formatter.py`), `lint --fix`
+(`tests/cobol/unit/analysis/test_lint_fixer.py`), and symbol renaming
+(`tests/cobol/unit/analysis/test_rename.py`).
 
 ## See also
 

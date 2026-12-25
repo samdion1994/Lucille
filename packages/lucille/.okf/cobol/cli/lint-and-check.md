@@ -131,6 +131,23 @@ program unit by default (`--program` narrows).
     Pre-commit hooks in `.pre-commit-hooks.yaml`: `cobol-lint` and
     `cobol-lint-changed`.
 
+  * `--fix` / `--dry-run`: runs `analysis.lint_fixer.fix_lint_report` on
+    single-file (`_apply_lint_fix_single`) and multi-file (`_lint_one_with_fix`)
+    runs. `--dry-run` requires `--fix` (exit 2 otherwise) and previews unified
+    diff + `fix` summary without modifying files. Without `--dry-run`, changed
+    files are written atomically via `lucille.core.atomic_write.write_text`
+    (preserving line endings) and re-linted so `--fail-on` reflects remaining
+    findings.
+
+## `rename` (`commands/rename.py`)
+
+`src/lucille/cobol/cli/commands/rename.py` (`_build_rename_parser`,
+`_cmd_rename`) backs `lu cobol rename FILE OLD NEW [--kind auto|data-item|paragraph|section|file] [--dry-run] [--in-place|-i] [--format diff|source|json]`
+over `analysis.rename.plan_rename` / `apply_rename` ([../analysis/xref.md#symbol-rename-analysisrenamepy](../analysis/xref.md#symbol-rename-analysisrenamepy)).
+Writes atomically via `lucille.core.atomic_write.write_text` when `--in-place`
+is set without `--dry-run`; exits 2 on invalid flags (`--in-place` with
+`--output`) or any refusal error (emitting JSON when `--format json`).
+
 ## `check` (`lu cobol check edits`)
 
 Post-edit safety net: finds broken references in touched files AND every

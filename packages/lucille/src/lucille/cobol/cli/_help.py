@@ -26,6 +26,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("batch", "parse many programs in parallel"),
             ("expand", "expand COPY statements (copybooks)"),
             ("preprocess", "fixed-format source to free-form text"),
+            ("format", "format COBOL source from its parsed AST"),
             ("tokenize", "the lexer's token stream"),
         ),
     ),
@@ -33,6 +34,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         "Lint and CI",
         (
             ("lint", "run every checker in one pass (text, json, sarif, github)"),
+            ("rename", "safely rename a data item, paragraph, section, or file"),
             ("scan", "run analyzers over a whole source tree, with a cache"),
             ("config", "show the effective lucille.toml and where it came from"),
         ),
@@ -59,6 +61,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("data-items", "byte offsets, lengths, REDEFINES, level-88s"),
             ("program-signature", "a program's calling interface"),
             ("xref", "cross-reference listing of every symbol"),
+            ("chunks", "structure-aware paragraph/section chunks with metadata"),
             ("business-rules", "decisions, validations and calculations"),
             ("lineage", "field-level data flow inside one program"),
             ("diff", "what changed in behavior between two versions"),

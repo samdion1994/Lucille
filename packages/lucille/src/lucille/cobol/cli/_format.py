@@ -22,13 +22,23 @@ from contextvars import ContextVar
 
 from ._help import Subparsers
 
-#: Subcommands with no format at all: ``preprocess`` prints COBOL source.
-NO_FORMAT = frozenset({"preprocess"})
+#: Subcommands with no format at all: ``preprocess`` and ``format`` print COBOL source.
+NO_FORMAT = frozenset({"preprocess", "format"})
 
 #: Subcommands whose output is source, records or an AST, which a text
 #: rendering would only make longer: ``--json`` but no ``text``.
 NO_TEXT = frozenset(
-    {"parse", "batch", "tokenize", "expand", "gen-data", "decode", "gen-fixtures"}
+    {
+        "parse",
+        "batch",
+        "tokenize",
+        "expand",
+        "gen-data",
+        "decode",
+        "gen-fixtures",
+        "chunks",
+        "rename",
+    }
 )
 
 #: Subcommands whose output defaults to text: a person reads them.
@@ -52,7 +62,14 @@ TEXT_DEFAULT = frozenset(
 #: text`` on a command with no text renderer of its own).
 GENERIC_TEXT: ContextVar[str | None] = ContextVar("generic_text", default=None)
 
+#: Whether ``--caveat-envelope`` was passed on this invocation, so JSON report
+#: output includes a structured ``caveat_envelope`` alongside ``caveats``.
+CAVEAT_ENVELOPE: ContextVar[bool] = ContextVar("caveat_envelope", default=False)
+
 _JSON_HELP = "Same as --format json"
+_CAVEAT_ENVELOPE_HELP = (
+    "Include a structured 'caveat_envelope' object alongside 'caveats' in JSON output"
+)
 
 
 def _format_action(parser: argparse.ArgumentParser) -> argparse.Action | None:
@@ -64,8 +81,8 @@ def _format_action(parser: argparse.ArgumentParser) -> argparse.Action | None:
 
 def install_format_flags(subparsers: Subparsers) -> None:
     """Give every subcommand ``--format`` (with ``json`` and ``text`` where
-    they apply) and ``--json``, recording on each whether its handler
-    renders text itself (``_native_text``)."""
+    they apply), ``--json``, and ``--caveat-envelope``, recording on each
+    whether its handler renders text itself (``_native_text``)."""
     for name, parser in subparsers.choices.items():
         if name in NO_FORMAT:
             continue
@@ -88,6 +105,12 @@ def install_format_flags(subparsers: Subparsers) -> None:
             if not native and name not in NO_TEXT:
                 action.choices = [*choices, "text"]
         parser.add_argument("--json", action="store_true", help=_JSON_HELP)
+        parser.add_argument(
+            "--caveat-envelope",
+            action="store_true",
+            default=False,
+            help=_CAVEAT_ENVELOPE_HELP,
+        )
         parser.set_defaults(_native_text=native, _format_dest=dest)
 
 
@@ -97,6 +120,7 @@ def resolve_format(args: argparse.Namespace, argv: list[str]) -> str | None:
     rendering when it applies. Returns an error message when ``--json``
     contradicts a ``--format`` typed with it, else None."""
     GENERIC_TEXT.set(None)
+    CAVEAT_ENVELOPE.set(bool(getattr(args, "caveat_envelope", False)))
     dest = getattr(args, "_format_dest", None)
     if dest is None:
         return None

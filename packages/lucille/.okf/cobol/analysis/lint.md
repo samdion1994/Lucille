@@ -333,6 +333,29 @@ mention the name, and `compiler_checks` treats unsizable items as having no
 length; all log at `DEBUG` with `exc_info=True` (enforced by
 `tools/silent_except_ratchet.py`).
 
+## Autofix (`analysis/lint_fixer.py`)
+
+Span-based deterministic autofixes (`SourceEdit`, `SkippedFinding`,
+`FixSummary`, `apply_edits(source, edits)`,
+`fix_lint_report(source, ast, report, *, rules=None, source_file=None, source_map=None, fixed_format=None)`).
+No `.analyze()` class is exposed. Fixed-format columns 1-6 and 73-80 are
+preserved verbatim, copybook-origin findings are skipped explicitly, and every
+unsafe or unsupported finding is recorded in `FixSummary.skipped` with its
+reason (`caveats` inherits `input_caveats(ast)`):
+
+* `FIXABLE_RULES`: `line-length` (trims trailing blanks past col 72 or past
+  col 80 when an id stamp fills 73-80; preserves cols 1-72 before `-`
+  continuation lines; skips non-blank overflow), `stop-run-in-subprogram`
+  (`STOP RUN` -> `GOBACK`; skips `RETURNING`/`GIVING` and multi-line pairs),
+  `evaluate-other` (inserts `WHEN OTHER CONTINUE` before matching
+  `END-EVALUATE` when fixed-format col 72 permits and `END-EVALUATE` begins
+  its line), `next-sentence` (`NEXT SENTENCE` -> `CONTINUE` inside explicit
+  `END-IF` scopes only), `self-assignment` (comments out standalone
+  single-target `MOVE X TO X` via col-7 `*` or free-format `*> `, skipping
+  sole nested-block statements and sentence-closing periods).
+
+Tests: `tests/cobol/unit/analysis/test_lint_fixer.py`.
+
 ## See also
 
 * [../analysis.md](../analysis.md) -- routing page, calling conventions, module map

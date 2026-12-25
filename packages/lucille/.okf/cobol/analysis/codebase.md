@@ -134,9 +134,41 @@ deduplicate rendered edges via `_rendered_copy_edges`.
   `_call_adjacency` / `_pop_cycle_component`. `CodebaseGraph.copy_sites` maps
   `file -> [(member, line)]` (not in `to_dict()`).
 
-Backs `codebase-graph` and `copybook-impact`. **Not joined to JCL** (JCL joins
-live in [lineage.md](lineage.md) and MCP `jobs_running`/`dataset_users`).
-Tests: `tests/cobol/unit/analysis/codebase/`.
+Backs `codebase-graph` and `copybook-impact`. Optional JCL attachment (`--jcl`,
+`--proc-path`) joins jobs, steps, and datasets into the same graph (below).
+Tests: `tests/cobol/unit/analysis/codebase/`,
+`tests/cobol/unit/analysis/test_codebase_jcl.py`.
+
+### JCL nodes in `CodebaseGraph` (`_codebase_jcl.py`)
+
+`analysis/_codebase_jcl.py` reads JCL strictly through `lucille.cobol.jcl`
+(never importing `lucille.jcl` directly, keeping `test_cross_language_imports.py`
+clean):
+
+* **Models:** `JobNode(job_name, path, steps, line)`, `StepNode(step_id, job_name,
+  step_name, path, program, programs, procedure, line)`, `DatasetNode(name,
+  is_temporary, readers, writers)`, `JclEdge(source, target, kind, ddname,
+  disposition, launcher)` (`JCL_EDGE_EXECUTES = "executes"`,
+  `JCL_EDGE_READS_DATASET = "reads_dataset"`,
+  `JCL_EDGE_WRITES_DATASET = "writes_dataset"`).
+* **`collect_jcl_graph(jcl_paths, *, proc_paths=())` -> `JclGraphData`:**
+  walks files and directories (`DEFAULT_JCL_EXTENSIONS`), parses via
+  `JclParser(proc_paths)`, classifies `DISP` (`NEW`/`MOD`/omitted ->
+  `writes_dataset`, `SHR`/`OLD` -> `reads_dataset`), extracts launched programs
+  via `JobStep.effective_programs()` (`IKJEFT01` `RUN PROGRAM`, `DFSRRC00`
+  `PARM`), skips expanded procedure invocation wrappers while retaining
+  unexpanded ones, and forwards parse errors / unresolved notes (including
+  missing paths). Unresolved `*.step.dd` refs do not create dataset nodes.
+* **Attachment & queries:** `CodebaseGraphBuilder(jcl_paths=..., proc_paths=...)`
+  attaches JCL in `assemble()`, or call `builder.attach_jcl(graph, jcl_paths,
+  proc_paths=...)` / `graph.attach_jcl(...)`. Query helpers:
+  `graph.jobs_running(program_id)` and `graph.steps_for_dataset(dataset)`.
+* **Serialization & rendering:** `CodebaseGraph.to_dict()` emits `jobs`,
+  `steps`, `datasets`, `jcl_edges`, and their summary counts **only** when JCL
+  is attached (preserving exact legacy keys otherwise). `to_dot()` /
+  `to_mermaid()` render job (`J_`), step (`S_`), and dataset (`D_`) shapes plus
+  `step`, `executes`, `reads_dataset`, and `writes_dataset` edges (declaring
+  JCL-executed external programs as external nodes).
 
 ### Parts kept between builds
 
@@ -206,7 +238,8 @@ jcl_files).analyze()` -> `UnusedCodeReport` (delegating to `_analyze_copybooks`,
 ## JCL
 
 DD -> dataset bindings are parsed by `lucille.jcl` via the `lucille.cobol.jcl`
-adapter (independent of the COBOL pipeline; see [../jcl.md](../jcl.md)).
+adapter (see [../jcl.md](../jcl.md)); `CodebaseGraph` attaches JCL job, step,
+and dataset nodes through `analysis/_codebase_jcl.py` (`--jcl`, `--proc-path`).
 
 ## Caveats
 

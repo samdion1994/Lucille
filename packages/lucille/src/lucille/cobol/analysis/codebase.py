@@ -77,7 +77,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -104,19 +104,36 @@ from ..preprocess.copy_statement_parser import extract_copy_statements
 from ..preprocess.copybook_expander import read_program_source
 from ..preprocess.models import CopybookSearchPath
 from ..preprocess.path_resolver import PathResolver, may_be_program
+from ._codebase_jcl import (
+    JCL_EDGE_EXECUTES,
+    JCL_EDGE_READS_DATASET,
+    JCL_EDGE_WRITES_DATASET,
+    DatasetNode,
+    JclEdge,
+    JobNode,
+    StepNode,
+    collect_jcl_graph,
+)
 from ._names import callee_names
 from .caveats import error_caveats, merge_caveats
 from .language_env_analyzer import function_references
 from .value_tracker import DynamicCallAnalyzer
 
 __all__ = [
+    "JCL_EDGE_EXECUTES",
+    "JCL_EDGE_READS_DATASET",
+    "JCL_EDGE_WRITES_DATASET",
     "CallEdge",
     "CodebaseGraph",
     "CodebaseGraphBuilder",
     "CopyEdge",
     "CopybookImpactAnalyzer",
+    "DatasetNode",
     "ImpactReport",
+    "JclEdge",
+    "JobNode",
     "ProgramNode",
+    "StepNode",
 ]
 
 #: Members the DB2 precompiler supplies itself. An ``EXEC SQL INCLUDE`` of one
@@ -489,6 +506,56 @@ class CodebaseGraph:
     #: statement written in it, in source order: where a change to a member
     #: lands in each program. Not part of :meth:`to_dict`.
     copy_sites: dict[str, list[tuple[str, int]]] = field(default_factory=dict)
+    jobs: list[JobNode] = field(default_factory=list)
+    steps: list[StepNode] = field(default_factory=list)
+    datasets: list[DatasetNode] = field(default_factory=list)
+    jcl_edges: list[JclEdge] = field(default_factory=list)
+
+    @property
+    def _has_jcl(self) -> bool:
+        return bool(
+            self.jobs
+            or self.steps
+            or self.datasets
+            or self.jcl_edges
+            or self.__dict__.get("_jcl_attached")
+        )
+
+    def attach_jcl(
+        self,
+        jcl_paths: Iterable[str | os.PathLike[str]],
+        *,
+        proc_paths: Sequence[str | os.PathLike[str]] = (),
+    ) -> CodebaseGraph:
+        """Parse JCL decks and attach job, step, and dataset nodes and edges."""
+        data = collect_jcl_graph(jcl_paths, proc_paths=proc_paths)
+        self.jobs = sorted([*self.jobs, *data.jobs], key=JobNode._sort_key)
+        self.steps = sorted([*self.steps, *data.steps], key=StepNode._sort_key)
+        self.datasets = _merge_datasets(self.datasets, data.datasets)
+        self.jcl_edges = sorted({*self.jcl_edges, *data.edges}, key=JclEdge._sort_key)
+        self.unresolved = sorted({*self.unresolved, *data.unresolved})
+        existing_errors = list(self.errors)
+        for err in data.errors:
+            if err not in existing_errors:
+                existing_errors.append(err)
+        self.errors = sorted(
+            existing_errors, key=lambda e: (str(e["path"]), str(e["error"]))
+        )
+        self.__dict__["_jcl_attached"] = True
+        return self
+
+    def jobs_running(self, program_id: str) -> list[str]:
+        """Sorted job names whose steps execute *program_id*."""
+        wanted = _normalize_program_name(program_id)
+        return sorted({step.job_name for step in self.steps if wanted in step.programs})
+
+    def steps_for_dataset(self, dataset: str) -> dict[str, list[str]]:
+        """``{"readers": [...], "writers": [...]}`` step ids for *dataset*."""
+        wanted = dataset.strip().upper()
+        for node in self.datasets:
+            if node.name == wanted:
+                return {"readers": list(node.readers), "writers": list(node.writers)}
+        return {"readers": [], "writers": []}
 
     # -- indexes ----------------------------------------------------------
 
@@ -700,7 +767,16 @@ class CodebaseGraph:
         """Serializable form. Byte-identical for the same input tree."""
         cycles = self.cycles()
         transitive = self._transitive_copies_by_program()
-        return {
+        summary: dict[str, Any] = {
+            "program_count": len(self.programs),
+            "call_edge_count": len(self.call_edges),
+            "copy_edge_count": len(self.copy_edges),
+            "member_count": len(self.members),
+            "cycle_count": len(cycles),
+            "unresolved_count": len(self.unresolved),
+            "error_count": len(self.errors),
+        }
+        payload: dict[str, Any] = {
             "programs": [
                 {
                     **p.to_dict(),
@@ -714,16 +790,18 @@ class CodebaseGraph:
             "unresolved": list(self.unresolved),
             "errors": [dict(e) for e in self.errors],
             "caveats": merge_caveats(self.unresolved, error_caveats(self.errors)),
-            "summary": {
-                "program_count": len(self.programs),
-                "call_edge_count": len(self.call_edges),
-                "copy_edge_count": len(self.copy_edges),
-                "member_count": len(self.members),
-                "cycle_count": len(cycles),
-                "unresolved_count": len(self.unresolved),
-                "error_count": len(self.errors),
-            },
+            "summary": summary,
         }
+        if self._has_jcl:
+            payload["jobs"] = [j.to_dict() for j in self.jobs]
+            payload["steps"] = [s.to_dict() for s in self.steps]
+            payload["datasets"] = [d.to_dict() for d in self.datasets]
+            payload["jcl_edges"] = [e.to_dict() for e in self.jcl_edges]
+            summary["job_count"] = len(self.jobs)
+            summary["step_count"] = len(self.steps)
+            summary["dataset_count"] = len(self.datasets)
+            summary["jcl_edge_count"] = len(self.jcl_edges)
+        return payload
 
     # -- rendering --------------------------------------------------------
 
@@ -731,8 +809,13 @@ class CodebaseGraph:
         """``(program ids, external callee ids, member names)``, each sorted."""
         program_ids = self.program_ids
         known = set(program_ids)
-        external = sorted({e.callee for e in self.call_edges if e.callee not in known})
-        return program_ids, external, self.members
+        external_set = {e.callee for e in self.call_edges if e.callee not in known}
+        external_set.update(
+            e.target
+            for e in self.jcl_edges
+            if e.kind == JCL_EDGE_EXECUTES and e.target not in known
+        )
+        return program_ids, sorted(external_set), self.members
 
     def _failed_ids(self) -> set[str]:
         return {p.program_id for p in self.programs if p.parse_failed}
@@ -750,6 +833,97 @@ class CodebaseGraph:
                 edges.append(edge)
         return edges
 
+    def _diagram_ids(
+        self, programs: list[str], external: list[str], members: list[str]
+    ) -> _NodeIds:
+        return _NodeIds.for_nodes(
+            programs,
+            external,
+            members,
+            jobs=sorted({j.job_name for j in self.jobs}),
+            steps=sorted({s.step_id for s in self.steps}),
+            datasets=sorted({d.name for d in self.datasets}),
+        )
+
+    def _append_jcl_mermaid(self, lines: list[str], ids: _NodeIds) -> None:
+        for job_name in sorted({j.job_name for j in self.jobs}):
+            lines.append(f'    {ids.job(job_name)}{{{{"{_mermaid_label(job_name)}"}}}}')
+        for step in self.steps:
+            lines.append(
+                f'    {ids.step(step.step_id)}("{_mermaid_label(step.step_id)}")'
+            )
+        for dataset in self.datasets:
+            lines.append(
+                f'    {ids.dataset(dataset.name)}[("{_mermaid_label(dataset.name)}")]'
+            )
+        seen_job_steps: set[tuple[str, str]] = set()
+        for step in self.steps:
+            pair = (step.job_name, step.step_id)
+            if pair not in seen_job_steps:
+                seen_job_steps.add(pair)
+                lines.append(
+                    f'    {ids.job(step.job_name)} -->|"step"| {ids.step(step.step_id)}'
+                )
+        for edge in self.jcl_edges:
+            label = _mermaid_label(_jcl_edge_label(edge))
+            if edge.kind == JCL_EDGE_EXECUTES:
+                lines.append(
+                    f'    {ids.step(edge.source)} -->|"{label}"| {ids.program(edge.target)}'
+                )
+            elif edge.kind == JCL_EDGE_READS_DATASET:
+                lines.append(
+                    f'    {ids.step(edge.source)} -.->|"{label}"| {ids.dataset(edge.target)}'
+                )
+            else:
+                lines.append(
+                    f'    {ids.step(edge.source)} -->|"{label}"| {ids.dataset(edge.target)}'
+                )
+
+    def _append_jcl_dot_nodes(self, lines: list[str], ids: _NodeIds) -> None:
+        for job_name in sorted({j.job_name for j in self.jobs}):
+            lines.append(
+                f"    {ids.job(job_name)} [label={_dot_str(job_name)},"
+                ' shape=folder, fillcolor="#d1e7dd", fontcolor="#000000"];'
+            )
+        for step in self.steps:
+            lines.append(
+                f"    {ids.step(step.step_id)} [label={_dot_str(step.step_id)},"
+                ' shape=box, style="filled,rounded", fillcolor="#e2d9f3",'
+                ' fontcolor="#000000"];'
+            )
+        for dataset in self.datasets:
+            lines.append(
+                f"    {ids.dataset(dataset.name)} [label={_dot_str(dataset.name)},"
+                ' shape=cylinder, fillcolor="#fce8d5", fontcolor="#000000"];'
+            )
+
+    def _append_jcl_dot_edges(self, lines: list[str], ids: _NodeIds) -> None:
+        seen_job_steps: set[tuple[str, str]] = set()
+        for step in self.steps:
+            pair = (step.job_name, step.step_id)
+            if pair not in seen_job_steps:
+                seen_job_steps.add(pair)
+                lines.append(
+                    f'    {ids.job(step.job_name)} -> {ids.step(step.step_id)} [label="step"];'
+                )
+        for edge in self.jcl_edges:
+            label = _dot_str(_jcl_edge_label(edge))
+            if edge.kind == JCL_EDGE_EXECUTES:
+                lines.append(
+                    f"    {ids.step(edge.source)} -> {ids.program(edge.target)}"
+                    f" [label={label}];"
+                )
+            elif edge.kind == JCL_EDGE_READS_DATASET:
+                lines.append(
+                    f"    {ids.step(edge.source)} -> {ids.dataset(edge.target)}"
+                    f" [label={label}, style=dashed];"
+                )
+            else:
+                lines.append(
+                    f"    {ids.step(edge.source)} -> {ids.dataset(edge.target)}"
+                    f" [label={label}];"
+                )
+
     def to_mermaid(self) -> str:
         """Render the graph as a Mermaid ``flowchart LR``.
 
@@ -759,7 +933,7 @@ class CodebaseGraph:
         """
         programs, external, members = self._render_nodes()
         failed = self._failed_ids()
-        ids = _NodeIds.for_nodes(programs, external, members)
+        ids = self._diagram_ids(programs, external, members)
 
         lines: list[str] = ["flowchart LR"]
         for pid in programs:
@@ -790,6 +964,9 @@ class CodebaseGraph:
             label = _mermaid_label("COPY (nested)" if copy_edge.nested else "COPY")
             lines.append(f'    {source} -.->|"{label}"| {ids.member(copy_edge.member)}')
 
+        if self.jobs or self.steps or self.datasets or self.jcl_edges:
+            self._append_jcl_mermaid(lines, ids)
+
         if len(lines) == 1:
             lines.append('    EMPTY["No programs found"]')
         return "\n".join(lines)
@@ -802,7 +979,7 @@ class CodebaseGraph:
         """
         programs, external, members = self._render_nodes()
         failed = self._failed_ids()
-        ids = _NodeIds.for_nodes(programs, external, members)
+        ids = self._diagram_ids(programs, external, members)
 
         lines: list[str] = ["digraph codebase {"]
         lines.append("    rankdir=LR;")
@@ -832,8 +1009,10 @@ class CodebaseGraph:
                 f"    {ids.member(member)} [label={_dot_str(member)},"
                 ' shape=note, fillcolor="#fff3cd", fontcolor="#000000"];'
             )
+        if self.jobs or self.steps or self.datasets:
+            self._append_jcl_dot_nodes(lines, ids)
 
-        if programs or external or members:
+        if programs or external or members or self.jobs or self.steps or self.datasets:
             lines.append("")
         else:
             lines.append('    EMPTY [label="No programs found"];')
@@ -857,6 +1036,8 @@ class CodebaseGraph:
                 f"    {source} -> {ids.member(copy_edge.member)}"
                 f" [label={_dot_str(label)}, style=dashed];"
             )
+        if self.steps or self.jcl_edges:
+            self._append_jcl_dot_edges(lines, ids)
 
         lines.append("}")
         return "\n".join(lines)
@@ -865,6 +1046,32 @@ class CodebaseGraph:
 # ---------------------------------------------------------------------------
 # Rendering helpers (same conventions as generators/flowchart.py)
 # ---------------------------------------------------------------------------
+
+
+def _merge_datasets(
+    existing: Sequence[DatasetNode], incoming: Sequence[DatasetNode]
+) -> list[DatasetNode]:
+    """Merge two lists of :class:`DatasetNode` by name, sorted."""
+    readers: dict[str, set[str]] = {}
+    writers: dict[str, set[str]] = {}
+    for node in [*existing, *incoming]:
+        readers.setdefault(node.name, set()).update(node.readers)
+        writers.setdefault(node.name, set()).update(node.writers)
+    return [
+        DatasetNode(
+            name=name,
+            is_temporary=name.startswith("&&"),
+            readers=sorted(readers.get(name, ())),
+            writers=sorted(writers.get(name, ())),
+        )
+        for name in sorted(set(readers) | set(writers))
+    ]
+
+
+def _jcl_edge_label(edge: JclEdge) -> str:
+    if edge.kind == JCL_EDGE_EXECUTES:
+        return f"{edge.kind} ({edge.launcher})" if edge.launcher else edge.kind
+    return f"{edge.kind} ({edge.ddname})" if edge.ddname else edge.kind
 
 
 def _sanitize_id(name: str) -> str:
@@ -898,7 +1105,14 @@ class _NodeIds:
 
     @classmethod
     def for_nodes(
-        cls, programs: list[str], external: list[str], members: list[str]
+        cls,
+        programs: list[str],
+        external: list[str],
+        members: list[str],
+        *,
+        jobs: Sequence[str] = (),
+        steps: Sequence[str] = (),
+        datasets: Sequence[str] = (),
     ) -> _NodeIds:
         """Pre-allocated in declaration order: known programs keep the
         plain id over an external callee or a member of a colliding name."""
@@ -907,6 +1121,12 @@ class _NodeIds:
             ids.program(pid)
         for member in members:
             ids.member(member)
+        for job_name in jobs:
+            ids.job(job_name)
+        for step_id in steps:
+            ids.step(step_id)
+        for dataset_name in datasets:
+            ids.dataset(dataset_name)
         return ids
 
     def program(self, name: str) -> str:
@@ -914,6 +1134,15 @@ class _NodeIds:
 
     def member(self, name: str) -> str:
         return self._get("C_", name)
+
+    def job(self, name: str) -> str:
+        return self._get("J_", name)
+
+    def step(self, name: str) -> str:
+        return self._get("S_", name)
+
+    def dataset(self, name: str) -> str:
+        return self._get("D_", name)
 
     def _get(self, prefix: str, name: str) -> str:
         key = (prefix, name)
@@ -1058,6 +1287,8 @@ class CodebaseGraphBuilder:
         encoding: str | None = None,
         debug_lines: bool = False,
         cache_dir: str | None = None,
+        jcl_paths: Sequence[str | os.PathLike[str]] | None = None,
+        proc_paths: Sequence[str | os.PathLike[str]] | None = None,
     ) -> None:
         self.copybook_paths: list[str] = with_system_copybooks(
             list(copybook_paths or [])
@@ -1067,6 +1298,8 @@ class CodebaseGraphBuilder:
         self.workers = workers
         self.chunk_size = max(1, chunk_size)
         self.encoding = encoding
+        self.jcl_paths: list[str] = [str(p) for p in (jcl_paths or ())]
+        self.proc_paths: list[str] = [str(p) for p in (proc_paths or ())]
         self._resolver: PathResolver | None = None
         if self.copybook_paths:
             self._resolver = PathResolver(
@@ -1293,7 +1526,7 @@ class CodebaseGraphBuilder:
             node.calls = sorted(set(node.calls))
             node.copies = sorted(set(node.copies))
 
-        return CodebaseGraph(
+        graph = CodebaseGraph(
             programs=sorted(nodes, key=lambda n: (n.program_id, n.path)),
             call_edges=sorted(set(call_edges), key=CallEdge._sort_key),
             copy_edges=sorted(set(copy_edges), key=CopyEdge._sort_key),
@@ -1301,6 +1534,19 @@ class CodebaseGraphBuilder:
             errors=sorted(errors, key=lambda e: (str(e["path"]), str(e["error"]))),
             copy_sites=copy_sites,
         )
+        if self.jcl_paths:
+            self.attach_jcl(graph, self.jcl_paths, proc_paths=self.proc_paths)
+        return graph
+
+    def attach_jcl(
+        self,
+        graph: CodebaseGraph,
+        jcl_paths: Iterable[str | os.PathLike[str]],
+        *,
+        proc_paths: Sequence[str | os.PathLike[str]] = (),
+    ) -> CodebaseGraph:
+        """Parse *jcl_paths* and attach job/step/dataset nodes and edges to *graph*."""
+        return graph.attach_jcl(jcl_paths, proc_paths=proc_paths or self.proc_paths)
 
     @staticmethod
     def _resolve_entry_names(

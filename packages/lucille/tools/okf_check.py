@@ -753,9 +753,10 @@ SHARED_CLI_FLAGS = {
     "--profile-top-n",
     "--profile-output",
     "--strict-copybooks",
-    # cli/_format.py gives every subcommand both (legend "Output format").
+    # cli/_format.py gives every subcommand these (legend "Output format").
     "--format",
     "--json",
+    "--caveat-envelope",
 }
 CLI_TABLE_HEADING = "## Subcommand reference"
 

@@ -304,6 +304,56 @@ def _build_diff_parser(subparsers: Subparsers) -> None:
         "pair is reported as a rename rather than a removal plus an addition "
         "(default: 0.8; 1.0 accepts only identical bodies)",
     )
+    p.add_argument(
+        "--expect",
+        action="append",
+        default=[],
+        metavar="SCOPE",
+        help="Expected change scope: paragraph:NAME, data:NAME, file:NAME, or "
+        "bare NAME (repeatable; exits 1 on out-of-scope changes)",
+    )
+    p.add_argument(
+        "--expect-paragraph",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="Paragraph or section name allowed to change (repeatable)",
+    )
+    p.add_argument(
+        "--expect-data",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="Data item name (bare or qualified) allowed to change (repeatable)",
+    )
+    p.add_argument(
+        "--expect-file",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="File (SELECT/FD) name allowed to change (repeatable)",
+    )
+    p.add_argument(
+        "--allow-add",
+        action="store_true",
+        help="Allow structural additions (new paragraphs, data items, files) "
+        "when checking --expect",
+    )
+    p.add_argument(
+        "--allow-remove",
+        action="store_true",
+        help="Allow structural removals when checking --expect",
+    )
+    p.add_argument(
+        "--allow-reorder",
+        action="store_true",
+        help="Allow paragraph, section, or data-item reorderings when checking --expect",
+    )
+    p.add_argument(
+        "--fail-on-caveats",
+        action="store_true",
+        help="Exit 1 if the diff report has any caveats",
+    )
     _add_compact_arg(p)
     _add_source_format_args(p)
     _add_dialect_arg(p)
@@ -312,6 +362,44 @@ def _build_diff_parser(subparsers: Subparsers) -> None:
     _add_define_args(p)
     _add_output_arg(p)
     p.set_defaults(func=_cmd_diff)
+
+
+def _build_diff_expectation(args: argparse.Namespace) -> Any | None:
+    """Return a ``DiffExpectation`` when any ``--expect`` guardrail flag is set."""
+    expect = list(getattr(args, "expect", None) or [])
+    paragraphs = list(getattr(args, "expect_paragraph", None) or [])
+    data_items = list(getattr(args, "expect_data", None) or [])
+    files = list(getattr(args, "expect_file", None) or [])
+    allow_add = bool(getattr(args, "allow_add", False))
+    allow_remove = bool(getattr(args, "allow_remove", False))
+    allow_reorder = bool(getattr(args, "allow_reorder", False))
+    fail_on_caveats = bool(getattr(args, "fail_on_caveats", False))
+    if not (
+        expect
+        or paragraphs
+        or data_items
+        or files
+        or allow_add
+        or allow_remove
+        or allow_reorder
+        or fail_on_caveats
+    ):
+        return None
+    from ...analysis.diff_expect import expectation_from_cli
+
+    try:
+        return expectation_from_cli(
+            expect=expect,
+            expect_paragraphs=paragraphs,
+            expect_data=data_items,
+            expect_files=files,
+            allow_add=allow_add,
+            allow_remove=allow_remove,
+            allow_reorder=allow_reorder,
+            fail_on_caveats=fail_on_caveats,
+        )
+    except ValueError as exc:
+        _fail(str(exc))
 
 
 def _stamp_diff_origin(
@@ -342,6 +430,7 @@ def _cmd_diff(args: argparse.Namespace) -> None:
     diff meaningless.
     """
     from ...analysis.ast_diff import ProgramDiffer
+    from ...analysis.caveats import merge_caveats
 
     if not 0.0 <= args.rename_threshold <= 1.0:
         print(
@@ -350,6 +439,8 @@ def _cmd_diff(args: argparse.Namespace) -> None:
             file=sys.stderr,
         )
         sys.exit(2)
+
+    expectation = _build_diff_expectation(args)
 
     old_args = argparse.Namespace(**{**vars(args), "file": args.old})
     new_args = argparse.Namespace(**{**vars(args), "file": args.new})
@@ -360,27 +451,36 @@ def _cmd_diff(args: argparse.Namespace) -> None:
         old_ast, new_ast
     )
 
-    from ...analysis.caveats import merge_caveats
-
     # What each side's parse lost, which the differ cannot see.
     report.caveats = merge_caveats(
         report.caveats,
         [f"old: {c}" for c in getattr(old_args, "_parse_caveats", None) or []],
         [f"new: {c}" for c in getattr(new_args, "_parse_caveats", None) or []],
     )
-    if args.output_format == "text":
-        _text_out(report.to_text(), getattr(args, "output", None))
-        return
 
-    data = report.to_dict()
-    for change in data.get("changes", []):
-        _stamp_diff_origin(change, "old", old_args)
-        _stamp_diff_origin(change, "new", new_args)
-    _json_out(
-        {"old_file": args.old, "new_file": args.new, **data},
-        args.compact,
-        getattr(args, "output", None),
-    )
+    expect_report = None
+    if expectation is not None:
+        from ...analysis.diff_expect import check_diff_expectations
+
+        expect_report = check_diff_expectations(report, expectation)
+
+    if args.output_format == "text":
+        text = report.to_text()
+        if expect_report is not None:
+            text = f"{text}\n\n{expect_report.to_text()}"
+        _text_out(text, getattr(args, "output", None))
+    else:
+        data = report.to_dict()
+        for change in data.get("changes", []):
+            _stamp_diff_origin(change, "old", old_args)
+            _stamp_diff_origin(change, "new", new_args)
+        payload: dict[str, Any] = {"old_file": args.old, "new_file": args.new, **data}
+        if expect_report is not None:
+            payload["expectation"] = expect_report.to_dict()
+        _json_out(payload, args.compact, getattr(args, "output", None))
+
+    if expect_report is not None and not expect_report.passed:
+        sys.exit(FINDINGS)
 
 
 # -- Subcommand: codebase-graph -----------------------------------------------
@@ -426,6 +526,22 @@ def _build_codebase_graph_parser(subparsers: Subparsers) -> None:
         default=None,
         metavar="N",
         help="Worker processes for the batch parse (default: chosen by size)",
+    )
+    p.add_argument(
+        "--jcl",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="JCL file or directory to attach job, step, and dataset nodes "
+        "and executes/reads_dataset/writes_dataset edges (repeatable)",
+    )
+    p.add_argument(
+        "--proc-path",
+        action="append",
+        default=[],
+        metavar="DIR",
+        help="Directory searched for cataloged JCL procedures and INCLUDE "
+        "members when --jcl is used (repeatable)",
     )
     _add_compact_arg(p)
     _add_copybook_args(p)
@@ -575,6 +691,8 @@ def _build_graph(args: argparse.Namespace) -> Any:
         workers=args.workers,
         debug_lines=bool(getattr(args, "debug_lines", False)),
         cache_dir=_cache_dir(args),
+        jcl_paths=list(getattr(args, "jcl", None) or []),
+        proc_paths=list(getattr(args, "proc_path", None) or []),
     )
 
     directories = [p for p in args.paths if os.path.isdir(p)]

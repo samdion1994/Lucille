@@ -74,6 +74,7 @@ class TestEveryCommandIsCovered:
         assert READ_COMMANDS <= set(COMMANDS)
         assert "scan" not in READ_COMMANDS and "jcl lint" in READ_COMMANDS
         assert "mock improve" in COMMANDS and "mock improve" not in READ_COMMANDS
+        assert {"cobol chunks", "cobol format", "cobol rename"} <= READ_COMMANDS
 
     def test_each_preferred_tool_exists(self) -> None:
         mock_tools = {n for n in vars(MockyTools) if not n.startswith("_")}
@@ -164,6 +165,14 @@ class TestRunCommand:
             (["cobol", "lint", "A.cbl", "--output", "x.json"], "writes a file"),
             (["cobol", "lint", "A.cbl", "--out=x.json"], "writes a file"),
             (["cobol", "lint", "A.cbl", "--write-baseline", "b"], "writes a file"),
+            (["cobol", "lint", "A.cbl", "--fix"], "writes a file"),
+            (["cobol", "format", "A.cbl", "--in-place"], "writes a file"),
+            (["cobol", "format", "A.cbl", "-i"], "writes a file"),
+            (
+                ["cobol", "rename", "A.cbl", "WS-A", "WS-B", "--in-place"],
+                "writes a file",
+            ),
+            (["cobol", "rename", "A.cbl", "WS-A", "WS-B", "-i"], "writes a file"),
             (["jcl", "lint", "J.jcl", "-ox.json"], "writes a file"),
             (["jcl", "lint", "J.jcl", "-o", "x.json"], "writes a file"),
             # argparse abbreviations, however short.

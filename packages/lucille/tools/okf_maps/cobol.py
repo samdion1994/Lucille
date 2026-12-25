@@ -340,6 +340,7 @@ OKF_MAP = [
     ("src/lucille/cobol/analysis/context.py", [".okf/cobol/analysis.md"]),
     ("src/lucille/cobol/analysis/protocol.py", [".okf/cobol/analysis.md"]),
     ("src/lucille/cobol/analysis/caveats.py", [".okf/cobol/analysis.md"]),
+    ("src/lucille/cobol/analysis/chunks.py", [".okf/cobol/analysis.md"]),
     ("src/lucille/cobol/analysis/program_flow/", [".okf/cobol/analysis/flow.md"]),
     ("src/lucille/cobol/analysis/_procedures.py", [".okf/cobol/analysis/flow.md"]),
     ("src/lucille/cobol/analysis/_abend.py", [".okf/cobol/analysis/flow.md"]),
@@ -370,6 +371,7 @@ OKF_MAP = [
     ),
     ("src/lucille/cobol/analysis/_names.py", [".okf/cobol/analysis/data-use.md"]),
     ("src/lucille/cobol/analysis/xref.py", [".okf/cobol/analysis/xref.md"]),
+    ("src/lucille/cobol/analysis/rename.py", [".okf/cobol/analysis/xref.md"]),
     (
         "src/lucille/cobol/analysis/move_type_checker.py",
         [".okf/cobol/analysis/move-linkage.md"],
@@ -418,10 +420,15 @@ OKF_MAP = [
         [".okf/cobol/analysis/sql-cics-ims.md"],
     ),
     (
+        "src/lucille/cobol/analysis/ims_dbd_check.py",
+        [".okf/cobol/analysis/sql-cics-ims.md"],
+    ),
+    (
         "src/lucille/cobol/analysis/language_env_analyzer.py",
         [".okf/cobol/analysis/language-env.md"],
     ),
     ("src/lucille/cobol/analysis/lint.py", [".okf/cobol/analysis/lint.md"]),
+    ("src/lucille/cobol/analysis/lint_fixer.py", [".okf/cobol/analysis/lint.md"]),
     ("src/lucille/cobol/analysis/pii.py", [".okf/cobol/analysis/lint.md"]),
     ("src/lucille/cobol/analysis/bug_patterns.py", [".okf/cobol/analysis/lint.md"]),
     ("src/lucille/cobol/analysis/compiler_checks.py", [".okf/cobol/analysis/lint.md"]),
@@ -449,6 +456,10 @@ OKF_MAP = [
     ),
     ("src/lucille/cobol/analysis/codebase.py", [".okf/cobol/analysis/codebase.md"]),
     (
+        "src/lucille/cobol/analysis/_codebase_jcl.py",
+        [".okf/cobol/analysis/codebase.md"],
+    ),
+    (
         "src/lucille/cobol/analysis/reference_check.py",
         [".okf/cobol/analysis/codebase.md"],
     ),
@@ -467,6 +478,10 @@ OKF_MAP = [
     ),
     (
         "src/lucille/cobol/analysis/ast_diff.py",
+        [".okf/cobol/analysis/interfaces-diff.md"],
+    ),
+    (
+        "src/lucille/cobol/analysis/diff_expect.py",
         [".okf/cobol/analysis/interfaces-diff.md"],
     ),
     (
@@ -492,6 +507,9 @@ OKF_MAP = [
     ("src/lucille/cobol/analysis/domains.py", [".okf/cobol/analysis/domains.md"]),
     ("src/lucille/cobol/analysis/const_fold.py", [".okf/cobol/analysis/const-fold.md"]),
     ("src/lucille/cobol/generators/__init__.py", [".okf/cobol/generators.md"]),
+    ("src/lucille/cobol/generators/formatter.py", [".okf/cobol/generators.md"]),
+    ("src/lucille/cobol/generators/_format_data.py", [".okf/cobol/generators.md"]),
+    ("src/lucille/cobol/generators/_format_stmts.py", [".okf/cobol/generators.md"]),
     (
         "src/lucille/cobol/generators/flowchart.py",
         [".okf/cobol/generators/flowchart.md"],
@@ -619,11 +637,19 @@ OKF_MAP = [
         [".okf/cobol/cli/parsing-and-data.md"],
     ),
     (
+        "src/lucille/cobol/cli/commands/format.py",
+        [".okf/cobol/cli/parsing-and-data.md"],
+    ),
+    (
         "src/lucille/cobol/cli/commands/data.py",
         [".okf/cobol/cli/parsing-and-data.md", ".okf/cobol/generators/fixtures.md"],
     ),
     (
         "src/lucille/cobol/cli/commands/lint.py",
+        [".okf/cobol/cli/lint-and-check.md"],
+    ),
+    (
+        "src/lucille/cobol/cli/commands/rename.py",
         [".okf/cobol/cli/lint-and-check.md"],
     ),
     (
@@ -633,6 +659,10 @@ OKF_MAP = [
     (
         "src/lucille/cobol/cli/commands/analyze.py",
         [".okf/cobol/cli/analysis-commands.md", ".okf/cobol/analysis/data-use.md"],
+    ),
+    (
+        "src/lucille/cobol/cli/commands/chunks.py",
+        [".okf/cobol/cli/analysis-commands.md"],
     ),
     (
         "src/lucille/cobol/cli/commands/definition_members.py",

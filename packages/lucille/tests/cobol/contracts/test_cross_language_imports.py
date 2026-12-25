@@ -36,7 +36,9 @@ ALLOWED: dict[str, str] = {
     "broke (lucille.jcl.api.get_profile)",
     "analysis/dclgen_check.py": "DCLGEN copybooks against the DB2 DDL (lucille.defs)",
     "analysis/ims_psb_check.py": "DL/I calls against the PSB (lucille.defs)",
-    "cli/commands/definition_members.py": "the --ddl / --psb loaders of "
+    "analysis/ims_dbd_check.py": "DL/I calls and qualified SSAs against IMS DBDs "
+    "(lucille.defs)",
+    "cli/commands/definition_members.py": "the --ddl / --psb / --dbd loaders of "
     "check dclgen and analyze ims-dli (lucille.defs)",
 }
 

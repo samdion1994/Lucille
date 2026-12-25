@@ -123,8 +123,11 @@ CASES: dict[str, Case] = {
     "cobol parse": Case((W,), 0, '"node_type": "Program"'),
     "cobol preprocess": Case((W,), 0, "PROGRAM-ID. WRITER."),
     "cobol tokenize": Case((W,), 0, '"tokens"'),
+    "cobol format": Case((W,), 0, "PROGRAM-ID. WRITER."),
     "cobol lint": Case((W,), 0, PROGRAM_WRITER),
+    "cobol rename": Case((W, "WS-FEE", "WS-CHARGE", "--dry-run"), 0, "WS-CHARGE"),
     "cobol deps": Case((W,), 0, '"SUBPGM"'),
+    "cobol chunks": Case((W,), 0, '"chunks"'),
     "cobol analyze": Case((W,), 0, '"grade": "A"'),
     "cobol analyze dead-code": Case((W,), 0, '"dead_procedures": 0'),
     "cobol analyze unused-variables": Case(
@@ -1098,3 +1101,209 @@ def test_testdata_ai_end_to_end(
     doc2 = json.loads(stdout2)
     assert doc2["ai"]["cached"] >= 1
     assert len(call_log.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_bench_eval_end_to_end(
+    ws: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    dataset_path = tmp_path / "eval_dataset.json"
+    code_gen = main(
+        [
+            "bench",
+            "eval",
+            "generate",
+            str(ws / "lin"),
+            "--limit",
+            "6",
+            "-o",
+            str(dataset_path),
+        ]
+    )
+    out_gen, err_gen = capsys.readouterr()
+    assert code_gen == 0, out_gen + err_gen
+    dataset = json.loads(dataset_path.read_text(encoding="utf-8"))
+    assert dataset["items"]
+
+    predictions_path = tmp_path / "predictions.json"
+    predictions = [
+        {"id": item["id"], "prediction": item["expected"]} for item in dataset["items"]
+    ]
+    predictions_path.write_text(json.dumps(predictions), encoding="utf-8")
+
+    code_score = main(
+        [
+            "bench",
+            "eval",
+            "score",
+            str(dataset_path),
+            str(predictions_path),
+            "--format",
+            "json",
+        ]
+    )
+    out_score, err_score = capsys.readouterr()
+    assert code_score == 0, out_score + err_score
+    scored = json.loads(out_score)
+    assert scored["summary"]["total_items"] == len(dataset["items"])
+    assert scored["summary"]["exact_match_rate"] == 1.0
+
+
+def test_ims_dli_dbd_end_to_end(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    dbd = tmp_path / "CUSTDBD.dbd"
+    dbd.write_text(
+        "         DBD   NAME=CUSTDBD,ACCESS=HDAM\n"
+        "         SEGM  NAME=CUSTSEG,BYTES=80\n"
+        "         FIELD NAME=(CUSTKEY,SEQ,U),BYTES=8,START=1,TYPE=C\n"
+        "         DBDGEN\n"
+        "         FINISH\n"
+        "         END\n",
+        encoding="utf-8",
+    )
+    prog = tmp_path / "CUSTIMS.cbl"
+    prog.write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. CUSTIMS.\n"
+        "       DATA DIVISION.\n"
+        "       WORKING-STORAGE SECTION.\n"
+        "       01 WS-FUNC    PIC X(4) VALUE 'GU  '.\n"
+        "       01 WS-IOAREA  PIC X(80).\n"
+        "       01 WS-SSA.\n"
+        "          05 FILLER  PIC X(19) VALUE 'CUSTSEG (CUSTKEY  ='.\n"
+        "          05 WS-KEY  PIC X(8)  VALUE '12345678'.\n"
+        "          05 FILLER  PIC X(1)  VALUE ')'.\n"
+        "       LINKAGE SECTION.\n"
+        "       01 CUST-PCB   PIC X(100).\n"
+        "       PROCEDURE DIVISION USING CUST-PCB.\n"
+        "       MAIN-PARA.\n"
+        "           CALL 'CBLTDLI' USING WS-FUNC CUST-PCB WS-IOAREA WS-SSA.\n"
+        "           GOBACK.\n",
+        encoding="utf-8",
+    )
+    code = main(
+        [
+            "cobol",
+            "analyze",
+            "ims-dli",
+            str(prog),
+            "--dbd",
+            str(dbd),
+        ]
+    )
+    out, err = capsys.readouterr()
+    assert code == 0, out + err
+    doc = json.loads(out)
+    assert doc["is_ims_program"] is True
+    assert "dbd" in doc
+    assert doc["dbd"]["qualifications"]
+    assert doc["dbd"]["qualifications"][0]["field"] == "CUSTKEY"
+    assert doc["dbd"]["qualifications"][0]["is_key_field"] is True
+
+
+def test_codebase_graph_jcl_end_to_end(
+    ws: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    lin = str(ws / "lin")
+    code = main(["cobol", "analyze", "codebase-graph", lin, "--jcl", lin])
+    out, err = capsys.readouterr()
+    assert code == 0, out + err
+    doc = json.loads(out)
+    assert doc["jobs"]
+    assert doc["steps"]
+    assert doc["datasets"]
+    assert doc["jcl_edges"]
+
+
+def test_diff_expect_end_to_end(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    base = (
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. TAXPGM.\n"
+        "       DATA DIVISION.\n"
+        "       WORKING-STORAGE SECTION.\n"
+        "       01 WS-AMT PIC 9(4) VALUE 10.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       CALC-PARA.\n"
+        "           ADD 1 TO WS-AMT.\n"
+        "       DONE-PARA.\n"
+        "           GOBACK.\n"
+    )
+    old_file = tmp_path / "old.cbl"
+    new_file = tmp_path / "new.cbl"
+    old_file.write_text(base, encoding="utf-8")
+    new_file.write_text(
+        base.replace("ADD 1 TO WS-AMT.", "ADD 2 TO WS-AMT."), encoding="utf-8"
+    )
+
+    code_ok = main(
+        [
+            "cobol",
+            "analyze",
+            "diff",
+            str(old_file),
+            str(new_file),
+            "--expect-paragraph",
+            "CALC-PARA",
+        ]
+    )
+    out_ok, err_ok = capsys.readouterr()
+    assert code_ok == 0, out_ok + err_ok
+    assert json.loads(out_ok)["expectation"]["passed"] is True
+
+    code_fail = main(
+        [
+            "cobol",
+            "analyze",
+            "diff",
+            str(old_file),
+            str(new_file),
+            "--expect-paragraph",
+            "DONE-PARA",
+        ]
+    )
+    out_fail, err_fail = capsys.readouterr()
+    assert code_fail == 1, out_fail + err_fail
+    assert json.loads(out_fail)["expectation"]["passed"] is False
+
+
+def test_lint_fix_dry_run_end_to_end(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    src = tmp_path / "SUBPGM.cbl"
+    original = (
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. SUBPGM.\n"
+        "       DATA DIVISION.\n"
+        "       LINKAGE SECTION.\n"
+        "       01 LK-VAL PIC X(4).\n"
+        "       PROCEDURE DIVISION USING LK-VAL.\n"
+        "       MAIN-PARA.\n"
+        "           STOP RUN.\n"
+    )
+    src.write_text(original, encoding="utf-8")
+    code = main(
+        [
+            "cobol",
+            "lint",
+            str(src),
+            "--fix",
+            "--dry-run",
+            "--format",
+            "json",
+        ]
+    )
+    out, err = capsys.readouterr()
+    assert code == 0, out + err
+    doc = json.loads(out)
+    assert doc["fix"]["dry_run"] is True
+    assert doc["fix"]["applied_count"] >= 1
+    # Dry run must leave disk byte-identical.
+    assert src.read_text(encoding="utf-8") == original

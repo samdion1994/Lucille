@@ -22,6 +22,7 @@ class DialectType(Enum):
     IBM_ENTERPRISE = "ibm_enterprise"  # Primary dialect (priority)
     ANSI_COBOL = "ansi_cobol"
     MICRO_FOCUS = "micro_focus"
+    GNU_COBOL = "gnu_cobol"
 
 
 __all__ = [

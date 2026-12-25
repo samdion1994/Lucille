@@ -10,7 +10,14 @@ Sizes: **S** = days, **M** = one to two weeks, **L** = multi-week initiative
 (would want its own `docs/cobol/plans/` design doc, following the
 `program-data-generation-*` precedent).
 
-## 1. Finish the advertised dialect abstraction (S/M)
+## 1. Finish the advertised dialect abstraction (S/M) — SHIPPED
+
+> **Shipped** as `dialects/base.py` (`CobolDialect`, `DialectDiagnostic`,
+> `get_dialect`), `dialects/ansi_cobol.py` (`AnsiCobolDialect`),
+> `dialects/gnu_cobol.py` (`GnuCobolDialect`, plus `DialectType.GNU_COBOL`),
+> `dialects/micro_focus.py` (`MicroFocusDialect`), and `IBMEnterpriseDialect`
+> wired into `CobolLexer`, `CobolParser`, `--dialect`, and `lucille.toml`. See
+> `.okf/cobol/dialects.md`.
 
 `src/lucille/cobol/dialects/__init__.py` already documents "IBM Enterprise COBOL,
 ANSI COBOL standards, Micro Focus COBOL, and GnuCOBOL extensions," but
@@ -61,7 +68,12 @@ calls program B" / "program A copies X.CPY" as a graph (DOT/Mermaid, reusing
 COBOL modernization engagement asks: *what depends on what*. This is the
 natural foundation for change-impact analysis (idea 8 below).
 
-## 4. AST-based COBOL pretty-printer / formatter (M/L)
+## 4. AST-based COBOL pretty-printer / formatter (M/L) — SHIPPED
+
+> **Shipped** as `generators/formatter.py` (`CobolFormatter`, `FormatOptions`,
+> `format_program`) behind `lu cobol format` (`fixed` and `free` layouts,
+> `--check`, `--diff`, `--in-place`), round-trip verified with `ProgramDiffer`.
+> See `.okf/cobol/generators.md`.
 
 There's no round-trip from `CobolProgram` back to normalized source. Every
 statement node already carries enough structure (`to_dict()`) to regenerate
@@ -230,12 +242,15 @@ file record layouts and DCLGEN columns break?" Joins 12's lineage with
 and `DclgenChecker`'s column facts. This is the single question legacy
 modernization engagements are actually paid to answer.
 
-### 14. Join JCL to the codebase graph (S/M) — PARTLY SHIPPED
+### 14. Join JCL to the codebase graph (S/M) — SHIPPED
 
-> **Partly shipped.** JCL joins field lineage (`analysis/lineage_jcl.py`, so
-> `field-impact --jcl` follows a field through the datasets jobs bind), and the
-> MCP server answers `jobs_running` / `dataset_users` / `jcl_job`.
-> `codebase-graph` itself still has no job, step or dataset node.
+> **Shipped** as `analysis/_codebase_jcl.py` (`JobNode`, `StepNode`,
+> `DatasetNode`, `JclEdge`, `collect_jcl_graph`) wired into
+> `CodebaseGraphBuilder` and `lu cobol analyze codebase-graph --jcl PATH
+> [--proc-path DIR]` (JSON, DOT, Mermaid), alongside `DSN=*.step.ddname`
+> backward-reference resolution in `cobol/jcl/parser.py`, `lineage_jcl.py`,
+> and the MCP JCL tools. See `.okf/cobol/analysis/codebase.md` and
+> `.okf/cobol/jcl.md`.
 
 `.okf/cobol/jcl.md` names this gap itself: DD → dataset resolution exists,
 `analysis/codebase.py` has no job, step or dataset node. So "which dataset does
@@ -389,15 +404,14 @@ Parsing them joins a SEND/RECEIVE MAP to its symbolic-map copybook and its
 fields — and catches the classic "symbolic map is stale against the BMS source"
 break.
 
-### 27. IMS PSB / DBD front end (M) — PARTLY SHIPPED
+### 27. IMS PSB / DBD front end (M) — SHIPPED
 
-> **Partly shipped**: `lucille.defs` (formerly `lucille.cobol.definitions`) parses PSBs and DBDs
-> (`lu defs`), and `ims-dli --psb FILE`
-> (`analysis/ims_psb_check.py`) maps PCB parameters and `EXEC DLI PCB(n)` to
-> the PSB when the I/O PCB's place is certain, and reports SSAs naming a
-> segment with no SENSEG and functions the PROCOPT does not allow. Still
-> open: the DBD side (is this SSA's field the segment's key, is the path
-> valid in the hierarchy).
+> **Shipped**: `lucille.defs` parses PSBs and DBDs (`lu defs`),
+> `ims-dli --psb FILE` (`analysis/ims_psb_check.py`) validates PCB mappings,
+> SENSEGs, and PROCOPTs, and `ims-dli --dbd FILE` (`analysis/ims_dbd_check.py`,
+> `check_against_dbds`) validates segment existence, multi-SSA hierarchy paths,
+> SSA search fields / key fields / XDFLDs, and static value length/type
+> compatibility. See `.okf/cobol/analysis/sql-cics-ims.md`.
 
 `IMSSegmentAnalyzer` reads DL/I calls but has no view of the PSB (the PCB list
 the program indexes into) or the DBD (the segment hierarchy). So "does `USING
@@ -479,7 +493,11 @@ is what makes models hallucinate about COBOL specifically. Slicing converts
 "summarize this program" into "read these 140 lines." Highest-leverage AI
 feature on this list, and the flagship consumer of 12.
 
-### 32. Structure-aware chunking for retrieval (S)
+### 32. Structure-aware chunking for retrieval (S) — SHIPPED
+
+> **Shipped** as `analysis/chunks.py` (`ProgramChunker`, `CodeChunk`,
+> `ChunksReport`) behind `lu cobol chunks FILE [--format json|jsonl]
+> [--include-data] [--max-lines N]`. See `.okf/cobol/analysis.md`.
 
 `lu cobol chunks`: paragraph/section-bounded chunks with copybooks already
 expanded, each carrying its xref neighbourhood, callers, and the data items it
@@ -523,14 +541,26 @@ is unreachable, the CFG disagrees" — and returns unverifiable claims as
 unverifiable rather than as true. The natural product of an analyzer suite
 built on "exact or absent".
 
-### 37. `diff --expect` as an agent guardrail (S)
+### 37. `diff --expect` as an agent guardrail (S) — SHIPPED
+
+> **Shipped** as `analysis/diff_expect.py` (`DiffExpectation`,
+> `ExpectViolation`, `ExpectReport`, `check_diff_expectations`) behind
+> `lu cobol analyze diff --expect / --expect-paragraph / --expect-data /
+> --expect-file [--allow-add] [--allow-remove] [--allow-reorder]
+> [--fail-on-caveats]`. See `.okf/cobol/analysis/interfaces-diff.md`.
 
 `ProgramDiffer` already reports what changed *semantically* after an edit. A
 mode that fails when the change touches anything outside a declared scope
 ("only `2100-CALC-TAX` should differ") converts human diff review into a gate
 CI can hold.
 
-### 38. Standardize the caveat envelope across every report (S)
+### 38. Standardize the caveat envelope across every report (S) — SHIPPED
+
+> **Shipped** as `lucille.core.caveats` (`CAVEAT_KINDS`, `StructuredCaveat`,
+> `CaveatEnvelope`, `classify_caveat`, `build_caveat_envelope`), re-exported by
+> `analysis/caveats.py` (`with_caveat_envelope`) and exposed via opt-in
+> `--caveat-envelope` across COBOL CLI JSON reports alongside unchanged
+> `caveats: list[str]`. See `.okf/core/modules.md` and `.okf/cobol/cli/core.md`.
 
 Some reports carry `caveats` / `unresolved` / `failed_rules`; not all do, and
 the shapes differ. Making it a uniform contract is a footnote for a human and
@@ -542,7 +572,13 @@ agent. Cheapest item here, and it improves every other entry in this section.
 The pattern that works on COBOL: the model supplies intent and naming, the
 deterministic engine supplies correctness and applies the edit.
 
-### 39. Rename suggestions (S)
+### 39. Rename suggestions (S) — SHIPPED
+
+> **Shipped** as `analysis/rename.py` (`plan_rename`, `apply_rename`,
+> `RenamePlan`) behind `lu cobol rename FILE OLD NEW [--kind ...] [--dry-run]
+> [--in-place]`, alongside deterministic `lint --fix [--dry-run]` autofixes in
+> `analysis/lint_fixer.py`. See `.okf/cobol/analysis/xref.md` and
+> `.okf/cobol/analysis/lint.md`.
 
 The model proposes meaningful names for `WS-FLG-01` / `WS-SW-3`; the existing
 rename machinery applies them across the declaration and every reference. The
@@ -570,7 +606,12 @@ answers which question (`scan` vs `lint` vs `xref` vs `slice`), and to cite
 `file:line` and read the caveats before asserting. Precedent: lu mock already
 ships one.
 
-### 42. An eval corpus you already own (S/M)
+### 42. An eval corpus you already own (S/M) — SHIPPED
+
+> **Shipped** as `lucille.workspace.bench.eval_corpus` (`generate_eval_dataset`,
+> `score_eval_predictions`) and `eval_cli.py` behind
+> `lu bench eval generate REPO` and `lu bench eval score DATASET PREDICTIONS`.
+> See `.okf/workspace/docs-testdata-bench.md`.
 
 NIST COBOL-85 (459 files), shamrice (24), and the 22-program enterprise corpus,
 plus analyzer output as ground truth, is a "can this model actually read COBOL"
@@ -615,11 +656,11 @@ Not new capability — shipped features that are quietly less true than they loo
 
 # Suggested next step
 
-Shipped from the two batches so far: 2, 3, 5, 6, 7, 8, 9, 11, 12, 13, 15, 17,
-18, 19, 20, 21, 24, 26, 28, 29, 30, 31, 36 and 41, with 14 and 27 partly done,
-plus the JCL front end and `lu scan` / `lu floorplan` that were never on the
-list. What remains from the original ten is **1** (dialect classes), **4**
-(pretty-printer/formatter) and **10** (plugin entry-points).
+Shipped from the two batches so far: 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14,
+15, 17, 18, 19, 20, 21, 24, 26, 27, 28, 29, 30, 31, 32, 36, 37, 38, 39, 41 and
+42, plus the JCL front end, `lint --fix`, and `lu scan` / `lu floorplan` that
+were never on the list. From the original ten, only **10** (plugin entry-points)
+remains open.
 
 In the order worth considering next:
 
@@ -629,10 +670,6 @@ In the order worth considering next:
 2. **16 / 25** (LSP server / resident `lu serve`) — unlocks real-time IDE
    diagnostics, hover layouts, and go-to-definition across editors without
    spawning the CLI per save.
-3. **27** (IMS DBD validation) — closes the remaining half of IMS validation
-   (hierarchy and SSA key fields alongside the shipped PSB checks).
-4. **37 / 38 / 32** (`diff --expect` agent guardrail, uniform CLI caveat
-   envelope, and structure-aware `lu cobol chunks`).
-
-**4** is worth more than its own description suggests now that a lint stream
-exists: an AST pretty-printer is what a `lint --fix` would need.
+3. **33 / 34** (`lu cobol query` typed query surface and `doc --for-agent
+   --budget N`).
+4. **22 / 23** (runtime trace ingestion and differential GnuCOBOL test lane).
