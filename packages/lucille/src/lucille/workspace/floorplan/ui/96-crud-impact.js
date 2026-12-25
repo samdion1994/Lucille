@@ -1363,6 +1363,9 @@
   };
   window.ZL_OPEN_CRUD = (query) => {
     crudState.query = String(query || '');
+    crudState.kind = 'all';
+    crudState.rows = 'all';
+    crudState.risk = 'all';
     crudState.rowPage = 1;
     crudState.colPage = 1;
     window.ZL_SHOW_VIEW?.('crud');

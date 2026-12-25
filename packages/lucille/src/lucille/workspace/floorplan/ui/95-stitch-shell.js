@@ -2397,9 +2397,10 @@ html.zl-side-collapsed .zl-map-arrow {
           ? `Press ${kbdBtn} anytime to search across the codebase.`
           : `No AI CLI detected — click the provider pill above to switch, or press ${kbdBtn} to jump anywhere.`)
       : `Static map export — instant local search enabled (or run <code>lu floorplan serve</code> for live AI Q&amp;A). Press ${kbdBtn} anywhere.`;
+    const busiestDsId = busiestDsNode?.[0] || '';
     const offlineQuickPicks = [
       areaNodes[0] ? { label: `Domain: ${areaNodes[0].label || areaNodes[0].id}`, run: () => openInMap('n:' + areaNodes[0].id) } : null,
-      busiestDsName ? { label: `Dataset: ${busiestDsName}`, run: () => { const it = resourceItems().find((x) => x.name === busiestDsName); if (it) { setView('resources'); renderResourceDetail(it, renderResources); } else setView('resources'); } } : null,
+      busiestDsName ? { label: `Dataset: ${busiestDsName}`, run: () => { const it = resourceItems().find((x) => (busiestDsId && x.id === busiestDsId) || x.name === busiestDsName || x.name.endsWith('.' + busiestDsName)); if (it) { setView('resources'); renderResourceDetail(it, renderResources); } else setView('resources'); } } : null,
       topBatch ? { label: `Job: ${topBatch.id.replace(/^(all\.)?(job|chain)\./, '')}`, run: () => playInMap(topBatch.id) } : null,
       mainRoute ? { label: `Transaction: ${mainRoute.p}`, run: () => { const fid = 'tran.' + mainRoute.p; if (flowById.has(fid)) playInMap(fid); else openInMap('f:' + mainRoute.f); } } : null,
     ].filter(Boolean);
@@ -2455,7 +2456,7 @@ html.zl-side-collapsed .zl-map-arrow {
           resBox.innerHTML = '';
           return;
         }
-        const pool = typeof cmdIndex !== 'undefined' ? cmdIndex : [];
+        const pool = getCmdIndex();
         const rank = (x) => { const l = x.label.toLowerCase(); return l === q ? 0 : l.startsWith(q) ? 1 : l.includes(q) ? 2 : 3; };
         localMatches = pool
           .filter((x) => x.label.toLowerCase().includes(q) || x.sub.toLowerCase().includes(q) || x.kind.toLowerCase().includes(q))
@@ -2476,6 +2477,13 @@ html.zl-side-collapsed .zl-map-arrow {
         }));
       };
       input.addEventListener('input', drawLocalSearch);
+      input.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape' && input.value) {
+          ev.preventDefault();
+          input.value = '';
+          drawLocalSearch();
+        }
+      });
       form.addEventListener('submit', (ev) => {
         ev.preventDefault();
         if (localMatches[0]) localMatches[0].run();
@@ -4317,12 +4325,16 @@ html.zl-side-collapsed .zl-map-arrow {
         const bmsGrid = document.getElementById('zl-bms-grid');
         if (fitBtn && bmsVp && bmsGrid) {
           let fitted = false;
+          let bmsRo = null;
+          const stopBmsRo = () => { if (bmsRo) { bmsRo.disconnect(); bmsRo = null; } };
           const applyBmsFit = () => {
+            if (!bmsVp.isConnected) { stopBmsRo(); return; }
             bmsGrid.style.transform = '';
             bmsGrid.style.transformOrigin = '';
             bmsGrid.style.marginBottom = '';
             bmsVp.style.overflowX = '';
             if (!fitted) {
+              stopBmsRo();
               fitBtn.setAttribute('aria-pressed', 'false');
               fitBtn.textContent = 'Fit width';
               return;
@@ -4340,6 +4352,13 @@ html.zl-side-collapsed .zl-map-arrow {
             }
             fitBtn.setAttribute('aria-pressed', 'true');
             fitBtn.textContent = '100%';
+            if (!bmsRo && typeof ResizeObserver !== 'undefined') {
+              bmsRo = new ResizeObserver(() => {
+                if (!bmsVp.isConnected) stopBmsRo();
+                else if (fitted) applyBmsFit();
+              });
+              bmsRo.observe(bmsVp);
+            }
           };
           fitBtn.addEventListener('click', () => { fitted = !fitted; applyBmsFit(); });
         }
@@ -5179,21 +5198,28 @@ html.zl-side-collapsed .zl-map-arrow {
   document.body.appendChild(cmdPal);
   const cmdInput = document.getElementById('zl-cmd-input');
   const cmdResults = document.getElementById('zl-cmd-results');
-  const cmdIndex = [
-    ...nodes.filter((n) => n.id?.startsWith('area.')).map((n) => ({ kind: 'Domain', label: n.label || n.id, sub: n.summary || '', run: () => openInMap('n:' + n.id) })),
-    ...files.map((f) => ({ kind: formatLangLabel(f.l || f.kind || 'File'), label: f.name || f.p.split('/').pop(), sub: f.p, run: () => { setView('programs'); renderProgramDetail({ path: f.p, name: f.name || f.p.split('/').pop(), lang: (f.l || f.kind || '').toUpperCase(), desc: f.d || '', loc: f.loc || 0 }, renderPrograms); } })),
-    ...resourceItems().map((it) => ({ kind: it.badge || it.type, label: it.name, sub: it.usage || '', run: () => { setView('resources'); renderResourceDetail(it, renderResources); } })),
-    ...routes.map((r) => ({ kind: 'Transaction', label: r.p, sub: r.d || r.f, run: () => { const fid = 'tran.' + r.p; if (flowById.has(fid)) playInMap(fid); else openInMap('f:' + r.f); } })),
-    ...screens.map((s) => ({ kind: 'Screen', label: s.name || s.url, sub: s.url || s.file, run: () => { if (s.journey && flowById.has(s.journey)) playInMap(s.journey); else openInMap('f:' + s.file); } })),
-    ...getDeduplicatedBatchFlows().map((fl) => ({ kind: 'Batch', label: fl.id.replace(/^(all\.)?(job|chain)\./, ''), sub: fl.title || fl.description || '', run: () => playInMap(fl.id) })),
-  ];
+  var cmdIndexCache = null;
+  function getCmdIndex() {
+    if (!cmdIndexCache) {
+      cmdIndexCache = [
+        ...nodes.filter((n) => n.id?.startsWith('area.')).map((n) => ({ kind: 'Domain', label: n.label || n.id, sub: n.summary || '', run: () => openInMap('n:' + n.id) })),
+        ...files.map((f) => ({ kind: formatLangLabel(f.l || f.kind || 'File'), label: f.name || f.p.split('/').pop(), sub: f.p, run: () => { setView('programs'); renderProgramDetail({ path: f.p, name: f.name || f.p.split('/').pop(), lang: (f.l || f.kind || '').toUpperCase(), desc: f.d || '', loc: f.loc || 0 }, renderPrograms); } })),
+        ...resourceItems().map((it) => ({ kind: it.badge || it.type, label: it.name, sub: it.usage || '', run: () => { setView('resources'); renderResourceDetail(it, renderResources); } })),
+        ...routes.map((r) => ({ kind: 'Transaction', label: r.p, sub: r.d || r.f, run: () => { const fid = 'tran.' + r.p; if (flowById.has(fid)) playInMap(fid); else openInMap('f:' + r.f); } })),
+        ...screens.map((s) => ({ kind: 'Screen', label: s.name || s.url, sub: s.url || s.file, run: () => { if (s.journey && flowById.has(s.journey)) playInMap(s.journey); else openInMap('f:' + s.file); } })),
+        ...getDeduplicatedBatchFlows().map((fl) => ({ kind: 'Batch', label: fl.id.replace(/^(all\.)?(job|chain)\./, ''), sub: fl.title || fl.description || '', run: () => playInMap(fl.id) })),
+      ];
+    }
+    return cmdIndexCache;
+  }
   let cmdMatches = [];
   let cmdActive = 0;
   function renderCmdList() {
     const q = cmdInput.value.trim().toLowerCase();
     // an exact name first, then names that start with the text, then the rest (stable within each)
     const cmdRank = (x) => { const l = x.label.toLowerCase(); return l === q ? 0 : l.startsWith(q) ? 1 : l.includes(q) ? 2 : 3; };
-    const cmdFound = q ? cmdIndex.filter((x) => x.label.toLowerCase().includes(q) || x.sub.toLowerCase().includes(q) || x.kind.toLowerCase().includes(q)) : cmdIndex;
+    const idx = getCmdIndex();
+    const cmdFound = q ? idx.filter((x) => x.label.toLowerCase().includes(q) || x.sub.toLowerCase().includes(q) || x.kind.toLowerCase().includes(q)) : idx;
     cmdMatches = (q ? cmdFound.map((x, i) => [cmdRank(x), i, x]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((e) => e[2]) : cmdFound).slice(0, 24);
     if (cmdActive >= cmdMatches.length) cmdActive = 0;
     cmdResults.innerHTML = cmdMatches.map((m, i) => `
