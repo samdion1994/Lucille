@@ -43,7 +43,7 @@ in [../analysis.md](../analysis.md).
 | `dclgen-check` | `DclgenChecker().check(ast)`; `--ddl` loads DB2 DDL via `definition_members._load_ddl` |
 | `redundancy` | `RedundancyAnalyzer` (`--min-clone-statements` shared with `scan` via `_add_min_clone_statements_arg`) |
 | `xref` | `XrefReport` (`entries`, `undefined`, `duplicate_declarations`, `caveats`, `summary`) |
-| `chunks` | `ProgramChunker.chunk()` (`cli/commands/chunks.py`): expands copybooks keeping comments and source-location map, emits paragraph/section chunks (`--include-data` adds DATA DIVISION sections, `--max-lines N` splits into linked continuations, `--format json\|jsonl`; JSON goes through `_emit_report`) |
+| `chunks` | `ProgramChunker.chunk()` (`cli/commands/chunks.py`): runs dialect pre-source directives (`_prepare_source_for_expansion`) before expanding copybooks (preserving comments and source-location map), emits paragraph/section chunks (`--include-data` adds DATA DIVISION sections, `--max-lines N` splits into linked continuations, `--format json\|jsonl`; JSON goes through `_emit_report`, JSONL attaches `caveat_envelope` per record under `--caveat-envelope`) |
 | `program-signature` | `{"signatures": [...]}` for every unit by default (`--program` narrows) |
 | `sql-cics-check` | `SqlCicsReport` |
 | `pii` | `PiiReport` (`PiiAnalyzer`) |

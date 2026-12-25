@@ -251,7 +251,6 @@ WRITE_FLAGS: tuple[str, ...] = (
     # in-place source mutators (`lint --fix`, `format -i/--in-place`, `rename -i/--in-place`)
     "--fix",
     "--in-place",
-    "-i",
 )
 
 #: A long or short option in a ``--help`` options line.
@@ -416,10 +415,9 @@ def _cluster_writes(
 ) -> bool:
     """Whether the short-option cluster *arg* (``-vo``, ``-oreport.json``)
     names an option that writes a file. Without the command's help
-    (*known* false) only a leading ``-o`` or short flag in :data:`WRITE_FLAGS`
-    counts."""
+    (*known* false) only a leading ``-o`` or ``-i`` counts."""
     if not known:
-        return arg[1] == "o" or f"-{arg[1]}" in WRITE_FLAGS
+        return arg[1] in ("o", "i")
     for letter in arg[1:]:
         short = f"-{letter}"
         if short in writing:

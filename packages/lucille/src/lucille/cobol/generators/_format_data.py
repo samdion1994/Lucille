@@ -6,6 +6,7 @@ complexity 12 and uses :class:`FormatWriter` for column-aware line emission.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 from lucille.core.lines import split_source_lines
@@ -23,6 +24,53 @@ from ..models.statements.misc import CopyStatement, SelectStatement
 
 if TYPE_CHECKING:
     from .formatter import FormatWriter
+
+_ANONYMOUS_NAME_RE = re.compile(r"^ANONYMOUS-\d+-\d+$", re.IGNORECASE)
+
+_IO_CONTROL_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "APPLY",
+        "AREA",
+        "COMMIT",
+        "CONTAINS",
+        "EVERY",
+        "FILE",
+        "FOR",
+        "MULTIPLE",
+        "OF",
+        "ON",
+        "POSITION",
+        "RECORD",
+        "RECORDS",
+        "RERUN",
+        "SAME",
+        "SORT",
+        "SORT-MERGE",
+        "TAPE",
+        "WRITE-ONLY",
+    }
+)
+
+_REPORT_TYPE_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "CF",
+        "CH",
+        "CONTROL",
+        "DE",
+        "DETAIL",
+        "FINAL",
+        "FOOTING",
+        "HEADING",
+        "PAGE",
+        "PF",
+        "PH",
+        "REPORT",
+        "RF",
+        "RH",
+    }
+)
+
+_REPORT_POS_KEYWORDS: frozenset[str] = frozenset({"NEXT", "ON", "PAGE", "PLUS"})
 
 _ID_COMMENT_ENTRIES: tuple[tuple[str, str], ...] = (
     ("author", "AUTHOR"),
@@ -59,8 +107,11 @@ def format_identification_division(
     writer: FormatWriter, division: CobolDivision
 ) -> None:
     """Emit IDENTIFICATION DIVISION header and paragraphs."""
-    writer.emit_area_a(f"{writer.kw('IDENTIFICATION DIVISION')}.")
     unit_kind = str(division.get_metadata("unit_kind") or "PROGRAM").upper()
+    if unit_kind in ("FACTORY", "OBJECT"):
+        writer.emit_area_a(f"{writer.kw(unit_kind)}.")
+        return
+    writer.emit_area_a(f"{writer.kw('IDENTIFICATION DIVISION')}.")
     program_id = str(division.get_metadata("program_id") or "")
     _emit_unit_id_entry(writer, division, unit_kind, program_id)
 
@@ -336,11 +387,24 @@ def _format_input_output_section(writer: FormatWriter, section: CobolSection) ->
                 if isinstance(stmt, SelectStatement):
                     _format_select_statement(writer, stmt)
     io_control = section.get_metadata("io_control")
-    if isinstance(io_control, dict) and io_control:
+    if isinstance(io_control, (dict, list)) and io_control:
         _format_io_control(writer, io_control)
 
 
-def _format_io_control(writer: FormatWriter, io_control: dict[str, Any]) -> None:
+def _format_io_control_text(writer: FormatWriter, text: str) -> str:
+    tokens = text.split()
+    styled: list[str] = []
+    for tok in tokens:
+        if tok.upper() in _IO_CONTROL_KEYWORDS:
+            styled.append(writer.kw(tok))
+        else:
+            styled.append(writer.literal_or_ident(tok))
+    return " ".join(styled)
+
+
+def _format_io_control_dict(
+    writer: FormatWriter, io_control: dict[str, Any]
+) -> list[str]:
     lines: list[str] = []
     for entry in io_control.get("same_area") or []:
         area = str(entry.get("area") or "").strip()
@@ -354,7 +418,43 @@ def _format_io_control(writer: FormatWriter, io_control: dict[str, Any]) -> None
     for raw in io_control.get("raw_entries") or []:
         text = str(raw).strip().rstrip(".")
         if text:
-            lines.append(writer.expr(text))
+            lines.append(_format_io_control_text(writer, text))
+    return lines
+
+
+def _format_io_control_list(writer: FormatWriter, io_control: list[Any]) -> list[str]:
+    lines: list[str] = []
+    for entry in io_control:
+        if isinstance(entry, str):
+            text = entry.strip().rstrip(".")
+            if text:
+                lines.append(_format_io_control_text(writer, text))
+            continue
+        if not isinstance(entry, dict):
+            continue
+        text = str(entry.get("text") or "").strip().rstrip(".")
+        if text:
+            lines.append(_format_io_control_text(writer, text))
+        elif str(entry.get("clause") or "").upper() == "SAME":
+            area = str(entry.get("area") or "").strip()
+            files = [writer.ident(str(f)) for f in entry.get("files") or []]
+            if files:
+                area_kw = f" {writer.kw(area)}" if area else ""
+                lines.append(
+                    f"{writer.kw('SAME')}{area_kw} {writer.kw('AREA FOR')} "
+                    f"{' '.join(files)}"
+                )
+    return lines
+
+
+def _format_io_control(
+    writer: FormatWriter, io_control: dict[str, Any] | list[Any]
+) -> None:
+    lines = (
+        _format_io_control_list(writer, io_control)
+        if isinstance(io_control, list)
+        else _format_io_control_dict(writer, io_control)
+    )
     if not lines:
         return
     writer.emit_area_a(f"{writer.kw('I-O-CONTROL')}.")
@@ -488,8 +588,162 @@ def _format_data_section(writer: FormatWriter, section: CobolSection) -> None:
     if sec_name == "FILE":
         _format_file_section_body(writer, section)
         return
+    if sec_name == "REPORT":
+        _format_report_section_body(writer, section)
+        return
+    if sec_name == "SCREEN":
+        _format_screen_section_body(writer, section)
+        return
     for child in section.children:
         _format_section_child(writer, child)
+
+
+def _format_report_section_body(writer: FormatWriter, section: CobolSection) -> None:
+    current_rd: str | None = None
+    for child in section.children:
+        if isinstance(child, CobolDataItem) and child.level == 1:
+            rd_name = child.get_metadata("rd_report_name")
+            if rd_name and str(rd_name) != current_rd:
+                if current_rd is not None:
+                    writer.blank_line()
+                rd_clauses = child.get_metadata("rd_clauses") or {}
+                _emit_rd_header(
+                    writer,
+                    str(rd_name),
+                    rd_clauses if isinstance(rd_clauses, dict) else {},
+                )
+                current_rd = str(rd_name)
+        _format_section_child(writer, child)
+
+
+def _emit_rd_header(
+    writer: FormatWriter, rd_name: str, rd_clauses: dict[str, Any]
+) -> None:
+    head = f"{writer.kw('RD')} {writer.ident(rd_name)}"
+    clauses = _collect_rd_clauses(writer, rd_clauses)
+    if not clauses:
+        writer.emit_area_a(f"{head}.")
+        return
+    writer.emit_area_a(head)
+    for idx, clause in enumerate(clauses):
+        suffix = "." if idx == len(clauses) - 1 else ""
+        writer.emit_area_b(f"{clause}{suffix}")
+
+
+def _collect_rd_clauses(writer: FormatWriter, rd_clauses: dict[str, Any]) -> list[str]:
+    clauses: list[str] = []
+    if rd_clauses.get("is_global"):
+        clauses.append(writer.kw("IS GLOBAL"))
+    if rd_clauses.get("code") is not None:
+        clauses.append(
+            f"{writer.kw('CODE IS')} {writer.quote_literal(str(rd_clauses['code']))}"
+        )
+    controls = rd_clauses.get("controls") or []
+    if controls:
+        ctrl_names = " ".join(
+            writer.kw("FINAL") if str(c).upper() == "FINAL" else writer.ident(str(c))
+            for c in controls
+        )
+        clauses.append(f"{writer.kw('CONTROLS ARE')} {ctrl_names}")
+    _append_rd_page_clauses(writer, rd_clauses, clauses)
+    return clauses
+
+
+def _append_rd_page_clauses(
+    writer: FormatWriter, rd_clauses: dict[str, Any], clauses: list[str]
+) -> None:
+    if rd_clauses.get("page_limit") is not None:
+        clauses.append(
+            f"{writer.kw('PAGE LIMIT IS')} {rd_clauses['page_limit']} "
+            f"{writer.kw('LINES')}"
+        )
+    page_keys = (
+        ("heading", "HEADING"),
+        ("first_detail", "FIRST DETAIL"),
+        ("last_detail", "LAST DETAIL"),
+        ("footing", "FOOTING"),
+    )
+    for key, label in page_keys:
+        if rd_clauses.get(key) is not None:
+            clauses.append(f"{writer.kw(label)} {rd_clauses[key]}")
+    raw = rd_clauses.get("raw") or []
+    if raw:
+        clauses.append(" ".join(writer.literal_or_ident(str(tok)) for tok in raw))
+
+
+def _format_screen_section_body(writer: FormatWriter, section: CobolSection) -> None:
+    if section.children:
+        for child in section.children:
+            _format_section_child(writer, child)
+        return
+    items = section.get_metadata("screen_items") or []
+    refs = section.get_metadata("screen_references") or []
+    if not items and not refs:
+        return
+    _emit_screen_metadata_entries(writer, items, refs)
+
+
+def _group_screen_references(
+    items: list[dict[str, Any]], refs: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], dict[int, list[dict[str, Any]]]]:
+    """Attach each screen reference to the preceding screen item by source line."""
+    leading: list[dict[str, Any]] = []
+    by_item: dict[int, list[dict[str, Any]]] = {}
+    if not items:
+        return list(refs), by_item
+    item_lines = [it.get("line") for it in items]
+    for ref in refs:
+        ref_line = ref.get("line")
+        if ref_line is None:
+            by_item.setdefault(len(items) - 1, []).append(ref)
+            continue
+        owner: int | None = None
+        for idx, it_line in enumerate(item_lines):
+            if it_line is None or it_line <= ref_line:
+                owner = idx
+            else:
+                break
+        if owner is None:
+            leading.append(ref)
+        else:
+            by_item.setdefault(owner, []).append(ref)
+    return leading, by_item
+
+
+def _emit_screen_metadata_entries(
+    writer: FormatWriter, items: list[dict[str, Any]], refs: list[dict[str, Any]]
+) -> None:
+    leading, by_item = _group_screen_references(items, refs)
+    for ref in leading:
+        _emit_screen_ref_line(writer, level=1, ref=ref, depth=0)
+    for idx, item in enumerate(items):
+        lvl = int(item.get("level") or 1)
+        name = str(item.get("name") or "")
+        if not name:
+            continue
+        text = f"{lvl:02d} {writer.ident(name)}."
+        if lvl in (1, 77):
+            writer.emit_area_a(text)
+        else:
+            writer.emit_area_b(text, depth=0)
+        sub_lvl = min(49, 5 if lvl == 1 else lvl + 5)
+        sub_depth = 0 if lvl == 1 else 1
+        for ref in by_item.get(idx, []):
+            _emit_screen_ref_line(writer, level=sub_lvl, ref=ref, depth=sub_depth)
+
+
+def _emit_screen_ref_line(
+    writer: FormatWriter, *, level: int, ref: dict[str, Any], depth: int
+) -> None:
+    clause = str(ref.get("clause") or "USING").strip()
+    target = str(ref.get("text") or "").strip()
+    if not target:
+        return
+    line = f"{level:02d} {writer.kw(clause)} {writer.expr(target)}."
+    if level in (1, 77):
+        writer.emit_area_a(line)
+    else:
+        writer.emit_area_b(line, depth=depth)
 
 
 def _format_file_section_body(writer: FormatWriter, section: CobolSection) -> None:
@@ -622,11 +876,118 @@ def _format_section_child(writer: FormatWriter, child: Any) -> None:
         _format_data_copy(writer, child)
 
 
+def _format_report_position(writer: FormatWriter, pos: str) -> str:
+    tokens = pos.split()
+    return " ".join(
+        writer.kw(tok) if tok.upper() in _REPORT_POS_KEYWORDS else tok for tok in tokens
+    )
+
+
+def _format_report_type(writer: FormatWriter, raw_type: str) -> str:
+    tokens = raw_type.split()
+    return " ".join(
+        writer.kw(tok) if tok.upper() in _REPORT_TYPE_KEYWORDS else writer.ident(tok)
+        for tok in tokens
+    )
+
+
+def _format_report_sum_clause(writer: FormatWriter, entry: dict[str, Any]) -> str:
+    operands = [writer.expr(str(op)) for op in entry.get("operands") or []]
+    parts = [writer.kw("SUM"), *operands]
+    upon = [writer.ident(str(u)) for u in entry.get("upon") or []]
+    if upon:
+        parts.extend([writer.kw("UPON"), *upon])
+    reset_on = entry.get("reset_on")
+    if reset_on:
+        reset_toks = [
+            writer.kw("FINAL") if t.upper() == "FINAL" else writer.ident(t)
+            for t in str(reset_on).split()
+        ]
+        parts.extend([writer.kw("RESET ON"), *reset_toks])
+    return " ".join(p for p in parts if p)
+
+
+def _collect_report_lead_clauses(
+    writer: FormatWriter, report_clauses: dict[str, Any]
+) -> list[str]:
+    clauses: list[str] = []
+    if report_clauses.get("type"):
+        rtype = _format_report_type(writer, str(report_clauses["type"]))
+        clauses.append(f"{writer.kw('TYPE IS')} {rtype}")
+    for pos in report_clauses.get("line") or []:
+        clauses.append(
+            f"{writer.kw('LINE')} {_format_report_position(writer, str(pos))}"
+        )
+    if report_clauses.get("next_group"):
+        ng = _format_report_position(writer, str(report_clauses["next_group"]))
+        clauses.append(f"{writer.kw('NEXT GROUP')} {ng}")
+    for pos in report_clauses.get("column") or []:
+        clauses.append(
+            f"{writer.kw('COLUMN')} {_format_report_position(writer, str(pos))}"
+        )
+    return clauses
+
+
+def _collect_report_tail_clauses(
+    writer: FormatWriter, report_clauses: dict[str, Any]
+) -> list[str]:
+    clauses: list[str] = []
+    if report_clauses.get("source"):
+        clauses.append(
+            f"{writer.kw('SOURCE')} {writer.expr(str(report_clauses['source']))}"
+        )
+    for sum_entry in report_clauses.get("sum") or []:
+        if isinstance(sum_entry, dict):
+            clauses.append(_format_report_sum_clause(writer, sum_entry))
+    if report_clauses.get("group_indicate"):
+        clauses.append(writer.kw("GROUP INDICATE"))
+    if report_clauses.get("present_when"):
+        clauses.append(
+            f"{writer.kw('PRESENT WHEN')} "
+            f"{writer.expr(str(report_clauses['present_when']))}"
+        )
+    return clauses
+
+
+def _collect_screen_item_clauses(
+    writer: FormatWriter, item: CobolDataItem
+) -> list[str]:
+    screen = item.get_metadata("screen_clauses")
+    if not isinstance(screen, dict):
+        return []
+    clauses: list[str] = []
+    if screen.get("blank_screen"):
+        clauses.append(writer.kw("BLANK SCREEN"))
+    if screen.get("line") is not None:
+        clauses.append(
+            f"{writer.kw('LINE')} {writer.literal_or_ident(str(screen['line']))}"
+        )
+    if screen.get("column") is not None:
+        clauses.append(
+            f"{writer.kw('COLUMN')} {writer.literal_or_ident(str(screen['column']))}"
+        )
+    for key, label in (("using", "USING"), ("from", "FROM"), ("to", "TO")):
+        if screen.get(key):
+            clauses.append(f"{writer.kw(label)} {writer.expr(str(screen[key]))}")
+    return clauses
+
+
 def _format_data_item(writer: FormatWriter, item: CobolDataItem, depth: int) -> None:
     level_str = f"{item.level:02d}"
-    name_str = writer.kw("FILLER") if item.is_filler else writer.ident(item.name)
-    parts = [level_str, name_str]
+    parts = [level_str]
+    if item.is_filler:
+        parts.append(writer.kw("FILLER"))
+    elif item.name and not _ANONYMOUS_NAME_RE.match(item.name):
+        parts.append(writer.ident(item.name))
+
+    report_raw = item.get_metadata("report_clauses")
+    report_clauses = report_raw if isinstance(report_raw, dict) else {}
+    if report_clauses:
+        parts.extend(_collect_report_lead_clauses(writer, report_clauses))
+    parts.extend(_collect_screen_item_clauses(writer, item))
     parts.extend(_collect_data_item_clauses(writer, item))
+    if report_clauses:
+        parts.extend(_collect_report_tail_clauses(writer, report_clauses))
     text = " ".join(parts) + "."
 
     if item.level in (1, 77):

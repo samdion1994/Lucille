@@ -18,9 +18,11 @@ parsing.
 from __future__ import annotations
 
 import argparse
-from contextvars import ContextVar
+from contextvars import ContextVar, Token
 
 from ._help import Subparsers
+
+FormatTokens = tuple[Token[str | None], Token[bool]]
 
 #: Subcommands with no format at all: ``preprocess`` and ``format`` print COBOL source.
 NO_FORMAT = frozenset({"preprocess", "format"})
@@ -114,24 +116,40 @@ def install_format_flags(subparsers: Subparsers) -> None:
         parser.set_defaults(_native_text=native, _format_dest=dest)
 
 
-def resolve_format(args: argparse.Namespace, argv: list[str]) -> str | None:
+def reset_format(tokens: FormatTokens) -> None:
+    """Restore :data:`GENERIC_TEXT` and :data:`CAVEAT_ENVELOPE` to their prior values."""
+    generic_token, caveat_token = tokens
+    GENERIC_TEXT.reset(generic_token)
+    CAVEAT_ENVELOPE.reset(caveat_token)
+
+
+def resolve_format(
+    args: argparse.Namespace, argv: list[str]
+) -> tuple[str | None, FormatTokens]:
     """Fold ``--json`` into the ``--format`` value (``args.output_format``,
     or the dest a command's own ``--format`` uses) and arm the generic text
-    rendering when it applies. Returns an error message when ``--json``
-    contradicts a ``--format`` typed with it, else None."""
-    GENERIC_TEXT.set(None)
-    CAVEAT_ENVELOPE.set(bool(getattr(args, "caveat_envelope", False)))
+    rendering when it applies. Returns ``(error_message, reset_tokens)`` where
+    ``error_message`` is non-None when ``--json`` contradicts ``--format``.
+    Callers must restore ``reset_tokens`` via :func:`reset_format` in a
+    ``finally`` block."""
+    caveat_token = CAVEAT_ENVELOPE.set(bool(getattr(args, "caveat_envelope", False)))
     dest = getattr(args, "_format_dest", None)
     if dest is None:
-        return None
+        return None, (GENERIC_TEXT.set(None), caveat_token)
     chosen = getattr(args, dest)
     if getattr(args, "json", False):
         typed = any(a == "--format" or a.startswith("--format=") for a in argv)
         if typed and chosen != "json":
-            return f"--json contradicts --format {chosen}"
+            return f"--json contradicts --format {chosen}", (
+                GENERIC_TEXT.set(None),
+                caveat_token,
+            )
         chosen = "json"
         setattr(args, dest, chosen)
     args.json = chosen == "json"
-    if chosen == "text" and not getattr(args, "_native_text", True):
-        GENERIC_TEXT.set(getattr(args, "command", None) or "parse")
-    return None
+    generic_value = (
+        getattr(args, "command", None) or "parse"
+        if chosen == "text" and not getattr(args, "_native_text", True)
+        else None
+    )
+    return None, (GENERIC_TEXT.set(generic_value), caveat_token)

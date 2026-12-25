@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from lucille.core.lines import split_source_lines
 from lucille.core.source_io import read_source
 
 from ..jcl import DDStatement, JclJob, JclParser, JobStep
@@ -197,6 +198,26 @@ def _classify_disposition(disposition: str | None) -> tuple[str, bool]:
     return JCL_EDGE_READS_DATASET, False
 
 
+def _looks_like_jcl_file(path: Path) -> bool:
+    """True when an extensionless file begins with a JCL ``//`` card."""
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return False
+    if not head or b"\x00" in head:
+        return False
+    text = head.decode("utf-8", errors="replace")
+    for raw_line in split_source_lines(text):
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("/*"):
+            continue
+        return raw_line.startswith("//")
+    return False
+
+
 def discover_jcl_files(
     paths: Iterable[str | os.PathLike[str]],
     *,
@@ -213,8 +234,13 @@ def discover_jcl_files(
                 for name in sorted(filenames):
                     if name.startswith("."):
                         continue
-                    if Path(name).suffix.lower() in wanted:
-                        raw_files.append(str(Path(dirpath) / name))
+                    suffix = Path(name).suffix.lower()
+                    if suffix not in wanted:
+                        continue
+                    candidate = Path(dirpath) / name
+                    if suffix == "" and not _looks_like_jcl_file(candidate):
+                        continue
+                    raw_files.append(str(candidate))
         else:
             raw_files.append(str(Path(text)))
 

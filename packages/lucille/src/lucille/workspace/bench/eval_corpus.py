@@ -31,6 +31,7 @@ from lucille.cobol.api import (
     parse_cobol,
     parse_cobol_with_expansion,
 )
+from lucille.core.caveats import classify_caveat
 from lucille.core.discovery import iter_sources
 from lucille.core.lines import split_source_lines
 from lucille.core.source_io import SourceDecodeError, read_source
@@ -569,6 +570,7 @@ def _extract_callers_items(
     analyzed: _AnalyzedProgram,
     graph: Any,
     call_sites_by_target: Mapping[str, list[str]],
+    cross_program_caveats: Sequence[str] = (),
 ) -> list[EvalItem]:
     items: list[EvalItem] = []
     flow = ProgramFlowAnalyzer().analyze(analyzed.context)
@@ -621,6 +623,9 @@ def _extract_callers_items(
             evidence = sorted(set(call_sites_by_target.get(analyzed.program, [])))
             if not evidence:
                 evidence = [f"{analyzed.source_file}:1"]
+            prog_caveats = _dedupe_strings(
+                [*analyzed.parse_caveats, *cross_program_caveats]
+            )
             items.append(
                 EvalItem(
                     id=_make_item_id(
@@ -637,7 +642,7 @@ def _extract_callers_items(
                     answer_kind=ANSWER_SYMBOL_SET,
                     expected=prog_callers,
                     evidence=evidence,
-                    caveats=list(analyzed.parse_caveats),
+                    caveats=prog_caveats,
                 )
             )
     return items
@@ -844,6 +849,17 @@ def _layout_item_to_eval(
     return None
 
 
+def _duplicate_layout_names(raw_items: Sequence[Mapping[str, Any]]) -> set[str]:
+    counts: dict[str, int] = {}
+    for entry in raw_items:
+        name = str(entry.get("name", ""))
+        if name.upper() == "FILLER":
+            continue
+        qualified = str(entry.get("qualified_name", name)).upper()
+        counts[qualified] = counts.get(qualified, 0) + 1
+    return {name for name, count in counts.items() if count > 1}
+
+
 def _extract_record_layout_items(analyzed: _AnalyzedProgram) -> list[EvalItem]:
     data = compute_program_data_items(analyzed.ast)
     raw_items = data.get("items", [])
@@ -852,10 +868,16 @@ def _extract_record_layout_items(analyzed: _AnalyzedProgram) -> list[EvalItem]:
     unresolved = [str(u) for u in data.get("unresolved", [])]
     caveats = _dedupe_strings([*analyzed.parse_caveats, *unresolved])
     def_lines = _definition_lines_by_item(analyzed)
+    duplicates = _duplicate_layout_names(raw_items)
     items: list[EvalItem] = []
+    seen_ids: set[str] = set()
     for entry in raw_items:
+        qualified = str(entry.get("qualified_name", entry.get("name", ""))).upper()
+        if qualified in duplicates:
+            continue
         eval_item = _layout_item_to_eval(analyzed, entry, def_lines, caveats)
-        if eval_item is not None:
+        if eval_item is not None and eval_item.id not in seen_ids:
+            seen_ids.add(eval_item.id)
             items.append(eval_item)
     items.sort(key=lambda item: (item.answer_kind != ANSWER_EXACT_SCALAR, item.subject))
     return items
@@ -932,18 +954,34 @@ def _extract_calls_items(analyzed: _AnalyzedProgram, graph: Any) -> list[EvalIte
     ]
 
 
-def _collect_call_sites_by_target(
+_CROSS_PROGRAM_CAVEAT_KINDS: frozenset[str] = frozenset(
+    {
+        "unresolved-dynamic-call",
+        "unresolved-copybook",
+        "partial-parse",
+        "dropped-statement",
+    }
+)
+
+
+def _collect_call_info(
     programs: Sequence[_AnalyzedProgram],
-) -> dict[str, list[str]]:
+    repo_caveats: Sequence[str] = (),
+) -> tuple[dict[str, list[str]], list[str]]:
     sites: dict[str, list[str]] = {}
+    cross_caveats: list[str] = list(repo_caveats)
     for prog in programs:
+        cross_caveats.extend(prog.parse_caveats)
         flow = ProgramFlowAnalyzer().analyze(prog.context)
+        for caveat in flow.caveats:
+            if classify_caveat(caveat).kind in _CROSS_PROGRAM_CAVEAT_KINDS:
+                cross_caveats.append(f"{prog.source_file}: {caveat}")
         for call in flow.external_calls:
             target = str(call.get("program", "")).strip().upper()
             line = call.get("location", {}).get("line")
             if target and isinstance(line, int) and line > 0:
                 sites.setdefault(target, []).append(f"{prog.source_file}:{line}")
-    return sites
+    return sites, _dedupe_strings(cross_caveats)
 
 
 def _select_items_with_limit(
@@ -981,11 +1019,14 @@ def _collect_program_items(
     selected_set: frozenset[str],
     graph: Any,
     call_sites_by_target: Mapping[str, list[str]],
+    cross_program_caveats: Sequence[str],
     by_category: dict[str, list[EvalItem]],
 ) -> None:
     if "callers" in selected_set:
         by_category["callers"].extend(
-            _extract_callers_items(prog, graph, call_sites_by_target)
+            _extract_callers_items(
+                prog, graph, call_sites_by_target, cross_program_caveats
+            )
         )
     if "dead_code" in selected_set:
         by_category["dead_code"].extend(_extract_dead_code_items(prog))
@@ -1027,18 +1068,26 @@ def generate_eval_dataset(
 
     graph: Any = None
     call_sites_by_target: dict[str, list[str]] = {}
+    cross_program_caveats: list[str] = []
     if analyzed_programs and ({"callers", "calls"} & selected_set):
         builder = CodebaseGraphBuilder(
             copybook_paths=cb_paths or None,
             workers=1,
         )
         graph = builder.build([prog.abs_path for prog in analyzed_programs])
-        call_sites_by_target = _collect_call_sites_by_target(analyzed_programs)
+        call_sites_by_target, cross_program_caveats = _collect_call_info(
+            analyzed_programs, repo_caveats
+        )
 
     by_category: dict[str, list[EvalItem]] = {cat: [] for cat in selected_categories}
     for prog in analyzed_programs:
         _collect_program_items(
-            prog, selected_set, graph, call_sites_by_target, by_category
+            prog,
+            selected_set,
+            graph,
+            call_sites_by_target,
+            cross_program_caveats,
+            by_category,
         )
 
     items = _select_items_with_limit(by_category, selected_categories, limit)
@@ -1111,7 +1160,13 @@ def load_eval_dataset(path: str | Path) -> EvalDataset:
     raise ValueError(f"unsupported eval dataset payload in {target}")
 
 
-_PRED_VALUE_KEYS: tuple[str, ...] = ("answer", "prediction", "predicted", "value")
+_PRED_VALUE_KEYS: tuple[str, ...] = (
+    "answer",
+    "prediction",
+    "predicted",
+    "value",
+    "expected",
+)
 
 
 def _extract_prediction_value(entry: Mapping[str, Any]) -> Any:
@@ -1122,10 +1177,11 @@ def _extract_prediction_value(entry: Mapping[str, Any]) -> Any:
 
 
 def _is_single_prediction_record(payload: Mapping[str, Any]) -> bool:
+    item_id = payload.get("id")
     return (
-        "id" in payload
+        isinstance(item_id, str)
+        and bool(item_id.strip())
         and any(key in payload for key in _PRED_VALUE_KEYS)
-        and len(payload) <= 5
     )
 
 

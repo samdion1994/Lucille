@@ -109,10 +109,12 @@ stop at a boundary *without consuming it*:
 1. **Every verb is a boundary.** Each verb belongs in `_utils.STATEMENT_TOKEN_TYPES`
    (when it has a `TokenType`; `GO` alongside `GOTO`) **and** `STATEMENT_KEYWORDS`
    (including value-only verbs like `PURGE`/`RAISE`/`RESUME` and no-ops
-   `COMMIT`/`ROLLBACK`/`EJECT`/`SKIP1-3`/`NEXT`). Exceptions (type only, because
-   declared data-names of that spelling lex as `IDENTIFIER` and must not stop
-   loops): legacy verbs `CHAIN`/`NOTE`/`EXHIBIT`/`EXAMINE`/`TRANSFORM` (#525) and
-   unreserved `GOTO` (retyped by `UNRESERVED_KEYWORD_TYPES`, CORPUS-C2). Pure
+   `COMMIT`/`ROLLBACK`/`NEXT`). Exceptions (type only, because declared
+   data-names or `ANSI_COBOL` unreserved words of that spelling lex as
+   `IDENTIFIER` and must not stop loops): legacy verbs
+   `CHAIN`/`NOTE`/`EXHIBIT`/`EXAMINE`/`TRANSFORM` (#525), IBM listing/service
+   verbs `EJECT`/`SKIP1-3`/`READY`/`RESET`/`SERVICE`, and unreserved `GOTO`
+   (retyped by `UNRESERVED_KEYWORD_TYPES`, CORPUS-C2). Pure
    clause words (`ON`, `OTHERWISE`, `THEN`, `END-*`) stay out; a construct that
    needs a temporary boundary word (`ON ... OTHERWISE`) uses
    `_utils.scope_boundary_words(words)` (`ContextVar` manager) + `is_scope_word`.

@@ -485,9 +485,36 @@ def test_a_short_cluster_stops_at_an_option_taking_a_value() -> None:
     assert _writes(["-qcout.cpy"], groups, valued) is None
     assert _writes(["-oreport.json"], groups, valued) == "-oreport.json"
     assert _writes(["-qo", "x"], groups, valued) == "-qo"
-    # Without the help: only a leading -o counts.
+    # Without the help: only a leading -o or -i counts.
     assert _writes(["-cbook.cpy"], [], frozenset()) is None
     assert _writes(["-oreport.json"], [], frozenset()) == "-oreport.json"
+    assert _writes(["-i"], [], frozenset()) == "-i"
+
+
+def test_short_i_only_blocks_in_place_not_unrelated_read_flags() -> None:
+    from lucille.workspace.agent.tools.commands import (
+        WRITE_FLAGS,
+        _parse_options,
+        _writes,
+    )
+
+    assert "-i" not in WRITE_FLAGS
+
+    read_help = _parse_options(
+        "options:\n"
+        "  -h, --help            show this help message and exit\n"
+        "  -i, --ignore-case     match case-insensitively\n"
+    )
+    assert _writes(["-i"], read_help) is None
+    assert _writes(["--ignore-case"], read_help) is None
+
+    in_place_help = _parse_options(
+        "options:\n"
+        "  -h, --help            show this help message and exit\n"
+        "  -i, --in-place        rewrite file in place\n"
+    )
+    assert _writes(["-i"], in_place_help) == "-i"
+    assert _writes(["--in-place"], in_place_help) == "--in-place"
 
 
 def test_a_locked_cancel_does_not_stop_an_unlocked_call() -> None:

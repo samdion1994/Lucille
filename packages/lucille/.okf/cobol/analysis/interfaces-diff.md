@@ -232,15 +232,22 @@ result = check_diff_expectations(diff_report, expectation)  # ExpectReport
 * **Matching:** case-insensitive by category + symbol. Procedure specs match
   paragraph/section names and `OLD -> NEW` renames (by old, new, or pair). Data
   specs accept bare leaf names, group prefixes, qualified paths, and optional
-  section prefixes (`WORKING-STORAGE:WS-GROUP.WS-RATE`), stripping `#N`
-  disambiguators. File specs match SELECT/FD names.
+  section prefixes (`WORKING-STORAGE:WS-GROUP.WS-RATE`, rejecting mismatches
+  like `WORKING-STORAGE:` vs `LINKAGE:`), stripping `#N` disambiguators.
+  `FILE:` specs match SELECT/FD file changes and `FILE SECTION` data items
+  (dotted `FILE:REC.FLD` routes to data; non-`FILE` section prefixes never
+  match).
 * **Structural gates:** structural additions (`paragraph-added`,
   `data-item-added`, `file-added`, etc.) require `allow_add`; structural
   removals require `allow_remove`; moves (`paragraph-moved`, `section-moved`,
-  `data-item-moved`) require `allow_reorder`. Statement edits inside an allowed
-  paragraph remain in scope without `allow_add`/`allow_remove`.
-  `fail_on_caveats=True` turns every `DiffReport.caveats` entry into a `caveat`
-  violation.
+  `data-item-moved`) require `allow_reorder`. Whenever any `allowed_*` scope is
+  non-empty, structural changes must also be in scope (structural flags never
+  bypass `--expect`). Statement edits inside an allowed paragraph remain in
+  scope without `allow_add`/`allow_remove`.
+  `fail_on_caveats=True` turns genuine `DiffReport.caveats` entries into
+  `caveat` violations while ignoring `ProgramDiffer`'s unconditional ID/ENV
+  structural scope disclaimers; when passed alone without scope or structural
+  flags, diff changes are not rejected as `out-of-scope`.
 * **CLI (`diff`):** `--expect SCOPE` (`paragraph:`, `data:`, `file:`, or bare),
   `--expect-paragraph`, `--expect-data`, `--expect-file`, `--allow-add`,
   `--allow-remove`, `--allow-reorder`, `--fail-on-caveats`. Attaches

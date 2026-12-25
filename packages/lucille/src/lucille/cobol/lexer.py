@@ -3049,9 +3049,8 @@ class CobolLexer:
         }
     )
 
-    @classmethod
     def _breaks_template_run(
-        cls, prev: Token, curr: Token, *, allow_keyword_abut: bool = False
+        self, prev: Token, curr: Token, *, allow_keyword_abut: bool = False
     ) -> bool:
         """True when a COBOL keyword abuts ``(`` or ``)`` so the pair must not
         be glued into a template placeholder (e.g. ``(WS-A)NOT``, ``(A)AND(B)``).
@@ -3065,9 +3064,9 @@ class CobolLexer:
         """
         if allow_keyword_abut:
             return False
-        if prev.type == TokenType.RIGHT_PAREN and cls._is_reserved_word(curr):
-            return (curr.value or "").upper() not in cls._TEMPLATE_SUFFIX_KEYWORDS
-        return curr.type == TokenType.LEFT_PAREN and cls._is_reserved_word(prev)
+        if prev.type == TokenType.RIGHT_PAREN and self._is_reserved_word(curr):
+            return (curr.value or "").upper() not in self._TEMPLATE_SUFFIX_KEYWORDS
+        return curr.type == TokenType.LEFT_PAREN and self._is_reserved_word(prev)
 
     @staticmethod
     def _after_level_number(merged: list[Token]) -> bool:
@@ -3098,15 +3097,14 @@ class CobolLexer:
             prev_idx -= 1
         return prev_idx < 0 or merged[prev_idx].type == TokenType.PERIOD
 
-    @classmethod
-    def _is_reserved_word(cls, token: Token) -> bool:
+    def _is_reserved_word(self, token: Token) -> bool:
         """Whether *token* is a COBOL reserved word (a keyword token)."""
         value = (token.value or "").upper()
         if not value:
             return False
         if token.type != TokenType.IDENTIFIER:
-            return value in cls.KEYWORDS
-        return value in cls._EXTRA_PAREN_KEYWORDS
+            return value in self._keywords
+        return value in self._EXTRA_PAREN_KEYWORDS
 
     @staticmethod
     def _after_picture(merged: list[Token]) -> bool:

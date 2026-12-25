@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import argparse
+import codecs
 import difflib
 import sys
+from dataclasses import dataclass
 from typing import Any
 
-from lucille.core.atomic_write import write_text as atomic_write_text
+from lucille.core import preprocessors
+from lucille.core.atomic_write import write_bytes as atomic_write_bytes
 from lucille.core.exit_codes import USAGE
 from lucille.core.lines import split_source_lines
+from lucille.core.source_io import (
+    detect_file_encoding,
+    is_ebcdic_codec,
+    normalize_newlines,
+)
 
 from .._common import (
     _add_compact_arg,
@@ -30,6 +38,88 @@ from .._common import (
     _verbatim_out,
 )
 from .._help import Subparsers
+
+
+@dataclass(frozen=True)
+class _RawSourceFile:
+    """Raw on-disk text with original encoding, BOM, and EBCDIC separator."""
+
+    text: str
+    encoding: str
+    bom: bytes = b""
+    ebcdic_sep: str | None = None
+    transformed: bool = False
+
+
+def _resolve_write_codec(
+    raw_bytes: bytes, path: str, encoding: str | None
+) -> tuple[str, bytes]:
+    if encoding and encoding != "auto":
+        try:
+            info = codecs.lookup(encoding)
+        except LookupError:
+            _fail(f"Unknown encoding: {encoding}")
+        if info.name == "utf-8" and raw_bytes.startswith(b"\xef\xbb\xbf"):
+            return "utf-8-sig", b""
+        if info.name in ("utf-16", "utf-16-le", "utf-16-be"):
+            if raw_bytes.startswith(b"\xfe\xff"):
+                return "utf-16-be", b"\xfe\xff"
+            if raw_bytes.startswith(b"\xff\xfe"):
+                return "utf-16-le", b"\xff\xfe"
+        return encoding, b""
+    detected = detect_file_encoding(path)
+    if detected == "utf-16":
+        if raw_bytes.startswith(b"\xfe\xff"):
+            return "utf-16-be", b"\xfe\xff"
+        if raw_bytes.startswith(b"\xff\xfe"):
+            return "utf-16-le", b"\xff\xfe"
+    return detected, b""
+
+
+def _read_raw_source(path: str, encoding: str | None) -> _RawSourceFile:
+    try:
+        with open(path, "rb") as handle:
+            raw_bytes = handle.read()
+    except OSError as exc:
+        _fail(f"Cannot read file: {exc}")
+    codec, bom = _resolve_write_codec(raw_bytes, path, encoding)
+    payload = raw_bytes[len(bom) :] if bom else raw_bytes
+    try:
+        text = payload.decode(codec, errors="strict")
+    except UnicodeDecodeError as exc:
+        _fail(f"Cannot safely edit {path} in place: cannot decode as {codec} ({exc})")
+    ebcdic_sep: str | None = None
+    if is_ebcdic_codec(codec):
+        if "\r\x85" in text:
+            ebcdic_sep = "\r\x85"
+            text = text.replace("\r\x85", "\n").replace("\x85", "\n")
+        elif "\x85" in text:
+            ebcdic_sep = "\x85"
+            text = text.replace("\x85", "\n")
+        elif "\n" not in text and "\r" not in text and len(text) > 80:
+            _fail(
+                f"Cannot safely edit {path} in place: unseparated fixed-length "
+                "EBCDIC records cannot be rewritten in place"
+            )
+    transformed = False
+    if preprocessors.modules_for(path):
+        normalized = normalize_newlines(text)
+        if preprocessors.apply(path, normalized) != normalized:
+            transformed = True
+    return _RawSourceFile(
+        text=text,
+        encoding=codec,
+        bom=bom,
+        ebcdic_sep=ebcdic_sep,
+        transformed=transformed,
+    )
+
+
+def _encode_raw_source(raw: _RawSourceFile, updated: str) -> bytes:
+    out_text = (
+        updated.replace("\n", raw.ebcdic_sep) if raw.ebcdic_sep is not None else updated
+    )
+    return raw.bom + out_text.encode(raw.encoding)
 
 
 def _build_rename_parser(subparsers: Subparsers) -> None:
@@ -132,9 +222,18 @@ def _cmd_rename(args: argparse.Namespace) -> None:
         _fail("--in-place and --output cannot be used together")
 
     encoding = getattr(args, "encoding", None)
-    source = _read_source(args.file, encoding)
     result, _prof = _parse_result_or_fail(args)
     ast = result.ast
+    raw = _read_raw_source(args.file, encoding)
+    if raw.transformed:
+        if args.in_place:
+            _fail(
+                f"Cannot apply --in-place rename to {args.file}: "
+                "lucille.toml preprocessor transformed the source buffer"
+            )
+        source = _read_source(args.file, encoding)
+    else:
+        source = raw.text
 
     plan = plan_rename(
         source,
@@ -156,10 +255,8 @@ def _cmd_rename(args: argparse.Namespace) -> None:
     written = False
     if args.in_place and not args.dry_run:
         try:
-            atomic_write_text(
-                args.file, updated, encoding=encoding or "utf-8", newline=""
-            )
-        except OSError as exc:
+            atomic_write_bytes(args.file, _encode_raw_source(raw, updated))
+        except (OSError, UnicodeEncodeError) as exc:
             _fail(f"Cannot write {args.file}: {exc}")
         written = True
 

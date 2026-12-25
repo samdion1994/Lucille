@@ -7,6 +7,7 @@ splits multi-line text exclusively through :func:`split_source_lines`.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -191,11 +192,50 @@ def _format_proc_section(writer: FormatWriter, section: CobolSection) -> None:
         _format_paragraph(writer, para)
 
 
+def _contains_next_sentence(stmt: CobolStatement) -> bool:
+    """Return True if *stmt* or any nested clause body contains NEXT SENTENCE."""
+    if isinstance(stmt, NextSentenceStatement):
+        return True
+    for body in iter_clause_bodies(stmt, include_loops=True):
+        if any(_contains_next_sentence(child) for child in body.statements):
+            return True
+    return False
+
+
+def _starts_open_next_sentence(stmt: CobolStatement) -> bool:
+    """True when *stmt* contains NEXT SENTENCE and did NOT terminate its sentence."""
+    if isinstance(stmt, NextSentenceStatement) or not _contains_next_sentence(stmt):
+        return False
+    if isinstance(stmt, IfStatement):
+        return bool(stmt.ended_by_end_if and not stmt.period_after_end_if)
+    return True
+
+
+def _closes_open_sentence(stmt: CobolStatement) -> bool:
+    """True when *stmt* is known from the AST to end the enclosing sentence."""
+    if isinstance(stmt, IfStatement):
+        return bool(stmt.period_after_end_if or not stmt.ended_by_end_if)
+    return False
+
+
 def _format_paragraph(writer: FormatWriter, paragraph: CobolParagraph) -> None:
     if paragraph.paragraph_name:
         writer.emit_area_a(f"{writer.ident(paragraph.paragraph_name)}.")
-    for stmt in paragraph.statements:
-        format_statement(writer, stmt, depth=0, top_level=True)
+    stmts = paragraph.statements
+    last_idx = len(stmts) - 1
+    in_open_ns_sentence = False
+    for idx, stmt in enumerate(stmts):
+        is_last = idx == last_idx
+        if not is_last and _starts_open_next_sentence(stmt):
+            in_open_ns_sentence = True
+            format_statement(writer, stmt, depth=0, top_level=False)
+        elif in_open_ns_sentence:
+            closes = is_last or _closes_open_sentence(stmt)
+            format_statement(writer, stmt, depth=0, top_level=closes)
+            if closes:
+                in_open_ns_sentence = False
+        else:
+            format_statement(writer, stmt, depth=0, top_level=True)
 
 
 # ---------------------------------------------------------------------------
@@ -700,10 +740,13 @@ def _format_using_params(
 def _fmt_call(
     writer: FormatWriter, stmt: CallStatement, depth: int, top_level: bool
 ) -> None:
-    callee = stmt.called_program or ""
-    rendered_callee = (
-        writer.ident(callee) if stmt.is_dynamic else writer.quote_literal(callee)
-    )
+    if stmt.is_dynamic:
+        ref = stmt.get_metadata("called_program_reference")
+        rendered_callee = (
+            writer.expr(str(ref)) if ref else writer.ident(stmt.called_program or "")
+        )
+    else:
+        rendered_callee = writer.quote_literal(stmt.called_program or "")
     parts = [writer.kw("CALL"), rendered_callee]
     parts.extend(_format_using_params(writer, stmt.using_parameters))
     if stmt.giving_parameter:
@@ -871,12 +914,103 @@ def _fmt_unlock(
     writer.emit_area_b(" ".join(parts) + dot, depth=depth)
 
 
+_SCREEN_PHRASE_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "AT",
+        "AUTO",
+        "AUTO-SKIP",
+        "BACKGROUND-COLOR",
+        "BEEP",
+        "BELL",
+        "BLANK",
+        "BLINK",
+        "COL",
+        "COLUMN",
+        "EOL",
+        "EOS",
+        "ERASE",
+        "FOREGROUND-COLOR",
+        "FULL",
+        "HIGHLIGHT",
+        "IS",
+        "LINE",
+        "LOWLIGHT",
+        "NO-ECHO",
+        "PROMPT",
+        "REQUIRED",
+        "REVERSE-VIDEO",
+        "SCREEN",
+        "SECURE",
+        "UNDERLINE",
+        "WITH",
+    }
+)
+
+
+def _format_screen_phrase(writer: FormatWriter, phrase: str) -> str:
+    styled: list[str] = []
+    for tok in phrase.split():
+        if tok.upper() in _SCREEN_PHRASE_KEYWORDS:
+            styled.append(writer.kw(tok))
+        else:
+            styled.append(writer.literal_or_ident(tok))
+    return " ".join(styled)
+
+
+def _group_display_position_phrases(phrases: list[str]) -> list[list[str]] | None:
+    """Group purely positional screen phrases into one group per DISPLAY item."""
+    groups: list[list[str]] = []
+    for phrase in phrases:
+        words = phrase.upper().split()
+        if not words:
+            return None
+        first = words[0]
+        second = words[1] if len(words) > 1 else ""
+        if first == "AT":
+            groups.append([phrase])
+        elif first == "LINE":
+            groups.append([phrase])
+        elif first in ("COLUMN", "COL"):
+            if groups and groups[-1][-1].upper().startswith(("AT LINE", "LINE")):
+                groups[-1].append(phrase)
+            else:
+                groups.append([phrase])
+        else:
+            return None
+        if first == "AT" and second == "LINE" and len(words) < 3:
+            return None
+    return groups
+
+
 def _fmt_display(
     writer: FormatWriter, stmt: DisplayStatement, depth: int, top_level: bool
 ) -> None:
     dot = "." if top_level else ""
     parts = [writer.kw("DISPLAY")]
-    parts.extend(writer.literal_or_ident(item) for item in stmt.display_items)
+    pos_groups = (
+        _group_display_position_phrases(stmt.screen_phrases)
+        if len(stmt.display_items) > 1 and stmt.screen_phrases
+        else None
+    )
+    if pos_groups is not None and len(pos_groups) == len(stmt.display_items):
+        for item, grp in zip(stmt.display_items, pos_groups, strict=True):
+            parts.append(writer.literal_or_ident(item))
+            parts.extend(_format_screen_phrase(writer, p) for p in grp)
+        if stmt.output_device:
+            parts.append(
+                f"{writer.kw('UPON')} {writer.literal_or_ident(stmt.output_device)}"
+            )
+    else:
+        parts.extend(writer.literal_or_ident(item) for item in stmt.display_items)
+        _append_display_clauses(writer, stmt, parts)
+    if stmt.with_no_advancing:
+        parts.append(writer.kw("WITH NO ADVANCING"))
+    writer.emit_area_b(" ".join(parts) + dot, depth=depth)
+
+
+def _append_display_clauses(
+    writer: FormatWriter, stmt: DisplayStatement, parts: list[str]
+) -> None:
     if stmt.output_device:
         parts.append(
             f"{writer.kw('UPON')} {writer.literal_or_ident(stmt.output_device)}"
@@ -896,10 +1030,7 @@ def _fmt_display(
     ):
         parts.append(f"{writer.kw('COLUMN')} {stmt.at_column}")
     if stmt.screen_phrases:
-        parts.extend(writer.expr(p) for p in stmt.screen_phrases)
-    if stmt.with_no_advancing:
-        parts.append(writer.kw("WITH NO ADVANCING"))
-    writer.emit_area_b(" ".join(parts) + dot, depth=depth)
+        parts.extend(_format_screen_phrase(writer, p) for p in stmt.screen_phrases)
 
 
 def _fmt_accept(
@@ -910,10 +1041,18 @@ def _fmt_accept(
         parts.append(f"{writer.kw('FROM')} {writer.literal_or_ident(stmt.from_source)}")
         if stmt.environment_name:
             parts.append(writer.literal_or_ident(stmt.environment_name))
-    if stmt.at_line is not None:
-        parts.append(f"{writer.kw('AT LINE')} {stmt.at_line}")
-    if stmt.at_column is not None:
-        parts.append(f"{writer.kw('COLUMN')} {stmt.at_column}")
+    if (
+        stmt.at_line is not None
+        and stmt.at_column is not None
+        and 0 <= stmt.at_line <= 99
+        and 0 <= stmt.at_column <= 99
+    ):
+        parts.append(f"{writer.kw('AT')} {stmt.at_line:02d}{stmt.at_column:02d}")
+    else:
+        if stmt.at_line is not None:
+            parts.append(f"{writer.kw('AT LINE')} {stmt.at_line}")
+        if stmt.at_column is not None:
+            parts.append(f"{writer.kw('COLUMN')} {stmt.at_column}")
     _append_accept_flags(writer, stmt, parts)
     _emit_with_handlers(writer, stmt, " ".join(parts), depth, top_level)
 
@@ -1328,6 +1467,210 @@ def _fmt_alter(
     writer.emit_area_b(f"{writer.kw('ALTER')} {' '.join(chunks)}{dot}", depth=depth)
 
 
+_XML_JSON_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "ALL",
+        "AND",
+        "ATTRIBUTE",
+        "ATTRIBUTES",
+        "BOOLEAN",
+        "BY",
+        "CONTENT",
+        "CONVERTING",
+        "COUNT",
+        "DECIMAL",
+        "DETAIL",
+        "ELEMENT",
+        "ENCODING",
+        "EVERY",
+        "FALSE",
+        "FILE",
+        "FROM",
+        "HIGH-VALUE",
+        "HIGH-VALUES",
+        "IN",
+        "INTO",
+        "IS",
+        "JSON",
+        "LOW-VALUE",
+        "LOW-VALUES",
+        "NAME",
+        "NAMESPACE",
+        "NAMESPACE-PREFIX",
+        "NATIONAL",
+        "NONNUMERIC",
+        "NUMERIC",
+        "OF",
+        "OMITTED",
+        "PROCEDURE",
+        "PROCESSING",
+        "RETURNING",
+        "SPACE",
+        "SPACES",
+        "SUPPRESS",
+        "THROUGH",
+        "THRU",
+        "TO",
+        "TRUE",
+        "TYPE",
+        "USING",
+        "VALIDATING",
+        "WHEN",
+        "WITH",
+        "XML-DECLARATION",
+        "ZERO",
+        "ZEROES",
+        "ZEROS",
+    }
+)
+
+_XML_JSON_CLAUSE_STARTS: frozenset[str] = frozenset(
+    {
+        "ATTRIBUTES",
+        "CONVERTING",
+        "COUNT",
+        "DETAIL",
+        "ENCODING",
+        "INTO",
+        "NAMESPACE",
+        "NAMESPACE-PREFIX",
+        "PROCEDURE",
+        "PROCESSING",
+        "RETURNING",
+        "SUPPRESS",
+        "TYPE",
+        "VALIDATING",
+        "WITH",
+        "XML-DECLARATION",
+    }
+)
+
+_XML_CLAUSE_TOKEN_RE = re.compile(
+    r"""
+    [A-Za-z]'(?:''|[^'])*'
+    |[A-Za-z]"(?:""|[^"])*"
+    |'(?:''|[^'])*'
+    |"(?:""|[^"])*"
+    |[A-Za-z0-9][A-Za-z0-9_-]*
+    |\S
+    """,
+    re.VERBOSE,
+)
+
+
+def _xml_known_identifiers(stmt: XmlJsonStatement) -> set[str]:
+    known: set[str] = set()
+    sources: list[str | None] = [
+        *stmt.clause_items,
+        stmt.count_in,
+        stmt.into_item,
+        stmt.processing_procedure,
+        stmt.processing_procedure_thru,
+    ]
+    for src in sources:
+        if not src:
+            continue
+        for tok in _XML_CLAUSE_TOKEN_RE.findall(src):
+            up = tok.upper()
+            if up not in ("OF", "IN", "(", ")", ",", ":"):
+                known.add(up)
+    return known
+
+
+def _is_already_quoted(tok: str) -> bool:
+    if len(tok) >= 2 and tok[0] in ("'", '"') and tok[-1] == tok[0]:
+        return True
+    return (
+        len(tok) >= 3
+        and tok[0].isalpha()
+        and tok[1] in ("'", '"')
+        and tok[-1] == tok[1]
+    )
+
+
+_XML_MODE_TRIGGERS: dict[str, str] = {
+    "NAME": "NAME_ITEM",
+    "NAMESPACE": "NS_VAL",
+    "NAMESPACE-PREFIX": "NS_VAL",
+    "WHEN": "WHEN_VAL",
+    "USING": "USING_VAL",
+}
+
+
+def _style_xml_ns_token(
+    writer: FormatWriter, tok: str, up: str, known_ids: set[str]
+) -> tuple[str, str]:
+    if up == "IS":
+        return writer.kw(tok), "NS_VAL"
+    if up in known_ids:
+        return writer.ident(tok), ""
+    return writer.quote_literal(tok), ""
+
+
+def _style_xml_clause_token(
+    writer: FormatWriter,
+    tok: str,
+    mode: str,
+    known_ids: set[str],
+) -> tuple[str, str]:
+    up = tok.upper()
+    if _is_already_quoted(tok):
+        return tok, ("NAME_ITEM" if mode == "NAME_VAL" else "")
+    triggered = _XML_MODE_TRIGGERS.get(up)
+    if triggered is not None:
+        return writer.kw(tok), triggered
+    if mode == "NAME_ITEM":
+        return _style_xml_name_item(writer, tok, up)
+    if mode == "NAME_VAL":
+        styled = writer.kw(tok) if up == "OMITTED" else writer.quote_literal(tok)
+        return styled, "NAME_ITEM"
+    if mode == "NS_VAL":
+        return _style_xml_ns_token(writer, tok, up, known_ids)
+    if mode in ("WHEN_VAL", "USING_VAL"):
+        return _style_xml_value_token(writer, tok, up, known_ids)
+    if up in _XML_JSON_KEYWORDS:
+        return writer.kw(tok), ""
+    return writer.literal_or_ident(tok), ""
+
+
+def _style_xml_name_item(writer: FormatWriter, tok: str, up: str) -> tuple[str, str]:
+    if up in ("OF", "IN"):
+        return writer.kw(tok), "NAME_ITEM"
+    if up == "IS":
+        return writer.kw(tok), "NAME_VAL"
+    if up in _XML_JSON_CLAUSE_STARTS:
+        return writer.kw(tok), ""
+    return writer.ident(tok), "NAME_ITEM"
+
+
+def _style_xml_value_token(
+    writer: FormatWriter, tok: str, up: str, known_ids: set[str]
+) -> tuple[str, str]:
+    if up in _XML_JSON_KEYWORDS:
+        return writer.kw(tok), ""
+    if tok.isdigit():
+        return tok, ""
+    if up in known_ids:
+        return writer.ident(tok), ""
+    return writer.quote_literal(tok), ""
+
+
+def _format_xml_json_clauses(writer: FormatWriter, stmt: XmlJsonStatement) -> str:
+    tokens = _XML_CLAUSE_TOKEN_RE.findall(stmt.clause_text or "")
+    if not tokens:
+        return (stmt.clause_text or "").strip()
+    known_ids = _xml_known_identifiers(stmt)
+    out: list[str] = []
+    mode = ""
+    for tok in tokens:
+        styled, mode = _style_xml_clause_token(writer, tok, mode, known_ids)
+        if out and (tok in (",", ")", ":") or out[-1] in ("(", ":")):
+            out[-1] = f"{out[-1]}{styled}"
+        else:
+            out.append(styled)
+    return " ".join(out)
+
+
 def _fmt_xml_json(
     writer: FormatWriter, stmt: XmlJsonStatement, depth: int, top_level: bool
 ) -> None:
@@ -1337,7 +1680,7 @@ def _fmt_xml_json(
     if stmt.from_item:
         parts.append(f"{writer.kw('FROM')} {writer.literal_or_ident(stmt.from_item)}")
     if stmt.clause_text:
-        parts.append(writer.expr(stmt.clause_text))
+        parts.append(_format_xml_json_clauses(writer, stmt))
     end_word = f"END-{stmt.verb.upper()}"
     _emit_with_handlers(
         writer, stmt, " ".join(parts), depth, top_level, end_word=end_word

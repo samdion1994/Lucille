@@ -383,3 +383,44 @@ def test_cli_caveat_envelope_does_not_leak_into_text_output(tmp_path: Path, caps
     assert code_plain == 0 and code_env == 0
     assert out_env == out_plain
     assert "Caveats (what could not be checked):" in out_env
+
+
+def test_cli_format_and_caveat_envelope_contextvars_reset_after_runs(
+    tmp_path: Path, capsys
+):
+    from lucille.cobol.cli._common import _json_out
+    from lucille.cobol.cli._format import CAVEAT_ENVELOPE, GENERIC_TEXT
+
+    src = tmp_path / "GAPS.cbl"
+    src.write_text(GAPS_SOURCE, encoding="utf-8")
+
+    # 1. --format text + --caveat-envelope (exit 0)
+    code, _, _ = _run_cobol_cli(
+        ["complexity", str(src), "--format", "text", "--caveat-envelope"], capsys
+    )
+    assert code == 0
+    assert GENERIC_TEXT.get() is None
+    assert CAVEAT_ENVELOPE.get() is False
+
+    # 2. --caveat-envelope on a missing file (exit 2)
+    missing = tmp_path / "NO_SUCH_FILE.cbl"
+    code_err, _, _ = _run_cobol_cli(
+        ["data-items", str(missing), "--caveat-envelope"], capsys
+    )
+    assert code_err == 2
+    assert GENERIC_TEXT.get() is None
+    assert CAVEAT_ENVELOPE.get() is False
+
+    # 3. Format conflict error (exit 2)
+    code_bad, _, _ = _run_cobol_cli(
+        ["complexity", str(src), "--format", "text", "--json", "--caveat-envelope"],
+        capsys,
+    )
+    assert code_bad == 2
+    assert GENERIC_TEXT.get() is None
+    assert CAVEAT_ENVELOPE.get() is False
+
+    # 4. Subsequent direct _json_out emits JSON without caveat_envelope
+    _json_out({"program_id": "CLEAN", "caveats": []}, compact=True)
+    emitted = json.loads(capsys.readouterr().out)
+    assert emitted == {"program_id": "CLEAN", "caveats": []}

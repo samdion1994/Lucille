@@ -59,15 +59,19 @@ capacity/truncation/widening, `GLOBAL`-filtered `undefined-name`, referenced-onl
 level-66 `RENAMES` spans, category-aware `INITIALIZE ... REPLACING` lineage,
 path-preserving `CORRESPONDING`, `>>DEFINE` without `OVERRIDE`, and `Z"..."`
 null-terminated `value-clause` checks. Additional unit and contract suites cover
-real dialect classes (`tests/cobol/unit/test_dialects.py`), IMS DBD validation
-(`tests/cobol/unit/analysis/test_ims_dbd_check.py`), JCL nodes in `codebase-graph`
-(`tests/cobol/unit/analysis/test_codebase_jcl.py`), `diff --expect` guardrails
-(`tests/cobol/unit/analysis/test_diff_expect.py`), structured caveat envelopes
-(`tests/cobol/contracts/test_caveat_envelope.py`), structure-aware chunking
-(`tests/cobol/unit/analysis/test_chunks.py`), the AST formatter
-(`tests/cobol/unit/generators/test_formatter.py`), `lint --fix`
-(`tests/cobol/unit/analysis/test_lint_fixer.py`), and symbol renaming
-(`tests/cobol/unit/analysis/test_rename.py`).
+real dialect classes (`tests/cobol/unit/test_dialects.py`, incl. pre-expansion
+`$SET`/`SOURCEFORMAT` and `ANSI_UNRESERVED_WORDS` parsing), IMS DBD/PSB validation
+(`tests/cobol/unit/analysis/test_ims_dbd_check.py`), JCL nodes and backward-ref
+procstep/DUMMY handling (`tests/cobol/unit/analysis/test_codebase_jcl.py`,
+`tests/cobol/unit/test_jcl.py`), `diff --expect` guardrails and structural/scope
+checks (`tests/cobol/unit/analysis/test_diff_expect.py`), structured caveat
+envelopes and `ContextVar` reset isolation
+(`tests/cobol/contracts/test_caveat_envelope.py`), structure-aware chunking and
+multi-unit bounds (`tests/cobol/unit/analysis/test_chunks.py`), the AST formatter
+and `--allow-lossy` / OO / nested / REPORT / SCREEN / encoding round-trips
+(`tests/cobol/unit/generators/test_formatter.py`), `lint --fix` safety guards and
+raw-byte preservation (`tests/cobol/unit/analysis/test_lint_fixer.py`), and
+unit-isolated symbol renaming (`tests/cobol/unit/analysis/test_rename.py`).
 
 ## See also
 

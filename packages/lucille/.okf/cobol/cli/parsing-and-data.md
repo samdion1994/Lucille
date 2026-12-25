@@ -68,12 +68,20 @@ Covers `src/lucille/cobol/cli/commands/source.py`,
 * **`format`** (`cli/commands/format.py`): AST-based pretty-printer backed by
   `generators/formatter.py` (`format_program`, `FormatOptions`). Supports
   `--style {fixed,free}`, `--indent N`, `--keyword-case {upper,lower}`,
-  `--identifier-case {preserve,upper,lower}`, `--line-length N`, `--check`
-  (exits 1 when changes needed), `--diff` (unified diff), `-i/--in-place`, and
-  `-o/--output` (atomic writes via `lucille.core.atomic_write.write_text`).
-  Refuses formatting (exit 2) when `result.ast is None or result.errors` to
-  prevent partial-AST truncation, and rejects conflicting mode flag
-  combinations (`--in-place` with `-o`/`--check`/`--diff`, `--diff` with `-o`).
+  `--identifier-case {preserve,upper,lower}`, `--line-length N` (capped at 72
+  in fixed style), `--check` (exits 1 when changes needed), `--diff` (unified
+  diff), `-i/--in-place`, `--allow-lossy`, and `-o/--output` (atomic writes via
+  `lucille.core.atomic_write`). Refuses formatting (exit 2) when `result.ast is
+  None or result.errors` to prevent partial-AST truncation, and rejects
+  conflicting mode flag combinations (`--in-place` with `-o`/`--check`/`--diff`,
+  `--diff` with `-o`). Under `--in-place`, inspects raw file bytes to preserve
+  the original encoding (UTF-8, UTF-8/UTF-16 BOM, cp1252, latin-1, EBCDIC) and
+  line endings (`\r\n`, `\r`, `\n`, EBCDIC NL), always refuses if `lucille.toml`
+  source preprocessors transformed the buffer, and refuses (exit 2, naming what
+  would be lost and suggesting `--allow-lossy`) when the source contains
+  comments, compiler directives, `COPY` statements, `EXEC SQL INCLUDE`, parser
+  warnings, `SCREEN SECTION`, or ambiguous `NEXT SENTENCE` multi-statement
+  boundaries unless `--allow-lossy` is passed.
 
 ## Record data subcommands
 

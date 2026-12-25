@@ -81,7 +81,17 @@ class TestLineLengthFix:
         )
         ast = parse_cobol(source).ast
         assert ast is not None
-        report = LintAnalyzer(["dead-code"]).analyze(ast)
+        report = LintReport(
+            findings=[
+                LintFinding(
+                    rule="line-length",
+                    severity="warning",
+                    message="line exceeds column 72",
+                    location=SourceLocation(5, 73),
+                    kind="LINE_PAST_COLUMN_80",
+                )
+            ]
+        )
         fixed, summary = fix_lint_report(source, ast, report, rules=["line-length"])
         assert summary.applied_count == 1
         assert summary.fixed_by_rule == {"line-length": 1}
@@ -102,7 +112,17 @@ class TestLineLengthFix:
         )
         ast = parse_cobol(source).ast
         assert ast is not None
-        report = LintReport()
+        report = LintReport(
+            findings=[
+                LintFinding(
+                    rule="line-length",
+                    severity="warning",
+                    message="line exceeds column 72",
+                    location=SourceLocation(5, 73),
+                    kind="LINE_PAST_COLUMN_80",
+                )
+            ]
+        )
         fixed, summary = fix_lint_report(source, ast, report, rules=["line-length"])
         assert summary.applied_count == 1
         fixed_lines = split_source_lines(fixed)
@@ -119,7 +139,17 @@ class TestLineLengthFix:
         )
         ast = parse_cobol(source).ast
         assert ast is not None
-        report = LintReport()
+        report = LintReport(
+            findings=[
+                LintFinding(
+                    rule="line-length",
+                    severity="warning",
+                    message="line exceeds column 80",
+                    location=SourceLocation(5, 81),
+                    kind="LINE_PAST_COLUMN_80",
+                )
+            ]
+        )
         fixed, summary = fix_lint_report(source, ast, report, rules=["line-length"])
         assert summary.applied_count == 1
         fixed_lines = split_source_lines(fixed)
@@ -154,6 +184,34 @@ class TestLineLengthFix:
         assert summary.applied_count == 0
         assert summary.skipped_count == 1
         assert "non-blank text" in summary.skipped[0].reason
+
+    def test_respects_missing_or_suppressed_line_length_findings(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        padded = "000600     STOP RUN." + (" " * 65)
+        source = (
+            "000100* cobol-lint: disable-file=line-length\n"
+            "000200 IDENTIFICATION DIVISION.\n"
+            "000300 PROGRAM-ID. SUPP72.\n"
+            "000400 PROCEDURE DIVISION.\n"
+            "000500 MAIN-PARA.\n"
+            f"{padded}\n"
+        )
+        ast = parse_cobol(source).ast
+        assert ast is not None
+        fixed, summary = fix_lint_report(
+            source, ast, LintReport(), rules=["line-length"]
+        )
+        assert fixed == source
+        assert summary.applied_count == 0
+
+        prog = tmp_path / "SUPP72.cbl"
+        prog.write_text(source, encoding="utf-8")
+        _run_lint_cli([str(prog), "--rule", "line-length", "--fix"])
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["fix"]["applied_count"] == 0
+        assert payload["fix"]["written"] is False
+        assert prog.read_text(encoding="utf-8") == source
 
 
 class TestStopRunFix:
@@ -210,6 +268,62 @@ class TestStopRunFix:
         assert summary.applied_count == 0
         assert summary.skipped_count == 1
         assert "RETURNING" in summary.skipped[0].reason
+
+    def test_multi_stop_run_line_rewrites_only_bare_stop_run(self) -> None:
+        for clause in ("RETURNING 4", "GIVING 4"):
+            source = (
+                "       IDENTIFICATION DIVISION.\n"
+                "       PROGRAM-ID. SUBMULTI.\n"
+                "       DATA DIVISION.\n"
+                "       LINKAGE SECTION.\n"
+                "       01  LK-X PIC 9.\n"
+                "       PROCEDURE DIVISION USING LK-X.\n"
+                "       MAIN-PARA.\n"
+                f"           IF LK-X = 1 STOP RUN {clause} ELSE STOP RUN END-IF.\n"
+            )
+            ast = parse_cobol(source).ast
+            assert ast is not None
+            report = LintAnalyzer(["stop-run-in-subprogram"]).analyze(ast)
+            assert len(report.findings) == 2
+
+            fixed, summary = fix_lint_report(source, ast, report)
+            assert summary.applied_count == 1
+            assert summary.skipped_count == 1
+            assert "RETURNING/GIVING" in summary.skipped[0].reason
+            assert f"IF LK-X = 1 STOP RUN {clause} ELSE GOBACK END-IF." in fixed
+
+            reparsed = parse_cobol(fixed)
+            assert reparsed.success and reparsed.ast is not None
+
+    def test_skips_ambiguous_multi_stop_run_without_usable_column(self) -> None:
+        source = (
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. SUBAMB.\n"
+            "       DATA DIVISION.\n"
+            "       LINKAGE SECTION.\n"
+            "       01  LK-X PIC 9.\n"
+            "       PROCEDURE DIVISION USING LK-X.\n"
+            "       MAIN-PARA.\n"
+            "           IF LK-X = 1 STOP RUN RETURNING 4 ELSE STOP RUN END-IF.\n"
+        )
+        ast = parse_cobol(source).ast
+        assert ast is not None
+        synthetic = LintReport(
+            findings=[
+                LintFinding(
+                    rule="stop-run-in-subprogram",
+                    severity="warning",
+                    message="ambiguous",
+                    location=SourceLocation(8, 1),
+                    column_known=False,
+                )
+            ]
+        )
+        fixed, summary = fix_lint_report(source, ast, synthetic)
+        assert fixed == source
+        assert summary.applied_count == 0
+        assert summary.skipped_count == 1
+        assert "disambiguated" in summary.skipped[0].reason
 
 
 class TestEvaluateOtherFix:
@@ -295,7 +409,8 @@ class TestEvaluateOtherFix:
 
 
 class TestNextSentenceFix:
-    def test_replaces_next_sentence_inside_explicit_end_if(self) -> None:
+    def test_next_sentence_is_not_in_fixable_rules_and_always_skipped(self) -> None:
+        assert "next-sentence" not in FIXABLE_RULES
         ns_line = "001000         NEXT SENTENCE".ljust(72) + "TAG00010"
         source = (
             "000100 IDENTIFICATION DIVISION.\n"
@@ -319,19 +434,13 @@ class TestNextSentenceFix:
         assert len(report.findings) == 1
 
         fixed, summary = fix_lint_report(source, ast, report)
-        assert summary.applied_count == 1
-        fixed_lines = split_source_lines(fixed)
-        assert "CONTINUE" in fixed_lines[10]
-        assert "NEXT SENTENCE" not in fixed_lines[10]
-        assert fixed_lines[10].startswith("001000")
-        assert fixed_lines[10][72:80] == "TAG00010"
+        assert fixed == source
+        assert summary.applied_count == 0
+        assert summary.skipped_count == 1
+        assert summary.skipped[0].rule == "next-sentence"
+        assert "control flow" in summary.skipped[0].reason
 
-        reparsed = parse_cobol(fixed)
-        assert reparsed.success and reparsed.ast is not None
-        after = LintAnalyzer(["next-sentence"]).analyze(reparsed.ast)
-        assert after.findings == []
-
-    def test_skips_next_sentence_outside_explicit_end_if(self) -> None:
+    def test_skips_synthetic_next_sentence_finding_as_behavior_changing(self) -> None:
         source = (
             "       IDENTIFICATION DIVISION.\n"
             "       PROGRAM-ID. NOPERIOD.\n"
@@ -361,7 +470,7 @@ class TestNextSentenceFix:
         assert fixed == source
         assert summary.applied_count == 0
         assert summary.skipped_count == 1
-        assert "explicit END-IF" in summary.skipped[0].reason
+        assert "control flow" in summary.skipped[0].reason
 
 
 class TestSelfAssignmentFix:
@@ -416,6 +525,28 @@ class TestSelfAssignmentFix:
         assert summary.applied_count == 1
         assert "    *> MOVE WS-A TO WS-A\n" in fixed
 
+    def test_comments_out_qualified_and_subscripted_self_move(self) -> None:
+        source = (
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. QUALMV.\n"
+            "       DATA DIVISION.\n"
+            "       WORKING-STORAGE SECTION.\n"
+            "       01  WS-GRP.\n"
+            "           05  WS-A PIC 9(4) OCCURS 5 VALUE 1.\n"
+            "       PROCEDURE DIVISION.\n"
+            "       MAIN-PARA.\n"
+            "           MOVE WS-A OF WS-GRP (1) TO WS-A OF WS-GRP (1)\n"
+            "           DISPLAY WS-A OF WS-GRP (1)\n"
+            "           STOP RUN.\n"
+        )
+        ast = parse_cobol(source).ast
+        assert ast is not None
+        report = LintAnalyzer(["self-assignment"]).analyze(ast)
+        assert len(report.findings) == 1
+        fixed, summary = fix_lint_report(source, ast, report)
+        assert summary.applied_count == 1
+        assert "      *    MOVE WS-A OF WS-GRP (1) TO WS-A OF WS-GRP (1)" in fixed
+
     def test_skips_multi_target_self_move(self) -> None:
         source = (
             "       IDENTIFICATION DIVISION.\n"
@@ -464,6 +595,82 @@ class TestSelfAssignmentFix:
         assert fixed == source
         assert summary.applied_count == 0
         assert summary.skipped_count == 2
+
+    def test_skips_self_move_with_trailing_else_or_scope_terminator(self) -> None:
+        source = (
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. TRAILMV.\n"
+            "       DATA DIVISION.\n"
+            "       WORKING-STORAGE SECTION.\n"
+            "       01  WS-A PIC 9(4) VALUE 1.\n"
+            "       01  WS-B PIC 9(4) VALUE 2.\n"
+            "       PROCEDURE DIVISION.\n"
+            "       MAIN-PARA.\n"
+            "           IF WS-A = 1\n"
+            "               DISPLAY WS-A\n"
+            "               MOVE WS-A TO WS-A ELSE\n"
+            "               DISPLAY WS-B\n"
+            "           END-IF\n"
+            "           ADD 1 TO WS-A\n"
+            "               ON SIZE ERROR\n"
+            "                   DISPLAY WS-A\n"
+            "                   MOVE WS-A TO WS-A END-ADD\n"
+            "           DISPLAY WS-B\n"
+            "           STOP RUN.\n"
+        )
+        ast = parse_cobol(source).ast
+        assert ast is not None
+        report = LintAnalyzer(["self-assignment"]).analyze(ast)
+        assert len(report.findings) == 2
+        fixed, summary = fix_lint_report(source, ast, report)
+        assert fixed == source
+        assert summary.applied_count == 0
+        assert summary.skipped_count == 2
+        assert all("follows MOVE" in s.reason for s in summary.skipped)
+
+    def test_multiple_self_moves_in_same_block_never_leave_empty_block(self) -> None:
+        source = (
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. MULTIBLK.\n"
+            "       DATA DIVISION.\n"
+            "       WORKING-STORAGE SECTION.\n"
+            "       01  WS-A PIC 9(4) VALUE 1.\n"
+            "       01  WS-B PIC 9(4) VALUE 2.\n"
+            "       PROCEDURE DIVISION.\n"
+            "       MAIN-PARA.\n"
+            "           IF WS-A = 1\n"
+            "               MOVE WS-A TO WS-A\n"
+            "               MOVE WS-B TO WS-B\n"
+            "           END-IF\n"
+            "           EVALUATE WS-A\n"
+            "               WHEN 1\n"
+            "                   MOVE WS-A TO WS-A\n"
+            "                   MOVE WS-B TO WS-B\n"
+            "               WHEN OTHER\n"
+            "                   CONTINUE\n"
+            "           END-EVALUATE\n"
+            "           PERFORM 2 TIMES\n"
+            "               MOVE WS-A TO WS-A\n"
+            "               MOVE WS-B TO WS-B\n"
+            "           END-PERFORM\n"
+            "           STOP RUN.\n"
+        )
+        ast = parse_cobol(source).ast
+        assert ast is not None
+        report = LintAnalyzer(["self-assignment"]).analyze(ast)
+        assert len(report.findings) == 6
+        fixed, summary = fix_lint_report(source, ast, report)
+        assert summary.applied_count == 3
+        assert summary.skipped_count == 3
+        assert all("only remaining statement" in s.reason for s in summary.skipped)
+        assert fixed.count("      *        MOVE WS-A TO WS-A") >= 2
+        assert "               MOVE WS-B TO WS-B\n           END-IF" in fixed
+        assert (
+            "                   MOVE WS-B TO WS-B\n               WHEN OTHER" in fixed
+        )
+        assert "               MOVE WS-B TO WS-B\n           END-PERFORM" in fixed
+        reparsed = parse_cobol(fixed)
+        assert reparsed.success and reparsed.ast is not None
 
 
 class TestCopybookAndFilterGuards:
@@ -535,7 +742,6 @@ class TestCopybookAndFilterGuards:
             "line-length",
             "stop-run-in-subprogram",
             "evaluate-other",
-            "next-sentence",
             "self-assignment",
         }
 
@@ -688,7 +894,7 @@ class TestLintCliFix:
         assert all(entry["fix"]["written"] is True for entry in payload["files"])
         assert payload["summary"]["total"] == 0
 
-    def test_add_line_length_findings_with_fixer_round_trip(
+    def test_add_line_length_findings_respects_reported_findings_only(
         self, tmp_path: Path
     ) -> None:
         prog = tmp_path / "PAD.cbl"
@@ -705,15 +911,203 @@ class TestLintCliFix:
         assert ast is not None
         report = LintAnalyzer(["dead-code"]).analyze(ast)
         add_line_length_findings(report, str(prog))
+        # Trailing-blank lines do not produce line-length findings, so fixer makes no edits.
         fixed, summary = fix_lint_report(
             src, ast, report, rules=["line-length"], source_file=str(prog)
         )
-        assert summary.applied_count == 1
-        assert all(len(ln) <= 72 for ln in split_source_lines(fixed))
+        assert fixed == src
+        assert summary.applied_count == 0
+
+    def test_fix_preserves_crlf_and_cp1252_and_utf8_bom(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        raw_cp1252 = (
+            b"       IDENTIFICATION DIVISION.\r\n"
+            b"       PROGRAM-ID. CPFIX.\r\n"
+            b"      * Caf\xe9 comment\r\n"
+            b"       DATA DIVISION.\r\n"
+            b"       LINKAGE SECTION.\r\n"
+            b"       01  LK-X PIC X(4).\r\n"
+            b"       PROCEDURE DIVISION USING LK-X.\r\n"
+            b"       MAIN-PARA.\r\n"
+            b"           DISPLAY LK-X\r\n"
+            b"           STOP RUN.\r\n"
+        )
+        prog = tmp_path / "CPFIX.cbl"
+        prog.write_bytes(raw_cp1252)
+
+        _run_lint_cli([str(prog), "--rule", "stop-run-in-subprogram", "--fix"])
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["fix"]["written"] is True
+        after = prog.read_bytes()
+        assert b"Caf\xe9 comment\r\n" in after
+        assert b"GOBACK.\r\n" in after
+        assert b"\n" not in after.replace(b"\r\n", b"")
+
+        # UTF-8 with BOM + CRLF
+        bom_src = (
+            b"\xef\xbb\xbf"
+            b"       IDENTIFICATION DIVISION.\r\n"
+            b"       PROGRAM-ID. BOMFIX.\r\n"
+            b"       DATA DIVISION.\r\n"
+            b"       LINKAGE SECTION.\r\n"
+            b"       01  LK-X PIC X(4).\r\n"
+            b"       PROCEDURE DIVISION USING LK-X.\r\n"
+            b"       MAIN-PARA.\r\n"
+            b"           DISPLAY LK-X\r\n"
+            b"           STOP RUN.\r\n"
+        )
+        bom_prog = tmp_path / "BOMFIX.cbl"
+        bom_prog.write_bytes(bom_src)
+        _run_lint_cli([str(bom_prog), "--rule", "stop-run-in-subprogram", "--fix"])
+        capsys.readouterr()
+        bom_after = bom_prog.read_bytes()
+        assert bom_after.startswith(b"\xef\xbb\xbf")
+        assert b"GOBACK.\r\n" in bom_after
+        assert b"\n" not in bom_after.replace(b"\r\n", b"")
+
+    def test_fix_preserves_ebcdic_and_refuses_preprocessor_transformed_source(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from lucille.core import preprocessors
+
+        ebcdic_text = (
+            "       IDENTIFICATION DIVISION.\x85"
+            "       PROGRAM-ID. EBCFIX.\x85"
+            "       DATA DIVISION.\x85"
+            "       LINKAGE SECTION.\x85"
+            "       01  LK-X PIC X(4).\x85"
+            "       PROCEDURE DIVISION USING LK-X.\x85"
+            "       MAIN-PARA.\x85"
+            "           DISPLAY LK-X\x85"
+            "           STOP RUN.\x85"
+        )
+        ebcdic_prog = tmp_path / "EBCFIX.cbl"
+        ebcdic_prog.write_bytes(ebcdic_text.encode("cp037"))
+        _run_lint_cli([str(ebcdic_prog), "--rule", "stop-run-in-subprogram", "--fix"])
+        capsys.readouterr()
+        decoded_after = ebcdic_prog.read_bytes().decode("cp037")
+        assert "GOBACK.\x85" in decoded_after
+        assert "\n" not in decoded_after
+
+        # Preprocessor-transformed buffer must be refused for --fix
+        pp_dir = tmp_path / "pp_proj"
+        pp_dir.mkdir()
+        (pp_dir / "pp.py").write_text(
+            "def preprocess(text, path):\n"
+            "    return text.replace('@EXIT@', 'STOP RUN')\n",
+            encoding="utf-8",
+        )
+        (pp_dir / "lucille.toml").write_text(
+            '[preprocess]\nmodules = ["pp.py"]\n', encoding="utf-8"
+        )
+        pp_src = (
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. PPFIX.\n"
+            "       DATA DIVISION.\n"
+            "       LINKAGE SECTION.\n"
+            "       01  LK-X PIC X(4).\n"
+            "       PROCEDURE DIVISION USING LK-X.\n"
+            "       MAIN-PARA.\n"
+            "           DISPLAY LK-X\n"
+            "           @EXIT@.\n"
+        )
+        pp_prog = pp_dir / "PPFIX.cbl"
+        pp_prog.write_text(pp_src, encoding="utf-8")
+        preprocessors.clear_caches()
+        try:
+            with pytest.raises(SystemExit) as exc:
+                _run_lint_cli(
+                    [str(pp_prog), "--rule", "stop-run-in-subprogram", "--fix"]
+                )
+            assert exc.value.code == 2
+            assert "preprocessor" in capsys.readouterr().err.lower()
+            assert pp_prog.read_text(encoding="utf-8") == pp_src
+        finally:
+            preprocessors.clear_caches()
+
+    def test_fix_utf16_explicit_encoding_ebcdic_errors_and_cli_multi_stop(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        base_src = (
+            "       IDENTIFICATION DIVISION.\r\n"
+            "       PROGRAM-ID. U16FIX.\r\n"
+            "       DATA DIVISION.\r\n"
+            "       LINKAGE SECTION.\r\n"
+            "       01  LK-X PIC 9.\r\n"
+            "       PROCEDURE DIVISION USING LK-X.\r\n"
+            "       MAIN-PARA.\r\n"
+            "           IF LK-X = 1 STOP RUN RETURNING 4 ELSE STOP RUN END-IF.\r\n"
+        )
+        # UTF-16LE + UTF-16BE BOM preservation (auto-detect and explicit --encoding)
+        for name, bom, codec, extra in (
+            ("LE.cbl", b"\xff\xfe", "utf-16-le", []),
+            ("BE.cbl", b"\xfe\xff", "utf-16-be", ["--encoding", "utf-16"]),
+        ):
+            p = tmp_path / name
+            p.write_bytes(bom + base_src.encode(codec))
+            _run_lint_cli([str(p), "--rule", "stop-run-in-subprogram", "--fix", *extra])
+            capsys.readouterr()
+            out_bytes = p.read_bytes()
+            assert out_bytes.startswith(bom)
+            decoded = out_bytes[2:].decode(codec)
+            assert "STOP RUN RETURNING 4 ELSE GOBACK END-IF.\r\n" in decoded
+
+        # Explicit --encoding utf-8 with UTF-8 BOM + EBCDIC \r\x85
+        bom_p = tmp_path / "EXPBOM.cbl"
+        bom_p.write_bytes(b"\xef\xbb\xbf" + base_src.encode("utf-8"))
+        _run_lint_cli(
+            [
+                str(bom_p),
+                "--rule",
+                "stop-run-in-subprogram",
+                "--fix",
+                "--encoding",
+                "utf-8",
+            ]
+        )
+        capsys.readouterr()
+        assert bom_p.read_bytes().startswith(b"\xef\xbb\xbf")
+
+        ebc_cr = tmp_path / "EBCCR.cbl"
+        ebc_cr.write_bytes(base_src.replace("\r\n", "\r\x85").encode("cp037"))
+        _run_lint_cli([str(ebc_cr), "--rule", "stop-run-in-subprogram", "--fix"])
+        capsys.readouterr()
+        assert "GOBACK END-IF.\r\x85" in ebc_cr.read_bytes().decode("cp037")
+
+        # Unseparated 80-byte EBCDIC records refused for --fix
+        unsep_lines = [ln.ljust(80) for ln in split_source_lines(base_src)]
+        unsep = tmp_path / "UNSEP.cbl"
+        unsep.write_bytes("".join(unsep_lines).encode("cp037"))
+        with pytest.raises(SystemExit) as exc:
+            _run_lint_cli([str(unsep), "--rule", "stop-run-in-subprogram", "--fix"])
+        assert exc.value.code == 2
+        assert "ebcdic" in capsys.readouterr().err.lower()
+
+        # Explicit strict decode failure refused for --fix
+        bad_utf8 = tmp_path / "BADUTF8.cbl"
+        bad_utf8.write_bytes(
+            b"      * Caf\xe9\n" + base_src.replace("\r\n", "\n").encode("ascii")
+        )
+        with pytest.raises(SystemExit) as exc2:
+            _run_lint_cli(
+                [
+                    str(bad_utf8),
+                    "--rule",
+                    "stop-run-in-subprogram",
+                    "--fix",
+                    "--encoding",
+                    "utf-8",
+                ]
+            )
+        assert exc2.value.code == 2
+        assert "cannot decode" in capsys.readouterr().err.lower()
 
 
 class TestLintFixerEdgeCases:
-    def test_mixed_source_format_and_lowercase_stop_run_and_next_sentence(self) -> None:
+    def test_mixed_source_format_and_lowercase_stop_run_skips_next_sentence(
+        self,
+    ) -> None:
         source = (
             "       IDENTIFICATION DIVISION.\n"
             "       PROGRAM-ID. MIXEDFMT.\n"
@@ -734,8 +1128,10 @@ class TestLintFixerEdgeCases:
         report = LintAnalyzer(["stop-run-in-subprogram", "next-sentence"]).analyze(ast)
         assert len(report.findings) == 2
         fixed, summary = fix_lint_report(source, ast, report)
-        assert summary.applied_count == 2
-        assert "continue" in fixed
+        assert summary.applied_count == 1
+        assert summary.skipped_count == 1
+        assert summary.skipped[0].rule == "next-sentence"
+        assert "next sentence" in fixed
         assert "goback." in fixed
 
     def test_nested_evaluate_and_period_terminated_evaluate(self) -> None:
@@ -950,7 +1346,7 @@ class TestLintFixerEdgeCases:
         assert summary.skipped_count == 3
         assert "        WHEN OTHER CONTINUE\n    END-EVALUATE" in fixed
 
-    def test_inline_replacement_overflow_and_multiline_next_sentence(self) -> None:
+    def test_inline_replacement_overflow_and_next_sentence_skip(self) -> None:
         from lucille.cobol.analysis.lint_fixer import (
             _build_inline_replacement,
             _build_layout,
@@ -971,7 +1367,7 @@ class TestLintFixerEdgeCases:
         e2, r2 = _build_inline_replacement(layout, 2, 69, 73, "ABCDEFG", "r", "d")
         assert e2 is None and r2 is not None and "overflow" in r2
 
-        # Multi-line NEXT\nSENTENCE inside END-IF + NEXT SENTENCE outside IF
+        # NEXT SENTENCE is always skipped (unsafe/behavior-changing)
         ns_src = (
             "       IDENTIFICATION DIVISION.\n"
             "       PROGRAM-ID. MLNS.\n"
@@ -993,7 +1389,7 @@ class TestLintFixerEdgeCases:
         fixed, summary = fix_lint_report(ns_src, ast, report)
         assert fixed == ns_src
         assert summary.applied_count == 0
-        assert any("single line" in s.reason for s in summary.skipped)
+        assert any("control flow" in s.reason for s in summary.skipped)
 
     def test_cr_line_ending_and_debug_line_filtered_and_short_self_move(self) -> None:
         source = (

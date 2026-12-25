@@ -77,6 +77,20 @@ _DATA_SECTION_PREFIXES = frozenset(
 
 _DISAMBIGUATOR_RE = re.compile(r"#\d+$")
 
+#: Unconditional structural-scope disclaimers emitted by :class:`ProgramDiffer`
+#: for every COBOL program with an IDENTIFICATION or ENVIRONMENT DIVISION.
+#: These document fixed differ scope rather than input/parse/completeness gaps,
+#: so ``--fail-on-caveats`` ignores them and fails only on genuine caveats.
+_STRUCTURAL_SCOPE_DISCLAIMERS: frozenset[str] = frozenset(
+    {
+        "IDENTIFICATION DIVISION content other than PROGRAM-ID "
+        "(AUTHOR, DATE-WRITTEN, remarks) is not compared",
+        "ENVIRONMENT DIVISION content other than FILE-CONTROL SELECT "
+        "entries (CONFIGURATION SECTION, SPECIAL-NAMES, I-O-CONTROL) "
+        "is not compared",
+    }
+)
+
 
 def _normalize_spec(raw: str) -> str:
     text = raw.strip()
@@ -108,6 +122,8 @@ def parse_expect_spec(raw: str) -> tuple[str, str]:
         return "paragraph", _normalize_spec(target)
     if prefix in _DATA_PREFIXES:
         return "data", _normalize_spec(target)
+    if prefix == "FILE" and "." in target:
+        return "data", _normalize_spec(f"FILE:{target}")
     if prefix in _FILE_PREFIXES:
         return "file", _normalize_spec(target)
     if prefix in _DATA_SECTION_PREFIXES:
@@ -152,6 +168,21 @@ class DiffExpectation:
             "allowed_any",
             tuple(_normalize_spec(v) for v in self.allowed_any if v.strip()),
         )
+
+    @property
+    def has_scope(self) -> bool:
+        """True when any allowed symbol scope list is non-empty."""
+        return bool(
+            self.allowed_paragraphs
+            or self.allowed_data_items
+            or self.allowed_files
+            or self.allowed_any
+        )
+
+    @property
+    def has_structural_permissions(self) -> bool:
+        """True when any structural change permission flag is enabled."""
+        return self.allow_add or self.allow_remove or self.allow_reorder
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -258,17 +289,19 @@ class ExpectReport:
         return "\n".join(lines)
 
 
-def _strip_data_section(name: str) -> str:
+def _split_data_section(name: str) -> tuple[str | None, str]:
     if ":" not in name:
-        return name
+        return None, name
     prefix, rest = name.split(":", 1)
-    if prefix.strip().upper() in _DATA_SECTION_PREFIXES:
-        return rest.strip()
-    return name
+    upper = prefix.strip().upper()
+    if upper in _DATA_SECTION_PREFIXES:
+        return upper, rest.strip()
+    return None, name
 
 
 def _clean_data_segments(name: str) -> list[str]:
-    cleaned = _strip_data_section(name).strip().upper()
+    _, rest = _split_data_section(name)
+    cleaned = rest.strip().upper()
     return [
         _DISAMBIGUATOR_RE.sub("", seg.strip())
         for seg in cleaned.split(".")
@@ -277,8 +310,12 @@ def _clean_data_segments(name: str) -> list[str]:
 
 
 def _match_data_spec(spec: str, symbol: str) -> bool:
-    spec_segs = _clean_data_segments(spec)
-    sym_segs = _clean_data_segments(symbol)
+    spec_sec, spec_rest = _split_data_section(spec)
+    sym_sec, sym_rest = _split_data_section(symbol)
+    if spec_sec is not None and sym_sec is not None and spec_sec != sym_sec:
+        return False
+    spec_segs = _clean_data_segments(spec_rest)
+    sym_segs = _clean_data_segments(sym_rest)
     if not spec_segs or not sym_segs:
         return False
     if spec_segs == sym_segs:
@@ -321,7 +358,14 @@ def _matches_scope(change: DiffChange, expectation: DiffExpectation) -> bool:
         return any(_match_procedure_spec(spec, change) for spec in specs)
     if change.category == "data":
         specs = (*expectation.allowed_data_items, *expectation.allowed_any)
-        return any(_match_data_spec(spec, change.symbol) for spec in specs)
+        if any(_match_data_spec(spec, change.symbol) for spec in specs):
+            return True
+        if expectation.allowed_files:
+            return any(
+                _match_data_spec(f"FILE:{spec}", change.symbol)
+                for spec in expectation.allowed_files
+            )
+        return False
     if change.category == "file":
         specs = (*expectation.allowed_files, *expectation.allowed_any)
         target = change.symbol.strip().upper()
@@ -332,38 +376,68 @@ def _matches_scope(change: DiffChange, expectation: DiffExpectation) -> bool:
     return False
 
 
+def _structural_violation(
+    change: DiffChange,
+    label: str,
+    *,
+    allowed: bool,
+    in_scope: bool,
+    scope_ok: bool,
+    disallowed_reason: str,
+    noun: str,
+) -> ExpectViolation | None:
+    if allowed:
+        if scope_ok:
+            return None
+        return ExpectViolation(
+            reason="out-of-scope",
+            message=f"out-of-scope {noun} {label}",
+            change=change,
+        )
+    reason = disallowed_reason if in_scope else "out-of-scope"
+    return ExpectViolation(
+        reason=reason,
+        message=f"unexpected {noun} {label}",
+        change=change,
+    )
+
+
 def _violation_for_change(
     change: DiffChange, expectation: DiffExpectation
 ) -> ExpectViolation | None:
     in_scope = _matches_scope(change, expectation)
+    scope_ok = in_scope or not expectation.has_scope
     label = f"[{change.kind}] {change.category} {change.symbol}: {change.detail}"
 
     if change.kind in _STRUCTURAL_ADD_KINDS:
-        if expectation.allow_add:
-            return None
-        reason = "disallowed-add" if in_scope else "out-of-scope"
-        return ExpectViolation(
-            reason=reason,
-            message=f"unexpected addition {label}",
-            change=change,
+        return _structural_violation(
+            change,
+            label,
+            allowed=expectation.allow_add,
+            in_scope=in_scope,
+            scope_ok=scope_ok,
+            disallowed_reason="disallowed-add",
+            noun="addition",
         )
     if change.kind in _STRUCTURAL_REMOVE_KINDS:
-        if expectation.allow_remove:
-            return None
-        reason = "disallowed-remove" if in_scope else "out-of-scope"
-        return ExpectViolation(
-            reason=reason,
-            message=f"unexpected removal {label}",
-            change=change,
+        return _structural_violation(
+            change,
+            label,
+            allowed=expectation.allow_remove,
+            in_scope=in_scope,
+            scope_ok=scope_ok,
+            disallowed_reason="disallowed-remove",
+            noun="removal",
         )
     if change.kind in _REORDER_KINDS:
-        if expectation.allow_reorder:
-            return None
-        reason = "disallowed-reorder" if in_scope else "out-of-scope"
-        return ExpectViolation(
-            reason=reason,
-            message=f"unexpected reorder {label}",
-            change=change,
+        return _structural_violation(
+            change,
+            label,
+            allowed=expectation.allow_reorder,
+            in_scope=in_scope,
+            scope_ok=scope_ok,
+            disallowed_reason="disallowed-reorder",
+            noun="reorder",
         )
     if in_scope:
         return None
@@ -374,6 +448,11 @@ def _violation_for_change(
     )
 
 
+def _is_actionable_caveat(caveat: str) -> bool:
+    """False for unconditional ProgramDiffer scope disclaimers."""
+    return caveat.strip() not in _STRUCTURAL_SCOPE_DISCLAIMERS
+
+
 def check_diff_expectations(
     diff_report: DiffReport, expectation: DiffExpectation
 ) -> ExpectReport:
@@ -381,15 +460,25 @@ def check_diff_expectations(
     violations: list[ExpectViolation] = []
     in_scope: list[DiffChange] = []
 
-    for change in diff_report.changes:
-        violation = _violation_for_change(change, expectation)
-        if violation is None:
-            in_scope.append(change)
-        else:
-            violations.append(violation)
+    caveats_only = (
+        expectation.fail_on_caveats
+        and not expectation.has_scope
+        and not expectation.has_structural_permissions
+    )
+    if caveats_only:
+        in_scope.extend(diff_report.changes)
+    else:
+        for change in diff_report.changes:
+            violation = _violation_for_change(change, expectation)
+            if violation is None:
+                in_scope.append(change)
+            else:
+                violations.append(violation)
 
     if expectation.fail_on_caveats:
         for caveat in diff_report.caveats:
+            if not _is_actionable_caveat(caveat):
+                continue
             violations.append(
                 ExpectViolation(
                     reason="caveat",

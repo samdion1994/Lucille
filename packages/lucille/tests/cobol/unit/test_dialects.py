@@ -542,3 +542,128 @@ class TestCliAndProjectConfigDialects:
     def test_project_config_rejects_unknown_dialect(self) -> None:
         with pytest.raises(ConfigError, match="dialect"):
             build_config({"project": {"dialect": "acucobol"}}, Path("lucille.toml"))
+
+
+class TestDialectExpansionAndEdgeRegressions:
+    """Regressions for pre-expansion dialects, col-7 directives, and unreserved words."""
+
+    def test_ansi_with_expansion_flags_free_directives(self, tmp_path: Path) -> None:
+        from lucille.cobol.parser import parse_cobol_with_expansion
+
+        source = """\
+>>DEFINE FLAG AS 1
+IDENTIFICATION DIVISION.
+PROGRAM-ID. ANSICPY.
+PROCEDURE DIVISION.
+>>IF FLAG = 1
+    DISPLAY "ON".
+>>END-IF
+    STOP RUN.
+"""
+        res = parse_cobol_with_expansion(
+            source,
+            filename="ansicpy.cbl",
+            copybook_paths=[str(tmp_path)],
+            process_conditionals=True,
+            dialect=DialectType.ANSI_COBOL,
+            free_form=True,
+            preprocess_fixed=False,
+        )
+        assert not res.success
+        assert any("ANSI-FREE-DIRECTIVE" in str(e) for e in res.errors)
+
+    @pytest.mark.parametrize(
+        "dialect", [DialectType.MICRO_FOCUS, DialectType.GNU_COBOL]
+    )
+    def test_dollar_set_constant_and_free_format_drive_copybook_expansion(
+        self, tmp_path: Path, dialect: DialectType
+    ) -> None:
+        from lucille.cobol.parser import parse_cobol_with_expansion
+
+        (tmp_path / "EXTRA.cpy").write_text(
+            "01 WS-EXTRA PIC X(10).\n", encoding="utf-8"
+        )
+        source = """\
+$SET SOURCEFORMAT"FREE"
+$SET CONSTANT WANTEXTRA=1
+IDENTIFICATION DIVISION.
+PROGRAM-ID. MFCPY.
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+>>IF WANTEXTRA = 1
+COPY EXTRA.
+>>END-IF
+PROCEDURE DIVISION.
+    STOP RUN.
+"""
+        res = parse_cobol_with_expansion(
+            source,
+            filename="mfcpy.cbl",
+            copybook_paths=[str(tmp_path)],
+            process_conditionals=True,
+            dialect=dialect,
+        )
+        assert res.success, res.errors
+        assert res.ast is not None
+        names = {item.name.upper() for item in res.ast.get_data_items()}
+        assert "WS-EXTRA" in names
+
+    def test_free_directives_with_star_or_slash_at_col_7_not_skipped(self) -> None:
+        # >>IF A*B and >>IF A/B have '*' / '/' at index 6 (column 7)
+        ansi_src = """\
+>>IF A*B
+>>IF A/B
+      *>>IF COMMENTED
+IDENTIFICATION DIVISION.
+PROGRAM-ID. COL7.
+PROCEDURE DIVISION.
+    STOP RUN.
+"""
+        res = parse_cobol(
+            ansi_src,
+            dialect=DialectType.ANSI_COBOL,
+            error_recovery=ErrorRecoveryMode.COLLECT_ALL,
+            free_form=True,
+            preprocess_fixed=False,
+        )
+        ansi_dir_errs = [e for e in res.errors if "ANSI-FREE-DIRECTIVE" in str(e)]
+        assert len(ansi_dir_errs) == 2
+
+        mf_src = """\
+$SET A*B SOURCEFORMAT"FREE"
+IDENTIFICATION DIVISION.
+PROGRAM-ID. MFCOL7.
+PROCEDURE DIVISION.
+    DISPLAY "OK".
+    STOP RUN.
+"""
+        mf_res = parse_cobol(mf_src, dialect=DialectType.MICRO_FOCUS)
+        assert mf_res.success, mf_res.errors
+        assert mf_res.ast is not None
+        assert mf_res.ast.program_name == "MFCOL7"
+
+    def test_ansi_unreserved_eject_in_move_and_lexer_is_reserved_word(self) -> None:
+        from lucille.cobol.lexer import Token
+        from lucille.cobol.models.walk import own_statements
+
+        src = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. EJECTOK.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 EJECT PIC X OCCURS 3.
+       PROCEDURE DIVISION.
+           MOVE "A" TO EJECT(1).
+           STOP RUN.
+"""
+        res = parse_cobol(src, dialect=DialectType.ANSI_COBOL)
+        assert res.success, res.errors
+        assert res.ast is not None
+        stmt_types = [type(s).__name__ for s in own_statements(res.ast)]
+        assert stmt_types == ["MoveStatement", "StopStatement"]
+
+        # _is_reserved_word consults instance self._keywords, not cls.KEYWORDS
+        gnu_lex = CobolLexer("", dialect=DialectType.GNU_COBOL, free_form=True)
+        ansi_lex = CobolLexer("", dialect=DialectType.ANSI_COBOL, free_form=True)
+        assert gnu_lex._is_reserved_word(Token(TokenType.COMP, "BINARY-LONG", 1, 1))
+        assert not ansi_lex._is_reserved_word(Token(TokenType.EJECT, "EJECT", 1, 1))

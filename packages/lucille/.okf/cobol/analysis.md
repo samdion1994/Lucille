@@ -196,7 +196,7 @@ and JSONL (`to_jsonl()`) rendering, and top-level `caveats`. Backed by
 | `technical_debt.py` | `TechnicalDebtAnalyzer`, `DebtWeights` | [metrics](analysis/metrics.md) |
 | `protocol.py` | `ProgramAnalyzer`, `Report` (the shared analyzer interface) | [analysis](#calling-conventions) |
 | `caveats.py` | `input_caveats`, `flow_caveats`, `call_caveats`, `parse_caveats`, `error_caveats`, `missing_procedure_caveats`, `merge_caveats`, `with_caveats`, `with_caveat_envelope`, `CAVEATS_KEY`, `CAVEAT_ENVELOPE_KEY`, `CAVEAT_KINDS`, `StructuredCaveat`, `CaveatEnvelope`, `classify_caveat`, `build_caveat_envelope`, `caveats_text` / `CAVEATS_HEADING` | [analysis](#calling-conventions) |
-| `chunks.py` | `ProgramChunker`, `CodeChunk`, `ChunksReport`, `ChunkOrigin`, `ChunkDataItem` | [analysis](#calling-conventions) |
+| `chunks.py` | `ProgramChunker`, `CodeChunk`, `ChunksReport` (`to_jsonl(include_caveat_envelope=...)`), `ChunkOrigin`, `ChunkDataItem`; `_unit_end_line` clamps at `END PROGRAM`/contained/following unit headers | [analysis](#calling-conventions) |
 | `context.py` | `ProgramContext` (memoized xref, flow graph, procedure index, value tracker, dead code) | [analysis](#calling-conventions) |
 | `unused_variables.py` | `UnusedVariableAnalyzer`, `collect_declared_items`, `qualified_data_name` | [data-use](analysis/data-use.md) |
 | `_names.py` | `base_data_name`, `strip_subscripts`, `strip_qualification`, `bare_item_name`, `qualified_references`, `callee_names`, `IDENTIFIER_TOKEN_RE`, `strip_translator_arguments`, `is_translator_function` | [data-use](analysis/data-use.md) |

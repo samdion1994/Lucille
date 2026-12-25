@@ -133,20 +133,28 @@ program unit by default (`--program` narrows).
 
   * `--fix` / `--dry-run`: runs `analysis.lint_fixer.fix_lint_report` on
     single-file (`_apply_lint_fix_single`) and multi-file (`_lint_one_with_fix`)
-    runs. `--dry-run` requires `--fix` (exit 2 otherwise) and previews unified
-    diff + `fix` summary without modifying files. Without `--dry-run`, changed
-    files are written atomically via `lucille.core.atomic_write.write_text`
-    (preserving line endings) and re-linted so `--fail-on` reflects remaining
-    findings.
+    runs for safe rules (`line-length`, `stop-run-in-subprogram`,
+    `evaluate-other`, `self-assignment`; `next-sentence` is skipped as
+    behavior-changing). `--dry-run` requires `--fix` (exit 2 otherwise) and
+    previews unified diff + `fix` summary without modifying files. Reads raw
+    bytes (`_read_raw_source`) to preserve original encoding (UTF-8/BOM,
+    UTF-16, cp1252, EBCDIC) and line endings (`\r\n`/`\n`/`0x15`), refuses
+    `--fix` (exit 2) when `lucille.toml` preprocessors transformed the source
+    buffer, and writes changed files atomically via
+    `lucille.core.atomic_write.write_bytes` before re-linting so `--fail-on`
+    reflects remaining findings.
 
 ## `rename` (`commands/rename.py`)
 
 `src/lucille/cobol/cli/commands/rename.py` (`_build_rename_parser`,
 `_cmd_rename`) backs `lu cobol rename FILE OLD NEW [--kind auto|data-item|paragraph|section|file] [--dry-run] [--in-place|-i] [--format diff|source|json]`
 over `analysis.rename.plan_rename` / `apply_rename` ([../analysis/xref.md#symbol-rename-analysisrenamepy](../analysis/xref.md#symbol-rename-analysisrenamepy)).
-Writes atomically via `lucille.core.atomic_write.write_text` when `--in-place`
-is set without `--dry-run`; exits 2 on invalid flags (`--in-place` with
-`--output`) or any refusal error (emitting JSON when `--format json`).
+Reads raw bytes (`_read_raw_source`) to preserve original encoding, BOM, and
+line endings (`\r\n`/`\n`/EBCDIC `0x15`), refuses `--in-place` (exit 2) when
+`lucille.toml` preprocessors transformed the source buffer, and writes
+atomically via `lucille.core.atomic_write.write_bytes` when `--in-place` is set
+without `--dry-run`; exits 2 on invalid flags (`--in-place` with `--output`) or
+any refusal error (emitting JSON when `--format json`).
 
 ## `check` (`lu cobol check edits`)
 

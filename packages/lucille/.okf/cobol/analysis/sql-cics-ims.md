@@ -312,12 +312,19 @@ compound `&`/`*`/`+`/`|` clauses) and `EXEC DLI ... SEGMENT(...) WHERE(...)`
 
 **DBD selection and caveats.** When `psb_report` maps a call's PCB to a DB
 `DBDNAME`, that exact DBD is used (and a `DBDNAME` missing from `--dbd` emits a
-caveat). Without `--psb`, a single supplied DBD is used; with multiple DBDs, a
-call is checked only when its resolved segments identify one DBD uniquely,
-emitting a caveat when multiple DBDs match. Dynamic SSA tails, unresolved
-segment names, multi-candidate `A/B` segments, duplicate DBD names, and
-undeclared `EXEC DLI WHERE` operands are reported in `caveats` rather than
-guessed. Tests: `tests/cobol/unit/analysis/test_ims_dbd_check.py`.
+caveat). When `psb_report` is supplied but a call's PCB could not be mapped,
+`_resolve_call_dbd` does not blindly fall back to `dbd_list[0]`: it uses the
+PSB's sole DB DBD only when `io_pcb_passed` is known and the PSB references a
+single DB DBD, otherwise emitting a caveat. Without `--psb`, a single supplied
+DBD is used; with multiple DBDs, a call is checked only when its resolved
+segments identify one DBD uniquely, emitting a caveat when multiple DBDs match.
+SSA parsing preserves multi-chunk leaf values before a chunk containing `)`,
+requires word boundaries on 2-letter ops (`EQ`/`NE`/`GT`/`GE`/`LT`/`LE`) in
+relaxed clauses, and splits `EXEC DLI WHERE(...)` quote-aware while preserving
+unary `+` numeric literals. Dynamic SSA tails, unresolved segment names,
+multi-candidate `A/B` segments, duplicate DBD names, and undeclared `EXEC DLI
+WHERE` operands are reported in `caveats` rather than guessed. Tests:
+`tests/cobol/unit/analysis/test_ims_dbd_check.py`.
 
 ## Caveats
 

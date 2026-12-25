@@ -164,7 +164,7 @@ def _leading_proc_name(text: str) -> tuple[bool, str | None]:
     """
     for raw in split_source_lines(text):
         stripped = raw.strip()
-        if not stripped or stripped.startswith("//*"):
+        if not stripped or stripped.startswith(("//*", "/*")):
             continue
         if not raw.startswith("//"):
             return True, None

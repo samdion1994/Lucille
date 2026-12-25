@@ -402,3 +402,138 @@ class TestDiffExpectCli:
         assert any(
             v["reason"] == "caveat" for v in payload["expectation"]["violations"]
         )
+
+    def test_cli_fail_on_caveats_alone_passes_on_clean_identical_and_edited_files(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Identical clean COBOL files: structural ID/ENV scope disclaimers must not fail.
+        old_p, new_p = self._write_pair(tmp_path, BASE_PROG)
+        rc_same = lu_main(
+            [
+                "cobol",
+                "analyze",
+                "diff",
+                str(old_p),
+                str(new_p),
+                "--expect",
+                "CALC-TAX",
+                "--fail-on-caveats",
+                "--compact",
+            ]
+        )
+        assert rc_same == 0
+        payload_same = json.loads(capsys.readouterr().out)
+        assert payload_same["expectation"]["passed"] is True
+        assert payload_same["expectation"]["violations"] == []
+
+        # --fail-on-caveats alone (no --expect) must not reject diff changes as out-of-scope.
+        edited = BASE_PROG.replace("WS-RATE * 2", "WS-RATE * 3")
+        old_p2, new_p2 = self._write_pair(tmp_path, edited)
+        rc_edit = lu_main(
+            [
+                "cobol",
+                "analyze",
+                "diff",
+                str(old_p2),
+                str(new_p2),
+                "--fail-on-caveats",
+                "--compact",
+            ]
+        )
+        assert rc_edit == 0
+        payload_edit = json.loads(capsys.readouterr().out)
+        assert payload_edit["expectation"]["passed"] is True
+        assert payload_edit["expectation"]["violations"] == []
+        assert payload_edit["expectation"]["in_scope_count"] > 0
+
+    def test_structural_allow_flags_never_bypass_expect_scope(self) -> None:
+        added = BASE_PROG + "       EXTRA-ADDED-PARA.\n           CONTINUE.\n"
+        add_report = _diff(BASE_PROG, added)
+        bad_add = check_diff_expectations(
+            add_report,
+            expectation_from_cli(expect=["paragraph:CALC-TAX"], allow_add=True),
+        )
+        assert bad_add.passed is False
+        assert bad_add.in_scope_changes == []
+        assert [v.reason for v in bad_add.violations] == ["out-of-scope"]
+
+        ok_add = check_diff_expectations(
+            add_report,
+            expectation_from_cli(expect=["paragraph:EXTRA-ADDED-PARA"], allow_add=True),
+        )
+        assert ok_add.passed is True
+
+        removed = BASE_PROG.replace(
+            "       LOG-DONE.\n           DISPLAY WS-TOTAL.\n", ""
+        )
+        rem_report = _diff(BASE_PROG, removed)
+        bad_rem = check_diff_expectations(
+            rem_report,
+            expectation_from_cli(expect=["paragraph:CALC-TAX"], allow_remove=True),
+        )
+        assert bad_rem.passed is False
+        assert [v.reason for v in bad_rem.violations] == ["out-of-scope"]
+
+        reordered = BASE_PROG.replace(
+            "       CALC-TAX.\n           COMPUTE WS-TOTAL = WS-RATE * 2.\n"
+            "       LOG-DONE.\n           DISPLAY WS-TOTAL.\n",
+            "       LOG-DONE.\n           DISPLAY WS-TOTAL.\n"
+            "       CALC-TAX.\n           COMPUTE WS-TOTAL = WS-RATE * 2.\n",
+        )
+        move_report = _diff(BASE_PROG, reordered)
+        bad_move = check_diff_expectations(
+            move_report,
+            expectation_from_cli(expect=["paragraph:MAIN-PARA"], allow_reorder=True),
+        )
+        assert bad_move.passed is False
+        assert all(v.reason == "out-of-scope" for v in bad_move.violations)
+
+    def test_data_section_prefix_mismatch_and_file_section_data_matching(self) -> None:
+        # WORKING-STORAGE:REC-B must NOT match LINKAGE:REC-B
+        linkage_report = DiffReport(
+            changes=[
+                DiffChange(
+                    kind="picture-changed",
+                    category="data",
+                    symbol="LINKAGE:REC-B",
+                    detail="PIC changed",
+                )
+            ]
+        )
+        assert not check_diff_expectations(
+            linkage_report,
+            expectation_from_cli(expect=["WORKING-STORAGE:REC-B"]),
+        ).passed
+        assert check_diff_expectations(
+            linkage_report,
+            expectation_from_cli(expect=["LINKAGE:REC-B"]),
+        ).passed
+
+        # FILE:CUST-REC matches FILE SECTION data item, not WORKING-STORAGE:CUST-REC
+        edited_file_rec = BASE_PROG.replace(
+            "01 CUST-REC PIC X(80).", "01 CUST-REC PIC X(100)."
+        )
+        file_rec_report = _diff(BASE_PROG, edited_file_rec)
+        assert check_diff_expectations(
+            file_rec_report,
+            expectation_from_cli(expect=["FILE:CUST-REC"]),
+        ).passed
+
+        assert parse_expect_spec("FILE:CUST-REC.CUST-ID") == (
+            "data",
+            "FILE:CUST-REC.CUST-ID",
+        )
+        ws_same_name = DiffReport(
+            changes=[
+                DiffChange(
+                    kind="picture-changed",
+                    category="data",
+                    symbol="WORKING-STORAGE:CUST-REC",
+                    detail="PIC changed",
+                )
+            ]
+        )
+        assert not check_diff_expectations(
+            ws_same_name,
+            expectation_from_cli(expect=["FILE:CUST-REC"]),
+        ).passed

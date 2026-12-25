@@ -206,12 +206,14 @@ SCOPE_TERMINATORS: frozenset[str] = frozenset(
 )
 
 #: Verb spellings that begin a statement, matched by value. The legacy verbs
-#: CHAIN / NOTE / EXHIBIT / EXAMINE / TRANSFORM are deliberately absent: the
-#: lexer gives them their own TokenType (so :data:`STATEMENT_TOKEN_TYPES`
-#: still makes them boundaries) except where the program declares one as a
-#: data name, and then it is an IDENTIFIER that must read as an operand
-#: (``MOVE 'ACME' TO CHAIN``, #525). EXECUTE, RECOVER, COMMIT, ROLLBACK,
-#: ENTER and SEND are left out for the same reason.
+#: CHAIN / NOTE / EXHIBIT / EXAMINE / TRANSFORM and IBM-only listing/service
+#: verbs EJECT / SKIP1-3 / READY / RESET / SERVICE are deliberately absent:
+#: the lexer gives them their own TokenType (so :data:`STATEMENT_TOKEN_TYPES`
+#: still makes them boundaries under IBM/MF/GnuCOBOL) except where the dialect
+#: unreserves them (``ANSI_COBOL``) or the program declares one as a data name,
+#: and then it is an IDENTIFIER that must read as an operand
+#: (``MOVE 'ACME' TO CHAIN``, ``MOVE "A" TO EJECT(1)``, #525). EXECUTE,
+#: RECOVER, COMMIT, ROLLBACK, ENTER and SEND are left out for the same reason.
 STATEMENT_KEYWORDS: frozenset[str] = frozenset(
     {
         "ACCEPT",
@@ -227,7 +229,6 @@ STATEMENT_KEYWORDS: frozenset[str] = frozenset(
         "DISABLE",
         "DISPLAY",
         "DIVIDE",
-        "EJECT",
         "ENABLE",
         "ENTRY",
         "EVALUATE",
@@ -252,19 +253,13 @@ STATEMENT_KEYWORDS: frozenset[str] = frozenset(
         "PURGE",
         "RAISE",
         "READ",
-        "READY",
         "RECEIVE",
         "RELEASE",
-        "RESET",
         "RESUME",
         "RETURN",
         "REWRITE",
         "SEARCH",
-        "SERVICE",
         "SET",
-        "SKIP1",
-        "SKIP2",
-        "SKIP3",
         "SORT",
         "START",
         "STOP",

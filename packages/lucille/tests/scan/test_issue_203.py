@@ -348,6 +348,12 @@ def test_proc_name_fast_path_and_include_fallback() -> None:
     assert (
         scan_jcl.proc_name("//* comment\n//MYPROC  PROC HLQ=PROD\n", "STEM") == "MYPROC"
     )
+    assert (
+        scan_jcl.proc_name(
+            "/*ROUTE PRINT LOCAL\n//MYPROC PROC\n//S1 EXEC PGM=IEFBR14\n", "STEM"
+        )
+        == "MYPROC"
+    )
     assert scan_jcl.proc_name("//  PROC HLQ=PROD\n//S1 EXEC PGM=A\n", "STEM") == "STEM"
     assert scan_jcl.proc_name("//S1 EXEC PGM=A\n", "STEM") == "STEM"
     assert (

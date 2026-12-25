@@ -848,10 +848,8 @@ class CodebaseGraph:
     def _append_jcl_mermaid(self, lines: list[str], ids: _NodeIds) -> None:
         for job_name in sorted({j.job_name for j in self.jobs}):
             lines.append(f'    {ids.job(job_name)}{{{{"{_mermaid_label(job_name)}"}}}}')
-        for step in self.steps:
-            lines.append(
-                f'    {ids.step(step.step_id)}("{_mermaid_label(step.step_id)}")'
-            )
+        for step_id in sorted({s.step_id for s in self.steps}):
+            lines.append(f'    {ids.step(step_id)}("{_mermaid_label(step_id)}")')
         for dataset in self.datasets:
             lines.append(
                 f'    {ids.dataset(dataset.name)}[("{_mermaid_label(dataset.name)}")]'
@@ -885,9 +883,9 @@ class CodebaseGraph:
                 f"    {ids.job(job_name)} [label={_dot_str(job_name)},"
                 ' shape=folder, fillcolor="#d1e7dd", fontcolor="#000000"];'
             )
-        for step in self.steps:
+        for step_id in sorted({s.step_id for s in self.steps}):
             lines.append(
-                f"    {ids.step(step.step_id)} [label={_dot_str(step.step_id)},"
+                f"    {ids.step(step_id)} [label={_dot_str(step_id)},"
                 ' shape=box, style="filled,rounded", fillcolor="#e2d9f3",'
                 ' fontcolor="#000000"];'
             )

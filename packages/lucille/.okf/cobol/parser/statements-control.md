@@ -366,7 +366,10 @@ arm.
   boundary sets, so `IF A = "Y" NEXT SENTENCE` does not fold the words into the
   condition.
 - **CONTINUE**, **EJECT**, **SKIP1/2/3** are no-op nodes (see
-  [statements.md](statements.md#registration-and-matching)).
+  [statements.md](statements.md#registration-and-matching)); `EjectStatementParser`
+  and `SkipStatementParser` match strictly by dedicated `TokenType` so
+  unreserved `ANSI_COBOL` `IDENTIFIER`s like `MOVE "A" TO EJECT(1).` parse as
+  operands.
 - **CONTINUE AFTER expr SECONDS** (Enterprise COBOL 6.4): the delay is kept as
   `ContinueStatement.delay_expression` (text) and `delay_expression_tree`
   (`build_compute_expression_tree`), so xref reads its operands and

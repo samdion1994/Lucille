@@ -684,3 +684,154 @@ def test_edge_cases_empty_loaders_and_scoring_types(tmp_path: Path) -> None:
     assert by_id["u1"].exact_match is True
     assert by_id["u2"].exact_match is False
     assert by_id["u2"].hallucinated == ["123"]
+
+
+def test_record_layout_duplicate_filler_children_have_unique_ids_and_oracle_100(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "dup_repo"
+    repo.mkdir()
+    (repo / "TEST1.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. TEST1.\n"
+        "       DATA DIVISION.\n"
+        "       WORKING-STORAGE SECTION.\n"
+        "       01  WS-REC.\n"
+        "           05  WS-HEAD           PIC X(4).\n"
+        "           05  FILLER.\n"
+        "               10  SUB-X         PIC X(2).\n"
+        "           05  FILLER.\n"
+        "               10  SUB-X         PIC X(4).\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-PARA.\n"
+        "           STOP RUN.\n",
+        encoding="utf-8",
+    )
+    ds = generate_eval_dataset(repo, categories=["record_layout"])
+    ids = [item.id for item in ds.items]
+    assert len(ids) == len(set(ids))
+    assert not any(item.subject.endswith("SUB-X") for item in ds.items)
+    assert any(item.subject == "WS-REC" and item.expected == 10 for item in ds.items)
+    assert any(item.subject == "WS-REC.WS-HEAD" for item in ds.items)
+
+    oracle = {item.id: item.expected for item in ds.items}
+    scored = score_eval_predictions(ds, oracle)
+    assert scored.exact_match_rate == 1.0
+
+
+def test_cross_program_callers_attach_dynamic_call_and_parse_caveats(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "dyn_repo"
+    repo.mkdir()
+    (repo / "PROGA.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. PROGA.\n"
+        "       DATA DIVISION.\n"
+        "       WORKING-STORAGE SECTION.\n"
+        "       01  WS-TARGET PIC X(8).\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-A.\n"
+        "           CALL WS-TARGET.\n"
+        "           CALL 'PROGB'.\n"
+        "           STOP RUN.\n",
+        encoding="utf-8",
+    )
+    (repo / "PROGB.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. PROGB.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-B.\n"
+        "           GOBACK.\n",
+        encoding="utf-8",
+    )
+    ds = generate_eval_dataset(repo, categories=["callers"])
+    prog_b_items = [item for item in ds.items if item.subject == "PROGRAM:PROGB"]
+    assert len(prog_b_items) == 1
+    assert prog_b_items[0].expected == ["PROGA"]
+    assert any(
+        "dynamic CALL" in c and "PROGA.cbl" in c for c in prog_b_items[0].caveats
+    )
+
+
+def test_single_line_jsonl_prediction_with_more_than_five_keys(tmp_path: Path) -> None:
+    pred_answer = tmp_path / "one_answer.jsonl"
+    pred_answer.write_text(
+        json.dumps(
+            {
+                "id": "calls:PAYMAIN:12345678",
+                "program": "PAYMAIN",
+                "category": "calls",
+                "subject": "PAYMAIN",
+                "question": "Which programs?",
+                "model": "test-model",
+                "latency_ms": 12,
+                "expected": ["WRONG"],
+                "answer": ["PAYSUB"],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert load_eval_predictions(pred_answer) == {"calls:PAYMAIN:12345678": ["PAYSUB"]}
+
+    pred_expected = tmp_path / "one_expected.jsonl"
+    pred_expected.write_text(
+        json.dumps(
+            {
+                "id": "calls:PAYMAIN:12345678",
+                "program": "PAYMAIN",
+                "source_file": "src/PAYMAIN.cbl",
+                "category": "calls",
+                "subject": "PAYMAIN",
+                "question": "Which programs?",
+                "expected": ["PAYSUB"],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert load_eval_predictions(pred_expected) == {
+        "calls:PAYMAIN:12345678": ["PAYSUB"]
+    }
+
+
+def test_bench_help_documents_eval_and_existing_eval_dir_benchmarks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert lucille_main(["bench", "--help"]) == 0
+    help_text = capsys.readouterr().out
+    assert "eval {generate,score}" in help_text
+    assert "./eval" in help_text
+
+    # Create a local ./eval directory with a COBOL program.
+    eval_dir, _ = _build_sample_repo(tmp_path / "eval")
+    monkeypatch.chdir(tmp_path)
+
+    # `lu bench eval --quick` benchmarks the existing ./eval directory.
+    assert (
+        lucille_main(["bench", "eval", "--quick", "--jobs", "1", "--no-progress"]) == 0
+    )
+    assert "lu bench --" in capsys.readouterr().out
+
+    # Explicit eval subcommands and help still route to `eval_main`.
+    assert lucille_main(["bench", "eval", "--help"]) == 0
+    assert "usage: lu bench eval" in capsys.readouterr().out
+
+    assert (
+        lucille_main(
+            [
+                "bench",
+                "eval",
+                "generate",
+                str(eval_dir),
+                "--category",
+                "calls",
+            ]
+        )
+        == 0
+    )
+    generated = json.loads(capsys.readouterr().out)
+    assert generated["categories"] == ["calls"]

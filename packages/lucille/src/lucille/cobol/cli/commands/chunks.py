@@ -80,20 +80,17 @@ def _build_chunks_parser(subparsers: Subparsers) -> None:
     p.set_defaults(func=_cmd_chunks)
 
 
-def _source_format_label(preprocess_fixed: bool | None) -> str:
-    if preprocess_fixed is True:
-        return "fixed"
-    if preprocess_fixed is False:
-        return "free"
-    return "auto"
-
-
 def _expand_and_parse(
     args: argparse.Namespace,
 ) -> tuple[Any, str, dict[int, tuple[str, int]] | None]:
     """Read, expand copybooks (keeping text & comments), and parse *args.file*."""
     from ...analysis._abend import set_site_abend_programs
-    from ...parser import parse_cobol
+    from ...parser import (
+        _apply_free_hint_kwargs,
+        _attach_pre_expansion_dialect_diagnostics,
+        _prepare_source_for_expansion,
+        parse_cobol,
+    )
     from ...preprocess import PreprocessingError, copybook_expander
     from ...preprocess._system_copybooks import with_system_copybooks
 
@@ -108,18 +105,31 @@ def _expand_and_parse(
     format_kwargs = _source_format_kwargs(args)
     debug_lines = bool(format_kwargs.get("debug_lines", False))
 
+    (
+        pre_source,
+        merged_defines,
+        source_format,
+        pre_diagnostics,
+        free_hint,
+    ) = _prepare_source_for_expansion(
+        source,
+        dialect=dialect,
+        defined_symbols=defines or None,
+        preprocess_fixed=format_kwargs.get("preprocess_fixed"),
+    )
+
     try:
         expansion = copybook_expander.expand_copybooks(
-            source_code=source,
+            source_code=pre_source,
             copybook_paths=copybook_paths,
             preserve_source_locations=True,
             preserve_comments=True,
             process_conditionals=True,
-            defined_symbols=defines,
+            defined_symbols=merged_defines,
             source_file=args.file,
             debug_lines=debug_lines,
             skip_missing_copybooks=lenient_copybooks,
-            source_format=_source_format_label(format_kwargs.get("preprocess_fixed")),
+            source_format=source_format,
         )
     except PreprocessingError as exc:
         _fail(f"Copybook expansion failed for {args.file}: {exc}")
@@ -128,12 +138,16 @@ def _expand_and_parse(
     source_map: dict[int, tuple[str, int]] | None = getattr(
         expansion, "source_location_map", None
     )
+    effective_format_kwargs = _apply_free_hint_kwargs(format_kwargs, free_hint)
     result = parse_cobol(
         source=expanded_source,
         filename=args.file,
         dialect=dialect,
         error_recovery=error_recovery,
-        **format_kwargs,
+        **effective_format_kwargs,
+    )
+    _attach_pre_expansion_dialect_diagnostics(
+        result, pre_diagnostics, error_recovery=error_recovery
     )
     located: list[str] = []
     for warning in result.warnings:
@@ -195,6 +209,7 @@ def _parse_for_chunks(
 def _cmd_chunks(args: argparse.Namespace) -> None:
     from ...analysis.caveats import merge_caveats
     from ...analysis.chunks import ProgramChunker
+    from .._format import CAVEAT_ENVELOPE
 
     max_lines = getattr(args, "max_lines", None)
     if max_lines is not None and max_lines < 1:
@@ -214,7 +229,13 @@ def _cmd_chunks(args: argparse.Namespace) -> None:
         report.caveats = merge_caveats(
             report.caveats, getattr(args, "_parse_caveats", None)
         )
-        _verbatim_out(report.to_jsonl(), getattr(args, "output", None))
+        include_envelope = bool(
+            getattr(args, "caveat_envelope", False) or CAVEAT_ENVELOPE.get()
+        )
+        _verbatim_out(
+            report.to_jsonl(include_caveat_envelope=include_envelope),
+            getattr(args, "output", None),
+        )
         return
     _emit_report(report.to_dict(), args, prof, result.ast)
 

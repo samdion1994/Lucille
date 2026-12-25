@@ -61,27 +61,39 @@ below. CLI flags live in [cli.md](cli.md).
 `generators/formatter.py` (`FormatOptions`, `CobolFormatter`, `format_program`,
 `FormatWriter`) pretty-prints a parsed `CobolProgram` AST into canonical
 fixed-format (Area A col 8, Area B col 12, col-72 wrapping with `-` continuation
-for overlong literals) or free-format COBOL source. Division helpers live in:
+always split at col 72 so `line_length < 72` never injects phantom spaces) or
+free-format COBOL source. It builds a recursive `enclosing_program` unit tree
+for multi-level nested programs and OO COBOL (`CLASS-ID`, `FACTORY.`/`END
+FACTORY.`, `OBJECT.`/`END OBJECT.`, `METHOD-ID.`/`END METHOD '<name>'.`) and
+keeps scientific-notation numeric literals (`1.5E+2`) intact in expressions.
+Division helpers live in:
 
 - `generators/_format_data.py` — `IDENTIFICATION DIVISION` (`PROGRAM-ID` /
-  `CLASS-ID` / `METHOD-ID` / `FUNCTION-ID`, comment entries), `ENVIRONMENT
-  DIVISION` (`CONFIGURATION SECTION` / `SPECIAL-NAMES` / `REPOSITORY`,
-  `INPUT-OUTPUT SECTION` / `FILE-CONTROL` `SELECT` / `I-O-CONTROL`), and `DATA
-  DIVISION` (`FILE` FD/SD, `WORKING-STORAGE`, `LOCAL-STORAGE`, `LINKAGE`,
-  levels 01/05/66/77/88, `PIC`/`USAGE`/`VALUE`/`OCCURS`/`REDEFINES`/`SIGN`/
-  `BLANK WHEN ZERO`/`JUSTIFIED`/`SYNCHRONIZED`, `COPY`, `EXEC SQL`).
+  `CLASS-ID` / `FACTORY` / `OBJECT` / `METHOD-ID` / `FUNCTION-ID`, comment
+  entries), `ENVIRONMENT DIVISION` (`CONFIGURATION SECTION` / `SPECIAL-NAMES` /
+  `REPOSITORY`, `INPUT-OUTPUT SECTION` / `FILE-CONTROL` `SELECT` / `I-O-CONTROL`
+  supporting both parser `list[dict]` and `dict` forms), and `DATA DIVISION`
+  (`FILE` FD/SD, `WORKING-STORAGE`, `LOCAL-STORAGE`, `LINKAGE`, `REPORT` with
+  `RD` / `report_clauses` and anonymous entries without `ANONYMOUS-*` names,
+  `SCREEN` from data items or `screen_items`/`screen_references`, levels
+  01/05/66/77/88, `PIC`/`USAGE`/`VALUE`/`OCCURS`/`REDEFINES`/`SIGN`/`BLANK WHEN
+  ZERO`/`JUSTIFIED`/`SYNCHRONIZED`, `COPY`, `EXEC SQL`).
 - `generators/_format_stmts.py` — `PROCEDURE DIVISION` (`USING`/`RETURNING`,
-  `DECLARATIVES`, sections, named and implicit paragraphs, all statement
-  families with explicit scope terminators, and `EXEC SQL`/`CICS`/`DLI`).
+  `DECLARATIVES`, sections, named and implicit paragraphs, `NEXT SENTENCE`
+  multi-statement sentence grouping, dynamic `CALL` with
+  `called_program_reference` subscripts, quoted `XML`/`JSON` `clause_text`
+  literals, per-item `DISPLAY` `AT`/`LINE`/`COLUMN` positions, `ACCEPT` `AT` /
+  `SECURE`, explicit scope terminators, and `EXEC SQL`/`CICS`/`DLI`).
 
 `FormatOptions` accepts `style` (`"fixed"` | `"free"`), `indent` (default `4`),
 `keyword_case` (`"upper"` | `"lower"`), `identifier_case` (`"preserve"` |
-`"upper"` | `"lower"`), and `line_length` (default `72`). Output is
-deterministic, idempotent (`format(parse(format(ast))) == format(ast)`), and
-semantically equivalent under `ProgramDiffer`. The CLI entry point lives in
+`"upper"` | `"lower"`), and `line_length` (default `72`; capped at `72` in
+`"fixed"` style). Output is deterministic, idempotent
+(`format(parse(format(ast))) == format(ast)`), and semantically equivalent under
+`ProgramDiffer`. The CLI entry point lives in
 `src/lucille/cobol/cli/commands/format.py` (`_build_format_parser`,
-`_cmd_format`) with `--check`, `--diff`, `--in-place`/`-i`, and `-o` via
-`lucille.core.atomic_write`.
+`_cmd_format`) with `--check`, `--diff`, `--in-place`/`-i`, `--allow-lossy`, and
+`-o` via `lucille.core.atomic_write`.
 
 ## Import architecture
 

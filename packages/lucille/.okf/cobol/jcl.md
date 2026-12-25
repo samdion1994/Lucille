@@ -195,8 +195,11 @@ dataset bind nothing there and are skipped, #547).
   `_resolve_backward_refs_in_steps` walks each job's (and in-stream PROC's)
   steps in execution order using `lucille.jcl.api.resolve_dataset_reference`
   and replaces resolvable `DSN=*.` references with the target DD's dataset
-  (following chains and PROC-call scopes). Only a backward reference whose
-  target step/DD does not exist stays as coded and is noted in `unresolved`.
+  (following chains and PROC-call scopes, including `dd.procstep` in `dd_key`
+  for unexpanded PROC overrides and recording `step_dds_seen` even when
+  `dd.dataset is None` so `DUMMY`-headed concatenations cannot hijack backward
+  refs). Only a backward reference whose target step/DD does not exist stays as
+  coded and is noted in `unresolved`.
 * **Notes in `unresolved`:** every lucille.jcl warning (unmatched ELSE/ENDIF,
   missing PEND, unrecognised statements, override naming no step, a symbol
   substituted with nothing, ...); a DSN still holding `&SYM`; an unresolvable

@@ -130,6 +130,16 @@ class _Runner:
         with _lock:
             _active_runners.add(ident)
         try:
+            try:
+                self._serve()
+            finally:
+                _discard_active_runner(ident, self)
+        except TimeoutError:
+            if not self.abandoned:
+                raise
+
+    def _serve(self) -> None:
+        try:
             while not self.abandoned:
                 item = self._queue.get()
                 if item is None:
@@ -143,9 +153,6 @@ class _Runner:
         except TimeoutError:
             if not self.abandoned:
                 raise
-        finally:
-            with _lock:
-                _active_runners.discard(ident)
 
     def submit(self, call: _Call) -> None:
         self._queue.put(call)
@@ -161,6 +168,18 @@ class _Runner:
             self.thread.join(timeout=1.0)
 
 
+def _discard_active_runner(ident: int, runner: _Runner) -> None:
+    """Remove *ident* from ``_active_runners``, surviving a late async TimeoutError."""
+    while True:
+        try:
+            with _lock:
+                _active_runners.discard(ident)
+            return
+        except TimeoutError:
+            if not runner.abandoned:
+                raise
+
+
 _lock = threading.RLock()
 #: Idle :class:`_Runner` threads ready for the next timed call.
 _idle_runners: list[_Runner] = []
@@ -171,8 +190,8 @@ _active_runners: set[int] = set()
 _lookups: dict[str, tuple[float, _Chain | None]] = {}
 #: config path -> (its stamp, the chain it names)
 _chains: dict[Path, tuple[tuple[int, int] | None, _Chain]] = {}
-#: module path -> (its stamp, the hook, or None when it failed)
-_hooks: dict[Path, tuple[tuple[int, int] | None, Hook | None]] = {}
+#: module path -> (its stamp, the hook or None, failed-load timeout threshold or None)
+_hooks: dict[Path, tuple[tuple[int, int] | None, Hook | None, float | None]] = {}
 #: (module path, stamp, what failed) already warned about
 _warned: set[tuple[Path, tuple[int, int] | None, str]] = set()
 #: config path -> (its modules' stamps, their fingerprint)
@@ -214,6 +233,16 @@ class ModuleStats:
 _stats: dict[Path, ModuleStats] = {}
 
 
+def _before_fork() -> None:
+    """Hold ``_lock`` across ``fork()`` so children never see half-mutated caches."""
+    _lock.acquire()
+
+
+def _after_fork_in_parent() -> None:
+    """Release ``_lock`` in the parent after ``fork()``."""
+    _lock.release()
+
+
 def _reset_after_fork() -> None:
     """A forked child gets a fresh lock and no inherited runner threads."""
     global _lock
@@ -223,11 +252,17 @@ def _reset_after_fork() -> None:
 
 
 if hasattr(os, "register_at_fork"):
-    os.register_at_fork(after_in_child=_reset_after_fork)
+    os.register_at_fork(
+        before=_before_fork,
+        after_in_parent=_after_fork_in_parent,
+        after_in_child=_reset_after_fork,
+    )
 
 
 def _interrupt_thread(thread: threading.Thread) -> None:
     """Best-effort async ``TimeoutError`` injection into a timed-out runner thread."""
+    if not thread.is_alive():
+        return
     tid = thread.ident
     if tid is None:
         return
@@ -243,6 +278,12 @@ def _interrupt_thread(thread: threading.Thread) -> None:
         log.debug("could not interrupt timed-out preprocessor thread", exc_info=True)
 
 
+def _is_active_runner() -> bool:
+    ident = threading.get_ident()
+    with _lock:
+        return ident in _active_runners
+
+
 def _acquire_runner() -> _Runner:
     with _lock:
         if _idle_runners:
@@ -252,7 +293,11 @@ def _acquire_runner() -> _Runner:
 
 def _release_runner(runner: _Runner) -> None:
     with _lock:
-        if len(_idle_runners) < _MAX_IDLE_RUNNERS:
+        if (
+            not runner.abandoned
+            and runner.thread.is_alive()
+            and len(_idle_runners) < _MAX_IDLE_RUNNERS
+        ):
             _idle_runners.append(runner)
             return
     runner.stop()
@@ -267,16 +312,28 @@ def stop_idle_runners() -> None:
         runner.stop()
 
 
+def _abort_runner(runner: _Runner, call: _Call) -> None:
+    """Abandon *runner* and interrupt it if *call* has not already finished."""
+    runner.abandon()
+    if call.done.is_set() or not runner.thread.is_alive():
+        return
+    _interrupt_thread(runner.thread)
+
+
 def _call_with_timeout(fn: Callable[[], _T], timeout: float | None) -> _T:
     """Run *fn*, raising :class:`_HookTimeout` if it does not finish in *timeout* seconds."""
-    if timeout is None or threading.get_ident() in _active_runners:
+    if timeout is None or _is_active_runner():
         return fn()
     runner = _acquire_runner()
     call = _Call(fn=fn, done=threading.Event())
     runner.submit(call)
-    if not call.done.wait(timeout):
-        runner.abandon()
-        _interrupt_thread(runner.thread)
+    try:
+        finished = call.done.wait(timeout)
+    except BaseException:
+        _abort_runner(runner, call)
+        raise
+    if not finished:
+        _abort_runner(runner, call)
         raise _HookTimeout(timeout)
     _release_runner(runner)
     if call.error is not None:
@@ -384,6 +441,8 @@ def _env_timeout() -> tuple[bool, float | None]:
     except ValueError:
         log.debug("%s=%r ignored: not a usable timeout", TIMEOUT_ENV, raw)
         return False, None
+    if value == 0.0:
+        return True, None
     if timeout_problem(value) is not None:
         log.debug("%s=%r ignored: not a usable timeout", TIMEOUT_ENV, raw)
         return False, None
@@ -458,11 +517,10 @@ def _chain_for(folder: Path) -> _Chain | None:
     now = time.monotonic()
     with _lock:
         held = _lookups.get(key)
-        if held is not None and now - held[0] < _LOOKUP_SECONDS:
-            config_chain = held[1]
-            if config_chain is None:
-                return None
-            return _read_chain(config_chain.config)
+        cached_hit = held is not None and now - held[0] < _LOOKUP_SECONDS
+        config_chain = held[1] if cached_hit and held is not None else None
+    if cached_hit:
+        return None if config_chain is None else _read_chain(config_chain.config)
     try:
         config = _find_config(key)
     except OSError:
@@ -473,14 +531,43 @@ def _chain_for(folder: Path) -> _Chain | None:
     return chain
 
 
+def _cached_hook(
+    module: Path, stamp: tuple[int, int] | None, timeout: float | None
+) -> tuple[bool, Hook | None]:
+    """Return ``(hit, hook)`` when *module*'s cached load outcome applies to *timeout*."""
+    with _lock:
+        held = _hooks.get(module)
+    if held is None or held[0] != stamp:
+        return False, None
+    _, hook, timed_out_at = held
+    if timed_out_at is not None and (timeout is None or timeout > timed_out_at):
+        return False, None
+    return True, hook
+
+
+def _record_load_timeout(
+    module: Path, stamp: tuple[int, int] | None, seconds: float
+) -> None:
+    """Remember that *module* timed out loading under *seconds* without poisoning larger limits."""
+    with _lock:
+        prev = _hooks.get(module)
+        if prev is not None and prev[0] == stamp and prev[1] is not None:
+            return
+        prev_limit = (
+            prev[2]
+            if prev is not None and prev[0] == stamp and prev[2] is not None
+            else 0.0
+        )
+        _hooks[module] = (stamp, None, max(prev_limit, seconds))
+
+
 def _load(module: Path, timeout: float | None = None) -> Hook | None:
     """The ``preprocess`` function of *module*, loaded again when the file
     changed; None (warned once) when it cannot be loaded."""
     stamp = _stamp(module)
-    with _lock:
-        held = _hooks.get(module)
-        if held is not None and held[0] == stamp:
-            return held[1]
+    hit, cached = _cached_hook(module, stamp, timeout)
+    if hit:
+        return cached
     hook: Hook | None = None
     if stamp is None:
         _warn_once(module, stamp, "file not found")
@@ -491,9 +578,8 @@ def _load(module: Path, timeout: float | None = None) -> Hook | None:
         )
         try:
             loaded = _call_with_timeout(lambda: _exec_module(name, module), timeout)
-        except _HookTimeout:
-            with _lock:
-                _hooks[module] = (stamp, None)
+        except _HookTimeout as exc:
+            _record_load_timeout(module, stamp, exc.seconds)
             raise
         except Exception as exc:  # the project's code: any failure is reported
             _warn_once(module, stamp, f"not loaded ({type(exc).__name__}: {exc})")
@@ -504,7 +590,7 @@ def _load(module: Path, timeout: float | None = None) -> Hook | None:
             else:
                 _warn_once(module, stamp, "defines no preprocess(text, path)")
     with _lock:
-        _hooks[module] = (stamp, hook)
+        _hooks[module] = (stamp, hook, None)
     return hook
 
 
@@ -577,8 +663,9 @@ def apply(path: str | Path, text: str) -> str:
             _memo.move_to_end(key)
             for module in modules:
                 _stats.setdefault(module, ModuleStats()).reused += 1
-            log.log(TRACE, "preprocessor cache hit (%d module(s))", len(modules))
-            return text if held[0] is None else held[0]
+    if held is not None:
+        log.log(TRACE, "preprocessor cache hit (%d module(s))", len(modules))
+        return text if held[0] is None else held[0]
     timeout = timeout_for(path)
     failed_before = _failures
     result = _run_chain(modules, shown, text, timeout)

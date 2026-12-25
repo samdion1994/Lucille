@@ -63,7 +63,8 @@ _CAVEAT_KIND_SET: frozenset[str] = frozenset(CAVEAT_KINDS)
 # Matches an already-tagged caveat formatted by ``caveat_sentence``:
 # ``[kind] detail`` or ``[kind] detail -- effect``.
 _TAGGED_CAVEAT_RE = re.compile(
-    r"^\[(?P<kind>[a-z][a-z0-9-]*)\]\s+(?P<detail>.+?)(?:\s+--\s+(?P<effect>.+))?$"
+    r"^\[(?P<kind>[a-z][a-z0-9-]*)\]\s+(?P<detail>.+?)(?:\s+--\s+(?P<effect>.+))?$",
+    re.DOTALL,
 )
 
 # Ordered classification rules for plain-English caveat sentences.
@@ -242,6 +243,8 @@ class StructuredCaveat:
     def __post_init__(self) -> None:
         if self.kind not in _CAVEAT_KIND_SET:
             raise ValueError(f"unknown caveat kind: {self.kind!r}")
+        if self.effect is not None:
+            object.__setattr__(self, "effect", self.effect.strip() or None)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a plain JSON-ready dictionary."""
@@ -289,7 +292,7 @@ def classify_caveat(sentence: str) -> StructuredCaveat:
         return StructuredCaveat(
             kind=tagged.group("kind"),
             detail=tagged.group("detail").strip(),
-            effect=effect.strip() if effect else None,
+            effect=(effect.strip() or None) if effect else None,
         )
     for pattern, kind in _CLASSIFICATION_RULES:
         if pattern.search(text):
@@ -306,7 +309,7 @@ def _coerce_caveat(entry: object) -> StructuredCaveat | None:
         raw_detail = entry.get("detail")
         raw_effect = entry.get("effect")
         detail = str(raw_detail).strip() if raw_detail is not None else ""
-        effect = str(raw_effect).strip() if raw_effect else None
+        effect = (str(raw_effect).strip() or None) if raw_effect else None
         if isinstance(raw_kind, str) and raw_kind in _CAVEAT_KIND_SET and detail:
             return StructuredCaveat(kind=raw_kind, detail=detail, effect=effect)
         text = detail or str(entry).strip()

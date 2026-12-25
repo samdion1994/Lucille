@@ -61,12 +61,17 @@ _PIC_REPEAT_RE = re.compile(r"\(\d+\)")
 _CMD_CODE_RE = re.compile(r"^\*([A-Za-z-]+)")
 _IMS_FIELD_NAME_RE = re.compile(r"^[A-Za-z0-9@#$/*-]+$")
 _RELAXED_CLAUSE_RE = re.compile(
-    r"^\s*([A-Za-z0-9@#$/*-]{1,8})\s*(==|>=|<=|<>|!=|\^=|¬=|EQ|NE|GT|GE|LT|LE|=|>|<)",
+    r"^\s*([A-Za-z0-9@#$/*-]{1,8})\s*"
+    r"(==|>=|<=|<>|!=|\^=|¬=|\b(?:EQ|NE|GT|GE|LT|LE)\b|=|>|<)",
     re.IGNORECASE,
 )
 _WHERE_CLAUSE_RE = re.compile(
     r"^\s*([A-Za-z0-9@#$/*-]{1,8})\s*"
     r"(=\s*=|>\s*=|<\s*=|<\s*>|!\s*=|\^\s*=|¬\s*=|=|>|<|\b(?:EQ|NE|GT|GE|LT|LE)\b)\s*(.+?)\s*$",
+    re.IGNORECASE,
+)
+_ENDS_WITH_REL_OP_RE = re.compile(
+    r"(?:[=<>]|\b(?:EQ|NE|GT|GE|LT|LE))$",
     re.IGNORECASE,
 )
 _BOOL_OPS = frozenset({"&", "*", "+", "|"})
@@ -474,6 +479,22 @@ def _exec_dli_by_location(
     return by_loc
 
 
+def _single_psb_dbd(
+    psb_report: PsbCheckReport, dbd_map: dict[str, ImsDatabase]
+) -> ImsDatabase | None:
+    """Return the sole DB DBD referenced by *psb_report* when uniquely known."""
+    if psb_report.io_pcb_passed is None:
+        return None
+    db_names = {
+        pcb.dbdname.upper()
+        for pcb in psb_report.pcb_parameters.values()
+        if not isinstance(pcb, str) and pcb.type.upper() == "DB" and pcb.dbdname
+    }
+    if len(db_names) == 1:
+        return dbd_map.get(next(iter(db_names)))
+    return None
+
+
 def _resolve_call_dbd(
     call: IMSDLICall,
     idx: int,
@@ -497,6 +518,17 @@ def _resolve_call_dbd(
             return dbd_map[dbdname], False
         if dbdname:
             missing_dbds.add(dbdname)
+        return None, False
+
+    if psb_report is not None:
+        sole_dbd = _single_psb_dbd(psb_report, dbd_map)
+        if sole_dbd is not None:
+            return sole_dbd, False
+        _add_caveat(
+            caveats,
+            f"{_where(call)}: --psb was supplied but this call's PCB could not "
+            "be mapped to a DBD; not checked against a DBD",
+        )
         return None, False
 
     if len(dbd_list) == 1:
@@ -889,7 +921,13 @@ def _consume_leaf_value_chunks(
         if chunk.text is not None and _is_delimiter_chunk(chunk.text):
             break
         if chunk.text is not None and (")" in chunk.text):
-            return _consume_inline_literal_value(cursor)
+            if not collected:
+                return _consume_inline_literal_value(cursor)
+            idx = chunk.text.index(")")
+            if idx > 0:
+                collected.append(_TailChunk(chunk.text[:idx], idx, chunk.item, True))
+                cursor.advance_chars(idx)
+            break
         collected.append(chunk)
         cursor.idx += 1
         cursor.pos = 0
@@ -1039,14 +1077,73 @@ def _parse_where_clauses(
     return quals
 
 
+def _where_keyword_len(text: str, pos: int) -> int:
+    """Return length of ``AND``/``OR`` connector at *pos*, or 0 if not a connector."""
+    if pos == 0 or not (text[pos - 1].isspace() or text[pos - 1] == ")"):
+        return 0
+    upper_rest = text[pos : pos + 4].upper()
+    for kw in ("AND", "OR"):
+        end = pos + len(kw)
+        if upper_rest.startswith(kw) and (
+            end < len(text) and (text[end].isspace() or text[end] == "(")
+        ):
+            return len(kw)
+    return 0
+
+
+def _is_unary_plus(buf: list[str]) -> bool:
+    """True when a ``+`` immediately follows a relational operator."""
+    prefix = "".join(buf).rstrip()
+    return bool(prefix and _ENDS_WITH_REL_OP_RE.search(prefix))
+
+
 def _split_where_clauses(text: str) -> list[str]:
-    """Split a WHERE expression on top-level AND / OR / & / | / * / +."""
-    parts = re.split(
-        r"(?:\s+|(?<=\)))(?:AND|OR)(?:\s+|(?=\())|\s*[&|*+]\s*",
-        text,
-        flags=re.IGNORECASE,
-    )
-    return [p.strip() for p in parts if p.strip()]
+    """Split a WHERE expression on unquoted AND / OR / & / | / * / + connectors."""
+    parts: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    i = 0
+    n = len(text)
+
+    while i < n:
+        ch = text[i]
+        if quote is not None:
+            buf.append(ch)
+            if ch == quote:
+                if i + 1 < n and text[i + 1] == quote:
+                    buf.append(text[i + 1])
+                    i += 2
+                    continue
+                quote = None
+            i += 1
+            continue
+        if ch in "'\"":
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch in _BOOL_OPS and not (ch == "+" and _is_unary_plus(buf)):
+            part = "".join(buf).strip()
+            if part:
+                parts.append(part)
+            buf = []
+            i += 1
+            continue
+        kw_len = _where_keyword_len(text, i)
+        if kw_len:
+            part = "".join(buf).strip()
+            if part:
+                parts.append(part)
+            buf = []
+            i += kw_len
+            continue
+        buf.append(ch)
+        i += 1
+
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
 
 
 def _strip_outer_parens(text: str) -> str:
@@ -1074,9 +1171,12 @@ def _resolve_where_rhs(
         inner = stripped[1:-1]
         return None, inner, len(inner), "literal"
 
-    core = stripped.lstrip("+-")
-    if core.isdigit():
-        return None, stripped, len(core), "literal"
+    if stripped[:1] in "+-":
+        core = stripped[1:].strip()
+        if core.isdigit():
+            return None, f"{stripped[0]}{core}", len(core), "literal"
+    elif stripped.isdigit():
+        return None, stripped, len(stripped), "literal"
 
     caveats.append(
         f"{where_loc}: EXEC DLI WHERE comparison operand {rhs!r} for field "

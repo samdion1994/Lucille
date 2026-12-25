@@ -507,18 +507,21 @@ def run(
     _apply_and_warn_project_config(args, config, build_parser, argv)
     _warn_missing_search_dirs(args, config)
 
-    format_error = _format.resolve_format(args, argv)
-    if format_error:
-        print(f"error: {format_error}", file=sys.stderr)
-        sys.exit(2)
+    format_error, format_tokens = _format.resolve_format(args, argv)
+    try:
+        if format_error:
+            print(f"error: {format_error}", file=sys.stderr)
+            sys.exit(2)
 
-    if not hasattr(args, "func"):
-        parser.print_help()
-        sys.exit(2)
+        if not hasattr(args, "func"):
+            parser.print_help()
+            sys.exit(2)
 
-    # --no-config reads no lucille.toml: its [preprocess] modules run neither
-    with preprocessors.suppressed(config_disabled):
-        closed_stdout.guard(lambda: args.func(args))
+        # --no-config reads no lucille.toml: its [preprocess] modules run neither
+        with preprocessors.suppressed(config_disabled):
+            closed_stdout.guard(lambda: args.func(args))
+    finally:
+        _format.reset_format(format_tokens)
 
 
 if __name__ == "__main__":

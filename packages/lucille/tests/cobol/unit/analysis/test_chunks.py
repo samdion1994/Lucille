@@ -539,3 +539,195 @@ def test_cli_chunks_source_formats_profiling_and_errors(tmp_path: Path, capsys):
     assert bad_data["chunks"] == []
     assert any("parsed with" in c for c in bad_data["caveats"])
     assert "parsed with" in captured.err
+
+
+def test_multi_program_unit_end_clamping_stacked_and_nested(tmp_path: Path, capsys):
+    stacked = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PROG-A.
+       PROCEDURE DIVISION.
+       MAIN-A.
+           DISPLAY "A"
+           STOP RUN.
+       END PROGRAM PROG-A.
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PROG-B.
+       PROCEDURE DIVISION.
+       MAIN-B.
+           DISPLAY "B"
+           STOP RUN.
+       END PROGRAM PROG-B.
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PROG-C.
+       PROCEDURE DIVISION.
+       MAIN-C.
+           DISPLAY "C"
+           STOP RUN.
+       END PROGRAM PROG-C.
+"""
+    stacked_file = tmp_path / "three.cbl"
+    stacked_file.write_text(stacked, encoding="utf-8")
+    _run_chunks_cli([str(stacked_file), "--program", "PROG-B"])
+    out_b = json.loads(capsys.readouterr().out)
+    assert out_b["program_id"] == "PROG-B"
+    assert [c["name"] for c in out_b["chunks"]] == ["MAIN-B"]
+    text_b = out_b["chunks"][0]["text"]
+    assert 'DISPLAY "B"' in text_b
+    assert "END PROGRAM" not in text_b
+    assert "PROG-C" not in text_b
+    assert "MAIN-C" not in text_b
+
+    # Nested OUTER with two sibling inner programs (INNER1, INNER2)
+    nested = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. OUTER.
+       PROCEDURE DIVISION.
+       OUTER-MAIN.
+           STOP RUN.
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. INNER1.
+       PROCEDURE DIVISION.
+       IN1-MAIN.
+           DISPLAY "IN1"
+           GOBACK.
+       END PROGRAM INNER1.
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. INNER2.
+       PROCEDURE DIVISION.
+       IN2-MAIN.
+           DISPLAY "IN2"
+           GOBACK.
+       END PROGRAM INNER2.
+       END PROGRAM OUTER.
+"""
+    nested_file = tmp_path / "nested.cbl"
+    nested_file.write_text(nested, encoding="utf-8")
+    _run_chunks_cli([str(nested_file), "--program", "INNER1"])
+    out_in1 = json.loads(capsys.readouterr().out)
+    assert out_in1["program_id"] == "INNER1"
+    assert [c["name"] for c in out_in1["chunks"]] == ["IN1-MAIN"]
+    text_in1 = out_in1["chunks"][0]["text"]
+    assert "IN1" in text_in1
+    assert "END PROGRAM" not in text_in1
+    assert "INNER2" not in text_in1
+    assert "IN2-MAIN" not in text_in1
+
+    # Stacked programs without END PROGRAM still clamp at next IDENTIFICATION DIVISION
+    no_end = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. FIRST-P.
+       PROCEDURE DIVISION.
+       FIRST-MAIN.
+           STOP RUN.
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SECOND-P.
+       PROCEDURE DIVISION.
+       SECOND-MAIN.
+           STOP RUN.
+"""
+    parsed = parse_cobol(no_end)
+    assert parsed.ast is not None
+    first_unit = parsed.ast.find_program_unit("FIRST-P")
+    assert first_unit is not None
+    rep = ProgramChunker().chunk(first_unit, no_end)
+    assert [c.name for c in rep.chunks] == ["FIRST-MAIN"]
+    assert "SECOND-P" not in rep.chunks[0].text
+    assert "SECOND-MAIN" not in rep.chunks[0].text
+
+
+def test_cli_chunks_jsonl_supports_caveat_envelope(tmp_path: Path, capsys):
+    from lucille.cli import main as lu_main
+
+    gaps_file = tmp_path / "GAPS.cbl"
+    gaps_file.write_text(GAPS_PROGRAM, encoding="utf-8")
+
+    rc_plain = lu_main(["cobol", "chunks", str(gaps_file), "--format", "jsonl"])
+    assert rc_plain == 0
+    plain_rows = [
+        json.loads(line) for line in capsys.readouterr().out.splitlines() if line
+    ]
+    assert plain_rows
+    assert all("caveat_envelope" not in row for row in plain_rows)
+
+    rc_env = lu_main(
+        [
+            "cobol",
+            "chunks",
+            str(gaps_file),
+            "--format",
+            "jsonl",
+            "--caveat-envelope",
+        ]
+    )
+    assert rc_env == 0
+    env_rows = [
+        json.loads(line) for line in capsys.readouterr().out.splitlines() if line
+    ]
+    assert len(env_rows) == len(plain_rows)
+    for row in env_rows:
+        assert "caveat_envelope" in row
+        env = row["caveat_envelope"]
+        assert env["complete"] is False
+        assert env["count"] == len(row["caveats"])
+        assert any(item["kind"] == "unresolved-copybook" for item in env["items"])
+
+
+def test_cli_chunks_dialect_pre_expansion_ansi_and_dollar_set(tmp_path: Path, capsys):
+    ansi_file = tmp_path / "ANSIDIR.cbl"
+    ansi_file.write_text(
+        ">>DEFINE FLAG AS 1\n"
+        "IDENTIFICATION DIVISION.\n"
+        "PROGRAM-ID. ANSIDIR.\n"
+        "PROCEDURE DIVISION.\n"
+        "MAIN-P.\n"
+        ">>IF FLAG = 1\n"
+        '    DISPLAY "ON".\n'
+        ">>END-IF\n"
+        "    STOP RUN.\n",
+        encoding="utf-8",
+    )
+    _run_chunks_cli(
+        [str(ansi_file), "--dialect", "ansi-cobol", "--source-format", "free"]
+    )
+    captured = capsys.readouterr()
+    ansi_doc = json.loads(captured.out)
+    assert "parsed with" in captured.err
+    assert any("parsed with" in c for c in ansi_doc["caveats"])
+
+    cpy_dir = tmp_path / "cpy"
+    cpy_dir.mkdir()
+    (cpy_dir / "EXTRA.cpy").write_text("01 WS-EXTRA PIC X(10).\n", encoding="utf-8")
+    mf_file = tmp_path / "MFCPY.cbl"
+    mf_file.write_text(
+        '$SET SOURCEFORMAT"FREE"\n'
+        "$SET CONSTANT WANTEXTRA=1\n"
+        "IDENTIFICATION DIVISION.\n"
+        "PROGRAM-ID. MFCPY.\n"
+        "DATA DIVISION.\n"
+        "WORKING-STORAGE SECTION.\n"
+        ">>IF WANTEXTRA = 1\n"
+        "COPY EXTRA.\n"
+        ">>END-IF\n"
+        "PROCEDURE DIVISION.\n"
+        "MAIN-P.\n"
+        "    DISPLAY WS-EXTRA.\n"
+        "    STOP RUN.\n",
+        encoding="utf-8",
+    )
+    _run_chunks_cli(
+        [
+            str(mf_file),
+            "--dialect",
+            "micro-focus",
+            "--copybook-path",
+            str(cpy_dir),
+            "--include-data",
+        ]
+    )
+    mf_doc = json.loads(capsys.readouterr().out)
+    data_chunks = [c for c in mf_doc["chunks"] if c["kind"] == "data-section"]
+    assert any(
+        item["name"] == "WS-EXTRA"
+        for chunk in data_chunks
+        for item in chunk["data_items"]
+    )

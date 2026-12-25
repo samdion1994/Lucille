@@ -167,7 +167,8 @@ class EjectStatementParser(IStatementParser):
     """
 
     def matches(self, token_stream: ITokenStream) -> bool:
-        return matches_keyword(token_stream, TokenType.EJECT, "EJECT")
+        token = token_stream.peek(0)
+        return token is not None and token.type == TokenType.EJECT
 
     def parse(
         self, token_stream: ITokenStream, context: Any | None = None

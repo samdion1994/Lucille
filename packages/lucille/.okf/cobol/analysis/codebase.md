@@ -152,7 +152,9 @@ clean):
   `JCL_EDGE_READS_DATASET = "reads_dataset"`,
   `JCL_EDGE_WRITES_DATASET = "writes_dataset"`).
 * **`collect_jcl_graph(jcl_paths, *, proc_paths=())` -> `JclGraphData`:**
-  walks files and directories (`DEFAULT_JCL_EXTENSIONS`), parses via
+  walks files and directories (`DEFAULT_JCL_EXTENSIONS`, sniffing extensionless
+  files during directory walks for a leading `//` card via
+  `_looks_like_jcl_file` so `README`/`Makefile` are skipped), parses via
   `JclParser(proc_paths)`, classifies `DISP` (`NEW`/`MOD`/omitted ->
   `writes_dataset`, `SHR`/`OLD` -> `reads_dataset`), extracts launched programs
   via `JobStep.effective_programs()` (`IKJEFT01` `RUN PROGRAM`, `DFSRRC00`
@@ -166,9 +168,10 @@ clean):
 * **Serialization & rendering:** `CodebaseGraph.to_dict()` emits `jobs`,
   `steps`, `datasets`, `jcl_edges`, and their summary counts **only** when JCL
   is attached (preserving exact legacy keys otherwise). `to_dot()` /
-  `to_mermaid()` render job (`J_`), step (`S_`), and dataset (`D_`) shapes plus
-  `step`, `executes`, `reads_dataset`, and `writes_dataset` edges (declaring
-  JCL-executed external programs as external nodes).
+  `to_mermaid()` render deduplicated job (`J_`), step (`S_`), and dataset
+  (`D_`) node declarations plus `step`, `executes`, `reads_dataset`, and
+  `writes_dataset` edges (declaring JCL-executed external programs as external
+  nodes).
 
 ### Parts kept between builds
 

@@ -343,16 +343,25 @@ preserved verbatim, copybook-origin findings are skipped explicitly, and every
 unsafe or unsupported finding is recorded in `FixSummary.skipped` with its
 reason (`caveats` inherits `input_caveats(ast)`):
 
-* `FIXABLE_RULES`: `line-length` (trims trailing blanks past col 72 or past
-  col 80 when an id stamp fills 73-80; preserves cols 1-72 before `-`
+* `FIXABLE_RULES`: `line-length` (acts only on `line-length` findings present
+  in `report.findings`, respecting suppressions, `--baseline`,
+  `--new-code-since`, and `--min-severity`; trims trailing blanks past col 72
+  or past col 80 when an id stamp fills 73-80; preserves cols 1-72 before `-`
   continuation lines; skips non-blank overflow), `stop-run-in-subprogram`
-  (`STOP RUN` -> `GOBACK`; skips `RETURNING`/`GIVING` and multi-line pairs),
-  `evaluate-other` (inserts `WHEN OTHER CONTINUE` before matching
-  `END-EVALUATE` when fixed-format col 72 permits and `END-EVALUATE` begins
-  its line), `next-sentence` (`NEXT SENTENCE` -> `CONTINUE` inside explicit
-  `END-IF` scopes only), `self-assignment` (comments out standalone
-  single-target `MOVE X TO X` via col-7 `*` or free-format `*> `, skipping
-  sole nested-block statements and sentence-closing periods).
+  (`STOP RUN` -> `GOBACK`, matching the specific token pair by `origin_column`
+  / statement column and skipping `RETURNING`/`GIVING`, multi-line pairs, and
+  ambiguous multi-`STOP RUN` lines), `evaluate-other` (inserts `WHEN OTHER
+  CONTINUE` before matching `END-EVALUATE` when fixed-format col 72 permits and
+  `END-EVALUATE` begins its line), and `self-assignment` (comments out lines
+  matching the strict single-MOVE allowlist `MOVE <src> TO <dst> [.]` via
+  col-7 `*` or free-format `*> `, rejecting any trailing token such as
+  `ELSE`/`END-ADD`/`END-IF`, skipping sentence-closing periods, and tracking
+  remaining live statements per enclosing block container across edits in the
+  same pass so no block becomes empty).
+* `next-sentence` is excluded from `FIXABLE_RULES` and always recorded in
+  `FixSummary.skipped` because replacing `NEXT SENTENCE` with `CONTINUE`
+  changes runtime control flow whenever statements follow `END-IF` before the
+  next period.
 
 Tests: `tests/cobol/unit/analysis/test_lint_fixer.py`.
 

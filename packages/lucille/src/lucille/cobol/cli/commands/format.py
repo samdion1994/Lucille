@@ -4,12 +4,24 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import re
 import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
-from lucille.core import atomic_write
+from lucille.core import atomic_write, preprocessors
 from lucille.core.exit_codes import FINDINGS, OK
 from lucille.core.lines import split_source_lines
+from lucille.core.source_io import (
+    decode_source,
+    detect_file_encoding,
+    is_ebcdic_codec,
+)
 
+from ..._source_text.source_format import detect_fixed_format
+from ...models.program import CobolProgram
+from ...models.statements import CopyStatement
 from .._common import (
     _add_copybook_args,
     _add_define_args,
@@ -24,6 +36,29 @@ from .._common import (
 )
 from .._help import Subparsers
 
+_DIRECTIVE_LINE_RE = re.compile(
+    r"^(?:>>|\$(?:SET|IF|ELSE|END|REGION|END-REGION|DISPLAY)\b"
+    r"|(?:CBL|PROCESS)(?:\s|$)|TITLE\s+['\"]|REPLACE\s+)",
+    re.IGNORECASE,
+)
+_STAR_DIRECTIVE_RE = re.compile(r"^\*(?:CBL|CONTROL)(?:\s|$)", re.IGNORECASE)
+_COPY_WORD_RE = re.compile(r"(?<![A-Za-z0-9_-])COPY(?![A-Za-z0-9_-])", re.IGNORECASE)
+_EXEC_SQL_INCLUDE_RE = re.compile(
+    r"(?<![A-Za-z0-9_-])EXEC\s+SQL\s+INCLUDE(?![A-Za-z0-9_-])",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class _RawFileInfo:
+    """Original bytes metadata needed for faithful ``--in-place`` write-back."""
+
+    decoded_text: str
+    encoding: str
+    newline: str
+    bom_prefix: bytes
+    preprocessed_changed: bool
+
 
 def _build_format_parser(subparsers: Subparsers) -> None:
     """Register the ``format`` subcommand on *subparsers*."""
@@ -36,7 +71,7 @@ def _build_format_parser(subparsers: Subparsers) -> None:
             "  lu cobol format program.cbl\n"
             "  lu cobol format program.cbl --style free --indent 2\n"
             "  lu cobol format program.cbl --check --diff\n"
-            "  lu cobol format program.cbl --in-place"
+            "  lu cobol format program.cbl --in-place --allow-lossy"
         ),
     )
     p.add_argument("file", help="Path to the COBOL source file")
@@ -90,6 +125,15 @@ def _build_format_parser(subparsers: Subparsers) -> None:
         help="Rewrite the input file atomically in place",
     )
     p.add_argument(
+        "--allow-lossy",
+        action="store_true",
+        help=(
+            "Allow --in-place rewriting even when AST-based formatting would "
+            "drop or alter comments, compiler directives, COPY statements, "
+            "EXEC SQL INCLUDE, or partially modeled sections"
+        ),
+    )
+    p.add_argument(
         "--diff",
         action="store_true",
         help="Show a unified diff between original and formatted output",
@@ -124,6 +168,267 @@ def _unified_diff_text(filename: str, original: str, formatted: str) -> str:
 
 def _normalized_equal(original: str, formatted: str) -> bool:
     return split_source_lines(original) == split_source_lines(formatted)
+
+
+def _resolve_write_codec(raw_bytes: bytes, codec: str) -> tuple[str, bytes]:
+    if codec == "utf-16":
+        if raw_bytes.startswith(b"\xfe\xff"):
+            return "utf-16-be", b"\xfe\xff"
+        if raw_bytes.startswith(b"\xff\xfe"):
+            return "utf-16-le", b"\xff\xfe"
+    if codec == "ascii":
+        return "utf-8", b""
+    return codec, b""
+
+
+def _detect_raw_newline(raw_bytes: bytes, codec: str) -> str:
+    if is_ebcdic_codec(codec):
+        if b"\r\x15" in raw_bytes:
+            return "\r\x85"
+        if b"\x15" in raw_bytes:
+            return "\x85"
+        return "\r\n" if b"\r\x25" in raw_bytes else "\n"
+    raw_decoded = raw_bytes.decode(codec, errors="replace")
+    if "\r\n" in raw_decoded:
+        return "\r\n"
+    if "\r" in raw_decoded:
+        return "\r"
+    return "\n"
+
+
+def _inspect_raw_file(path: str, explicit_encoding: str | None) -> _RawFileInfo:
+    file_path = Path(path)
+    raw_bytes = file_path.read_bytes()
+    codec = (
+        explicit_encoding
+        if explicit_encoding and explicit_encoding != "auto"
+        else detect_file_encoding(file_path)
+    )
+    write_encoding, bom_prefix = _resolve_write_codec(raw_bytes, codec)
+    newline = _detect_raw_newline(raw_bytes, codec)
+    decoded_text = decode_source(
+        raw_bytes,
+        encoding=explicit_encoding,
+        source_label=str(file_path),
+    )
+    preprocessed = preprocessors.apply(file_path, decoded_text)
+    return _RawFileInfo(
+        decoded_text=decoded_text,
+        encoding=write_encoding,
+        newline=newline,
+        bom_prefix=bom_prefix,
+        preprocessed_changed=(preprocessed != decoded_text),
+    )
+
+
+def _strip_quoted_literals(line: str) -> str:
+    out: list[str] = []
+    quote: str | None = None
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if quote is not None:
+            if ch == quote:
+                if i + 1 < n and line[i + 1] == quote:
+                    i += 2
+                    continue
+                quote = None
+            out.append(" ")
+        elif ch in ("'", '"'):
+            quote = ch
+            out.append(" ")
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _classify_source_line(
+    line: str, *, is_fixed: bool, debug_lines: bool
+) -> tuple[str | None, bool, bool]:
+    """Return ``(code_without_comments_or_None, has_comment, has_directive)``."""
+    stripped_full = line.strip()
+    if _STAR_DIRECTIVE_RE.match(stripped_full):
+        return None, False, True
+    if is_fixed and len(line) >= 7:
+        ind = line[6]
+        if ind in ("*", "/"):
+            return None, True, False
+        if ind in ("D", "d") and not debug_lines:
+            return None, True, False
+        code = line[7:72]
+    else:
+        code = line
+    unquoted = _strip_quoted_literals(code)
+    has_comment = False
+    comment_pos = unquoted.find("*>")
+    if comment_pos != -1:
+        has_comment = True
+        code = code[:comment_pos]
+        unquoted = unquoted[:comment_pos]
+    has_directive = bool(
+        _DIRECTIVE_LINE_RE.match(code.strip())
+        or _DIRECTIVE_LINE_RE.match(stripped_full)
+    )
+    return unquoted, has_comment, has_directive
+
+
+def _scan_source_lossy_reasons(
+    decoded_text: str, *, is_fixed: bool, debug_lines: bool
+) -> list[str]:
+    has_comments = False
+    has_directives = False
+    code_chunks: list[str] = []
+    for line in split_source_lines(decoded_text):
+        code, line_comment, line_directive = _classify_source_line(
+            line, is_fixed=is_fixed, debug_lines=debug_lines
+        )
+        has_comments = has_comments or line_comment
+        has_directives = has_directives or line_directive
+        if code:
+            code_chunks.append(code)
+    reasons: list[str] = []
+    if has_comments:
+        reasons.append("comments")
+    if has_directives:
+        reasons.append("compiler directives")
+    code_blob = " ".join(code_chunks)
+    if _COPY_WORD_RE.search(code_blob):
+        reasons.append("COPY statements")
+    if _EXEC_SQL_INCLUDE_RE.search(code_blob):
+        reasons.append("EXEC SQL INCLUDE directives")
+    return reasons
+
+
+def _iter_all_units(root: CobolProgram) -> list[CobolProgram]:
+    units: list[CobolProgram] = []
+    seen: set[int] = set()
+    stack: list[CobolProgram] = [root]
+    while stack:
+        unit = stack.pop()
+        if id(unit) in seen:
+            continue
+        seen.add(id(unit))
+        units.append(unit)
+        stack.extend(reversed(unit.contained_programs))
+    return units
+
+
+def _has_ambiguous_next_sentence(unit: CobolProgram) -> bool:
+    from ...generators._format_stmts import _starts_open_next_sentence
+
+    proc = unit.procedure_division
+    if proc is None:
+        return False
+    paragraphs = list(proc.paragraphs)
+    for sec in proc._sections.values():
+        paragraphs.extend(sec.paragraphs)
+    for para in paragraphs:
+        stmts = para.statements
+        for idx, stmt in enumerate(stmts):
+            if idx < len(stmts) - 2 and _starts_open_next_sentence(stmt):
+                return True
+    return False
+
+
+def _unit_has_copy_statement(unit: CobolProgram) -> bool:
+    for div in unit.divisions:
+        for child in getattr(div, "children", []):
+            if isinstance(child, CopyStatement):
+                return True
+        for sec in div._sections.values():
+            if any(isinstance(c, CopyStatement) for c in sec.children):
+                return True
+            for para in sec.paragraphs:
+                if any(isinstance(s, CopyStatement) for s in para.statements):
+                    return True
+        for para in div.paragraphs:
+            if any(isinstance(s, CopyStatement) for s in para.statements):
+                return True
+    return False
+
+
+def _scan_ast_and_result_lossy_reasons(result: Any) -> list[str]:
+    reasons: list[str] = []
+    if getattr(result, "copybook_dependencies", None):
+        reasons.append("COPY statements")
+    warnings = [
+        str(w)
+        for w in getattr(result, "warnings", None) or []
+        if not str(w).startswith("Compilation unit contains ")
+    ]
+    if warnings:
+        if any("copy" in w.lower() for w in warnings):
+            reasons.append("COPY statements")
+        reasons.append("parser warnings")
+    ast = result.ast
+    if ast is None:
+        return reasons
+    for unit in _iter_all_units(ast):
+        data_div = unit.data_division
+        if data_div is not None:
+            if "SCREEN" in data_div._sections:
+                reasons.append("SCREEN SECTION")
+            rpt = data_div._sections.get("REPORT")
+            if rpt is not None and any(
+                isinstance(c.get_metadata("rd_clauses"), dict)
+                and bool(c.get_metadata("rd_clauses").get("raw"))
+                for c in rpt.children
+                if hasattr(c, "get_metadata")
+            ):
+                reasons.append("REPORT SECTION (unparsed RD clauses)")
+        if _unit_has_copy_statement(unit):
+            reasons.append("COPY statements")
+        if _has_ambiguous_next_sentence(unit):
+            reasons.append("NEXT SENTENCE multi-statement sentence boundaries")
+    return reasons
+
+
+def _detect_lossy_reasons(
+    args: argparse.Namespace, decoded_text: str, result: Any
+) -> list[str]:
+    source_fmt = str(getattr(args, "source_format", "auto"))
+    if source_fmt == "fixed":
+        is_fixed = True
+    elif source_fmt == "free":
+        is_fixed = False
+    else:
+        is_fixed = detect_fixed_format(decoded_text)
+    debug_lines = bool(getattr(args, "debug_lines", False))
+    reasons = _scan_source_lossy_reasons(
+        decoded_text, is_fixed=is_fixed, debug_lines=debug_lines
+    )
+    reasons.extend(_scan_ast_and_result_lossy_reasons(result))
+    return list(dict.fromkeys(reasons))
+
+
+def _write_in_place(path: str, formatted: str, info: _RawFileInfo) -> None:
+    text = formatted.replace("\n", info.newline) if info.newline != "\n" else formatted
+    try:
+        data = info.bom_prefix + text.encode(info.encoding)
+    except (LookupError, UnicodeEncodeError) as exc:
+        _fail(f"Cannot encode formatted output for {path} as {info.encoding}: {exc}")
+    atomic_write.write_bytes(path, data)
+
+
+def _handle_in_place(args: argparse.Namespace, formatted: str, result: Any) -> None:
+    info = _inspect_raw_file(args.file, getattr(args, "encoding", None))
+    if info.preprocessed_changed:
+        _fail(
+            f"Refusing --in-place format of {args.file}: "
+            "lucille.toml source preprocessors transformed the source buffer."
+        )
+    if not getattr(args, "allow_lossy", False):
+        reasons = _detect_lossy_reasons(args, info.decoded_text, result)
+        if reasons:
+            detail = ", ".join(reasons)
+            _fail(
+                f"Refusing --in-place format of {args.file} because AST-based "
+                f"formatting would drop or alter: {detail}. "
+                "Pass --allow-lossy to proceed anyway."
+            )
+    _write_in_place(args.file, formatted, info)
 
 
 def _cmd_format(args: argparse.Namespace) -> None:
@@ -162,7 +467,7 @@ def _cmd_format(args: argparse.Namespace) -> None:
             return
 
     if args.in_place:
-        atomic_write.write_text(args.file, formatted, encoding=encoding, newline="\n")
+        _handle_in_place(args, formatted, result)
         return
 
     if args.output:

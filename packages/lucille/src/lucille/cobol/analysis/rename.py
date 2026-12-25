@@ -41,6 +41,7 @@ from .._source_text.columns import (
 from .._source_text.source_format import detect_fixed_format
 from ..dialects.ibm_enterprise import IBMEnterpriseCobol
 from ..lexer import CobolLexer, Token, TokenType
+from ..models.data_items import CobolDataItem, ConditionNameItem
 from ..models.program import CobolProgram
 from ..preprocess import strip_compiler_directives
 from .xref import (
@@ -112,14 +113,250 @@ _DIVISION_TOKEN_MAP: dict[TokenType, str] = {
 }
 
 _PROC_PREFIX_WORDS: frozenset[str] = frozenset(
-    {"PERFORM", "THRU", "THROUGH", "GO", "GOTO", "PROCEED", "ALTER"}
+    {"PERFORM", "GO", "GOTO", "PROCEED", "ALTER"}
 )
 _FILE_OP_WORDS: frozenset[str] = frozenset(
-    {"OPEN", "CLOSE", "READ", "START", "DELETE", "RETURN", "SORT", "MERGE"}
+    {"OPEN", "CLOSE", "READ", "START", "DELETE", "RETURN", "SORT", "MERGE", "UNLOCK"}
 )
 _OPEN_MODE_WORDS: frozenset[str] = frozenset({"INPUT", "OUTPUT", "I-O", "EXTEND"})
 _FILE_CLOSE_CLAUSE_WORDS: frozenset[str] = frozenset(
     {"REEL", "UNIT", "FOR", "REMOVAL", "WITH", "NO", "REWIND", "LOCK"}
+)
+_NON_SORT_STMT_VERBS: frozenset[str] = frozenset(
+    {
+        "ACCEPT",
+        "ADD",
+        "ALLOCATE",
+        "ALTER",
+        "CALL",
+        "CANCEL",
+        "CLOSE",
+        "COMPUTE",
+        "CONTINUE",
+        "DELETE",
+        "DISPLAY",
+        "DIVIDE",
+        "DIVISION",
+        "ELSE",
+        "END-ADD",
+        "END-CALL",
+        "END-COMPUTE",
+        "END-DELETE",
+        "END-DIVIDE",
+        "END-EVALUATE",
+        "END-IF",
+        "END-INVOKE",
+        "END-JSON",
+        "END-MULTIPLY",
+        "END-PERFORM",
+        "END-READ",
+        "END-RETURN",
+        "END-REWRITE",
+        "END-SEARCH",
+        "END-START",
+        "END-STRING",
+        "END-SUBTRACT",
+        "END-UNSTRING",
+        "END-WRITE",
+        "END-XML",
+        "ENTRY",
+        "EVALUATE",
+        "EXEC",
+        "EXIT",
+        "FREE",
+        "GO",
+        "GOBACK",
+        "GOTO",
+        "IF",
+        "INITIALIZE",
+        "INSPECT",
+        "INVOKE",
+        "JSON",
+        "MOVE",
+        "MULTIPLY",
+        "NEXT",
+        "OPEN",
+        "PERFORM",
+        "RAISE",
+        "READ",
+        "RELEASE",
+        "RESUME",
+        "RETURN",
+        "REWRITE",
+        "SEARCH",
+        "SET",
+        "START",
+        "STOP",
+        "STRING",
+        "SUBTRACT",
+        "UNLOCK",
+        "UNSTRING",
+        "WHEN",
+        "WRITE",
+        "XML",
+    }
+)
+_END_UNIT_KINDS: frozenset[str] = frozenset({"PROGRAM", "CLASS", "METHOD", "FUNCTION"})
+_REPLACE_STARTERS: frozenset[str] = frozenset(
+    {"=", "ALSO", "OFF", "LEADING", "TRAILING"}
+)
+_IO_CONTROL_STOP_WORDS: frozenset[str] = frozenset(
+    {
+        "APPLY",
+        "AREA",
+        "CONTAINS",
+        "FILE",
+        "FOR",
+        "I-O-CONTROL",
+        "MULTIPLE",
+        "OF",
+        "ON",
+        "POSITION",
+        "RECORD",
+        "RERUN",
+        "SAME",
+        "SORT",
+        "SORT-MERGE",
+        "TAPE",
+        "WRITE-ONLY",
+    }
+)
+_EXEC_CICS_VALUE_OPTIONS: frozenset[str] = frozenset(
+    {
+        "ABSTIME",
+        "ADDRESS",
+        "AREA",
+        "BROWSETOKEN",
+        "CCSID",
+        "COMMAREA",
+        "COMMONWORKAREA",
+        "COMPAREMAX",
+        "COMPAREMIN",
+        "CURSOR",
+        "CVDA",
+        "CWA",
+        "DATA",
+        "DATALENGTH",
+        "DATATYPE",
+        "DATE",
+        "DATEFORM",
+        "DATESEP",
+        "DAYCOUNT",
+        "DAYOFMONTH",
+        "DAYOFWEEK",
+        "DDMMYY",
+        "ECADDR",
+        "EIB",
+        "ENABLESTATUS",
+        "FILL",
+        "FLENGTH",
+        "FROM",
+        "FROMLENGTH",
+        "GROUPID",
+        "HOSTLENGTH",
+        "HOURS",
+        "INCREMENT",
+        "INITIMG",
+        "INPUTMSG",
+        "INPUTMSGLEN",
+        "INTERVAL",
+        "INTO",
+        "ITEM",
+        "KEYLENGTH",
+        "LENGTH",
+        "MAXFLENGTH",
+        "MAXIMUM",
+        "MAXLENGTH",
+        "MEDIATYPE",
+        "MESSAGE",
+        "MILLISECONDS",
+        "MINIMUM",
+        "MINUTES",
+        "MMDDYY",
+        "MONTHOFYEAR",
+        "MSG",
+        "MSGLEN",
+        "NETNAME",
+        "NEWPASSWORD",
+        "NEXT",
+        "NUMITEMS",
+        "NUMLINES",
+        "NUMREC",
+        "NUMTAB",
+        "OPENSTATUS",
+        "PASSWORD",
+        "PATHLENGTH",
+        "PTR",
+        "QUERYSTRLEN",
+        "RBA",
+        "READINTEG",
+        "REASON",
+        "REQID",
+        "RESP",
+        "RESP2",
+        "RETCODE",
+        "RIDFLD",
+        "RRN",
+        "SECONDS",
+        "SET",
+        "SOURCELENGTH",
+        "STATE",
+        "STATUS",
+        "STATUSCODE",
+        "STATUSLEN",
+        "STATUSTEXT",
+        "SUBCODE1",
+        "SUBCODE2",
+        "TARGETLENGTH",
+        "TASK",
+        "TCTUA",
+        "TERMID",
+        "TEXT",
+        "TEXTLEN",
+        "TIME",
+        "TIMESEP",
+        "TOKEN",
+        "TOLENGTH",
+        "TWA",
+        "USERID",
+        "VALUE",
+        "XRBA",
+        "YEAR",
+        "YYDDD",
+        "YYDDMM",
+        "YYMMDD",
+    }
+)
+_EXEC_DLI_VALUE_OPTIONS: frozenset[str] = frozenset(
+    {
+        "AREA",
+        "COUNT",
+        "DATA",
+        "DATALENGTH",
+        "FEEDBACKLEN",
+        "FIELDLENGTH",
+        "FROM",
+        "ID",
+        "INTO",
+        "KEYFEEDBACK",
+        "LENGTH",
+        "LOCKCLASS",
+        "MAXLENGTH",
+        "OFFSET",
+        "OPTIONS",
+        "PCB",
+        "RESP",
+        "RESP2",
+        "SEGLENGTH",
+        "SET",
+        "SIZE",
+        "STAT",
+        "TOKEN",
+        "VALUE",
+    }
+)
+_DLI_RELATIONAL_OPS: frozenset[str] = frozenset(
+    {"=", "<>", "!=", "<", ">", "<=", ">=", "EQ", "NE", "LT", "GT", "LE", "GE"}
 )
 _DATA_LEVEL_RE = re.compile(r"^(?:0?[1-9]|[1-4]\d|66|77|88)$")
 
@@ -182,6 +419,7 @@ class _TaggedToken:
     in_exec: bool
     exec_kind: str | None = None
     exec_paren_depth: int = 0
+    in_copy_or_replace: bool = False
 
 
 def _same_file(first: str, second: str) -> bool:
@@ -364,30 +602,64 @@ def _lex_with_format(lines: list[str], fixed_lines: list[bool]) -> list[Token]:
     return out
 
 
+def _starts_copy_or_replace(tokens: list[Token], idx: int) -> bool:
+    tok = tokens[idx]
+    if tok.type == TokenType.COPY:
+        return True
+    if tok.value.upper() == "REPLACE" and idx + 1 < len(tokens):
+        return tokens[idx + 1].value.upper() in _REPLACE_STARTERS
+    return False
+
+
+def _update_exec_state(
+    tok: Token, in_exec: bool, exec_kind: str | None, paren_depth: int
+) -> tuple[bool, str | None, int]:
+    if tok.type == TokenType.EXEC:
+        return True, None, 0
+    if tok.type == TokenType.END_EXEC:
+        return False, None, 0
+    if not in_exec:
+        return False, None, 0
+    if exec_kind is None:
+        return True, tok.value.upper(), 0
+    if tok.type == TokenType.LEFT_PAREN:
+        return True, exec_kind, paren_depth + 1
+    if tok.type == TokenType.RIGHT_PAREN:
+        return True, exec_kind, max(0, paren_depth - 1)
+    return True, exec_kind, paren_depth
+
+
 def _tag_tokens(tokens: list[Token]) -> list[_TaggedToken]:
     division = "IDENTIFICATION"
     in_exec = False
     exec_kind: str | None = None
     paren_depth = 0
+    in_copy = False
+    in_pseudo = False
+    prev_eq = False
     tagged: list[_TaggedToken] = []
-    for tok in tokens:
+    for idx, tok in enumerate(tokens):
+        if not in_exec and not in_copy and _starts_copy_or_replace(tokens, idx):
+            in_copy = True
+            in_pseudo = False
+            prev_eq = False
+        if in_copy:
+            if tok.type == TokenType.ASSIGN:
+                in_pseudo = not in_pseudo if prev_eq else in_pseudo
+                prev_eq = not prev_eq
+            else:
+                prev_eq = False
+            tagged.append(_TaggedToken(tok, division, False, None, 0, True))
+            if tok.type == TokenType.PERIOD and not in_pseudo:
+                in_copy = False
+            continue
         if tok.type in _DIVISION_TOKEN_MAP:
             division = _DIVISION_TOKEN_MAP[tok.type]
-        elif tok.type == TokenType.EXEC:
-            in_exec = True
-            exec_kind = None
-            paren_depth = 0
-        elif tok.type == TokenType.END_EXEC:
-            in_exec = False
-            exec_kind = None
-            paren_depth = 0
-        elif in_exec:
-            if exec_kind is None:
-                exec_kind = tok.value.upper()
-            elif tok.type == TokenType.LEFT_PAREN:
-                paren_depth += 1
-            elif tok.type == TokenType.RIGHT_PAREN:
-                paren_depth = max(0, paren_depth - 1)
+        elif tok.type == TokenType.PROGRAM_ID:
+            division = "IDENTIFICATION"
+        in_exec, exec_kind, paren_depth = _update_exec_state(
+            tok, in_exec, exec_kind, paren_depth
+        )
         tagged.append(_TaggedToken(tok, division, in_exec, exec_kind, paren_depth))
     return tagged
 
@@ -395,21 +667,23 @@ def _tag_tokens(tokens: list[Token]) -> list[_TaggedToken]:
 def _should_skip_token(tagged: list[_TaggedToken], idx: int) -> bool:
     item = tagged[idx]
     tok = item.token
-    if tok.type == TokenType.STRING_LITERAL:
+    if item.in_copy_or_replace:
         return True
-    if item.division == "IDENTIFICATION":
+    if tok.type == TokenType.STRING_LITERAL or item.division == "IDENTIFICATION":
         return True
     prev_tok = tagged[idx - 1].token if idx > 0 else None
     if prev_tok is None:
         return False
     prev_up = prev_tok.value.upper()
-    if prev_tok.type == TokenType.COPY:
-        return True
     if prev_up == "ASSIGN":
         return True
     if prev_up == "TO" and idx >= 2 and tagged[idx - 2].token.value.upper() == "ASSIGN":
         return True
-    return False
+    return (
+        prev_up in _END_UNIT_KINDS
+        and idx >= 2
+        and tagged[idx - 2].token.value.upper() == "END"
+    )
 
 
 def _is_procedure_header(tagged: list[_TaggedToken], idx: int, kind: str) -> bool:
@@ -426,9 +700,70 @@ def _is_procedure_header(tagged: list[_TaggedToken], idx: int, kind: str) -> boo
     return prev_tok is not None and prev_tok.type == TokenType.PERIOD
 
 
+def _exec_block_start(tagged: list[_TaggedToken], idx: int) -> int | None:
+    probe = idx
+    while probe >= 0 and tagged[probe].in_exec:
+        if tagged[probe].token.type == TokenType.EXEC:
+            return probe
+        probe -= 1
+    return None
+
+
+def _exec_enclosing_option(tagged: list[_TaggedToken], idx: int) -> str | None:
+    """Return the upper-cased EXEC option keyword owning the depth-1 ``(...)``."""
+    probe = idx - 1
+    while probe >= 0 and tagged[probe].in_exec:
+        if (
+            tagged[probe].token.type == TokenType.LEFT_PAREN
+            and tagged[probe].exec_paren_depth == 1
+        ):
+            if probe >= 1 and tagged[probe - 1].in_exec:
+                return tagged[probe - 1].token.value.upper()
+            return None
+        probe -= 1
+    return None
+
+
+def _is_exec_cics_handle_paragraph(tagged: list[_TaggedToken], idx: int) -> bool:
+    """True when *idx* is a paragraph/section label in ``EXEC CICS HANDLE ...``."""
+    item = tagged[idx]
+    if (
+        item.exec_kind != "CICS"
+        or item.exec_paren_depth != 1
+        or _in_cics_translator_func(tagged, idx)
+    ):
+        return False
+    start = _exec_block_start(tagged, idx)
+    if start is None or start + 3 >= len(tagged):
+        return False
+    if tagged[start + 2].token.value.upper() != "HANDLE":
+        return False
+    handle_kind = tagged[start + 3].token.value.upper()
+    option = _exec_enclosing_option(tagged, idx)
+    if option is None:
+        return False
+    if handle_kind == "ABEND":
+        return option == "LABEL"
+    if handle_kind in ("CONDITION", "AID"):
+        return option not in ("RESP", "RESP2")
+    return False
+
+
+def _is_procedure_thru(tagged: list[_TaggedToken], thru_idx: int) -> bool:
+    """True when ``THRU``/``THROUGH`` at *thru_idx* continues a procedure range."""
+    before = thru_idx - 1
+    if before < 0 or tagged[before].division != "PROCEDURE":
+        return False
+    return _is_procedure_reference(
+        tagged, before, KIND_PARAGRAPH
+    ) or _is_procedure_reference(tagged, before, KIND_SECTION)
+
+
 def _is_procedure_reference(tagged: list[_TaggedToken], idx: int, kind: str) -> bool:
     if tagged[idx].division != "PROCEDURE":
         return False
+    if tagged[idx].in_exec:
+        return _is_exec_cics_handle_paragraph(tagged, idx)
     prev_tok = tagged[idx - 1].token if idx > 0 else None
     next_tok = tagged[idx + 1].token if idx + 1 < len(tagged) else None
     if prev_tok is None:
@@ -442,6 +777,8 @@ def _is_procedure_reference(tagged: list[_TaggedToken], idx: int, kind: str) -> 
         return False
     if prev_up in _PROC_PREFIX_WORDS:
         return True
+    if prev_up in ("THRU", "THROUGH"):
+        return _is_procedure_thru(tagged, idx - 1)
     if prev_up == "TO":
         return _preceded_by_goto_or_proceed(tagged, idx - 1)
     if prev_up in ("PROCEDURE", "IS"):
@@ -505,15 +842,75 @@ def _is_file_definition(tagged: list[_TaggedToken], idx: int) -> bool:
     return False
 
 
+def _is_in_io_control_section(tagged: list[_TaggedToken], idx: int) -> bool:
+    probe = idx - 1
+    while probe >= 0 and tagged[probe].division == "ENVIRONMENT":
+        word = tagged[probe].token.value.upper()
+        if word == "I-O-CONTROL":
+            return True
+        if word == "FILE-CONTROL":
+            return False
+        probe -= 1
+    return False
+
+
+def _io_control_sentence_words(tagged: list[_TaggedToken], idx: int) -> set[str]:
+    words: set[str] = set()
+    probe = idx - 1
+    while probe >= 0 and tagged[probe].division == "ENVIRONMENT":
+        tok = tagged[probe].token
+        word = tok.value.upper()
+        if tok.type == TokenType.PERIOD or word == "I-O-CONTROL":
+            break
+        words.add(word)
+        probe -= 1
+    return words
+
+
+def _in_io_control_file_ref(tagged: list[_TaggedToken], idx: int) -> bool:
+    """True when *idx* names a file in ``I-O-CONTROL`` clauses."""
+    if tagged[idx].division != "ENVIRONMENT" or not _is_in_io_control_section(
+        tagged, idx
+    ):
+        return False
+    sentence_words = _io_control_sentence_words(tagged, idx)
+    prev_up = tagged[idx - 1].token.value.upper()
+    if "RERUN" in sentence_words and prev_up == "OF":
+        return True
+    probe = idx - 1
+    while probe >= 0 and tagged[probe].division == "ENVIRONMENT":
+        tok = tagged[probe].token
+        word = tok.value.upper()
+        if tok.type == TokenType.PERIOD or word in _IO_CONTROL_STOP_WORDS:
+            break
+        if tok.type in (TokenType.IDENTIFIER, TokenType.COMMA):
+            probe -= 1
+            continue
+        break
+    head = tagged[probe].token.value.upper() if probe >= 0 else ""
+    if "SAME" in sentence_words and head in ("FOR", "AREA"):
+        return True
+    if "APPLY" in sentence_words and head in ("ON", "WRITE-ONLY"):
+        return True
+    if "MULTIPLE" in sentence_words:
+        if head in ("CONTAINS", "FILE", "TAPE"):
+            return True
+        if idx >= 2 and tagged[idx - 2].token.value.upper() == "POSITION":
+            return True
+    return False
+
+
 def _is_file_reference(tagged: list[_TaggedToken], idx: int) -> bool:
     prev_tok = tagged[idx - 1].token if idx > 0 else None
     if prev_tok is None or tagged[idx].in_exec:
         return False
+    if tagged[idx].division == "ENVIRONMENT":
+        return _in_io_control_file_ref(tagged, idx)
     prev_up = prev_tok.value.upper()
     if prev_up in _FILE_OP_WORDS or prev_up in _OPEN_MODE_WORDS:
         return _in_file_statement_head(tagged, idx)
-    if prev_up in ("USING", "GIVING"):
-        return _in_sort_or_merge_file_clause(tagged, idx - 1)
+    if _in_sort_merge_file_list(tagged, idx):
+        return True
     if prev_up == "ON":
         return idx >= 2 and tagged[idx - 2].token.value.upper() in (
             "EXCEPTION",
@@ -549,7 +946,7 @@ def _in_open_or_close_file_list(tagged: list[_TaggedToken], idx: int) -> bool:
     while probe >= 0 and tagged[probe].division == "PROCEDURE":
         tok = tagged[probe].token
         word = tok.value.upper()
-        if word in ("OPEN", "CLOSE"):
+        if word in ("OPEN", "CLOSE", "UNLOCK"):
             return True
         if (
             tok.type == TokenType.IDENTIFIER
@@ -571,9 +968,28 @@ def _in_sort_or_merge_file_clause(tagged: list[_TaggedToken], clause_idx: int) -
         word = tok.value.upper()
         if word in ("SORT", "MERGE"):
             return True
-        if word in ("CALL", "ENTRY", "DIVISION"):
+        if word in _NON_SORT_STMT_VERBS:
             return False
         probe -= 1
+    return False
+
+
+def _in_sort_merge_file_list(tagged: list[_TaggedToken], idx: int) -> bool:
+    """True when *idx* is any file in ``SORT``/``MERGE`` ``USING``/``GIVING``."""
+    if tagged[idx].division != "PROCEDURE":
+        return False
+    probe = idx - 1
+    while probe >= 0 and tagged[probe].division == "PROCEDURE":
+        tok = tagged[probe].token
+        word = tok.value.upper()
+        if word in ("USING", "GIVING"):
+            return _in_sort_or_merge_file_clause(tagged, probe)
+        if tok.type in (TokenType.IDENTIFIER, TokenType.COMMA) and (
+            word not in _NON_SORT_STMT_VERBS
+        ):
+            probe -= 1
+            continue
+        return False
     return False
 
 
@@ -635,9 +1051,22 @@ def _is_exec_data_reference(tagged: list[_TaggedToken], idx: int) -> bool:
     item = tagged[idx]
     if item.exec_kind == "SQL":
         return _is_sql_host_var(tagged, idx)
-    if item.exec_kind in _EXEC_PAREN_KINDS:
-        return item.exec_paren_depth > 0 and not _in_cics_translator_func(tagged, idx)
-    return False
+    if item.exec_kind not in _EXEC_PAREN_KINDS or item.exec_paren_depth <= 0:
+        return False
+    if _in_cics_translator_func(tagged, idx):
+        return False
+    option = _exec_enclosing_option(tagged, idx)
+    if option is None:
+        return False
+    if item.exec_kind == "CICS":
+        return option in _EXEC_CICS_VALUE_OPTIONS
+    if option in _EXEC_DLI_VALUE_OPTIONS:
+        return True
+    return (
+        option == "WHERE"
+        and idx >= 1
+        and tagged[idx - 1].token.value.upper() in _DLI_RELATIONAL_OPS
+    )
 
 
 def _classify_token(
@@ -690,18 +1119,144 @@ def _role_lookup(
     return roles
 
 
+def _root_program(ast: CobolProgram) -> CobolProgram:
+    root = ast
+    while isinstance(getattr(root, "parent", None), CobolProgram):
+        root = root.parent  # type: ignore[assignment]
+    return root
+
+
+def _unit_start_line(
+    unit: CobolProgram, source_map: dict[int, tuple[str, int]] | None
+) -> int:
+    if getattr(unit, "location", None) is not None:
+        return _mapped_line(unit.location.line, source_map)
+    div_lines = [
+        _mapped_line(div.location.line, source_map)
+        for div in unit.divisions
+        if getattr(div, "location", None) is not None
+    ]
+    return min(div_lines) if div_lines else 1
+
+
+def _unit_line_span(
+    ast: CobolProgram,
+    total_lines: int,
+    source_map: dict[int, tuple[str, int]] | None,
+) -> tuple[int, int] | None:
+    """Return ``(start_line, end_line)`` for *ast* in multi-unit files, else ``None``."""
+    all_units = _root_program(ast).program_units()
+    if len(all_units) <= 1:
+        return None
+    own_start = _unit_start_line(ast, source_map)
+    later = [
+        start
+        for unit in all_units
+        if unit is not ast and (start := _unit_start_line(unit, source_map)) > own_start
+    ]
+    own_end = (min(later) - 1) if later else total_lines
+    return own_start, own_end
+
+
+def _item_is_global(item: CobolDataItem) -> bool:
+    node: Any = item
+    while isinstance(node, CobolDataItem):
+        if getattr(node, "is_global", False):
+            return True
+        fd_clauses = node.get_metadata("fd_clauses")
+        if isinstance(fd_clauses, dict) and fd_clauses.get("global"):
+            return True
+        node = getattr(node, "parent", None)
+    return False
+
+
+def _is_global_symbol(ast: CobolProgram, entry: XrefEntry) -> bool:
+    """True when *entry* is declared ``IS GLOBAL`` (or under a GLOBAL record/FD)."""
+    if ast.data_division is None:
+        return False
+    target = entry.name.upper()
+    if entry.kind == KIND_FILE:
+        for item in ast.get_data_items():
+            fd_clauses = item.get_metadata("fd_clauses")
+            fd_file = (item.get_metadata("fd_file_name") or "").upper()
+            if (
+                isinstance(fd_clauses, dict)
+                and fd_clauses.get("global")
+                and fd_file == target
+            ):
+                return True
+        return False
+    if entry.kind in (KIND_DATA_ITEM, KIND_CONDITION_NAME):
+        for item in ast.get_data_items():
+            if not _item_is_global(item):
+                continue
+            if (item.name or "").upper() == target:
+                return True
+            if any(
+                isinstance(child, ConditionNameItem)
+                and (child.name or "").upper() == target
+                for child in item.children
+            ):
+                return True
+    return False
+
+
+def _check_multi_unit_safety(
+    ast: CobolProgram,
+    entry: XrefEntry,
+    unit_span: tuple[int, int] | None,
+    source_map: dict[int, tuple[str, int]] | None,
+) -> str | None:
+    """Refuse renaming ``IS GLOBAL`` symbols or symbols shared across program units."""
+    if _is_global_symbol(ast, entry):
+        return (
+            f"symbol '{entry.name}' is declared IS GLOBAL; refusing single-unit rename"
+        )
+    if unit_span is None:
+        return None
+    start_line, end_line = unit_span
+    if entry.definition is not None:
+        def_line = _mapped_line(entry.definition.line, source_map)
+        if not (start_line <= def_line <= end_line):
+            return (
+                f"symbol '{entry.name}' is declared outside program unit "
+                f"'{ast.program_name}' (line {def_line}); refusing single-unit rename"
+            )
+    for ref in entry.references:
+        ref_line = _mapped_line(ref.location.line, source_map)
+        if not (start_line <= ref_line <= end_line):
+            return (
+                f"symbol '{entry.name}' is referenced across multiple program units "
+                f"(line {ref_line}); refusing single-unit rename"
+            )
+    if (
+        getattr(ast, "unit_kind", "PROGRAM") in ("FACTORY", "OBJECT")
+        and entry.kind in (KIND_DATA_ITEM, KIND_CONDITION_NAME)
+        and any(u.enclosing_program is ast for u in _root_program(ast).program_units())
+    ):
+        return (
+            f"symbol '{entry.name}' in {ast.unit_kind} is shared with contained "
+            "methods; refusing single-unit rename"
+        )
+    return None
+
+
 def _collect_rename_edits(
     tagged: list[_TaggedToken],
     lines: list[str],
     entry: XrefEntry,
     new_name: str,
     source_map: dict[int, tuple[str, int]] | None,
+    unit_span: tuple[int, int] | None = None,
 ) -> list[RenameEdit]:
     old_upper = entry.name.upper()
     roles_by_line = _role_lookup(entry, source_map)
     edits: list[RenameEdit] = []
     for idx, item in enumerate(tagged):
         tok = item.token
+        line_no = tok.location.line
+        if unit_span is not None and not (unit_span[0] <= line_no <= unit_span[1]):
+            continue
         if tok.value.upper() != old_upper:
             continue
         if _should_skip_token(tagged, idx):
@@ -709,7 +1264,6 @@ def _collect_rename_edits(
         classification = _classify_token(tagged, idx, entry.kind)
         if classification is None:
             continue
-        line_no = tok.location.line
         start_col = tok.location.column
         end_col = start_col + len(tok.value)
         if not (1 <= line_no <= len(lines)):
@@ -832,7 +1386,8 @@ def plan_rename(
     is_fixed, fixed_lines = _format_flags(source, lines, fixed_format)
     xref = XrefAnalyzer().analyze(ast)
     caveats = list(dict.fromkeys(xref.caveats))
-    if ast.contained_programs:
+    unit_span = _unit_line_span(ast, len(lines), source_map)
+    if unit_span is not None:
         caveats.append(
             "source file contains multiple program units; rename covers the selected unit only"
         )
@@ -864,8 +1419,15 @@ def plan_rename(
         plan.errors.append(copybook_error)
         return plan
 
+    multi_unit_error = _check_multi_unit_safety(ast, entry, unit_span, source_map)
+    if multi_unit_error is not None:
+        plan.errors.append(multi_unit_error)
+        return plan
+
     tagged = _tag_tokens(_lex_with_format(lines, fixed_lines))
-    edits = _collect_rename_edits(tagged, lines, entry, plan.new_name, source_map)
+    edits = _collect_rename_edits(
+        tagged, lines, entry, plan.new_name, source_map, unit_span
+    )
     if not any(e.role == "definition" for e in edits):
         def_line = (
             _mapped_line(entry.definition.line, source_map)

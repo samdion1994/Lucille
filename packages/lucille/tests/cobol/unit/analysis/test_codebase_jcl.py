@@ -476,3 +476,45 @@ class TestCodebaseGraphWithJcl:
         assert rc == 2
         payload = json.loads(capsys.readouterr().out)
         assert any(e["path"] == str(missing) for e in payload["errors"])
+
+    def test_duplicate_job_step_ids_deduplicated_in_mermaid_and_dot(
+        self, tmp_path: Path
+    ) -> None:
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "PAYCALC.cbl").write_text(COBOL_PROG_A, encoding="utf-8")
+
+        jcl_a = tmp_path / "a.jcl"
+        jcl_a.write_text(
+            "//SAMEJOB JOB 1\n//STEP1 EXEC PGM=PAYCALC\n//\n", encoding="utf-8"
+        )
+        jcl_b = tmp_path / "b.jcl"
+        jcl_b.write_text(
+            "//SAMEJOB JOB 1\n//STEP1 EXEC PGM=PAYCALC\n//\n", encoding="utf-8"
+        )
+
+        graph = CodebaseGraphBuilder(jcl_paths=[jcl_a, jcl_b]).build_from_directory(
+            str(src)
+        )
+        mermaid = graph.to_mermaid()
+        dot = graph.to_dot()
+        assert mermaid.count('("SAMEJOB.STEP1")') == 1
+        assert dot.count('label="SAMEJOB.STEP1"') == 1
+
+    def test_directory_walk_sniffs_extensionless_files_skipping_non_jcl(
+        self, tmp_path: Path
+    ) -> None:
+        jcl_dir = tmp_path / "jcl_tree"
+        jcl_dir.mkdir()
+        (jcl_dir / "README").write_text("# Not JCL\nJust docs.\n", encoding="utf-8")
+        (jcl_dir / "Makefile").write_text("all:\n\techo hi\n", encoding="utf-8")
+        (jcl_dir / "BINFILE").write_bytes(b"\x00\x01//FAKE JOB 1\n")
+        (jcl_dir / "PAYJOB").write_text(
+            "/*ROUTE PRINT LOCAL\n//PAYJOB JOB 1\n//STEP1 EXEC PGM=PAYCALC\n//\n",
+            encoding="utf-8",
+        )
+
+        data = collect_jcl_graph([jcl_dir])
+        assert data.errors == []
+        assert [j.job_name for j in data.jobs] == ["PAYJOB"]
+        assert [s.step_id for s in data.steps] == ["PAYJOB.STEP1"]

@@ -34,16 +34,20 @@ IdentifierCase = Literal["preserve", "upper", "lower"]
 
 _FIXED_AREA_A_COL = 7  # 0-based offset -> COBOL column 8
 _FIXED_AREA_B_COL = 11  # 0-based offset -> COBOL column 12
+_FIXED_MAX_LINE_LENGTH = 72
 _MIN_LINE_LENGTH = 20
 
 # Tokenizes a COBOL expression/operand string while keeping quoted literals
-# (including typed literals like X'FF', N'AB', Z'Hi') intact.
+# (including typed literals like X'FF', N'AB', Z'Hi') and scientific-notation
+# numbers (e.g. 1.5E+2, 1E-3) intact.
 _EXPR_TOKEN_RE = re.compile(
     r"""
     [A-Za-z]'(?:''|[^'])*'
     |[A-Za-z]"(?:""|[^"])*"
     |'(?:''|[^'])*'
     |"(?:""|[^"])*"
+    |(?:\d+\.\d*|\.\d+)[Ee][+-]?\d+
+    |\d+[Ee][+-]\d+
     |\d+\.\d+
     |[A-Za-z0-9][A-Za-z0-9_-]*
     |>=|<=|<>|\*\*
@@ -102,7 +106,7 @@ _EXPR_KEYWORDS: frozenset[str] = frozenset(
     }
 )
 
-_NUMBER_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
+_NUMBER_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?$")
 
 
 @dataclass(frozen=True)
@@ -116,7 +120,8 @@ class FormatOptions:
         keyword_case: Case for COBOL keywords: ``"upper"`` or ``"lower"``.
         identifier_case: Case for user-defined identifiers: ``"preserve"``,
             ``"upper"``, or ``"lower"``.
-        line_length: Maximum line width before wrapping (default ``72``).
+        line_length: Maximum line width before wrapping (default ``72``;
+            capped at ``72`` in ``"fixed"`` style).
     """
 
     style: FormatStyle = "fixed"
@@ -143,6 +148,11 @@ class FormatOptions:
         if self.line_length < _MIN_LINE_LENGTH:
             raise ValueError(
                 f"line_length must be >= {_MIN_LINE_LENGTH}, got {self.line_length}"
+            )
+        if self.style == "fixed" and self.line_length > _FIXED_MAX_LINE_LENGTH:
+            raise ValueError(
+                f"fixed-format line_length must be <= {_FIXED_MAX_LINE_LENGTH}, "
+                f"got {self.line_length}"
             )
 
 
@@ -197,17 +207,26 @@ def _split_wrap_tokens(text: str) -> list[str]:
 def _split_fixed_literal(
     prefix: str, token: str, cont_col: int, max_len: int
 ) -> list[str]:
-    """Split an overlong quoted literal across fixed-format continuation lines."""
+    """Split an overlong quoted literal across fixed-format continuation lines.
+
+    Fixed-format COBOL ``-`` continuation lines always pad the preceding line
+    with spaces through column 72, so any continued line MUST fill all the way
+    to column 72 (ignoring smaller ``max_len``) to avoid injecting phantom
+    spaces into the literal.
+    """
+    split_col = _FIXED_MAX_LINE_LENGTH
+    if len(prefix) + len(token) <= split_col:
+        return [f"{prefix}{token}"]
     quote = token[0]
     trailing = ""
     core = token
     if core.endswith(".") and len(core) > 2 and core[-2] == quote:
         core = core[:-1]
         trailing = "."
-    if trailing and len(prefix) + len(core) <= max_len:
+    if trailing and len(prefix) + len(core) <= split_col:
         return [f"{prefix}{core}", f"{' ' * cont_col}{trailing}"]
     inner = core[1:-1]
-    avail = max(1, max_len - len(prefix) - 1)
+    avail = max(1, split_col - len(prefix) - 1)
     lines: list[str] = [f"{prefix}{quote}{inner[:avail]}"]
     cont_pad = " " * max(0, cont_col - 7)
     cont_prefix = f"      -{cont_pad}{quote}"
@@ -216,7 +235,7 @@ def _split_fixed_literal(
         lines.append(f"{cont_prefix}{quote}{trailing}")
         return lines
     _append_literal_continuations(
-        lines, inner, pos, cont_prefix, quote, trailing, cont_col, max_len
+        lines, inner, pos, cont_prefix, quote, trailing, cont_col, split_col
     )
     return lines
 
@@ -345,10 +364,8 @@ class FormatWriter:
                 out.append(tok)
                 continue
             prev = out[-1]
-            if tok in (",", ")", ":") or prev in ("(", ":"):
+            if tok in (",", ")", ":") or prev.endswith(("(", ":")):
                 out.append(tok)
-            elif tok == "(" and prev[-1].isalnum():
-                out.append(f" {tok}")
             else:
                 out.append(f" {tok}")
         return "".join(out)
@@ -394,6 +411,9 @@ class FormatWriter:
     ) -> None:
         cur_col = first_col
         cur = ""
+        split_limit = (
+            _FIXED_MAX_LINE_LENGTH if self.options.style == "fixed" else max_len
+        )
         for tok in tokens:
             candidate = f"{cur} {tok}" if cur else tok
             if cur_col + len(candidate) <= max_len:
@@ -403,9 +423,9 @@ class FormatWriter:
                 self._lines.append(f"{' ' * cur_col}{cur}")
                 cur_col = cont_col
                 cur = ""
-            if cur_col + len(tok) > max_len and self._can_split_literal(tok):
+            if cur_col + len(tok) > split_limit and self._can_split_literal(tok):
                 self._lines.extend(
-                    _split_fixed_literal(" " * cur_col, tok, cont_col, max_len)
+                    _split_fixed_literal(" " * cur_col, tok, cont_col, split_limit)
                 )
                 cur_col = cont_col
             else:
@@ -458,9 +478,66 @@ def _has_decimal_point_is_comma(program: CobolProgram) -> bool:
     return bool(isinstance(special, dict) and special.get("decimal_point_is_comma"))
 
 
+def _collect_all_units(root: CobolProgram) -> list[CobolProgram]:
+    """Collect *root* and all reachable contained/stacked units in declaration order."""
+    ordered: list[CobolProgram] = []
+    seen: set[int] = set()
+    stack: list[CobolProgram] = [root]
+    while stack:
+        unit = stack.pop()
+        uid = id(unit)
+        if uid in seen:
+            continue
+        seen.add(uid)
+        ordered.append(unit)
+        for child in reversed(unit.contained_programs):
+            if id(child) not in seen:
+                stack.append(child)
+    return ordered
+
+
+def _build_unit_tree(
+    root: CobolProgram,
+) -> tuple[dict[int, list[CobolProgram]], list[CobolProgram]]:
+    """Build ``parent_id -> direct children`` and top-level stacked units."""
+    all_units = _collect_all_units(root)
+    known_ids = {id(u) for u in all_units}
+    children_by_parent: dict[int, list[CobolProgram]] = {}
+    stacked: list[CobolProgram] = []
+    for unit in all_units[1:]:
+        parent = unit.enclosing_program
+        if parent is not None and id(parent) in known_ids:
+            children_by_parent.setdefault(id(parent), []).append(unit)
+        else:
+            stacked.append(unit)
+    return children_by_parent, stacked
+
+
+def _emit_unit_end_marker(writer: FormatWriter, program: CobolProgram) -> None:
+    """Emit the ``END PROGRAM/CLASS/FACTORY/OBJECT/METHOD/FUNCTION`` trailer."""
+    kind = (program.unit_kind or "PROGRAM").upper()
+    if kind in ("FACTORY", "OBJECT"):
+        writer.blank_line()
+        writer.emit_area_a(f"{writer.kw(f'END {kind}')}.")
+        return
+    if not program.program_name:
+        return
+    writer.blank_line()
+    if kind == "METHOD":
+        writer.emit_area_a(
+            f"{writer.kw('END METHOD')} {writer.quote_literal(program.program_name)}."
+        )
+        return
+    end_kw = (
+        f"END {kind}" if kind in ("PROGRAM", "CLASS", "FUNCTION") else "END PROGRAM"
+    )
+    writer.emit_area_a(f"{writer.kw(end_kw)} {writer.ident(program.program_name)}.")
+
+
 def _format_unit(
     writer: FormatWriter,
     program: CobolProgram,
+    children_by_parent: dict[int, list[CobolProgram]],
     *,
     emit_end_marker: bool,
 ) -> None:
@@ -468,7 +545,12 @@ def _format_unit(
     prev_comma = writer.decimal_point_is_comma
     writer.decimal_point_is_comma = _has_decimal_point_is_comma(program)
     try:
-        _format_unit_body(writer, program, emit_end_marker=emit_end_marker)
+        _format_unit_body(
+            writer,
+            program,
+            children_by_parent,
+            emit_end_marker=emit_end_marker,
+        )
     finally:
         writer.decimal_point_is_comma = prev_comma
 
@@ -476,6 +558,7 @@ def _format_unit(
 def _format_unit_body(
     writer: FormatWriter,
     program: CobolProgram,
+    children_by_parent: dict[int, list[CobolProgram]],
     *,
     emit_end_marker: bool,
 ) -> None:
@@ -490,24 +573,22 @@ def _format_unit_body(
         _emit_division(writer, division)
         emitted_any = True
 
-    if not emitted_any and program.program_name:
-        writer.emit_area_a(f"{writer.kw('IDENTIFICATION DIVISION')}.")
-        writer.emit_area_a(
-            f"{writer.kw('PROGRAM-ID')}. {writer.ident(program.program_name)}."
-        )
-
-    nested = [u for u in program.contained_programs if u.enclosing_program is program]
-    for child in nested:
-        writer.blank_line()
-        _format_unit(writer, child, emit_end_marker=True)
-
-    if emit_end_marker and program.program_name:
-        writer.blank_line()
+    if not emitted_any:
         kind = (program.unit_kind or "PROGRAM").upper()
-        end_kw = (
-            f"END {kind}" if kind in ("PROGRAM", "CLASS", "METHOD") else "END PROGRAM"
-        )
-        writer.emit_area_a(f"{writer.kw(end_kw)} {writer.ident(program.program_name)}.")
+        if kind in ("FACTORY", "OBJECT"):
+            writer.emit_area_a(f"{writer.kw(kind)}.")
+        elif program.program_name:
+            writer.emit_area_a(f"{writer.kw('IDENTIFICATION DIVISION')}.")
+            writer.emit_area_a(
+                f"{writer.kw('PROGRAM-ID')}. {writer.ident(program.program_name)}."
+            )
+
+    for child in children_by_parent.get(id(program), []):
+        writer.blank_line()
+        _format_unit(writer, child, children_by_parent, emit_end_marker=True)
+
+    if emit_end_marker:
+        _emit_unit_end_marker(writer, program)
 
 
 class CobolFormatter:
@@ -519,17 +600,23 @@ class CobolFormatter:
     def format(self, program: CobolProgram) -> str:
         """Format *program* (including nested/stacked units) as COBOL source."""
         writer = FormatWriter(self.options)
-        stacked = [
-            u for u in program.contained_programs if u.enclosing_program is not program
-        ]
-        nested = [
-            u for u in program.contained_programs if u.enclosing_program is program
-        ]
-        need_end = bool(stacked or nested)
-        _format_unit(writer, program, emit_end_marker=need_end)
+        children_by_parent, stacked = _build_unit_tree(program)
+        root_children = children_by_parent.get(id(program), [])
+        root_kind = (program.unit_kind or "PROGRAM").upper()
+        need_end = bool(
+            stacked
+            or root_children
+            or root_kind in ("CLASS", "FACTORY", "OBJECT", "METHOD")
+        )
+        _format_unit(
+            writer,
+            program,
+            children_by_parent,
+            emit_end_marker=need_end,
+        )
         for unit in stacked:
             writer.blank_line()
-            _format_unit(writer, unit, emit_end_marker=True)
+            _format_unit(writer, unit, children_by_parent, emit_end_marker=True)
         return writer.render()
 
 

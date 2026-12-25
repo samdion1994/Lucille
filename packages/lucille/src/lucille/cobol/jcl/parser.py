@@ -693,13 +693,16 @@ def _record_seen_dataset(
     dd: DDStatement,
 ) -> None:
     """Record *dd*'s resolved dataset in *seen* if it is the first for its name."""
-    dataset = dd.dataset
-    if dataset is None or dataset.startswith("*.") or not step_key or not dd.name:
+    if not step_key or not dd.name:
         return
-    dd_key = f"{step_key}.{dd.name.upper()}"
-    if dd_key not in step_dds_seen:
+    owner = f"{step_key}.{dd.procstep.upper()}" if dd.procstep else step_key
+    dd_key = f"{owner}.{dd.name.upper()}"
+    if dd_key in step_dds_seen:
+        return
+    step_dds_seen.add(dd_key)
+    dataset = dd.dataset
+    if dataset is not None and not dataset.startswith("*."):
         seen[dd_key] = dataset
-        step_dds_seen.add(dd_key)
 
 
 def _resolve_backward_refs_in_steps(steps: Iterable[JobStep]) -> None:
@@ -719,7 +722,12 @@ def _resolve_backward_refs_in_steps(steps: Iterable[JobStep]) -> None:
         for top in step.dd_statements:
             for dd in top.flatten():
                 if dd.dataset is not None and dd.dataset.startswith("*."):
-                    resolved = resolve_dataset_reference(dd.dataset, step.name, seen)
+                    dd_step = (
+                        f"{step.name}.{dd.procstep}"
+                        if dd.procstep and step.name
+                        else step.name
+                    )
+                    resolved = resolve_dataset_reference(dd.dataset, dd_step, seen)
                     if resolved is not None:
                         dd.dataset = resolved
                 _record_seen_dataset(seen, step_dds_seen, step_key, dd)

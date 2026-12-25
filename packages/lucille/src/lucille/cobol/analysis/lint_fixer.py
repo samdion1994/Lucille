@@ -7,23 +7,27 @@ Every fix in this module is span-based and conservative:
 * Findings originating inside an expanded copybook are never edited and are
   recorded explicitly in :attr:`FixSummary.skipped`.
 * Any finding whose edit cannot be proven safe (for example, non-blank text
-  past column 72, a multi-target ``MOVE``, a ``NEXT SENTENCE`` outside an
-  explicit ``END-IF`` scope, or an ``EVALUATE`` without ``END-EVALUATE`` or
-  without room before column 72) is skipped with a concrete reason.
+  past column 72, a multi-target or non-standalone ``MOVE``, an ambiguous
+  multi-statement ``STOP RUN`` line, or an ``EVALUATE`` without
+  ``END-EVALUATE`` or without room before column 72) is skipped with a
+  concrete reason.
+* ``next-sentence`` is intentionally excluded from :data:`FIXABLE_RULES` and
+  always recorded as skipped because replacing ``NEXT SENTENCE`` with
+  ``CONTINUE`` changes runtime control flow whenever statements follow
+  ``END-IF`` before the next period.
 
 Supported rules (:data:`FIXABLE_RULES`):
 
 * ``line-length`` -- trim trailing blanks beyond column 72 (and trailing
-  blanks past column 80 when an identification stamp occupies columns 73-80).
+  blanks past column 80 when an identification stamp occupies columns 73-80)
+  for ``line-length`` findings present in the lint report.
 * ``stop-run-in-subprogram`` -- replace ``STOP RUN`` (without
   ``RETURNING``/``GIVING``) with ``GOBACK``.
 * ``evaluate-other`` -- insert ``WHEN OTHER CONTINUE`` before the matching
   ``END-EVALUATE`` when fixed-format column width permits.
-* ``next-sentence`` -- replace ``NEXT SENTENCE`` with ``CONTINUE`` inside an
-  explicit ``END-IF`` scope.
 * ``self-assignment`` -- comment out a standalone single-target
-  ``MOVE X TO X`` line when doing so cannot drop a sentence-ending period or
-  leave an empty conditional block.
+  ``MOVE X TO X [.]`` line when doing so cannot drop a sentence-ending period
+  or leave an empty conditional block.
 """
 
 from __future__ import annotations
@@ -50,9 +54,8 @@ from .._source_text.source_format import detect_fixed_format
 from ..lexer import CobolLexer, Token, TokenType
 from ..models.program import CobolProgram
 from ..models.statements.base import CobolStatement, iter_clause_bodies, walk_statements
-from ..models.statements.control import EvaluateStatement, IfStatement, StopStatement
+from ..models.statements.control import EvaluateStatement, StopStatement
 from ..models.statements.data import MoveStatement
-from ..models.statements.misc import NextSentenceStatement
 from ..models.walk import all_paragraphs
 from ..preprocess import strip_compiler_directives
 from .caveats import input_caveats
@@ -63,7 +66,6 @@ FIXABLE_RULES: tuple[str, ...] = (
     "line-length",
     "stop-run-in-subprogram",
     "evaluate-other",
-    "next-sentence",
     "self-assignment",
 )
 
@@ -81,62 +83,7 @@ _TRIVIAL_TOKENS: frozenset[TokenType] = frozenset(
     }
 )
 
-#: COBOL statement-opening verbs that indicate another statement shares a line.
-_STATEMENT_VERBS: frozenset[str] = frozenset(
-    {
-        "ACCEPT",
-        "ADD",
-        "ALLOCATE",
-        "ALTER",
-        "CALL",
-        "CANCEL",
-        "CLOSE",
-        "COMPUTE",
-        "CONTINUE",
-        "DELETE",
-        "DISPLAY",
-        "DIVIDE",
-        "END-EVALUATE",
-        "END-IF",
-        "END-PERFORM",
-        "EVALUATE",
-        "EXEC",
-        "EXIT",
-        "FREE",
-        "GO",
-        "GOBACK",
-        "GOTO",
-        "IF",
-        "INITIALIZE",
-        "INSPECT",
-        "INVOKE",
-        "MERGE",
-        "MOVE",
-        "MULTIPLY",
-        "NEXT",
-        "OPEN",
-        "PERFORM",
-        "RAISE",
-        "READ",
-        "RELEASE",
-        "RESUME",
-        "RETURN",
-        "REWRITE",
-        "SEARCH",
-        "SET",
-        "SORT",
-        "START",
-        "STOP",
-        "STRING",
-        "SUBTRACT",
-        "UNLOCK",
-        "UNSTRING",
-        "WHEN",
-        "WRITE",
-        "XML",
-        "JSON",
-    }
-)
+_BlockKey = tuple[int, str, int | None]
 
 
 @dataclass(frozen=True)
@@ -467,7 +414,7 @@ def _find_statement(
     for stmt in candidates:
         if stmt.location.column == finding.location.column:
             return stmt
-    return candidates[0] if candidates else None
+    return None
 
 
 def _build_inline_replacement(
@@ -575,13 +522,52 @@ def _fix_line_length(
     )
 
 
-def _match_token_pair(
-    line_tokens: list[Token], first_word: str, second_word: str
-) -> tuple[Token, Token] | None:
-    for first, second in zip(line_tokens, line_tokens[1:], strict=False):
-        if first.value.upper() == first_word and second.value.upper() == second_word:
-            return first, second
+def _target_column_for_finding(
+    finding: LintFinding,
+    stmt: CobolStatement | None,
+    layout: _SourceLayout,
+    line_no: int,
+) -> int | None:
+    """Return the 1-based on-disk column for *finding* / *stmt*, or ``None``."""
+    if finding.origin_column is not None:
+        return finding.origin_column
+    offset = (TEXT_START_COL - 1) if layout.fixed_lines[line_no - 1] else 0
+    if stmt is not None and getattr(stmt, "location", None) is not None:
+        return stmt.location.column + offset
+    if finding.location is not None and getattr(finding, "column_known", True):
+        return finding.location.column + offset
     return None
+
+
+def _match_token_pair(
+    line_tokens: list[Token],
+    first_word: str,
+    second_word: str,
+    target_col: int | None = None,
+) -> tuple[tuple[Token, Token, int] | None, str | None]:
+    matches = [
+        (first, second, idx + 1)
+        for idx, (first, second) in enumerate(
+            zip(line_tokens, line_tokens[1:], strict=False)
+        )
+        if first.value.upper() == first_word and second.value.upper() == second_word
+    ]
+    if not matches:
+        return (
+            None,
+            f"{first_word} {second_word} does not appear as an adjacent pair on a single line",
+        )
+    if len(matches) == 1:
+        return matches[0], None
+    if target_col is not None:
+        exact = [m for m in matches if m[0].location.column == target_col]
+        if len(exact) == 1:
+            return exact[0], None
+    return (
+        None,
+        f"multiple {first_word} {second_word} statements share this line "
+        "and cannot be disambiguated by column",
+    )
 
 
 def _preserve_case(original: str, upper_replacement: str) -> str:
@@ -593,14 +579,22 @@ def _preserve_case(original: str, upper_replacement: str) -> str:
 def _fix_stop_run(
     layout: _SourceLayout,
     line_no: int,
+    finding: LintFinding,
     stmt: CobolStatement | None,
 ) -> tuple[SourceEdit | None, str | None]:
     if isinstance(stmt, StopStatement) and stmt.returning:
         return None, "STOP RUN has RETURNING/GIVING clause; manual conversion required"
-    pair = _match_token_pair(layout.tokens_by_line.get(line_no, []), "STOP", "RUN")
-    if pair is None:
-        return None, "STOP RUN does not appear as an adjacent pair on a single line"
-    stop_tok, run_tok = pair
+    line_tokens = layout.tokens_by_line.get(line_no, [])
+    target_col = _target_column_for_finding(finding, stmt, layout, line_no)
+    matched, reason = _match_token_pair(line_tokens, "STOP", "RUN", target_col)
+    if matched is None:
+        return None, reason
+    stop_tok, run_tok, run_idx = matched
+    if run_idx + 1 < len(line_tokens) and line_tokens[run_idx + 1].value.upper() in (
+        "RETURNING",
+        "GIVING",
+    ):
+        return None, "STOP RUN has RETURNING/GIVING clause; manual conversion required"
     start_col = stop_tok.location.column
     end_col = run_tok.location.column + len(run_tok.value)
     replacement = _preserve_case(stop_tok.value, "GOBACK")
@@ -612,47 +606,6 @@ def _fix_stop_run(
         replacement,
         "stop-run-in-subprogram",
         f"Replace STOP RUN with {replacement}",
-    )
-
-
-def _is_inside_explicit_end_if(stmt: CobolStatement | None) -> bool:
-    if not isinstance(stmt, NextSentenceStatement):
-        return False
-    node: Any = stmt.parent
-    while node is not None:
-        if isinstance(node, IfStatement):
-            return bool(node.ended_by_end_if)
-        if not isinstance(node, CobolStatement):
-            return False
-        node = getattr(node, "parent", None)
-    return False
-
-
-def _fix_next_sentence(
-    layout: _SourceLayout,
-    line_no: int,
-    stmt: CobolStatement | None,
-) -> tuple[SourceEdit | None, str | None]:
-    if not _is_inside_explicit_end_if(stmt):
-        return None, "NEXT SENTENCE is not inside an explicit END-IF scope"
-    pair = _match_token_pair(layout.tokens_by_line.get(line_no, []), "NEXT", "SENTENCE")
-    if pair is None:
-        return (
-            None,
-            "NEXT SENTENCE does not appear as an adjacent pair on a single line",
-        )
-    next_tok, sentence_tok = pair
-    start_col = next_tok.location.column
-    end_col = sentence_tok.location.column + len(sentence_tok.value)
-    replacement = _preserve_case(next_tok.value, "CONTINUE")
-    return _build_inline_replacement(
-        layout,
-        line_no,
-        start_col,
-        end_col,
-        replacement,
-        "next-sentence",
-        f"Replace NEXT SENTENCE with {replacement}",
     )
 
 
@@ -742,22 +695,22 @@ def _choose_evaluate_other_col(
     return None
 
 
-def _is_sole_nested_statement(stmt: CobolStatement) -> bool:
-    """True when *stmt* is the only statement inside an enclosing clause body."""
+def _enclosing_block_container(stmt: CobolStatement) -> tuple[_BlockKey, int] | None:
+    """Return ``(block_key, statement_count)`` for *stmt*'s enclosing clause body."""
     parent = getattr(stmt, "parent", None)
     if parent is None:
-        return False
+        return None
     for body in iter_clause_bodies(parent):
         if any(s is stmt for s in body.statements):
-            return len(body.statements) == 1
+            return (id(parent), body.attr, body.position), len(body.statements)
     parent_stmts = getattr(parent, "statements", None)
     if (
         isinstance(parent_stmts, list)
         and getattr(parent, "node_type", None) == "WhenClause"
         and any(s is stmt for s in parent_stmts)
     ):
-        return len(parent_stmts) == 1
-    return False
+        return (id(parent), "when_statements", None), len(parent_stmts)
+    return None
 
 
 def _previous_code_line_ends_with_period(layout: _SourceLayout, line_no: int) -> bool:
@@ -768,21 +721,75 @@ def _previous_code_line_ends_with_period(layout: _SourceLayout, line_no: int) ->
     return True
 
 
+def _is_ref_word(tok: Token) -> bool:
+    """True when *tok* can be a COBOL data-item name in a MOVE reference."""
+    if tok.type == TokenType.IDENTIFIER:
+        return True
+    if not tok.value or not tok.value[0].isalnum():
+        return False
+    if tok.type in (
+        TokenType.PERIOD,
+        TokenType.LEFT_PAREN,
+        TokenType.RIGHT_PAREN,
+        TokenType.COMMA,
+        TokenType.COLON,
+        TokenType.STRING_LITERAL,
+    ):
+        return False
+    return tok.value.upper() not in ("MOVE", "TO", "OF", "IN")
+
+
+def _consume_paren_group(toks: list[Token], start: int) -> int | None:
+    """Consume a balanced ``(...)`` group starting at *start*."""
+    depth = 1
+    idx = start + 1
+    while idx < len(toks) and depth > 0:
+        if toks[idx].type == TokenType.LEFT_PAREN:
+            depth += 1
+        elif toks[idx].type == TokenType.RIGHT_PAREN:
+            depth -= 1
+        idx += 1
+    return idx if depth == 0 else None
+
+
+def _consume_data_ref(toks: list[Token], start: int) -> int | None:
+    """Consume one ``NAME [(OF|IN NAME)*] [(...)...]`` data reference."""
+    n = len(toks)
+    if start >= n or not _is_ref_word(toks[start]):
+        return None
+    idx = start + 1
+    while (
+        idx + 1 < n
+        and toks[idx].value.upper() in ("OF", "IN")
+        and _is_ref_word(toks[idx + 1])
+    ):
+        idx += 2
+    while idx < n and toks[idx].type == TokenType.LEFT_PAREN:
+        next_idx = _consume_paren_group(toks, idx)
+        if next_idx is None:
+            return None
+        idx = next_idx
+    return idx
+
+
 def _is_standalone_self_move_line(layout: _SourceLayout, line_no: int) -> str | None:
-    """Return a skip reason if *line_no* is not a standalone single-line MOVE."""
+    """Return a skip reason if *line_no* is not strictly ``MOVE <src> TO <dst> [.]``."""
     toks = layout.tokens_by_line.get(line_no, [])
-    if len(toks) < 4 or toks[0].value.upper() != "MOVE":
+    if not toks or toks[0].value.upper() != "MOVE":
         return "MOVE is not standalone on its line"
-    to_indices = [i for i, t in enumerate(toks[1:], start=1) if t.value.upper() == "TO"]
-    if len(to_indices) != 1 or to_indices[0] == 1:
+    after_src = _consume_data_ref(toks, 1)
+    if (
+        after_src is None
+        or after_src >= len(toks)
+        or toks[after_src].value.upper() != "TO"
+    ):
         return "MOVE statement spans multiple lines or has an unexpected shape"
-    to_idx = to_indices[0]
-    trailing_period = toks[-1].type == TokenType.PERIOD
-    after_to = toks[to_idx + 1 : -1] if trailing_period else toks[to_idx + 1 :]
-    if not after_to:
+    after_dst = _consume_data_ref(toks, after_src + 1)
+    if after_dst is None:
         return "MOVE target does not appear on the same line"
-    if any(t.value.upper() in _STATEMENT_VERBS for t in after_to):
-        return "another statement follows MOVE on the same line"
+    trailing_period = after_dst == len(toks) - 1 and toks[-1].type == TokenType.PERIOD
+    if after_dst != len(toks) and not trailing_period:
+        return "another token or statement follows MOVE on the same line"
     if trailing_period and not _previous_code_line_ends_with_period(layout, line_no):
         return "MOVE line carries a sentence-ending period for preceding statements"
     return None
@@ -792,22 +799,28 @@ def _fix_self_assignment(
     layout: _SourceLayout,
     line_no: int,
     stmt: CobolStatement | None,
-) -> tuple[SourceEdit | None, str | None]:
+    removed_in_block: dict[_BlockKey, int],
+) -> tuple[SourceEdit | None, str | None, _BlockKey | None]:
     if not isinstance(stmt, MoveStatement) or len(stmt.targets) != 1:
-        return None, "MOVE has multiple targets; cannot safely comment out line"
-    if _is_sole_nested_statement(stmt):
-        return (
-            None,
-            "MOVE is the only statement in its block; "
-            "commenting it out would leave an empty block",
-        )
+        return None, "MOVE has multiple targets; cannot safely comment out line", None
+    container = _enclosing_block_container(stmt)
+    block_key: _BlockKey | None = None
+    if container is not None:
+        block_key, total = container
+        if total - removed_in_block.get(block_key, 0) <= 1:
+            return (
+                None,
+                "MOVE is the only remaining statement in its block; "
+                "commenting it out would leave an empty block",
+                None,
+            )
     reason = _is_standalone_self_move_line(layout, line_no)
     if reason is not None:
-        return None, reason
+        return None, reason, None
     body = layout.lines[line_no - 1]
     if layout.fixed_lines[line_no - 1]:
         if len(body) < INDICATOR_COL:
-            return None, "fixed-format line is shorter than column 7"
+            return None, "fixed-format line is shorter than column 7", None
         return (
             SourceEdit(
                 line_no,
@@ -819,6 +832,7 @@ def _fix_self_assignment(
                 "Comment out standalone self-assignment MOVE",
             ),
             None,
+            block_key,
         )
     first_non_space = len(body) - len(body.lstrip(" \t")) + 1
     return (
@@ -832,6 +846,7 @@ def _fix_self_assignment(
             "Comment out standalone self-assignment MOVE",
         ),
         None,
+        block_key,
     )
 
 
@@ -840,26 +855,29 @@ def _plan_finding_edit(
     layout: _SourceLayout,
     stmt_index: dict[tuple[int, str], list[CobolStatement]],
     line_no: int,
-) -> tuple[SourceEdit | None, str | None]:
+    removed_in_block: dict[_BlockKey, int],
+) -> tuple[SourceEdit | None, str | None, _BlockKey | None]:
     if finding.rule == "line-length":
-        return _fix_line_length(layout, line_no)
+        edit, reason = _fix_line_length(layout, line_no)
+        return edit, reason, None
     if finding.rule == "stop-run-in-subprogram":
-        return _fix_stop_run(
-            layout, line_no, _find_statement(stmt_index, finding, "STOP")
+        edit, reason = _fix_stop_run(
+            layout, line_no, finding, _find_statement(stmt_index, finding, "STOP")
         )
-    if finding.rule == "next-sentence":
-        return _fix_next_sentence(
-            layout, line_no, _find_statement(stmt_index, finding, "NEXT-SENTENCE")
-        )
+        return edit, reason, None
     if finding.rule == "evaluate-other":
-        return _fix_evaluate_other(
+        edit, reason = _fix_evaluate_other(
             layout, line_no, _find_statement(stmt_index, finding, "EVALUATE")
         )
+        return edit, reason, None
     if finding.rule == "self-assignment":
         return _fix_self_assignment(
-            layout, line_no, _find_statement(stmt_index, finding, "MOVE")
+            layout,
+            line_no,
+            _find_statement(stmt_index, finding, "MOVE"),
+            removed_in_block,
         )
-    return None, f"rule '{finding.rule}' has no deterministic autofix"
+    return None, f"rule '{finding.rule}' has no deterministic autofix", None
 
 
 def _add_if_non_overlapping(
@@ -875,30 +893,6 @@ def _add_if_non_overlapping(
             return False
     accepted.append((start_off, end_off, edit))
     return True
-
-
-def _scan_trailing_blank_lines(
-    layout: _SourceLayout,
-    handled_lines: set[int],
-    accepted: list[tuple[int, int, SourceEdit]],
-    summary: FixSummary,
-) -> None:
-    """Emit ``line-length`` edits for fixed-format lines with trailing blanks > col 72."""
-    for line_no, body in enumerate(layout.lines, start=1):
-        if line_no in handled_lines or not layout.fixed_lines[line_no - 1]:
-            continue
-        if len(body) <= TEXT_END_COL:
-            continue
-        if body[TEXT_END_COL:].strip() and (
-            len(body) <= IDENTIFICATION_END_COL or body[IDENTIFICATION_END_COL:].strip()
-        ):
-            continue
-        edit, _reason = _fix_line_length(layout, line_no)
-        if edit is not None and _add_if_non_overlapping(edit, layout, accepted):
-            summary.edits.append(edit)
-            summary.fixed_by_rule["line-length"] = (
-                summary.fixed_by_rule.get("line-length", 0) + 1
-            )
 
 
 def _select_fix_rules(rules: Iterable[str] | None) -> set[str]:
@@ -926,7 +920,7 @@ def fix_lint_report(
     stmt_index = _index_statements(ast)
     summary = FixSummary(caveats=list(dict.fromkeys(input_caveats(ast))))
     accepted: list[tuple[int, int, SourceEdit]] = []
-    handled_line_length: set[int] = set()
+    removed_in_block: dict[_BlockKey, int] = {}
 
     for finding in report.findings:
         _process_finding(
@@ -937,12 +931,9 @@ def fix_lint_report(
             source_file,
             source_map,
             accepted,
-            handled_line_length,
+            removed_in_block,
             summary,
         )
-
-    if "line-length" in selected:
-        _scan_trailing_blank_lines(layout, handled_line_length, accepted, summary)
 
     fixed_source = apply_edits(source, summary.edits)
     return fixed_source, summary
@@ -956,10 +947,21 @@ def _process_finding(
     source_file: str | None,
     source_map: dict[int, tuple[str, int]] | None,
     accepted: list[tuple[int, int, SourceEdit]],
-    handled_line_length: set[int],
+    removed_in_block: dict[_BlockKey, int],
     summary: FixSummary,
 ) -> None:
     line_no = _resolve_target_line(finding, source_map)
+    if finding.rule == "next-sentence":
+        summary.skipped.append(
+            SkippedFinding(
+                finding.rule,
+                line_no,
+                "replacing NEXT SENTENCE with CONTINUE changes runtime control flow; "
+                "manual fix required",
+                finding.symbol,
+            )
+        )
+        return
     if finding.rule not in _FIXABLE_SET:
         summary.skipped.append(
             SkippedFinding(
@@ -996,9 +998,9 @@ def _process_finding(
             )
         )
         return
-    if finding.rule == "line-length":
-        handled_line_length.add(line_no)
-    edit, reason = _plan_finding_edit(finding, layout, stmt_index, line_no)
+    edit, reason, block_key = _plan_finding_edit(
+        finding, layout, stmt_index, line_no, removed_in_block
+    )
     if edit is None:
         summary.skipped.append(
             SkippedFinding(
@@ -1016,6 +1018,8 @@ def _process_finding(
             )
         )
         return
+    if block_key is not None:
+        removed_in_block[block_key] = removed_in_block.get(block_key, 0) + 1
     summary.edits.append(edit)
     summary.fixed_by_rule[finding.rule] = summary.fixed_by_rule.get(finding.rule, 0) + 1
 

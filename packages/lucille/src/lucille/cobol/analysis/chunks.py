@@ -23,7 +23,14 @@ from lucille.core.lines import split_source_lines
 from ..models.data_items import CobolDataItem
 from ..models.program import CobolDivision, CobolProgram, CobolSection
 from ._procedures import ProcedureIndex, is_valid_procedure_name
-from .caveats import call_caveats, flow_caveats, input_caveats, merge_caveats
+from .caveats import (
+    CAVEAT_ENVELOPE_KEY,
+    build_caveat_envelope,
+    call_caveats,
+    flow_caveats,
+    input_caveats,
+    merge_caveats,
+)
 from .context import ProgramContext
 from .program_flow.models import ProgramFlowReport
 from .program_flow.scanner import LEADING_SENTENCES_NODE, leading_sentences
@@ -74,8 +81,17 @@ _READ_LIKE_ROLES: frozenset[str] = frozenset(
     {ROLE_READ, ROLE_CONDITION, ROLE_SUBSCRIPT}
 )
 
-#: Matches a trailing ``END PROGRAM <name>.`` line (fixed or free format).
-_END_PROGRAM_RE = re.compile(r"^\s*(?:.{6}\s)?\s*END\s+PROGRAM\b", re.IGNORECASE)
+#: Matches a trailing ``END PROGRAM/CLASS/METHOD/...`` line (fixed or free format).
+_END_PROGRAM_RE = re.compile(
+    r"^\s*(?:.{6}\s)?\s*END\s+(?:PROGRAM|CLASS|METHOD|FUNCTION|FACTORY|OBJECT)\b",
+    re.IGNORECASE,
+)
+
+#: Matches a subsequent unit's ``IDENTIFICATION`` / ``ID DIVISION`` header.
+_ID_DIVISION_RE = re.compile(
+    r"^\s*(?:.{6}\s)?\s*(?:IDENTIFICATION|ID)\s+DIVISION\b",
+    re.IGNORECASE,
+)
 
 SourceMap = Mapping[int, tuple[str, int]]
 
@@ -190,14 +206,21 @@ class ChunksReport:
             result["source_file"] = self.source_file
         return result
 
-    def to_jsonl(self) -> str:
+    def to_jsonl(self, *, include_caveat_envelope: bool = False) -> str:
         """Render one compact JSON object per chunk, newline-delimited."""
         if not self.chunks:
             return ""
+        envelope = (
+            build_caveat_envelope(self.caveats).to_dict()
+            if include_caveat_envelope
+            else None
+        )
         records: list[str] = []
         for chunk in self.chunks:
             payload = chunk.to_dict()
             payload["caveats"] = list(self.caveats)
+            if envelope is not None:
+                payload[CAVEAT_ENVELOPE_KEY] = envelope
             records.append(json.dumps(payload, separators=(",", ":")))
         return "\n".join(records) + "\n"
 
@@ -277,18 +300,36 @@ def _trim_trailing_blanks(lines: list[str], start_line: int, end_line: int) -> i
     return clamped
 
 
+def _is_comment_line(line: str) -> bool:
+    stripped = line.lstrip(" \t")
+    if stripped.startswith("*>"):
+        return True
+    return len(line) > 6 and line[6] in "*/"
+
+
 def _unit_end_line(ast: CobolProgram, lines: list[str]) -> int:
-    """Last 1-based line belonging to *ast* (excluding contained programs)."""
+    """Last 1-based line belonging to *ast* (excluding contained/following units)."""
     total = len(lines)
     if total == 0:
         return 0
+    unit_start = ast.location.line if ast.location and ast.location.line > 0 else 1
     proc_div = ast.procedure_division
-    proc_start = proc_div.location.line if proc_div and proc_div.location else 1
+    proc_start = (
+        proc_div.location.line if proc_div and proc_div.location else unit_start
+    )
     limit = total
     for contained in ast.contained_programs:
         c_line = contained.location.line if contained.location else 0
-        if c_line > proc_start:
+        if c_line > unit_start:
             limit = min(limit, c_line - 1)
+    scan_from = max(unit_start + 1, proc_start)
+    for line_no in range(scan_from, limit + 1):
+        line = lines[line_no - 1]
+        if _is_comment_line(line):
+            continue
+        if _END_PROGRAM_RE.match(line) or _ID_DIVISION_RE.match(line):
+            limit = min(limit, line_no - 1)
+            break
     while limit > proc_start and (
         not lines[limit - 1].strip() or _END_PROGRAM_RE.match(lines[limit - 1])
     ):

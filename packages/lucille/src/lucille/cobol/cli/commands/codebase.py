@@ -352,7 +352,7 @@ def _build_diff_parser(subparsers: Subparsers) -> None:
     p.add_argument(
         "--fail-on-caveats",
         action="store_true",
-        help="Exit 1 if the diff report has any caveats",
+        help="Exit 1 if the diff report has any completeness, parse, or input caveats",
     )
     _add_compact_arg(p)
     _add_source_format_args(p)

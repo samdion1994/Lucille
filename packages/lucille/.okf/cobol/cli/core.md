@@ -121,11 +121,16 @@ All entry points reach `lucille.cobol.cli.parse.main`: the console script
   command's own.
 * `--json` resolves to `--format json` in `resolve_format()` (after
   `lucille.toml` merge); contradicts any non-`json` `--format` (exit 2).
+  `resolve_format()` returns `(error, FormatTokens)` and `cli/parse.py::run`
+  always restores both `GENERIC_TEXT` and `CAVEAT_ENVELOPE` via
+  `reset_format()` in a `try ... finally` block so neither ContextVar leaks
+  across in-process invocations or exits.
 * **`--caveat-envelope`**: opt-in flag (`CAVEAT_ENVELOPE` ContextVar in
-  `_format.py`, read by `_emit_report`, `_with_parse_caveats`, and `_json_out`
-  in `_common.py`) that attaches a structured `"caveat_envelope"` object via
-  `with_caveat_envelope()` alongside unchanged `"caveats": list[str]` in JSON
-  output (100% backwards-compatible when omitted; skipped for generic text).
+  `_format.py`, read by `_emit_report`, `_with_parse_caveats`, `_json_out`, and
+  `chunks --format jsonl`) that attaches a structured `"caveat_envelope"`
+  object via `with_caveat_envelope()` alongside unchanged `"caveats": list[str]`
+  in JSON/JSONL output (100% backwards-compatible when omitted; skipped for
+  generic text).
 * **Generic text**: `--format text` on commands without `_native_text` arms
   `GENERIC_TEXT`, routing `_json_out` (which uses `lucille.core.output.render`)
   through `_render.render_report_text` (`<cmd> -- <program_id> (<file>)`,

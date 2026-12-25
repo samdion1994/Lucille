@@ -798,3 +798,123 @@ def test_exec_dli_parens_ops_malformed_where_and_xdfld_subseq():
     assert [(f.kind, f.segment) for f in report2.findings] == [
         ("unknown-segment", "GHOST")
     ]
+
+
+def test_leaf_value_chunks_preserved_when_following_chunk_contains_closing_paren():
+    ws = (
+        "       01  SSA-SPLIT-KEY.\n"
+        "           05 FILLER  PIC X(8) VALUE 'CUSTOMER'.\n"
+        "           05 FILLER  PIC X(1) VALUE '('.\n"
+        "           05 FILLER  PIC X(8) VALUE 'CUSTNO  '.\n"
+        "           05 FILLER  PIC X(2) VALUE ' ='.\n"
+        "           05 WS-P1   PIC X(5).\n"
+        "           05 WS-P2   PIC X(4) VALUE '999)'.\n"
+        "       01  SSA-PAD-KEY.\n"
+        "           05 FILLER  PIC X(8) VALUE 'CUSTOMER'.\n"
+        "           05 FILLER  PIC X(1) VALUE '('.\n"
+        "           05 FILLER  PIC X(8) VALUE 'CUSTNO  '.\n"
+        "           05 FILLER  PIC X(2) VALUE ' ='.\n"
+        "           05 WS-KEY  PIC X(7).\n"
+        "           05 FILLER  PIC X(2) VALUE ' )'.\n"
+    )
+    ast = _program(
+        "CALL 'CBLTDLI' USING DLI-GU DB-PCB IO-AREA SSA-SPLIT-KEY.\n"
+        "CALL 'CBLTDLI' USING DLI-GU DB-PCB IO-AREA SSA-PAD-KEY.\n",
+        ws=ws,
+    )
+    report = check_against_dbds(ast, _dbds())
+    assert [(q.field, q.value_bytes) for q in report.qualifications] == [
+        ("CUSTNO", 8),
+        ("CUSTNO", 8),
+    ]
+    assert report.findings == []
+
+
+def test_psb_unmapped_pcb_does_not_fall_back_to_unrelated_single_dbd():
+    # 2-DBD PSB with CMPAT=NO and 2 USING params -> io_pcb_passed=None, call_pcbs=[None]
+    psb_text = (
+        "         PCB   TYPE=DB,DBDNAME=CUSTDB,PROCOPT=G\n"
+        "         SENSEG NAME=CUSTOMER,PARENT=0\n"
+        "         PCB   TYPE=DB,DBDNAME=ORDDB,PROCOPT=G\n"
+        "         SENSEG NAME=ORDER,PARENT=0\n"
+        "         PSBGEN LANG=COBOL,PSBNAME=DBDTEST,CMPAT=NO\n"
+    )
+    ws = "       01  ORD-SSA  PIC X(9) VALUE 'ORDER    '.\n"
+    ast = _program(
+        "CALL 'CBLTDLI' USING DLI-GU DB2-PCB IO-AREA ORD-SSA.",
+        ws=ws,
+        entry="DB-PCB DB2-PCB",
+    )
+    psb = parse_psb(psb_text).psbs[0]
+    psb_report = check_against_psb(ast, psb)
+    assert psb_report.io_pcb_passed is None
+
+    # Only CUSTDB supplied: must emit caveat, NOT false unknown-segment for ORDER
+    report = check_against_dbds(ast, _dbds(CUST_DBD), psb_report=psb_report)
+    assert report.findings == []
+    assert any("could not be mapped" in c for c in report.caveats)
+
+    # 1-DBD PSB with CMPAT=YES where EXEC DLI omits USING PCB -> sole DBD still resolves
+    single_psb_text = (
+        "         PCB   TYPE=DB,DBDNAME=CUSTDB,PROCOPT=G\n"
+        "         SENSEG NAME=CUSTOMER,PARENT=0\n"
+        "         PSBGEN LANG=COBOL,PSBNAME=DBDTEST,CMPAT=YES\n"
+    )
+    ast_dli = _program(
+        "EXEC DLI GU SEGMENT(CUSTOMER) INTO(IO-AREA) END-EXEC.",
+        entry="IO-PCB DB-PCB",
+    )
+    single_psb_rep = check_against_psb(ast_dli, parse_psb(single_psb_text).psbs[0])
+    rep_single = check_against_dbds(ast_dli, _dbds(CUST_DBD), psb_report=single_psb_rep)
+    assert rep_single.findings == []
+    assert rep_single.caveats == []
+
+
+def test_dynamic_op_after_field_ending_in_op_letters_not_misparsed():
+    ws = (
+        "       01  SSA-DYN-OP.\n"
+        "           05 FILLER  PIC X(8) VALUE 'CUSTOMER'.\n"
+        "           05 FILLER  PIC X(1) VALUE '('.\n"
+        "           05 FILLER  PIC X(8) VALUE 'CUSTLE  '.\n"
+        "           05 WS-OP   PIC X(2).\n"
+        "           05 WS-VAL  PIC X(8).\n"
+        "           05 FILLER  PIC X(1) VALUE ')'.\n"
+    )
+    ast = _program(
+        "CALL 'CBLTDLI' USING DLI-GU DB-PCB IO-AREA SSA-DYN-OP.",
+        ws=ws,
+    )
+    report = check_against_dbds(ast, _dbds())
+    assert report.findings == []
+    assert any("could not be resolved statically" in c for c in report.caveats)
+
+
+def test_exec_dli_where_preserves_quoted_connectors_and_unary_plus():
+    from lucille.cobol.analysis.ims_dbd_check import _split_where_clauses
+
+    assert _split_where_clauses("STATUS = 'A&B  '") == ["STATUS = 'A&B  '"]
+    assert _split_where_clauses("AMT = +0100") == ["AMT = +0100"]
+    assert _split_where_clauses(
+        "STATUS = 'A|B+C AND D' + AMT EQ +0100 AND NOTE = 'IT''S&OK'"
+    ) == [
+        "STATUS = 'A|B+C AND D'",
+        "AMT EQ +0100",
+        "NOTE = 'IT''S&OK'",
+    ]
+
+    ast = _program(
+        "EXEC DLI GU USING PCB(2)\n"
+        "     SEGMENT(CUSTOMER)\n"
+        "     WHERE(ZIPCODE = +010000 AND ZIPCODE EQ +000001)\n"
+        "     INTO(IO-AREA)\n"
+        "END-EXEC.\n"
+    )
+    report = check_against_dbds(ast, _dbds())
+    assert report.findings == []
+    assert report.caveats == []
+    assert [
+        (q.field, q.value_literal, q.value_bytes) for q in report.qualifications
+    ] == [
+        ("ZIPCODE", "+010000", 6),
+        ("ZIPCODE", "+000001", 6),
+    ]

@@ -1207,6 +1207,7 @@ class TestFormatCli:
             ["--diff", "-o", "out.cbl"],
             ["--indent", "-2"],
             ["--line-length", "5"],
+            ["--style", "fixed", "--line-length", "80"],
         ],
     )
     def test_invalid_cli_arguments_fail_with_usage(
@@ -1218,3 +1219,659 @@ class TestFormatCli:
         with pytest.raises(SystemExit) as exc:
             _run_cli([str(src_file), *extra_args])
         assert exc.value.code == USAGE
+
+
+# ---------------------------------------------------------------------------
+# Regression tests for adversarial review findings (#56 #1, #2, #6, #7)
+# ---------------------------------------------------------------------------
+
+
+ENTERPRISE_DIR = SAMPLES_DIR / "enterprise"
+REPO_PACKAGE_ROOT = Path(__file__).resolve().parents[4]
+
+
+def _walk_nodes(node: Any) -> list[Any]:
+    out: list[Any] = []
+    seen: set[int] = set()
+    stack: list[Any] = [node]
+    while stack:
+        cur = stack.pop()
+        if id(cur) in seen:
+            continue
+        seen.add(id(cur))
+        out.append(cur)
+        stack.extend(reversed(getattr(cur, "children", [])))
+        stack.extend(reversed(getattr(cur, "contained_programs", [])))
+    return out
+
+
+class TestStructuralAndSemanticFidelity:
+    def test_multi_level_nested_programs_preserve_enclosing_tree(self) -> None:
+        source = (ENTERPRISE_DIR / "NESTED.cbl").read_text(encoding="utf-8")
+        orig = parse_cobol(source, filename="NESTED.cbl")
+        assert orig.errors == []
+        assert orig.ast is not None
+
+        formatted = format_program(orig.ast, FormatOptions(style="fixed"))
+        reparsed = parse_cobol(
+            formatted, filename="NESTED.cbl", free_form=False, preprocess_fixed=True
+        )
+        assert reparsed.errors == []
+        assert reparsed.ast is not None
+
+        enclosing = {
+            u.program_name: (
+                u.enclosing_program.program_name if u.enclosing_program else None
+            )
+            for u in reparsed.ast.contained_programs
+        }
+        assert enclosing == {
+            "LOGGER": "NESTED",
+            "VALIDATE": "NESTED",
+            "INNER-CHECK": "VALIDATE",
+            "POSTER": "NESTED",
+        }
+        assert formatted.index("END PROGRAM INNER-CHECK.") < formatted.index(
+            "END PROGRAM VALIDATE."
+        )
+        assert formatted.index("END PROGRAM VALIDATE.") < formatted.index(
+            "END PROGRAM NESTED."
+        )
+        assert format_program(reparsed.ast, FormatOptions(style="fixed")) == formatted
+
+    def test_oo_cobol_factory_object_and_quoted_methods_round_trip(self) -> None:
+        source = (ENTERPRISE_DIR / "OOCOBOL.cbl").read_text(encoding="utf-8")
+        orig = parse_cobol(source, filename="OOCOBOL.cbl")
+        assert orig.errors == []
+        assert orig.ast is not None
+
+        formatted = format_program(orig.ast, FormatOptions(style="fixed"))
+        assert "       CLASS-ID. ACCOUNT INHERITS BASE." in formatted
+        assert "       FACTORY." in formatted
+        assert "       END FACTORY." in formatted
+        assert "       OBJECT." in formatted
+        assert "       END OBJECT." in formatted
+        assert "PROGRAM-ID. FACTORY." not in formatted
+        assert "PROGRAM-ID. OBJECT." not in formatted
+        assert "       METHOD-ID. 'create-account'." in formatted
+        assert "       END METHOD 'create-account'." in formatted
+        assert "       END CLASS ACCOUNT." in formatted
+
+        reparsed = parse_cobol(
+            formatted, filename="OOCOBOL.cbl", free_form=False, preprocess_fixed=True
+        )
+        assert reparsed.errors == []
+        assert reparsed.ast is not None
+        assert not ProgramDiffer().diff(orig.ast, reparsed.ast).has_changes
+        assert format_program(reparsed.ast, FormatOptions(style="fixed")) == formatted
+
+    def test_batchseq_io_control_list_dict_preserved(self) -> None:
+        source = (ENTERPRISE_DIR / "BATCHSEQ.cbl").read_text(encoding="utf-8")
+        orig = parse_cobol(source, filename="BATCHSEQ.cbl")
+        assert orig.errors == []
+        assert orig.ast is not None
+
+        formatted = format_program(orig.ast, FormatOptions(style="fixed"))
+        assert "       I-O-CONTROL." in formatted
+        assert "RERUN ON CHKPT-FILE EVERY 1000 RECORDS OF TRAN-FILE" in formatted
+        assert "SAME RECORD AREA FOR TRAN-FILE REPORT-FILE" in formatted
+        assert "APPLY WRITE-ONLY ON REPORT-FILE." in formatted
+
+        reparsed = parse_cobol(
+            formatted, filename="BATCHSEQ.cbl", free_form=False, preprocess_fixed=True
+        )
+        assert reparsed.errors == []
+        assert reparsed.ast is not None
+        assert reparsed.ast.environment_division is not None
+        io_sec = reparsed.ast.environment_division._sections["INPUT-OUTPUT"]
+        io_control = io_sec.get_metadata("io_control")
+        assert isinstance(io_control, list)
+        assert [e["clause"] for e in io_control] == ["RERUN", "SAME", "APPLY"]
+        assert format_program(reparsed.ast, FormatOptions(style="fixed")) == formatted
+
+    def test_report_section_emits_rd_and_clauses_without_anonymous_names(self) -> None:
+        source = (ENTERPRISE_DIR / "RPTWRTR.cbl").read_text(encoding="utf-8")
+        orig = parse_cobol(source, filename="RPTWRTR.cbl")
+        assert orig.errors == []
+        assert orig.ast is not None
+
+        formatted = format_program(orig.ast, FormatOptions(style="fixed"))
+        assert "       REPORT SECTION." in formatted
+        assert "       RD SALES-REPORT" in formatted
+        assert "CONTROLS ARE FINAL SR-REGION SR-BRANCH" in formatted
+        assert "PAGE LIMIT IS 60 LINES" in formatted
+        assert "TYPE IS REPORT HEADING." in formatted
+        assert "SOURCE SR-BRANCH GROUP INDICATE." in formatted
+        assert "SUM SR-AMOUNT." in formatted
+        assert "ANONYMOUS-" not in formatted
+
+        reparsed = parse_cobol(
+            formatted, filename="RPTWRTR.cbl", free_form=False, preprocess_fixed=True
+        )
+        assert reparsed.errors == []
+        assert reparsed.ast is not None
+        assert not ProgramDiffer().diff(orig.ast, reparsed.ast).has_changes
+        assert format_program(reparsed.ast, FormatOptions(style="fixed")) == formatted
+
+    def test_report_section_synthetic_code_upon_reset_and_present_when(self) -> None:
+        loc = SourceLocation(1, 1)
+        prog = CobolProgram("RPTEXT", loc)
+        data_div = CobolDivision("DATA", loc)
+        rpt = CobolSection("REPORT", loc)
+        grp = CobolDataItem("ANONYMOUS-1-10", 1, loc)
+        grp.set_metadata("rd_report_name", "MY-RPT")
+        grp.set_metadata(
+            "rd_clauses",
+            {"is_global": True, "code": "R1", "controls": ["FINAL"], "raw": ["EXTRA"]},
+        )
+        grp.set_metadata(
+            "report_clauses",
+            {
+                "type": "CONTROL FOOTING FINAL",
+                "line": ["5 ON NEXT PAGE"],
+                "present_when": "WS-SHOW = 'Y'",
+                "sum": [
+                    {
+                        "operands": ["WS-AMT"],
+                        "upon": ["DETAIL-1"],
+                        "reset_on": "FINAL",
+                    }
+                ],
+            },
+        )
+        rpt.add_data_item(grp)
+        data_div.add_section(rpt)
+        prog.add_division(data_div)
+
+        out = format_program(prog, FormatOptions(style="free", line_length=140))
+        assert "RD MY-RPT" in out
+        assert "IS GLOBAL" in out
+        assert "CODE IS 'R1'" in out
+        assert "LINE 5 ON NEXT PAGE" in out
+        assert "SUM WS-AMT UPON DETAIL-1 RESET ON FINAL" in out
+        assert "PRESENT WHEN WS-SHOW = 'Y'" in out
+        assert "ANONYMOUS-" not in out
+
+    def test_screen_section_emits_items_and_references_idempotently(self) -> None:
+        source = (SAMPLES_DIR / "screen_section_io.cbl").read_text(encoding="utf-8")
+        orig = parse_cobol(source, filename="screen_section_io.cbl")
+        assert orig.errors == []
+        assert orig.ast is not None
+
+        formatted = format_program(orig.ast, FormatOptions(style="fixed"))
+        assert "       01 MAIN-MENU-SCREEN." in formatted
+        assert "           05 TO WS-FUNCTION-KEY." in formatted
+        assert "           05 FROM WS-EMP-ID." in formatted
+        assert "           05 EMPLOYEE-LINES." in formatted
+
+        reparsed = parse_cobol(
+            formatted,
+            filename="screen_section_io.cbl",
+            free_form=False,
+            preprocess_fixed=True,
+        )
+        assert reparsed.errors == []
+        assert reparsed.ast is not None
+        assert orig.ast.data_division is not None
+        assert reparsed.ast.data_division is not None
+        orig_scr = orig.ast.data_division._sections["SCREEN"]
+        rep_scr = reparsed.ast.data_division._sections["SCREEN"]
+        assert [i["name"] for i in rep_scr.get_metadata("screen_items")] == [
+            i["name"] for i in orig_scr.get_metadata("screen_items")
+        ]
+        assert [
+            (r["clause"], r["text"]) for r in rep_scr.get_metadata("screen_references")
+        ] == [
+            (r["clause"], r["text"]) for r in orig_scr.get_metadata("screen_references")
+        ]
+        assert format_program(reparsed.ast, FormatOptions(style="fixed")) == formatted
+
+    def test_screen_section_synthetic_data_item_clauses(self) -> None:
+        loc = SourceLocation(1, 1)
+        prog = CobolProgram("SCRDATA", loc)
+        data_div = CobolDivision("DATA", loc)
+        scr = CobolSection("SCREEN", loc)
+        item = CobolDataItem("MAIN-SCR", 1, loc)
+        item.set_metadata(
+            "screen_clauses",
+            {"blank_screen": True, "line": 2, "column": 5, "using": "WS-FIELD"},
+        )
+        item.set_picture_clause(PictureClause("X(10)", loc))
+        scr.add_data_item(item)
+        data_div.add_section(scr)
+        prog.add_division(data_div)
+
+        out = format_program(prog, FormatOptions(style="free", line_length=120))
+        assert (
+            "01 MAIN-SCR BLANK SCREEN LINE 2 COLUMN 5 USING WS-FIELD PIC X(10)." in out
+        )
+
+    def test_next_sentence_preserves_multi_statement_sentence_grouping(self) -> None:
+        src = (
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. NSTEST.\n"
+            "       DATA DIVISION.\n"
+            "       WORKING-STORAGE SECTION.\n"
+            "       01 WS-A PIC 9 VALUE 0.\n"
+            "       01 WS-B PIC 9 VALUE 0.\n"
+            "       01 WS-C PIC 9 VALUE 0.\n"
+            "       PROCEDURE DIVISION.\n"
+            "       OPEN-SENTENCE-PARA.\n"
+            "           IF WS-A = 1\n"
+            "               NEXT SENTENCE\n"
+            "           END-IF\n"
+            "           MOVE 1 TO WS-B\n"
+            "           MOVE 2 TO WS-C.\n"
+            "       CLOSED-SENTENCE-PARA.\n"
+            "           IF WS-A = 1\n"
+            "               NEXT SENTENCE\n"
+            "           END-IF.\n"
+            "           MOVE 3 TO WS-B.\n"
+            "           STOP RUN.\n"
+        )
+        orig = _parse(src, style="fixed")
+        formatted = format_program(orig, FormatOptions(style="fixed"))
+        reparsed = _parse(formatted, style="fixed")
+        assert reparsed.procedure_division is not None
+
+        open_para, closed_para = reparsed.procedure_division.paragraphs
+        open_if = open_para.statements[0]
+        closed_if = closed_para.statements[0]
+        assert getattr(open_if, "ended_by_end_if", False) is True
+        assert getattr(open_if, "period_after_end_if", True) is False
+        assert getattr(closed_if, "ended_by_end_if", False) is True
+        assert getattr(closed_if, "period_after_end_if", False) is True
+        assert format_program(reparsed, FormatOptions(style="fixed")) == formatted
+
+
+class TestExpressionsCallsXmlDisplayAndWrapping:
+    def test_modern63_scientific_notation_round_trips(self) -> None:
+        source = (ENTERPRISE_DIR / "MODERN63.cbl").read_text(encoding="utf-8")
+        orig = parse_cobol(source, filename="MODERN63.cbl")
+        assert orig.errors == []
+        assert orig.ast is not None
+
+        formatted = format_program(orig.ast, FormatOptions(style="fixed"))
+        assert "COMPUTE WS-FLOAT-LONG = WS-FLOAT-SHORT * 1.5E+2." in formatted
+        reparsed = parse_cobol(
+            formatted, filename="MODERN63.cbl", free_form=False, preprocess_fixed=True
+        )
+        assert reparsed.errors == []
+        assert reparsed.ast is not None
+        assert not ProgramDiffer().diff(orig.ast, reparsed.ast).has_changes
+        assert format_program(reparsed.ast, FormatOptions(style="fixed")) == formatted
+
+    def test_dynamic_call_preserves_subscripts(self) -> None:
+        from lucille.cobol.models.statements import CallStatement
+
+        source = (SAMPLES_DIR / "call_dynamic_programs.cbl").read_text(encoding="utf-8")
+        orig = parse_cobol(source, filename="call_dynamic_programs.cbl")
+        assert orig.errors == []
+        assert orig.ast is not None
+
+        formatted = format_program(orig.ast, FormatOptions(style="fixed"))
+        assert "CALL WS-SERVICE-PGM (WS-SERVICE-INDEX)" in formatted
+
+        reparsed = parse_cobol(
+            formatted,
+            filename="call_dynamic_programs.cbl",
+            free_form=False,
+            preprocess_fixed=True,
+        )
+        assert reparsed.errors == []
+        assert reparsed.ast is not None
+        refs = [
+            s.get_metadata("called_program_reference")
+            for s in _walk_nodes(reparsed.ast)
+            if isinstance(s, CallStatement)
+            and s.get_metadata("called_program_reference")
+        ]
+        assert len(refs) == 3
+        assert all("WS-SERVICE-INDEX" in str(r) for r in refs)
+        assert format_program(reparsed.ast, FormatOptions(style="fixed")) == formatted
+
+    @pytest.mark.parametrize("sample_name", ["XMLJSON.cbl", "CICSCHNL.cbl"])
+    def test_xml_json_preserves_literal_quoting(self, sample_name: str) -> None:
+        source = (ENTERPRISE_DIR / sample_name).read_text(encoding="utf-8")
+        orig = parse_cobol(source, filename=sample_name)
+        assert orig.errors == []
+        assert orig.ast is not None
+
+        formatted = format_program(orig.ast, FormatOptions(style="fixed"))
+        flat = " ".join(formatted.split())
+        if sample_name == "XMLJSON.cbl":
+            assert "NAMESPACE IS WS-NAMESPACE" in flat
+            assert "NAMESPACE-PREFIX IS 'ord'" in flat
+            assert "NAME OF ORDER-ID IS 'orderId'" in flat
+            assert "CUST-NAME IS 'customerName'" in flat
+        else:
+            assert "NAME OF CR-APPROVED IS 'approved'" in flat
+            assert "CR-REASON IS 'reason'" in flat
+
+        reparsed = parse_cobol(
+            formatted, filename=sample_name, free_form=False, preprocess_fixed=True
+        )
+        assert reparsed.errors == []
+        assert reparsed.ast is not None
+        assert not ProgramDiffer().diff(orig.ast, reparsed.ast).has_changes
+        assert format_program(reparsed.ast, FormatOptions(style="fixed")) == formatted
+
+    def test_display_and_accept_positions_and_secure_round_trip(self) -> None:
+        from lucille.cobol.models.statements import DisplayStatement, IOAcceptStatement
+
+        sample = REPO_PACKAGE_ROOT / "examples/cobol/cobol/shamrice/accept-secure.cbl"
+        source = sample.read_text(encoding="utf-8")
+        orig = parse_cobol(source, filename=sample.name)
+        assert orig.errors == []
+        assert orig.ast is not None
+
+        formatted = format_program(orig.ast, FormatOptions(style="fixed"))
+        assert 'DISPLAY "You entered: " AT 0204 ws-password AT 0217.' in formatted
+        assert "ACCEPT ws-password AT 0117 SECURE." in formatted
+
+        reparsed = parse_cobol(
+            formatted, filename=sample.name, free_form=False, preprocess_fixed=True
+        )
+        assert reparsed.errors == []
+        assert reparsed.ast is not None
+
+        accepts = [
+            s for s in _walk_nodes(reparsed.ast) if isinstance(s, IOAcceptStatement)
+        ]
+        assert len(accepts) == 1
+        assert accepts[0].at_line == 1
+        assert accepts[0].at_column == 17
+        assert accepts[0].secure is True
+
+        displays = [
+            s for s in _walk_nodes(reparsed.ast) if isinstance(s, DisplayStatement)
+        ]
+        assert displays[1].display_items == ['"You entered: "', "ws-password"]
+        assert displays[1].screen_phrases == ["AT 0204", "AT 0217"]
+        assert format_program(reparsed.ast, FormatOptions(style="fixed")) == formatted
+
+    @pytest.mark.parametrize("lit_len", [50, 70])
+    def test_fixed_line_length_below_72_never_injects_phantom_spaces(
+        self, lit_len: int
+    ) -> None:
+        payload = "X" * lit_len
+        src = (
+            "IDENTIFICATION DIVISION.\n"
+            "PROGRAM-ID. SHORTWRAP.\n"
+            "PROCEDURE DIVISION.\n"
+            "MAIN-PARA.\n"
+            f"    DISPLAY '{payload}'.\n"
+            "    STOP RUN.\n"
+        )
+        ast = _parse(src, style="free")
+        out = format_program(ast, FormatOptions(style="fixed", line_length=60))
+        for ln in split_source_lines(out):
+            assert len(ln) <= 72, f"Fixed line exceeded col 72: {ln!r}"
+        reparsed = _parse(out, style="fixed")
+        assert not ProgramDiffer().diff(ast, reparsed).has_changes
+
+    def test_fixed_line_length_above_72_rejected(self) -> None:
+        with pytest.raises(ValueError, match="fixed-format line_length must be <= 72"):
+            FormatOptions(style="fixed", line_length=80)
+
+
+class TestLossyInPlaceAndEncodingPreservation:
+    @pytest.mark.parametrize(
+        ("label", "source", "expected_reason"),
+        [
+            (
+                "fixed-comment",
+                "      * Header comment\n" + MINIMAL_PROGRAM,
+                "comments",
+            ),
+            (
+                "inline-comment",
+                MINIMAL_PROGRAM.replace(
+                    "           STOP RUN.", "           STOP RUN. *> trailing"
+                ),
+                "comments",
+            ),
+            (
+                "cbl-directive",
+                "       CBL APOST,NODYNAM\n" + MINIMAL_PROGRAM,
+                "compiler directives",
+            ),
+            (
+                "define-directive",
+                "       >>DEFINE ENV AS 'PROD'\n" + MINIMAL_PROGRAM,
+                "compiler directives",
+            ),
+            (
+                "dollar-set-directive",
+                '      $SET SOURCEFORMAT"FIXED"\n' + MINIMAL_PROGRAM,
+                "compiler directives",
+            ),
+            (
+                "unexpanded-copy",
+                (
+                    "       IDENTIFICATION DIVISION.\n"
+                    "       PROGRAM-ID. CPYTEST.\n"
+                    "       DATA DIVISION.\n"
+                    "       WORKING-STORAGE SECTION.\n"
+                    "           COPY MYREC.\n"
+                    "       PROCEDURE DIVISION.\n"
+                    "       MAIN-PARA.\n"
+                    "           STOP RUN.\n"
+                ),
+                "COPY statements",
+            ),
+            (
+                "exec-sql-include",
+                (
+                    "       IDENTIFICATION DIVISION.\n"
+                    "       PROGRAM-ID. SQLINC.\n"
+                    "       DATA DIVISION.\n"
+                    "       WORKING-STORAGE SECTION.\n"
+                    "           EXEC SQL INCLUDE SQLCA END-EXEC.\n"
+                    "       PROCEDURE DIVISION.\n"
+                    "       MAIN-PARA.\n"
+                    "           STOP RUN.\n"
+                ),
+                "EXEC SQL INCLUDE directives",
+            ),
+        ],
+    )
+    def test_in_place_refuses_lossy_without_opt_in_and_allows_with_flag(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        label: str,
+        source: str,
+        expected_reason: str,
+    ) -> None:
+        src_file = tmp_path / f"{label}.cbl"
+        src_file.write_text(source, encoding="utf-8")
+
+        with pytest.raises(SystemExit) as exc:
+            _run_cli([str(src_file), "--in-place"])
+        assert exc.value.code == USAGE
+        err = capsys.readouterr().err
+        assert expected_reason in err
+        assert "--allow-lossy" in err
+        assert src_file.read_text(encoding="utf-8") == source
+
+        # Stdout mode still formats cleanly without --allow-lossy
+        _run_cli([str(src_file)])
+        assert "IDENTIFICATION DIVISION." in capsys.readouterr().out
+
+        # Explicit --allow-lossy proceeds with --in-place
+        _run_cli([str(src_file), "--in-place", "--allow-lossy"])
+        assert "IDENTIFICATION DIVISION." in src_file.read_text(encoding="utf-8")
+
+    def test_in_place_refuses_expanded_copybook_and_screen_section(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        cpy_dir = tmp_path / "copybooks"
+        cpy_dir.mkdir()
+        (cpy_dir / "MYREC.cpy").write_text(
+            "       01 WS-CPY-ITEM PIC X(5).\n", encoding="utf-8"
+        )
+        src_copy = (
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. EXPCPY.\n"
+            "       DATA DIVISION.\n"
+            "       WORKING-STORAGE SECTION.\n"
+            "           COPY MYREC.\n"
+            "       PROCEDURE DIVISION.\n"
+            "       MAIN-PARA.\n"
+            "           DISPLAY WS-CPY-ITEM.\n"
+            "           STOP RUN.\n"
+        )
+        copy_file = tmp_path / "expcpy.cbl"
+        copy_file.write_text(src_copy, encoding="utf-8")
+
+        with pytest.raises(SystemExit) as exc:
+            _run_cli([str(copy_file), "--copybook-path", str(cpy_dir), "--in-place"])
+        assert exc.value.code == USAGE
+        err = capsys.readouterr().err
+        assert "COPY statements" in err
+        assert "--allow-lossy" in err
+        assert copy_file.read_text(encoding="utf-8") == src_copy
+
+        scr_src = (
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. SCRTEST.\n"
+            "       DATA DIVISION.\n"
+            "       WORKING-STORAGE SECTION.\n"
+            "       01 WS-X PIC X.\n"
+            "       SCREEN SECTION.\n"
+            "       01 MAIN-SCR.\n"
+            "           05 LINE 1 COLUMN 1 VALUE 'HI' USING WS-X.\n"
+            "       PROCEDURE DIVISION.\n"
+            "       MAIN-PARA.\n"
+            "           DISPLAY MAIN-SCR.\n"
+            "           STOP RUN.\n"
+        )
+        scr_file = tmp_path / "scr.cbl"
+        scr_file.write_text(scr_src, encoding="utf-8")
+        with pytest.raises(SystemExit) as exc2:
+            _run_cli([str(scr_file), "--in-place"])
+        assert exc2.value.code == USAGE
+        assert "SCREEN SECTION" in capsys.readouterr().err
+        assert scr_file.read_text(encoding="utf-8") == scr_src
+
+    def test_in_place_refuses_when_lucille_preprocessor_transforms_source(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (tmp_path / "hook.py").write_text(
+            "def preprocess(text, path):\n"
+            "    return text.replace('@PGM@', 'PREPROC')\n",
+            encoding="utf-8",
+        )
+        (tmp_path / "lucille.toml").write_text(
+            '[preprocess]\nmodules = ["hook.py"]\n', encoding="utf-8"
+        )
+        template_src = MINIMAL_PROGRAM.replace("HELLO-WORLD", "@PGM@")
+        src_file = tmp_path / "tmpl.cbl"
+        src_file.write_text(template_src, encoding="utf-8")
+
+        with pytest.raises(SystemExit) as exc:
+            _run_cli([str(src_file), "--in-place", "--allow-lossy"])
+        assert exc.value.code == USAGE
+        assert "preprocessors" in capsys.readouterr().err
+        assert src_file.read_text(encoding="utf-8") == template_src
+
+    def test_in_place_preserves_crlf_and_cp1252_encoding(self, tmp_path: Path) -> None:
+        src = MINIMAL_PROGRAM.replace("'ALICE'", "'Café'").replace("\n", "\r\n")
+        raw = src.encode("cp1252")
+        assert b"Caf\xe9" in raw
+        src_file = tmp_path / "cp1252_crlf.cbl"
+        src_file.write_bytes(raw)
+
+        _run_cli([str(src_file), "--in-place"])
+        after = src_file.read_bytes()
+        assert b"Caf\xe9" in after
+        assert b"Caf\xc3\xa9" not in after
+        assert b"\r\n" in after
+        assert b"\n" not in after.replace(b"\r\n", b"")
+
+    def test_in_place_preserves_utf8_bom_and_crlf(self, tmp_path: Path) -> None:
+        src = MINIMAL_PROGRAM.replace("\n", "\r\n")
+        raw = b"\xef\xbb\xbf" + src.encode("utf-8")
+        src_file = tmp_path / "bom_crlf.cbl"
+        src_file.write_bytes(raw)
+
+        _run_cli([str(src_file), "--in-place"])
+        after = src_file.read_bytes()
+        assert after.startswith(b"\xef\xbb\xbf")
+        assert b"\r\n" in after
+        assert b"\n" not in after.replace(b"\r\n", b"")
+
+    def test_in_place_preserves_ebcdic_encoding_and_nl(self, tmp_path: Path) -> None:
+        src = MINIMAL_PROGRAM.replace("\n", "\x85")
+        raw = src.encode("cp037")
+        assert b"\x15" in raw
+        src_file = tmp_path / "ebcdic.cbl"
+        src_file.write_bytes(raw)
+
+        _run_cli([str(src_file), "--in-place"])
+        after = src_file.read_bytes()
+        assert b"\x15" in after
+        decoded = after.decode("cp037")
+        assert "IDENTIFICATION DIVISION." in decoded
+
+    @pytest.mark.parametrize(
+        ("bom", "codec"),
+        [(b"\xfe\xff", "utf-16-be"), (b"\xff\xfe", "utf-16-le")],
+    )
+    def test_in_place_preserves_utf16_bom(
+        self, tmp_path: Path, bom: bytes, codec: str
+    ) -> None:
+        raw = bom + MINIMAL_PROGRAM.encode(codec)
+        src_file = tmp_path / f"{codec}.cbl"
+        src_file.write_bytes(raw)
+
+        _run_cli([str(src_file), "--in-place"])
+        after = src_file.read_bytes()
+        assert after.startswith(bom)
+        assert "IDENTIFICATION DIVISION." in after[2:].decode(codec)
+
+    def test_in_place_refuses_star_cbl_debug_line_and_ambiguous_next_sentence(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        star_cbl = tmp_path / "starcbl.cbl"
+        star_cbl.write_text("      *CBL SOURCE\n" + MINIMAL_PROGRAM, encoding="utf-8")
+        with pytest.raises(SystemExit) as exc1:
+            _run_cli([str(star_cbl), "--source-format", "fixed", "--in-place"])
+        assert exc1.value.code == USAGE
+        assert "compiler directives" in capsys.readouterr().err
+
+        dbg = tmp_path / "dbg.cbl"
+        dbg.write_text(
+            MINIMAL_PROGRAM.replace(
+                "           STOP RUN.",
+                "      D    DISPLAY 'DBG'.\n           STOP RUN.",
+            ),
+            encoding="utf-8",
+        )
+        with pytest.raises(SystemExit) as exc2:
+            _run_cli([str(dbg), "--in-place"])
+        assert exc2.value.code == USAGE
+        assert "comments" in capsys.readouterr().err
+
+        ns = tmp_path / "ns_ambig.cbl"
+        ns.write_text(
+            "IDENTIFICATION DIVISION.\n"
+            "PROGRAM-ID. NSAMBIG.\n"
+            "DATA DIVISION.\n"
+            "WORKING-STORAGE SECTION.\n"
+            "01 WS-A PIC 9.\n"
+            "PROCEDURE DIVISION.\n"
+            "MAIN-PARA.\n"
+            "    IF WS-A = 1\n"
+            "        NEXT SENTENCE\n"
+            "    END-IF\n"
+            "    MOVE 1 TO WS-A.\n"
+            "    DISPLAY WS-A.\n"
+            "    STOP RUN.\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(SystemExit) as exc3:
+            _run_cli([str(ns), "--source-format", "free", "--in-place"])
+        assert exc3.value.code == USAGE
+        assert "NEXT SENTENCE" in capsys.readouterr().err
