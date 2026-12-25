@@ -97,7 +97,7 @@ def _caveat_block(text: str) -> str:
 
 @pytest.mark.parametrize(
     "name",
-    sorted(set(_commands("F", "O", "R")) - {"lint"}),
+    sorted(set(_commands("F", "O", "R")) - {"lint"} - NO_TEXT),
     ids=lambda name: name,
 )
 def test_text_output_ends_with_the_json_caveats(name, tree, capsys):  # noqa: F811

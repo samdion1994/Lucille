@@ -8,15 +8,26 @@ outputs.
 from __future__ import annotations
 
 import argparse
+import codecs
+import difflib
 import json
 import os
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from lucille.core import preprocessors
+from lucille.core.atomic_write import write_bytes as atomic_write_bytes
 from lucille.core.cli_flags import git_revision
 from lucille.core.exit_codes import FAIL_ON_CHOICES, FINDINGS, NEVER, exit_for
+from lucille.core.lines import split_source_lines
+from lucille.core.source_io import (
+    detect_file_encoding,
+    is_ebcdic_codec,
+    normalize_newlines,
+)
 
 from .._common import (
     _DEFAULT_PROFILE_TOP_N,
@@ -289,6 +300,21 @@ def _build_lint_parser(subparsers: Subparsers) -> None:
             "change the exit code). Exit 2 means the run itself failed, "
             "so the two are never confused."
         ),
+    )
+    p.add_argument(
+        "--fix",
+        action="store_true",
+        help=(
+            "Apply safe, deterministic autofixes in place for supported rules "
+            "(line-length, stop-run-in-subprogram, evaluate-other, "
+            "self-assignment); combine with --dry-run to "
+            "preview edits without modifying files"
+        ),
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="With --fix, preview autofix edits and unified diff without writing files",
     )
     p.add_argument(
         "--format",
@@ -806,7 +832,175 @@ def _plain_dir(path: Path) -> bool:
         return False
 
 
+def _selected_lint_rules(args: argparse.Namespace) -> list[str] | None:
+    """Effective rule selection from ``--rule`` / ``--disable``, or None for all."""
+    selected = getattr(args, "rules", None)
+    disabled = getattr(args, "disable", None)
+    if not disabled:
+        return list(selected) if selected else None
+    from ...analysis.lint import ALL_RULES
+
+    return [r for r in (selected or ALL_RULES) if r not in set(disabled)]
+
+
+def _lint_unified_diff(original: str, updated: str, path: str) -> str:
+    return "".join(
+        difflib.unified_diff(
+            split_source_lines(original, keepends=True),
+            split_source_lines(updated, keepends=True),
+            fromfile=f"a/{path}",
+            tofile=f"b/{path}",
+        )
+    )
+
+
+@dataclass(frozen=True)
+class _RawSourceFile:
+    """Raw on-disk text with original encoding, BOM, and EBCDIC separator."""
+
+    text: str
+    encoding: str
+    bom: bytes = b""
+    ebcdic_sep: str | None = None
+    transformed: bool = False
+
+
+def _utf16_bom_codec(raw_bytes: bytes) -> tuple[str, bytes] | None:
+    if raw_bytes.startswith(b"\xfe\xff"):
+        return "utf-16-be", b"\xfe\xff"
+    if raw_bytes.startswith(b"\xff\xfe"):
+        return "utf-16-le", b"\xff\xfe"
+    return None
+
+
+def _resolve_write_codec(
+    raw_bytes: bytes, path: str, encoding: str | None
+) -> tuple[str, bytes]:
+    if encoding and encoding != "auto":
+        try:
+            info = codecs.lookup(encoding)
+        except LookupError:
+            _fail(f"Unknown encoding: {encoding}")
+        if info.name == "utf-8" and raw_bytes.startswith(b"\xef\xbb\xbf"):
+            return "utf-8-sig", b""
+        if info.name in ("utf-16", "utf-16-le", "utf-16-be"):
+            utf16 = _utf16_bom_codec(raw_bytes)
+            if utf16 is not None:
+                return utf16
+        return encoding, b""
+    detected = detect_file_encoding(path)
+    if detected == "utf-16":
+        utf16 = _utf16_bom_codec(raw_bytes)
+        if utf16 is not None:
+            return utf16
+    return detected, b""
+
+
+def _decode_ebcdic_text(text: str, path: str) -> tuple[str, str | None]:
+    if "\r\x85" in text:
+        return text.replace("\r\x85", "\n").replace("\x85", "\n"), "\r\x85"
+    if "\x85" in text:
+        return text.replace("\x85", "\n"), "\x85"
+    if "\n" not in text and "\r" not in text and len(text) > 80:
+        _fail(
+            f"Cannot safely edit {path} in place: unseparated fixed-length "
+            "EBCDIC records cannot be rewritten in place"
+        )
+    return text, None
+
+
+def _read_raw_source(path: str, encoding: str | None) -> _RawSourceFile:
+    try:
+        with open(path, "rb") as handle:
+            raw_bytes = handle.read()
+    except OSError as exc:
+        _fail(f"Cannot read file: {exc}")
+    codec, bom = _resolve_write_codec(raw_bytes, path, encoding)
+    payload = raw_bytes[len(bom) :] if bom else raw_bytes
+    try:
+        text = payload.decode(codec, errors="strict")
+    except UnicodeDecodeError as exc:
+        _fail(f"Cannot safely edit {path} in place: cannot decode as {codec} ({exc})")
+    ebcdic_sep: str | None = None
+    if is_ebcdic_codec(codec):
+        text, ebcdic_sep = _decode_ebcdic_text(text, path)
+    transformed = False
+    if preprocessors.modules_for(path):
+        normalized = normalize_newlines(text)
+        if preprocessors.apply(path, normalized) != normalized:
+            transformed = True
+    return _RawSourceFile(
+        text=text,
+        encoding=codec,
+        bom=bom,
+        ebcdic_sep=ebcdic_sep,
+        transformed=transformed,
+    )
+
+
+def _encode_raw_source(raw: _RawSourceFile, updated: str) -> bytes:
+    out_text = (
+        updated.replace("\n", raw.ebcdic_sep) if raw.ebcdic_sep is not None else updated
+    )
+    return raw.bom + out_text.encode(raw.encoding)
+
+
+def _apply_lint_fix_single(
+    args: argparse.Namespace, report: Any, ast: Any
+) -> tuple[Any, dict[str, Any]]:
+    """Run ``fix_lint_report`` on ``args.file``; write atomically unless ``--dry-run``."""
+    from ...analysis.lint_fixer import fix_lint_report
+
+    encoding = getattr(args, "encoding", None)
+    raw = _read_raw_source(args.file, encoding)
+    if raw.transformed:
+        _fail(
+            f"Cannot apply --fix in place to {args.file}: "
+            "lucille.toml preprocessor transformed the source buffer"
+        )
+    source = raw.text
+    fixed_source, summary = fix_lint_report(
+        source,
+        ast,
+        report,
+        rules=_selected_lint_rules(args),
+        source_file=args.file,
+        source_map=getattr(args, "_expansion_source_map", None),
+        fixed_format=_source_format_kwargs(args)["preprocess_fixed"],
+    )
+    diff_text = _lint_unified_diff(source, fixed_source, args.file)
+    dry_run = bool(getattr(args, "dry_run", False))
+    written = False
+    if summary.changed and not dry_run:
+        try:
+            atomic_write_bytes(args.file, _encode_raw_source(raw, fixed_source))
+        except (OSError, UnicodeEncodeError) as exc:
+            _fail(f"Cannot write {args.file}: {exc}")
+        written = True
+        report, _prof2, _ast2 = _lint_one(args)
+    fix_info: dict[str, Any] = {
+        **summary.to_dict(),
+        "dry_run": dry_run,
+        "written": written,
+        "diff": diff_text,
+    }
+    return report, fix_info
+
+
+def _format_fix_note(fix_info: dict[str, Any], path: str) -> str:
+    mode = "dry-run: would apply" if fix_info["dry_run"] else "applied"
+    parts = [
+        f"{path}: autofix ({mode} {fix_info['applied_count']} edit(s), "
+        f"{fix_info['skipped_count']} skipped)"
+    ]
+    if fix_info["dry_run"] and fix_info["diff"]:
+        parts.append(fix_info["diff"].rstrip("\n"))
+    return "\n".join(parts)
+
+
 def _cmd_lint(args: argparse.Namespace) -> None:
+    if getattr(args, "dry_run", False) and not getattr(args, "fix", False):
+        _fail("--dry-run requires --fix")
     _limit_kwargs(args)  # refuse a bad --timeout / --max-file-bytes up front
     _discover_copybook_path(args)
     if not _lint_wants_many(args):
@@ -829,6 +1023,47 @@ def _cmd_lint(args: argparse.Namespace) -> None:
     _lint_many(args)
 
 
+def _emit_lint_single_output(
+    args: argparse.Namespace,
+    report: Any,
+    prof: Any,
+    ast: Any,
+    fix_info: dict[str, Any] | None,
+) -> None:
+    if args.output_format in ("text", "github"):
+        if prof is not None:
+            # The text report has nowhere to embed the profiling dict;
+            # dropping it silently would make --profile look like a no-op.
+            print(
+                "warning: --profile metrics are only included in --format json "
+                f"output; ignoring for --format {args.output_format}",
+                file=sys.stderr,
+            )
+        render = (
+            _lint_text_report if args.output_format == "text" else _lint_github_report
+        )
+        rendered = render(report, args.file)
+        if fix_info is not None:
+            rendered = f"{rendered}\n{_format_fix_note(fix_info, args.file)}"
+        _text_out(rendered, getattr(args, "output", None))
+    elif args.output_format == "sarif":
+        from ...analysis.sarif import lint_notifications, lint_results, sarif_log
+
+        data = report.to_dict()
+        _json_out(
+            sarif_log(
+                lint_results(data, args.file), lint_notifications(data, args.file)
+            ),
+            args.compact,
+            getattr(args, "output", None),
+        )
+    else:
+        data = report.to_dict()
+        if fix_info is not None:
+            data["fix"] = fix_info
+        _emit_report(data, args, prof, ast)
+
+
 def _lint_single(args: argparse.Namespace) -> None:
     """One FILE: the report shapes ``lint`` has always printed. A file over
     ``--max-file-bytes`` is refused unread; ``--timeout`` applies to runs of
@@ -839,6 +1074,9 @@ def _lint_single(args: argparse.Namespace) -> None:
     if oversize is not None:
         _fail(f"{args.file}: {oversize}")
     report, prof, ast = _lint_one(args)
+    fix_info: dict[str, Any] | None = None
+    if getattr(args, "fix", False):
+        report, fix_info = _apply_lint_fix_single(args, report, ast)
     if getattr(args, "write_baseline", None):
         _write_lint_baseline(args, [(args.file, report)])
         args.fail_on = NEVER  # recording the findings is not failing on them
@@ -853,32 +1091,7 @@ def _lint_single(args: argparse.Namespace) -> None:
             args.summary_file, args, [(args.file, report, None)], [], counts, hidden
         )
 
-    if args.output_format in ("text", "github"):
-        if prof is not None:
-            # The text report has nowhere to embed the profiling dict;
-            # dropping it silently would make --profile look like a no-op.
-            print(
-                "warning: --profile metrics are only included in --format json "
-                f"output; ignoring for --format {args.output_format}",
-                file=sys.stderr,
-            )
-        render = (
-            _lint_text_report if args.output_format == "text" else _lint_github_report
-        )
-        _text_out(render(report, args.file), getattr(args, "output", None))
-    elif args.output_format == "sarif":
-        from ...analysis.sarif import lint_notifications, lint_results, sarif_log
-
-        data = report.to_dict()
-        _json_out(
-            sarif_log(
-                lint_results(data, args.file), lint_notifications(data, args.file)
-            ),
-            args.compact,
-            getattr(args, "output", None),
-        )
-    else:
-        _emit_report(report.to_dict(), args, prof, ast)
+    _emit_lint_single_output(args, report, prof, ast, fix_info)
 
     if _lint_fails(report, getattr(args, "fail_on", NEVER)):
         sys.exit(1)
@@ -1130,11 +1343,13 @@ def _emit_lint_many_text(
 ) -> None:
     """Emit multi-file lint results in text or GitHub workflow-command format."""
     chunks: list[str] = []
-    for path, report, _ast in linted:
+    for path, report, ident in linted:
         if fmt == "text":
             chunks.append(_lint_text_report(report, path, summary=False))
         else:
             chunks.append(_lint_github_report(report, path, summary=False))
+        if isinstance(ident, dict) and "fix" in ident:
+            chunks.append(_format_fix_note(ident["fix"], path))
     for path, why in failures:
         if fmt == "text":
             chunks.append(f"{path}: error [lint] could not be linted: {why}")
@@ -1223,13 +1438,62 @@ def _emit_lint_many_json(
     _json_out(document, args.compact, output)
 
 
+def _lint_one_with_fix(
+    args: argparse.Namespace, path: str
+) -> tuple[Any, Any, str | None]:
+    """Lint and autofix one file in a multi-file ``--fix`` run."""
+    import contextlib
+    import io
+
+    from lucille.core.isolated import oversize_reason
+
+    oversize = oversize_reason(path, getattr(args, "max_file_bytes", None))
+    if oversize is not None:
+        return None, None, oversize
+    one = argparse.Namespace(**vars(args))
+    one.file = path
+    one.copybook_path = _own_copybook_order(args, path)
+    one.profile = False
+    one.profile_top_n = _DEFAULT_PROFILE_TOP_N
+    one.profile_output = None
+    captured = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(captured):
+            report, _prof, ast = _lint_one(one)
+            report, fix_info = _apply_lint_fix_single(one, report, ast)
+    except SystemExit as exc:
+        sys.stderr.write(captured.getvalue())
+        errors = [
+            line[len("error: ") :]
+            for line in split_source_lines(captured.getvalue())
+            if line.startswith("error: ")
+        ]
+        return None, None, (errors[-1] if errors else f"exit {exc.code}")
+    except Exception as exc:  # noqa: BLE001 -- one file must not end the run
+        sys.stderr.write(captured.getvalue())
+        print(f"error: {path}: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return None, None, f"{type(exc).__name__}: {exc}"
+    sys.stderr.write(captured.getvalue())
+    ident = _identification(argparse.Namespace(file=path), ast)
+    ident["fix"] = fix_info
+    return report, ident, None
+
+
+def _run_lint_many_files(
+    args: argparse.Namespace, files: list[str]
+) -> list[tuple[str, Any, Any, str | None]]:
+    if getattr(args, "fix", False):
+        return [(path, *_lint_one_with_fix(args, path)) for path in files]
+    return _lint_files_parallel(args, files)
+
+
 def _lint_many(args: argparse.Namespace) -> None:
     """Several files in one run; see the ``lint`` epilog for the shapes."""
     files, selection = _select_lint_many_files(args)
 
     linted: list[tuple[str, Any, Any]] = []
     failures: list[tuple[str, str]] = []
-    for path, report, ident, why in _lint_files_parallel(args, files):
+    for path, report, ident, why in _run_lint_many_files(args, files):
         if report is None:
             failures.append((path, why or "could not be linted"))
         else:

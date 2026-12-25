@@ -9,6 +9,7 @@ timestamp: 2026-12-19T00:00:00Z
 # Parsing, Record Data, Fixtures & Coverage Commands
 
 Covers `src/lucille/cobol/cli/commands/source.py`,
+`src/lucille/cobol/cli/commands/format.py`,
 `src/lucille/cobol/cli/commands/data.py`, and
 `src/lucille/cobol/cli/coverage.py`. For the full flag table see
 [../cli.md#subcommand-reference](../cli.md#subcommand-reference).
@@ -30,8 +31,8 @@ Covers `src/lucille/cobol/cli/commands/source.py`,
   a recovered-but-errored parse (`--find-type` included; with `--errors` notes
   errors are in JSON instead of printing the re-run hint).
 * **Source encoding**: every single-file command using `_read_source` (`parse`,
-  `tokenize`, `preprocess`, `expand`, `gen-data`, `lint`, analyzers) accepts
-  `--encoding ENC` (default auto-detected via `read_program_source` /
+  `tokenize`, `preprocess`, `expand`, `format`, `gen-data`, `lint`, analyzers)
+  accepts `--encoding ENC` (default auto-detected via `read_program_source` /
   `lucille.core.source_io.read_source`: cp1252/latin-1/EBCDIC supported; lossy
   decode warns on stderr; unknown codec exits 1). `lucille.toml` has no
   source-encoding key.
@@ -64,6 +65,23 @@ Covers `src/lucille/cobol/cli/commands/source.py`,
   `--strict-copybooks` restores exit 1 on missing/circular/traversing COPY.
   `--keep-comments` restores comments post-substitution without moving lines;
   `--source-map` emits `source_location_map`.
+* **`format`** (`cli/commands/format.py`): AST-based pretty-printer backed by
+  `generators/formatter.py` (`format_program`, `FormatOptions`). Supports
+  `--style {fixed,free}`, `--indent N`, `--keyword-case {upper,lower}`,
+  `--identifier-case {preserve,upper,lower}`, `--line-length N` (capped at 72
+  in fixed style), `--check` (exits 1 when changes needed), `--diff` (unified
+  diff), `-i/--in-place`, `--allow-lossy`, and `-o/--output` (atomic writes via
+  `lucille.core.atomic_write`). Refuses formatting (exit 2) when `result.ast is
+  None or result.errors` to prevent partial-AST truncation, and rejects
+  conflicting mode flag combinations (`--in-place` with `-o`/`--check`/`--diff`,
+  `--diff` with `-o`). Under `--in-place`, inspects raw file bytes to preserve
+  the original encoding (UTF-8, UTF-8/UTF-16 BOM, cp1252, latin-1, EBCDIC) and
+  line endings (`\r\n`, `\r`, `\n`, EBCDIC NL), always refuses if `lucille.toml`
+  source preprocessors transformed the buffer, and refuses (exit 2, naming what
+  would be lost and suggesting `--allow-lossy`) when the source contains
+  comments, compiler directives, `COPY` statements, `EXEC SQL INCLUDE`, parser
+  warnings, `SCREEN SECTION`, or ambiguous `NEXT SENTENCE` multi-statement
+  boundaries unless `--allow-lossy` is passed.
 
 ## Record data subcommands
 

@@ -1,5 +1,5 @@
-"""The definition members ``check dclgen --ddl`` and ``analyze ims-dli --psb``
-read: COBOL checks against the DB2 DDL and the IMS PSB, read through
+"""The definition members ``check dclgen --ddl`` and ``analyze ims-dli --psb / --dbd``
+read: COBOL checks against the DB2 DDL and the IMS PSB/DBD, read through
 ``lucille.defs`` (the ``lu defs`` command itself is ``lucille.workspace``'s)."""
 
 from __future__ import annotations
@@ -10,7 +10,11 @@ from typing import TYPE_CHECKING, Any
 from .._common import _fail, _read_source
 
 if TYPE_CHECKING:
-    from lucille.defs.api import DdlDefinitions, ProgramSpecificationBlock
+    from lucille.defs.api import (
+        DdlDefinitions,
+        ImsDatabase,
+        ProgramSpecificationBlock,
+    )
 
 
 def _warn_definition(path: str, warnings: list[dict[str, Any]]) -> None:
@@ -56,3 +60,17 @@ def _load_psb(path: str, program_id: str | None) -> ProgramSpecificationBlock:
         f"named after the program ({program_id or 'no PROGRAM-ID'}); pass a "
         "member holding only the program's PSB"
     )
+
+
+def _load_dbds(paths: list[str]) -> list[ImsDatabase]:
+    """``--dbd`` members, each required to define at least one DBD."""
+    from lucille.defs.api import parse_dbd
+
+    loaded: list[ImsDatabase] = []
+    for path in paths:
+        parsed = parse_dbd(_read_source(path))
+        _warn_definition(path, parsed.warnings)
+        if not parsed.databases:
+            _fail(f"--dbd {path}: no DBD statement in it")
+        loaded.extend(parsed.databases)
+    return loaded

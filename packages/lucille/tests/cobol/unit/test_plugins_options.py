@@ -52,14 +52,16 @@ class TestDialectType:
         assert DialectType.ANSI_COBOL.value == "ansi_cobol"
         assert DialectType.IBM_ENTERPRISE.value == "ibm_enterprise"
         assert DialectType.MICRO_FOCUS.value == "micro_focus"
+        assert DialectType.GNU_COBOL.value == "gnu_cobol"
 
     def test_dialect_type_iteration(self):
         """Test enum iteration."""
         dialects = list(DialectType)
-        assert len(dialects) == 3
+        assert len(dialects) == 4
         assert DialectType.ANSI_COBOL in dialects
         assert DialectType.IBM_ENTERPRISE in dialects
         assert DialectType.MICRO_FOCUS in dialects
+        assert DialectType.GNU_COBOL in dialects
 
 
 class TestMemoryConfiguration:

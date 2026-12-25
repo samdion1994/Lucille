@@ -25,6 +25,7 @@ from .commands.analyze import (
     _build_unused_variables_parser,
 )
 from .commands.check import _build_check_parser
+from .commands.chunks import _build_chunks_parser
 from .commands.codebase import (
     _build_call_check_parser,
     _build_codebase_graph_parser,
@@ -42,6 +43,7 @@ from .commands.data import (
     _build_schema_parser,
     _compare_fail,
 )
+from .commands.format import _build_format_parser
 from .commands.lineage import (
     _build_field_impact_parser,
     _build_lineage_parser,
@@ -50,6 +52,7 @@ from .commands.lineage import (
 )
 from .commands.lint import _build_lint_parser
 from .commands.project import _build_config_parser
+from .commands.rename import _build_rename_parser
 from .commands.source import (
     _build_batch_parser,
     _build_expand_parser,
@@ -65,6 +68,7 @@ _SUBCOMMANDS = frozenset(
         "tokenize",
         "preprocess",
         "expand",
+        "format",
         "gen-data",
         "gen-fixtures",
         "gen-schema",
@@ -74,6 +78,7 @@ _SUBCOMMANDS = frozenset(
         "dclgen-check",
         "analyze",
         "lint",
+        "rename",
         "dead-code",
         "unused-variables",
         "program-flow",
@@ -91,6 +96,7 @@ _SUBCOMMANDS = frozenset(
         "le-info",
         "program-signature",
         "xref",
+        "chunks",
         "diff",
         "codebase-graph",
         "copybook-impact",
@@ -213,6 +219,7 @@ def _build_parser(
     _build_tokenize_parser(subparsers)
     _build_preprocess_parser(subparsers)
     _build_expand_parser(subparsers)
+    _build_format_parser(subparsers)
     _build_gen_data_parser(subparsers)
     _build_decode_parser(subparsers)
     _build_compare_parser(subparsers)
@@ -235,9 +242,11 @@ def _build_parser(
     _build_redundancy_parser(subparsers)
     _build_scan_parser(subparsers)
     _build_lint_parser(subparsers)
+    _build_rename_parser(subparsers)
     _add_analyzer(subparsers, "data-items")
     _add_analyzer(subparsers, "program-signature")
     _add_analyzer(subparsers, "xref")
+    _build_chunks_parser(subparsers)
     _build_diff_parser(subparsers)
     _build_codebase_graph_parser(subparsers)
     _build_copybook_impact_parser(subparsers)
@@ -498,18 +507,21 @@ def run(
     _apply_and_warn_project_config(args, config, build_parser, argv)
     _warn_missing_search_dirs(args, config)
 
-    format_error = _format.resolve_format(args, argv)
-    if format_error:
-        print(f"error: {format_error}", file=sys.stderr)
-        sys.exit(2)
+    format_error, format_tokens = _format.resolve_format(args, argv)
+    try:
+        if format_error:
+            print(f"error: {format_error}", file=sys.stderr)
+            sys.exit(2)
 
-    if not hasattr(args, "func"):
-        parser.print_help()
-        sys.exit(2)
+        if not hasattr(args, "func"):
+            parser.print_help()
+            sys.exit(2)
 
-    # --no-config reads no lucille.toml: its [preprocess] modules run neither
-    with preprocessors.suppressed(config_disabled):
-        closed_stdout.guard(lambda: args.func(args))
+        # --no-config reads no lucille.toml: its [preprocess] modules run neither
+        with preprocessors.suppressed(config_disabled):
+            closed_stdout.guard(lambda: args.func(args))
+    finally:
+        _format.reset_format(format_tokens)
 
 
 if __name__ == "__main__":

@@ -101,7 +101,12 @@ SCHEMA_VERSION = 1
 _TOOL_SECTIONS: tuple[str, ...] = ("analyzer",)
 
 _SOURCE_FORMATS: tuple[str, ...] = ("auto", "fixed", "free")
-_DIALECTS: tuple[str, ...] = ("ibm-enterprise",)
+_DIALECTS: tuple[str, ...] = (
+    "ibm-enterprise",
+    "ansi-cobol",
+    "micro-focus",
+    "gnu-cobol",
+)
 _ERROR_RECOVERY: tuple[str, ...] = ("collect-all", "fail-fast")
 _CHARSETS: tuple[str, ...] = ("ascii", "ebcdic")
 _ENDIANS: tuple[str, ...] = ("auto", "big", "little", "native")

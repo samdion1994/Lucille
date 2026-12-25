@@ -23,6 +23,7 @@ from ._source_directive import free_format_flags
 from ._source_text.normalize import ALL_COMMENT_INDICATORS, DEBUG_INDICATORS
 from ._sql_comments import blank_sql_comments
 from ._vocabulary import FIGURATIVE_CONSTANTS_WITH_ALL
+from .dialects import CobolDialect, get_dialect
 from .models.ast_base import SourceLocation
 from .plugins.errors import ParseError
 from .plugins.options import DialectType
@@ -1114,6 +1115,8 @@ class CobolLexer:
         self.source = source
         self.filename = filename
         self.dialect = dialect
+        self._dialect_spec: CobolDialect = get_dialect(dialect)
+        self._keywords: dict[str, TokenType] = self._build_keywords(self._dialect_spec)
         self.lines = split_source_lines(source)
         self.tokens: list[Token] = []
         self.errors: list[LexerError] = []
@@ -1144,6 +1147,20 @@ class CobolLexer:
             source, fixed_format=not free_form
         )
         self._decimal_char: str = "," if self.decimal_point_is_comma else "."
+
+    @classmethod
+    def _build_keywords(cls, dialect_spec: CobolDialect) -> dict[str, TokenType]:
+        """Build the dialect-adjusted keyword map (zero-copy for IBM Enterprise)."""
+        if not dialect_spec.extra_reserved_words and not dialect_spec.unreserved_words:
+            return cls.KEYWORDS
+        keywords = {
+            word: tok_type
+            for word, tok_type in cls.KEYWORDS.items()
+            if word not in dialect_spec.unreserved_words
+        }
+        for word, token_type_name in dialect_spec.extra_reserved_words.items():
+            keywords[sys.intern(word.upper())] = TokenType[token_type_name]
+        return keywords
 
     def _comment_entry_line_tokens(
         self, text: str, line_num: int, start_col: int, entry_start: int
@@ -1981,8 +1998,8 @@ class CobolLexer:
 
         value = text[start_pos:pos]
         upper_value = sys.intern(value.upper())
-        if upper_value in self.KEYWORDS:
-            token_type = self.KEYWORDS[upper_value]
+        if upper_value in self._keywords:
+            token_type = self._keywords[upper_value]
         elif upper_value in self.FIGURATIVE_CONSTANTS:
             token_type = TokenType.FIGURATIVE_CONSTANT
         elif _LEVEL_NUM_RE.match(value):
@@ -3032,9 +3049,8 @@ class CobolLexer:
         }
     )
 
-    @classmethod
     def _breaks_template_run(
-        cls, prev: Token, curr: Token, *, allow_keyword_abut: bool = False
+        self, prev: Token, curr: Token, *, allow_keyword_abut: bool = False
     ) -> bool:
         """True when a COBOL keyword abuts ``(`` or ``)`` so the pair must not
         be glued into a template placeholder (e.g. ``(WS-A)NOT``, ``(A)AND(B)``).
@@ -3048,9 +3064,9 @@ class CobolLexer:
         """
         if allow_keyword_abut:
             return False
-        if prev.type == TokenType.RIGHT_PAREN and cls._is_reserved_word(curr):
-            return (curr.value or "").upper() not in cls._TEMPLATE_SUFFIX_KEYWORDS
-        return curr.type == TokenType.LEFT_PAREN and cls._is_reserved_word(prev)
+        if prev.type == TokenType.RIGHT_PAREN and self._is_reserved_word(curr):
+            return (curr.value or "").upper() not in self._TEMPLATE_SUFFIX_KEYWORDS
+        return curr.type == TokenType.LEFT_PAREN and self._is_reserved_word(prev)
 
     @staticmethod
     def _after_level_number(merged: list[Token]) -> bool:
@@ -3081,15 +3097,14 @@ class CobolLexer:
             prev_idx -= 1
         return prev_idx < 0 or merged[prev_idx].type == TokenType.PERIOD
 
-    @classmethod
-    def _is_reserved_word(cls, token: Token) -> bool:
+    def _is_reserved_word(self, token: Token) -> bool:
         """Whether *token* is a COBOL reserved word (a keyword token)."""
         value = (token.value or "").upper()
         if not value:
             return False
         if token.type != TokenType.IDENTIFIER:
-            return value in cls.KEYWORDS
-        return value in cls._EXTRA_PAREN_KEYWORDS
+            return value in self._keywords
+        return value in self._EXTRA_PAREN_KEYWORDS
 
     @staticmethod
     def _after_picture(merged: list[Token]) -> bool:

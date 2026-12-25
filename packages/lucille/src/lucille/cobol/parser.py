@@ -27,6 +27,7 @@ from ._source_text.source_format import (
     detect_fixed_format,
     normalize_with_recovery,
 )
+from .dialects import CobolDialect, DialectDiagnostic, get_dialect
 from .frontend.token_stream import TokenStream
 from .lexer import CobolLexer, Token, TokenType
 from .models.ast_base import SourceLocation
@@ -58,6 +59,103 @@ from .preprocess.replace_statement import (
 from .profiling import ProfilerContext, ProfilingResult
 
 logger = logging.getLogger(__name__)
+
+_DOLLAR_SET_LINE_RE = re.compile(
+    r"^(?:[ \t]*|.{6})\$SET(?:\s+(.*))?$",
+    re.IGNORECASE,
+)
+_DOLLAR_SOURCEFORMAT_RE = re.compile(
+    r"SOURCEFORMAT\s*[\(\"'=]\s*(FREE|FIXED)\s*[\)\"']?",
+    re.IGNORECASE,
+)
+_DOLLAR_CONSTANT_RE = re.compile(
+    r"\bCONSTANT\s+([A-Za-z][A-Za-z0-9-]*)(?:\s*(?:=|AS)\s*([^\s,]+))?",
+    re.IGNORECASE,
+)
+
+
+def _preprocess_dollar_set_directives(
+    source: str,
+) -> tuple[str, dict[str, str], bool | None]:
+    """Strip Micro Focus ``$SET`` directives preserving line numbers.
+
+    Returns ``(cleaned_source, constant_defines, free_format_hint)`` where
+    ``free_format_hint`` is ``True`` for ``SOURCEFORMAT"FREE"``, ``False`` for
+    ``SOURCEFORMAT"FIXED"``, or ``None`` when no format directive appeared.
+    """
+    lines = split_source_lines(source, keepends=True)
+    defines: dict[str, str] = {}
+    free_hint: bool | None = None
+    changed = False
+    out: list[str] = []
+
+    for line in lines:
+        body = line.rstrip("\r\n")
+        ending = line[len(body) :]
+        stripped = body.lstrip(" \t")
+        is_free_directive = stripped.upper().startswith((">>", "$SET"))
+        match = (
+            None
+            if not is_free_directive
+            and (body.startswith("*") or (len(body) > 6 and body[6] in "*/"))
+            else _DOLLAR_SET_LINE_RE.match(body)
+        )
+        if match is None:
+            out.append(line)
+            continue
+        changed = True
+        options = match.group(1) or ""
+        fmt_match = _DOLLAR_SOURCEFORMAT_RE.search(options)
+        if fmt_match is not None:
+            free_hint = fmt_match.group(1).upper() == "FREE"
+        for const_match in _DOLLAR_CONSTANT_RE.finditer(options):
+            raw_val = const_match.group(2)
+            value = raw_val.strip("\"'") if raw_val is not None else "TRUE"
+            defines[const_match.group(1).upper()] = value
+        out.append(ending)
+
+    return ("".join(out) if changed else source), defines, free_hint
+
+
+def _collect_disallowed_directive_diagnostics(
+    source: str, dialect_spec: CobolDialect
+) -> list[DialectDiagnostic]:
+    """Flag ``>>`` compiler directive lines when a dialect forbids them."""
+    diagnostics: list[DialectDiagnostic] = []
+    for line_no, line in enumerate(split_source_lines(source), start=1):
+        stripped = line.lstrip(" \t")
+        if stripped.startswith("*>"):
+            continue
+        is_free_directive = stripped.upper().startswith((">>", "$SET"))
+        if not is_free_directive and len(line) > 6 and line[6] in "*/":
+            continue
+        col = 0
+        text = ""
+        if stripped.startswith(">>"):
+            col = len(line) - len(stripped) + 1
+            text = stripped
+        elif len(line) > 7 and line[6] == " ":
+            area = line[7:].lstrip(" \t")
+            if area.startswith(">>"):
+                col = len(line) - len(area) + 1
+                text = area
+        if not text:
+            continue
+        directive = text.split(None, 1)[0].upper()
+        diagnostics.append(
+            DialectDiagnostic(
+                code="ANSI-FREE-DIRECTIVE",
+                message=(
+                    f"Compiler directive '{directive}' is not allowed in "
+                    f"{dialect_spec.name}"
+                ),
+                severity="error",
+                line=line_no,
+                column=col,
+                construct=directive,
+            )
+        )
+    return diagnostics
 
 
 #: IDENTIFICATION DIVISION comment-entry paragraphs, as the AST's metadata
@@ -340,6 +438,7 @@ class CobolParser:
         #: normalization of the current parse dropped as comments.
         self._dropped_debug_lines: list[int] = []
         self._omitted_copy_lines: list[tuple[int, int]] = []
+        self._pre_parse_dialect_diagnostics: list[DialectDiagnostic] = []
         self.errors: list[ParseError] = []
         self.warnings: list[str] = []
         self.statistics = ParseStatistics()
@@ -521,6 +620,7 @@ class CobolParser:
                     unit.omitted_copy_lines = tuple(self._omitted_copy_lines)
                 self._warn_dropped_debug_lines(program)
                 self._warn_data_without_data_division(program)
+                self._apply_dialect_validation(program)
 
             logger.info(
                 "Finished parsing %s: success=%s, errors=%d, warnings=%d, divisions=%d",
@@ -558,6 +658,68 @@ class CobolParser:
             self.add_error(self._unexpected_error("Parser error", e))
             return self._create_result(None)
 
+    def _get_dialect_spec(self) -> CobolDialect:
+        """Resolve the :class:`CobolDialect` specification for ``self.dialect``."""
+        return get_dialect(self.dialect)
+
+    def _apply_dialect_pre_source(
+        self, source: str, card_defines: dict[str, str]
+    ) -> tuple[str, bool | None]:
+        """Apply dialect-specific pre-lex directive handling.
+
+        For ``IBM_ENTERPRISE`` this is a fast no-op (zero behavior change).
+        For dialects allowing ``$SET`` (Micro Focus, GnuCOBOL), strips ``$SET``
+        lines while extracting ``SOURCEFORMAT`` and ``CONSTANT`` definitions.
+        For dialects forbidding ``>>`` directives (ANSI COBOL), records
+        pre-parse dialect diagnostics.
+        """
+        dialect_spec = self._get_dialect_spec()
+        free_hint: bool | None = None
+        if dialect_spec.allows_dollar_set and "$" in source:
+            source, dollar_defines, free_hint = _preprocess_dollar_set_directives(
+                source
+            )
+            card_defines.update(dollar_defines)
+        if not dialect_spec.allows_free_directives and ">>" in source:
+            self._pre_parse_dialect_diagnostics.extend(
+                _collect_disallowed_directive_diagnostics(source, dialect_spec)
+            )
+        return source, free_hint
+
+    def _detect_fixed_for_preprocess(
+        self, source: str, dollar_free_hint: bool | None
+    ) -> bool:
+        """Decide whether fixed-format normalization runs on *source*."""
+        if self.preprocess_fixed:
+            return True
+        if dollar_free_hint is not None:
+            return not dollar_free_hint
+        return detect_fixed_format(strip_compiler_directives(source))
+
+    def _apply_dialect_validation(self, program: CobolProgram) -> None:
+        """Run ``dialect_spec.validate_ast`` and record diagnostics per recovery mode."""
+        dialect_spec = self._get_dialect_spec()
+        diagnostics = list(self._pre_parse_dialect_diagnostics)
+        diagnostics.extend(dialect_spec.validate_ast(program))
+        if not diagnostics:
+            return
+        fail_fast = self.error_recovery == ErrorRecoveryMode.FAIL_FAST
+        for diag in diagnostics:
+            if diag.severity == "error":
+                self.add_error(
+                    ParseError(
+                        f"[{diag.code}] {diag.message}",
+                        line_number=diag.line,
+                        column=diag.column,
+                    )
+                )
+                if fail_fast:
+                    break
+            else:
+                self.add_warning(
+                    f"Dialect warning [{diag.code}] (line {diag.line}): {diag.message}"
+                )
+
     def _preprocess_source(self, source: str, filename: str) -> tuple[str, bool] | None:
         """Run every source-text pass that precedes lexing.
 
@@ -567,6 +729,7 @@ class CobolParser:
         count, so locations still point into *source*.
         """
         card_defines = option_card_defines(source)
+        source, dollar_free_hint = self._apply_dialect_pre_source(source, card_defines)
         cleaned_source = self._skip_to_identification_division(source)
 
         # Strip CBL/PROCESS compiler directives before fixed-format detection
@@ -592,11 +755,7 @@ class CobolParser:
             # _skip_to_identification_division blanked is often the only
             # part laid out in columns (tab-indented code fails the
             # column-7 test).
-            detected_fixed = (
-                True
-                if self.preprocess_fixed
-                else detect_fixed_format(strip_compiler_directives(source))
-            )
+            detected_fixed = self._detect_fixed_for_preprocess(source, dollar_free_hint)
             if detected_fixed:
                 normalized = self._normalize_fixed_source(
                     cleaned_source, preprocess_warnings
@@ -1435,6 +1594,7 @@ class CobolParser:
         self.warnings.clear()
         self._error_limit_reached = False
         self._dropped_debug_lines = []
+        self._pre_parse_dialect_diagnostics = []
 
     def _create_result(self, ast: CobolProgram | None) -> ParseResult:
         """Create parse result with current state."""
@@ -1605,6 +1765,100 @@ def warn_dropped_debug_lines(result: Any, expansion: Any, filename: str) -> None
     result.warnings.append(dropped_debug_lines_warning(location, len(dropped)))
 
 
+def _resolve_expansion_source_format(
+    preprocess_fixed: bool | None, free_hint: bool | None
+) -> str:
+    if preprocess_fixed is True:
+        return "fixed"
+    if preprocess_fixed is False:
+        return "free"
+    if free_hint is True:
+        return "free"
+    if free_hint is False:
+        return "fixed"
+    return "auto"
+
+
+def _prepare_source_for_expansion(
+    source_code: str,
+    dialect: DialectType | str = DialectType.IBM_ENTERPRISE,
+    defined_symbols: dict[str, str] | None = None,
+    preprocess_fixed: bool | None = None,
+) -> tuple[str, dict[str, str] | None, str, list[DialectDiagnostic], bool | None]:
+    """Run dialect pre-source directives before copybook expansion.
+
+    Strips ``$SET`` directives for dialects that allow them (folding
+    ``$SET CONSTANT`` into *defined_symbols* and ``SOURCEFORMAT`` into the
+    expansion format) and collects disallowed ``>>`` diagnostics before
+    conditional compilation blanks those lines.
+    """
+    dialect_spec = get_dialect(dialect)
+    cleaned = source_code
+    merged_defines = defined_symbols
+    free_hint: bool | None = None
+    pre_diagnostics: list[DialectDiagnostic] = []
+
+    if dialect_spec.allows_dollar_set and "$" in cleaned:
+        cleaned, dollar_defines, free_hint = _preprocess_dollar_set_directives(cleaned)
+        if dollar_defines:
+            merged_defines = {**dollar_defines, **(defined_symbols or {})}
+    if not dialect_spec.allows_free_directives and ">>" in cleaned:
+        pre_diagnostics = _collect_disallowed_directive_diagnostics(
+            cleaned, dialect_spec
+        )
+    source_format = _resolve_expansion_source_format(preprocess_fixed, free_hint)
+    return cleaned, merged_defines, source_format, pre_diagnostics, free_hint
+
+
+def _apply_free_hint_kwargs(
+    parse_kwargs: dict[str, Any], free_hint: bool | None
+) -> dict[str, Any]:
+    """Propagate a stripped ``$SET SOURCEFORMAT`` hint when layout is auto."""
+    if free_hint is None or parse_kwargs.get("preprocess_fixed") is not None:
+        return parse_kwargs
+    updated = dict(parse_kwargs)
+    if free_hint:
+        updated["preprocess_fixed"] = False
+        updated["free_form"] = True
+    else:
+        updated["preprocess_fixed"] = True
+    return updated
+
+
+def _attach_pre_expansion_dialect_diagnostics(
+    result_obj: ParseResult,
+    diagnostics: list[DialectDiagnostic],
+    error_recovery: ErrorRecoveryMode = ErrorRecoveryMode.COLLECT_ALL,
+) -> None:
+    """Forward pre-expansion dialect diagnostics into *result_obj* without duplicates."""
+    if not diagnostics:
+        return
+    existing = {(str(err), err.line_number, err.column) for err in result_obj.errors}
+    fail_fast = error_recovery == ErrorRecoveryMode.FAIL_FAST
+    for diag in diagnostics:
+        if diag.severity == "error":
+            err = ParseError(
+                f"[{diag.code}] {diag.message}",
+                line_number=diag.line,
+                column=diag.column,
+            )
+            key = (str(err), err.line_number, err.column)
+            if key not in existing:
+                result_obj.errors.append(err)
+                existing.add(key)
+            if fail_fast:
+                break
+        else:
+            warning = (
+                f"Dialect warning [{diag.code}] (line {diag.line}): {diag.message}"
+            )
+            if warning not in result_obj.warnings:
+                result_obj.warnings.append(warning)
+    if getattr(result_obj, "statistics", None) is not None:
+        result_obj.statistics.error_count = len(result_obj.errors)
+        result_obj.statistics.warning_count = len(result_obj.warnings)
+
+
 def parse_cobol_with_expansion(
     source_code: str,
     filename: str,
@@ -1660,12 +1914,25 @@ def parse_cobol_with_expansion(
         >>> print(result.ast.program_name)
     """
     debug_lines = bool(parser_kwargs.get("debug_lines", False))
+    dialect = parser_kwargs.get("dialect", DialectType.IBM_ENTERPRISE)
+    (
+        pre_source,
+        merged_defines,
+        source_format,
+        pre_diagnostics,
+        free_hint,
+    ) = _prepare_source_for_expansion(
+        source_code,
+        dialect=dialect,
+        defined_symbols=defined_symbols,
+        preprocess_fixed=parser_kwargs.get("preprocess_fixed"),
+    )
 
     # Expand copybooks first
     # Looked up on the module at call time, so a test that patches
     # ``copybook_expander.expand_copybooks`` reaches this call.
     expansion = copybook_expander.expand_copybooks(
-        source_code=source_code,
+        source_code=pre_source,
         copybook_paths=copybook_paths,
         max_nesting_depth=max_nesting_depth,
         # The parser tracks its own locations, but they count lines in the
@@ -1673,7 +1940,7 @@ def parse_cobol_with_expansion(
         # finding back on the line a human edits. Carried on the ParseResult.
         preserve_source_locations=True,
         process_conditionals=process_conditionals,
-        defined_symbols=defined_symbols,
+        defined_symbols=merged_defines,
         source_file=filename,
         # Expansion blanks comment lines before the parser sees the text;
         # debugging lines compiled as code have to survive it.
@@ -1681,23 +1948,25 @@ def parse_cobol_with_expansion(
         skip_missing_copybooks=skip_missing_copybooks,
         # ``preprocess_fixed=True`` (``--source-format fixed``) is a statement
         # about every file of the program, members included.
-        source_format=(
-            "fixed"
-            if parser_kwargs.get("preprocess_fixed") is True
-            else "free"
-            if parser_kwargs.get("preprocess_fixed") is False
-            else "auto"
-        ),
+        source_format=source_format,
     )
 
     # Parse the expanded source
+    effective_kwargs = _apply_free_hint_kwargs(parser_kwargs, free_hint)
     parse_result = parse_cobol(
-        source=expansion.expanded_source, filename=filename, **parser_kwargs
+        source=expansion.expanded_source, filename=filename, **effective_kwargs
     )
 
     # With enable_profiling=True, parse_cobol returns
     # (ParseResult, ProfilingResult) — the warnings live on the first element.
     result_obj = parse_result[0] if isinstance(parse_result, tuple) else parse_result
+    _attach_pre_expansion_dialect_diagnostics(
+        result_obj,
+        pre_diagnostics,
+        error_recovery=parser_kwargs.get(
+            "error_recovery", ErrorRecoveryMode.COLLECT_ALL
+        ),
+    )
 
     # Propagate expansion warnings (lossy encoding decodes, copybook content
     # validation, level-number mismatches). They lived only on the discarded

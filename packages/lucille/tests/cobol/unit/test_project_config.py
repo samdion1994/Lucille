@@ -252,7 +252,7 @@ def test_unknown_data_key_rejected(tmp_path):
     "text,message",
     [
         ('[cobol.project]\nsource_format = "fixed-ish"\n', "source_format"),
-        ('[cobol.project]\ndialect = "micro-focus"\n', "dialect"),
+        ('[cobol.project]\ndialect = "acucobol"\n', "dialect"),
         ('[cobol.project]\nerror_recovery = "keep-going"\n', "error_recovery"),
         ('[cobol.data]\ncharset = "utf8"\n', "charset"),
         ('[cobol.data]\nendian = "middle"\n', "endian"),

@@ -1239,7 +1239,7 @@ class TestDummyAndBackwardReferences:
         assert step.dd("OUT").sysout is None
         assert step.dd("OUT").dataset == "OUT.DATA"
 
-    def test_backward_reference_is_reported_unresolved(self):
+    def test_backward_reference_resolves_when_target_exists(self):
         result = parse_jcl(
             _deck(
                 "//J1 JOB",
@@ -1249,7 +1249,47 @@ class TestDummyAndBackwardReferences:
                 "//IN DD DSN=*.S1.IN,DISP=SHR",
             )
         )
-        assert result.jobs[0].step("S2").dd("IN").dataset == "*.S1.IN"
+        assert result.jobs[0].step("S2").dd("IN").dataset == "X.Y"
+        assert not any("backward reference" in u for u in result.unresolved)
+
+    def test_backward_reference_is_reported_unresolved_when_missing(self):
+        result = parse_jcl(
+            _deck(
+                "//J1 JOB",
+                "//S1 EXEC PGM=X",
+                "//IN DD DSN=X.Y,DISP=SHR",
+                "//S2 EXEC PGM=Y",
+                "//IN DD DSN=*.NOSTEP.IN,DISP=SHR",
+            )
+        )
+        assert result.jobs[0].step("S2").dd("IN").dataset == "*.NOSTEP.IN"
+        assert any("backward reference" in u for u in result.unresolved)
+
+    def test_backward_reference_resolves_unexpanded_proc_override_with_procstep(self):
+        result = parse_jcl(
+            _deck(
+                "//J1 JOB",
+                "//CALL1 EXEC UNKNPROC",
+                "//PSTEP1.OUTDD DD DSN=PROD.OVERRIDE,DISP=SHR",
+                "//S2 EXEC PGM=Y",
+                "//IN DD DSN=*.CALL1.PSTEP1.OUTDD,DISP=SHR",
+            )
+        )
+        assert result.jobs[0].step("S2").dd("IN").dataset == "PROD.OVERRIDE"
+        assert not any("backward reference" in u for u in result.unresolved)
+
+    def test_dummy_headed_concatenation_does_not_hijack_backward_ref(self):
+        result = parse_jcl(
+            _deck(
+                "//J1 JOB",
+                "//S1 EXEC PGM=X",
+                "//OUTDD DD DUMMY",
+                "//      DD DSN=PROD.SECOND,DISP=SHR",
+                "//S2 EXEC PGM=Y",
+                "//IN DD DSN=*.S1.OUTDD,DISP=SHR",
+            )
+        )
+        assert result.jobs[0].step("S2").dd("IN").dataset == "*.S1.OUTDD"
         assert any("backward reference" in u for u in result.unresolved)
 
 

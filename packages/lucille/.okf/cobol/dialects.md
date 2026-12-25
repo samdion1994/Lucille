@@ -1,21 +1,68 @@
 ---
 type: Module
 title: Dialects
-description: IBMEnterpriseCobol dialect tables and lookups (reserved words, intrinsic functions, CICS/IMS command sets, LE callable services, COMP-3 validation), the le_signatures call-signature catalogue, and notes on the EXEC SQL statement model the parser builds.
-tags: [dialects, ibm-enterprise, exec-sql, exec-cics, exec-ims, intrinsic-functions, le-services]
-timestamp: 2026-10-15T00:00:00Z
+description: COBOL dialect specifications (CobolDialect, DialectDiagnostic, get_dialect, IBMEnterpriseDialect, AnsiCobolDialect, GnuCobolDialect, MicroFocusDialect), IBMEnterpriseCobol lookup tables, the le_signatures call-signature catalogue, and notes on the EXEC SQL statement model.
+tags: [dialects, ibm-enterprise, ansi-cobol, gnu-cobol, micro-focus, exec-sql, exec-cics, exec-ims, intrinsic-functions, le-services]
+timestamp: 2026-12-25T00:00:00Z
 ---
 
 # Dialects
 
-`src/lucille/cobol/dialects/` holds the IBM Enterprise COBOL word tables and lookups
-(`ibm_enterprise.py`) and the LE / intrinsic call-signature catalogue
-(`le_signatures.py`). This file also documents the EXEC SQL statement model
-the parser builds (`models/sql_statements.py`), since that is where most
-dialect-specific behaviour lives. Start with
-[IBMEnterpriseCobol](#ibmenterprisecobol) for lookup tables, or
+`src/lucille/cobol/dialects/` holds the frozen dialect specifications
+(`base.py`, `ibm_enterprise.py`, `ansi_cobol.py`, `gnu_cobol.py`,
+`micro_focus.py`), the IBM Enterprise COBOL lookup tables (`IBMEnterpriseCobol`),
+and the LE / intrinsic call-signature catalogue (`le_signatures.py`). This file
+also documents the EXEC SQL statement model the parser builds
+(`models/sql_statements.py`). Start with [Dialect specifications](#dialect-specifications)
+or [IBMEnterpriseCobol](#ibmenterprisecobol), or
 [EXEC SQL model](#exec-sql-model-modelssql_statementspy) for host variables
 and tables.
+
+## Dialect specifications
+
+```python
+from lucille.cobol.dialects import (
+    CobolDialect, DialectDiagnostic, get_dialect,
+    IBMEnterpriseDialect, AnsiCobolDialect, GnuCobolDialect, MicroFocusDialect,
+)
+from lucille.cobol.plugins.options import DialectType
+
+spec: CobolDialect = get_dialect(DialectType.GNU_COBOL)  # or "gnu-cobol"
+diagnostics: list[DialectDiagnostic] = spec.validate_ast(ast)
+```
+
+* `base.py` -- `DialectDiagnostic(code, message, severity, line, column, construct)`
+  with `.to_dict()`, frozen `CobolDialect` (`dialect_type`, `name`,
+  `intrinsic_functions`, `extra_reserved_words`, `unreserved_words`,
+  `allows_exec_sql`, `allows_exec_cics`, `allows_exec_ims`,
+  `allows_screen_section`, `allows_comp_3`, `allows_comp_5`, `allows_display_1`,
+  `allows_free_directives`, `allows_dollar_set`, `is_intrinsic_function()`,
+  `validate_ast(ast)`), AST helpers (`node_position`, `iter_data_division_sql`,
+  `extract_function_calls`), and registry (`register_dialect`, `get_dialect`).
+  `extra_reserved_words` maps uppercase words to `TokenType` member names so
+  `dialects` (layer 3) never imports `lexer` (layer 3).
+* `ibm_enterprise.py` -- `IBMEnterpriseDialect` (`DialectType.IBM_ENTERPRISE`,
+  default): empty `extra_reserved_words` / `unreserved_words` and
+  `validate_ast() -> []`, preserving exact existing lexer/parser behavior.
+* `ansi_cobol.py` -- `AnsiCobolDialect` (`DialectType.ANSI_COBOL`): standard
+  COBOL-85/2002 intrinsics (`ANSI_INTRINSIC_FUNCTIONS`), unreserves IBM-only
+  keywords (`EJECT`, `SKIP1`-`SKIP3`, `SERVICE`, `READY`, `RESET`, `CHAIN`,
+  `EXHIBIT`, `EXAMINE`, `TRANSFORM`), forbids `>>` directives, and
+  `validate_ast()` flags `EXEC CICS`, `EXEC SQL` (PROCEDURE and DATA DIVISION),
+  `EXEC DLI`/`EXEC IMS`, `COMP-3`/`COMP-5`/`DISPLAY-1`/`COMP-X`, `SCREEN SECTION`,
+  and IBM-only / non-standard intrinsic functions.
+* `gnu_cobol.py` -- `GnuCobolDialect` (`DialectType.GNU_COBOL`): adds GnuCOBOL
+  fixed-size/vendor usages (`BINARY-CHAR`, `BINARY-SHORT`, `BINARY-LONG`,
+  `BINARY-DOUBLE`, `BINARY-C-LONG`, `SIGNED-*`, `UNSIGNED-*`, `COMP-X`, `COMP-6`,
+  `FLOAT-*`, `PROGRAM-POINTER`), allows `SCREEN SECTION` and `>>`/`$SET`
+  directives, includes GnuCOBOL intrinsics (`CONCATENATE`, `SUBSTITUTE`,
+  `STORED-CHAR-LENGTH`, `MODULE-*`, `EXCEPTION-*`, ...), and warns on z/OS-only
+  `EXEC CICS` / `EXEC DLI`.
+* `micro_focus.py` -- `MicroFocusDialect` (`DialectType.MICRO_FOCUS`): supports
+  `SCREEN SECTION`, `COMP-5`/`COMP-X`/`COMP-6`/`BINARY-*`, `$SET` and `>>`
+  directives, IBM middleware compatibility, and Micro Focus intrinsics.
+
+Pinned by `tests/cobol/unit/test_dialects.py`.
 
 ## IBMEnterpriseCobol
 
@@ -29,8 +76,10 @@ Two modules:
   rebuilt from the LE Programming Reference in #529 (see
   [analysis/sql-cics-ims.md](analysis/sql-cics-ims.md)). The analyzers read
   the tables directly (`analysis/xref.py`, `analysis/language_env_analyzer.py`).
-  `lucille.cobol.dialects` exports only `IBMEnterpriseCobol` (also re-exported
-  from `lucille.cobol`).
+  `lucille.cobol.dialects` exports `IBMEnterpriseCobol` alongside the dialect
+  specifications (`CobolDialect`, `DialectDiagnostic`, `get_dialect`,
+  `IBMEnterpriseDialect`, `AnsiCobolDialect`, `GnuCobolDialect`,
+  `MicroFocusDialect`).
 * `le_signatures.py` -- per-operand call signatures for LE callable services
   and intrinsic functions (backs `le-info`; see
   [LE / intrinsic signature catalogue](#le--intrinsic-signature-catalogue-dialectsle_signaturespy)).

@@ -370,6 +370,16 @@ class _IncludeExpander:
         #: Members an INCLUDE was left intact for because it is nested
         #: deeper than max_depth.
         self.too_deep: set[str] = set()
+        #: Cached excluded-record indices per member text to avoid repeated
+        #: source pre-scans when the same member is included multiple times.
+        self._excluded_cache: dict[str, set[int]] = {}
+
+    def _excluded_indices(self, content: str) -> set[int]:
+        cached = self._excluded_cache.get(content)
+        if cached is None:
+            cached = _excluded_record_indices(content)
+            self._excluded_cache[content] = cached
+        return cached
 
     def expand(self, content: str, depth: int, active: frozenset[str]) -> list[_Entry]:
         """Expand the INCLUDEs of *content*; one entry per resulting line.
@@ -378,7 +388,10 @@ class _IncludeExpander:
         themselves, a member's lines to the INCLUDE line that brought them.
         """
         lines = split_source_lines(content, keepends=True)
-        data_indices = _excluded_record_indices(content)
+        upper = content.upper()
+        if "INCLUDE" not in upper and "SET" not in upper:
+            return [(line, LineOrigin(None, i + 1)) for i, line in enumerate(lines)]
+        data_indices = self._excluded_indices(content)
         if depth >= self.max_depth:
             for index, line in enumerate(lines):
                 if index in data_indices:

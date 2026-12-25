@@ -15,7 +15,7 @@ Answers "what connects to what" across a whole checkout (COBOL, copybooks, JCL, 
 | Topic | File | Modules |
 |---|---|---|
 | Discovery, per-language extractors, connection types, resolution, IBM system names, extraction edge cases | [extraction.md](extraction.md) | `discover.py`, `cobol*.py`, `pl1.py`, `asm.py`, `rexx.py`, `defs.py`, `jcl*.py`, `nearest.py`, `datasets.py`, `resolve.py`, `systems.py`, `rules.py`, `traits.py` |
-| Database schema (v12), incremental scans (`EXTRACT_VERSION` = 35), parallel workers, logging/heartbeat, lock, stored results, PostgreSQL backend | [storage-and-incremental.md](storage-and-incremental.md) | `store.py`, `db.py`, `runner.py`, `context.py`, `progress.py`, `cli.py`, `timing.py`, `lock.py`, `results.py` |
+| Database schema (v12), incremental scans (`EXTRACT_VERSION` = 35), parallel workers, logging/heartbeat/trace & leading `/*` JES-card PROC scan (`tests/scan/test_issue_203.py`), lock, stored results, PostgreSQL backend | [storage-and-incremental.md](storage-and-incremental.md) | `store.py`, `db.py`, `runner.py`, `context.py`, `progress.py`, `cli.py`, `timing.py`, `lock.py`, `results.py` |
 | Entry points, call trees, metrics, lint/unused findings, derived `data_relations`, shared `testdata/`, test index (`tests/scan/test_bug_hunt_1223_scan.py`, `tests/scan/test_wave2_scan_fixes.py`) | [flows-metrics-relations.md](flows-metrics-relations.md) | `entry_points.py`, `call_tree.py`, `flows.py`, `map_cli.py`, `measures.py`, `metrics.py`, `mock_results.py`, `summaries.py`, `findings.py`, `reachability.py`, `metrics_cli.py`, `relations.py`, `testdata/` |
 
 ## CLI commands

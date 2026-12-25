@@ -73,6 +73,8 @@ class TestEveryCommandIsCovered:
     def test_read_commands_are_offered_commands(self) -> None:
         assert READ_COMMANDS <= set(COMMANDS)
         assert "scan" not in READ_COMMANDS and "jcl lint" in READ_COMMANDS
+        assert "mock improve" in COMMANDS and "mock improve" not in READ_COMMANDS
+        assert {"cobol chunks", "cobol format", "cobol rename"} <= READ_COMMANDS
 
     def test_each_preferred_tool_exists(self) -> None:
         mock_tools = {n for n in vars(MockyTools) if not n.startswith("_")}
@@ -156,12 +158,21 @@ class TestRunCommand:
         [
             (["scan", "."], "run_write_command"),
             (["mock", "run", "A.cbl"], "run_write_command"),
+            (["mock", "improve", "A.cut"], "run_write_command"),
             # outside the workspace root: refused by both tools
             (["cache", "clear"], "not offered"),
             (["cache", "clear", "--all"], "not offered"),
             (["cobol", "lint", "A.cbl", "--output", "x.json"], "writes a file"),
             (["cobol", "lint", "A.cbl", "--out=x.json"], "writes a file"),
             (["cobol", "lint", "A.cbl", "--write-baseline", "b"], "writes a file"),
+            (["cobol", "lint", "A.cbl", "--fix"], "writes a file"),
+            (["cobol", "format", "A.cbl", "--in-place"], "writes a file"),
+            (["cobol", "format", "A.cbl", "-i"], "writes a file"),
+            (
+                ["cobol", "rename", "A.cbl", "WS-A", "WS-B", "--in-place"],
+                "writes a file",
+            ),
+            (["cobol", "rename", "A.cbl", "WS-A", "WS-B", "-i"], "writes a file"),
             (["jcl", "lint", "J.jcl", "-ox.json"], "writes a file"),
             (["jcl", "lint", "J.jcl", "-o", "x.json"], "writes a file"),
             # argparse abbreviations, however short.
@@ -474,9 +485,36 @@ def test_a_short_cluster_stops_at_an_option_taking_a_value() -> None:
     assert _writes(["-qcout.cpy"], groups, valued) is None
     assert _writes(["-oreport.json"], groups, valued) == "-oreport.json"
     assert _writes(["-qo", "x"], groups, valued) == "-qo"
-    # Without the help: only a leading -o counts.
+    # Without the help: only a leading -o or -i counts.
     assert _writes(["-cbook.cpy"], [], frozenset()) is None
     assert _writes(["-oreport.json"], [], frozenset()) == "-oreport.json"
+    assert _writes(["-i"], [], frozenset()) == "-i"
+
+
+def test_short_i_only_blocks_in_place_not_unrelated_read_flags() -> None:
+    from lucille.workspace.agent.tools.commands import (
+        WRITE_FLAGS,
+        _parse_options,
+        _writes,
+    )
+
+    assert "-i" not in WRITE_FLAGS
+
+    read_help = _parse_options(
+        "options:\n"
+        "  -h, --help            show this help message and exit\n"
+        "  -i, --ignore-case     match case-insensitively\n"
+    )
+    assert _writes(["-i"], read_help) is None
+    assert _writes(["--ignore-case"], read_help) is None
+
+    in_place_help = _parse_options(
+        "options:\n"
+        "  -h, --help            show this help message and exit\n"
+        "  -i, --in-place        rewrite file in place\n"
+    )
+    assert _writes(["-i"], in_place_help) == "-i"
+    assert _writes(["--in-place"], in_place_help) == "--in-place"
 
 
 def test_a_locked_cancel_does_not_stop_an_unlocked_call() -> None:

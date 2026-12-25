@@ -121,16 +121,35 @@ reads every gap. The blind spots the *program* causes are worded once, in
 | `error_caveats(errors)` | a file a multi-file report could not read | `CodebaseGraph`, `CallInterfaceReport` |
 
 `merge_caveats` joins lists without repeating a sentence; `with_caveats(data,
-...)` adds the key to a dict. `tests/cobol/contracts/test_report_caveats.py` pins it:
-every analyzer in `test_analyzer_protocol.py`'s lists has the key, is quiet on
-a clean program (two named exceptions), and carries each gap of a program with
-all three; `test_cli_report_caveats.py` runs every report subcommand and wants
-a top-level `caveats` naming the gaps, including a dropped statement. A new
-analyzer or subcommand fails them until it fits. `IMSSegmentAnalyzer.analyze`
-still returns a plain list; `.report(ast)` returns an `IMSDLIReport` with
-caveats (unresolved function codes and segment names), which `ims-dli` prints.
-`ConstraintReport` (fixture-generator input, not a report) has no key.
-Report origins after copybook expansion: [analysis/lint.md](analysis/lint.md).
+...)` adds the key to a dict. `analysis/caveats.py` also re-exports
+`lucille.core.caveats` (`CAVEAT_ENVELOPE_KEY`, `CAVEAT_KINDS`,
+`StructuredCaveat`, `CaveatEnvelope`, `classify_caveat`,
+`build_caveat_envelope`) and adds `with_caveat_envelope(data)` to attach the
+structured `"caveat_envelope"` (`{complete, count, items}`) alongside
+`data["caveats"]` without changing `data["caveats"]` from `list[str]`.
+`tests/cobol/contracts/test_report_caveats.py` pins the string-list contract
+and `tests/cobol/contracts/test_caveat_envelope.py` pins classification across
+every `CONFORMING` analyzer; `test_cli_report_caveats.py` runs every report
+subcommand and wants a top-level `caveats` naming the gaps, including a dropped
+statement. A new analyzer or subcommand fails them until it fits.
+`IMSSegmentAnalyzer.analyze` still returns a plain list; `.report(ast)` returns
+an `IMSDLIReport` with caveats (unresolved function codes and segment names),
+which `ims-dli` prints. `ConstraintReport` (fixture-generator input, not a
+report) has no key. Report origins after copybook expansion:
+[analysis/lint.md](analysis/lint.md).
+
+**Structure-aware chunking (`analysis/chunks.py`).** `ProgramChunker.chunk(ast,
+source_text, *, source_map=None, source_file=None, include_data=False,
+max_lines=None, context=None) -> ChunksReport` (named `.chunk`, not `.analyze`,
+because it takes expanded source text alongside the AST) emits
+paragraph/section-bounded `CodeChunk` records with deterministic stable IDs
+(`<PROGRAM>::<SECTION>::<LEAF>::<sha8>`, or `#part<N>` when split by
+`max_lines` with `prev_chunk_id` / `next_chunk_id` continuation links),
+`ChunkOrigin` (`file`, `start_line`, `end_line`), `callers`, `callees`,
+`data_items` (`ChunkDataItem`: `name`, `role`, `level`, `pic`, `def_line`),
+optional DATA DIVISION section chunks (`include_data=True`), JSON (`to_dict()`)
+and JSONL (`to_jsonl()`) rendering, and top-level `caveats`. Backed by
+`cli/commands/chunks.py` (`_build_chunks_parser`, `_cmd_chunks`).
 
 ## Which file?
 
@@ -176,7 +195,8 @@ Report origins after copybook expansion: [analysis/lint.md](analysis/lint.md).
 | `redundancy.py` | `RedundancyAnalyzer` (clone groups, paragraph fingerprints) | [metrics](analysis/metrics.md) |
 | `technical_debt.py` | `TechnicalDebtAnalyzer`, `DebtWeights` | [metrics](analysis/metrics.md) |
 | `protocol.py` | `ProgramAnalyzer`, `Report` (the shared analyzer interface) | [analysis](#calling-conventions) |
-| `caveats.py` | `input_caveats`, `flow_caveats`, `call_caveats`, `parse_caveats`, `error_caveats`, `missing_procedure_caveats`, `merge_caveats`, `with_caveats`, `CAVEATS_KEY`, `caveats_text` / `CAVEATS_HEADING` | [analysis](#calling-conventions) |
+| `caveats.py` | `input_caveats`, `flow_caveats`, `call_caveats`, `parse_caveats`, `error_caveats`, `missing_procedure_caveats`, `merge_caveats`, `with_caveats`, `with_caveat_envelope`, `CAVEATS_KEY`, `CAVEAT_ENVELOPE_KEY`, `CAVEAT_KINDS`, `StructuredCaveat`, `CaveatEnvelope`, `classify_caveat`, `build_caveat_envelope`, `caveats_text` / `CAVEATS_HEADING` | [analysis](#calling-conventions) |
+| `chunks.py` | `ProgramChunker`, `CodeChunk`, `ChunksReport` (`to_jsonl(include_caveat_envelope=...)`), `ChunkOrigin`, `ChunkDataItem`; `_unit_end_line` clamps at `END PROGRAM`/contained/following unit headers | [analysis](#calling-conventions) |
 | `context.py` | `ProgramContext` (memoized xref, flow graph, procedure index, value tracker, dead code) | [analysis](#calling-conventions) |
 | `unused_variables.py` | `UnusedVariableAnalyzer`, `collect_declared_items`, `qualified_data_name` | [data-use](analysis/data-use.md) |
 | `_names.py` | `base_data_name`, `strip_subscripts`, `strip_qualification`, `bare_item_name`, `qualified_references`, `callee_names`, `IDENTIFIER_TOKEN_RE`, `strip_translator_arguments`, `is_translator_function` | [data-use](analysis/data-use.md) |

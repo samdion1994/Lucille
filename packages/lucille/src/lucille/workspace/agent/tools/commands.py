@@ -50,8 +50,11 @@ COMMANDS: tuple[str, ...] = (
     "cobol parse",
     "cobol preprocess",
     "cobol tokenize",
+    "cobol format",
     "cobol lint",
+    "cobol rename",
     "cobol deps",
+    "cobol chunks",
     "cobol convert",
     "cobol analyze program-flow",
     "cobol analyze complexity",
@@ -117,6 +120,7 @@ COMMANDS: tuple[str, ...] = (
     "mock journal",
     "mock clean",
     "mock mutate",
+    "mock improve",
     "mock export",
     "mock fixtures",
     "mock setup",
@@ -213,8 +217,11 @@ READ_COMMANDS: frozenset[str] = frozenset(
         "cobol parse",
         "cobol preprocess",
         "cobol tokenize",
+        "cobol format",
         "cobol lint",
+        "cobol rename",
         "cobol deps",
+        "cobol chunks",
         "cobol generate decode",
         "cobol generate schema",
         "mock lint",
@@ -241,6 +248,9 @@ WRITE_FLAGS: tuple[str, ...] = (
     "--summary-file",
     # a cache of pickles under the folder given, inside the root
     "--cache-dir",
+    # in-place source mutators (`lint --fix`, `format -i/--in-place`, `rename -i/--in-place`)
+    "--fix",
+    "--in-place",
 )
 
 #: A long or short option in a ``--help`` options line.
@@ -405,9 +415,9 @@ def _cluster_writes(
 ) -> bool:
     """Whether the short-option cluster *arg* (``-vo``, ``-oreport.json``)
     names an option that writes a file. Without the command's help
-    (*known* false) only a leading ``-o`` counts."""
+    (*known* false) only a leading ``-o`` or ``-i`` counts."""
     if not known:
-        return arg[1] == "o"
+        return arg[1] in ("o", "i")
     for letter in arg[1:]:
         short = f"-{letter}"
         if short in writing:

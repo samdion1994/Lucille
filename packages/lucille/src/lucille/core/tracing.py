@@ -20,6 +20,8 @@ import logging
 import os
 import sys
 
+from lucille.core.lines import split_source_lines
+
 #: Below DEBUG: what a step is on, as it runs.
 TRACE = 5
 logging.addLevelName(TRACE, "TRACE")
@@ -64,7 +66,7 @@ def split(text: str) -> tuple[list[str], str]:
     and the rest, as the command wrote it."""
     logged: list[str] = []
     rest: list[str] = []
-    for line in text.splitlines(keepends=True):
+    for line in split_source_lines(text, keepends=True):
         if line.startswith(PREFIX):
             logged.append(line[len(PREFIX) :].rstrip("\r\n"))
         else:

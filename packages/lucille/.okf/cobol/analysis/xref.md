@@ -137,6 +137,53 @@ inputs/outputs:
 Backs `lu cobol analyze xref` (which appends unexpanded-COPY warnings to
 `caveats`). Tests: `tests/cobol/unit/analysis/xref/`.
 
+## Symbol Rename (`analysis/rename.py`)
+
+`plan_rename(source, ast, old_name, new_name, *, kind="auto", source_map=None, source_file=None, fixed_format=None) -> RenamePlan`
+and `apply_rename(source, plan) -> str` rename a declared symbol across one
+COBOL program unit using `XrefAnalyzer` for namespace/declaration resolution
+and `CobolLexer` for exact 1-based token spans (`RenameEdit`, `RenamePlan` with
+`ok`, `edits`, `errors`, `caveats: list[str]`, `to_dict()`).
+
+* **Namespaces (`RENAME_KINDS`)**: `auto`, `data-item` (covers `data-item` and
+  level-88 `condition-name`), `paragraph`, `section`, and `file` (`SELECT`,
+  `FD`/`SD`, `I-O-CONTROL` clauses such as `SAME AREA`/`APPLY WRITE-ONLY`/
+  `RERUN`/`MULTIPLE FILE`, `UNLOCK`, multi-file `SORT`/`MERGE` `USING`/`GIVING`
+  lists, and I/O statements). `THRU`/`THROUGH` procedure targets are scoped to
+  procedure ranges (`PERFORM` and `SORT`/`MERGE`/`XML` `PROCEDURE`), not
+  `EVALUATE ... WHEN ... THRU ...`, and `SORT`/`MERGE` `USING`/`GIVING` scans
+  stop at any intervening statement verb.
+* **Exclusions & EXEC blocks**: comments, string literals, `IDENTIFICATION
+  DIVISION` (`PROGRAM-ID`), `END PROGRAM`/`END CLASS`/`END METHOD`/`END
+  FUNCTION` names, entire `COPY ... .` / `REPLACE ... .` statements (including
+  `OF` library and `REPLACING ==...==` pseudo-text), and `ASSIGN TO` external
+  names are never edited. Inside `EXEC SQL` only `:host` / `:struct.field`
+  variables are renamed; inside `EXEC CICS`/`DLI`/`IMS` data-item renames are
+  restricted to value-bearing options (never DBD `SEGMENT(...)` or CICS
+  `MAP`/`MAPSET`/`PROGRAM`/`TRANSID`/`FILE`/`DATASET`/`QUEUE` names, nor
+  `DFHRESP`/`DFHVALUE` arguments), while `EXEC CICS HANDLE CONDITION`/`HANDLE
+  AID`/`HANDLE ABEND LABEL(...)` targets are renamed during paragraph rename.
+* **Multi-unit & refusal guards**: restricts edits strictly to the selected
+  unit's own line span (`_unit_line_span`, excluding nested children and
+  sibling stacked units) and refuses `IS GLOBAL` symbols (records,
+  subordinates, level-88s, `FD ... IS GLOBAL`), OO `FACTORY`/`OBJECT` data
+  shared with methods, or symbols declared/referenced outside the selected
+  unit. Also rejects invalid COBOL identifiers (>30 chars, missing letter, bad
+  hyphens), reserved words / figuratives / intrinsics / special registers /
+  `FILLER`, identical names, undeclared symbols, duplicate or cross-namespace
+  ambiguous declarations, collisions with existing declared or undefined
+  symbols, copybook-origin declarations or references (via `source_map`), and
+  fixed-format column-72 overflows (while preserving cols 1-6 and aligning cols
+  73-80).
+* **CLI**: `src/lucille/cobol/cli/commands/rename.py` (`_build_rename_parser`,
+  `_cmd_rename`): `lu cobol rename FILE OLD NEW [--kind ...] [--dry-run]
+  [--in-place|-i] [--format diff|source|json]`, reading raw bytes to preserve
+  encoding/BOM/CRLF/EBCDIC separators, refusing `--in-place` when
+  `lucille.toml` preprocessors transformed the source buffer, and writing
+  atomically via `lucille.core.atomic_write.write_bytes`.
+
+Tests: `tests/cobol/unit/analysis/test_rename.py`.
+
 ## See also
 
 * [../analysis.md](../analysis.md) -- routing page, calling conventions, module map

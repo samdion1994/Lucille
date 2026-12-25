@@ -131,8 +131,19 @@ VERBS: tuple[Verb, ...] = (
         "Normalize fixed format; --expand also expands copybooks",
     ),
     _v("tokenize", "tokenize", "Print the token stream", hidden=True),
+    _v("format", "format", "Format COBOL source from its parsed AST"),
     _v("lint", "lint", "Lint rules, text/JSON/SARIF/GitHub output"),
+    _v(
+        "rename",
+        "rename",
+        "Safely rename a COBOL data item, paragraph, section, or file",
+    ),
     _v("deps", DEPS, "The program's CALL and COPY dependencies"),
+    _v(
+        "chunks",
+        "chunks",
+        "Emit structure-aware paragraph/section chunks with static metadata",
+    ),
     _v(
         "convert",
         "convert",

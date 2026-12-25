@@ -50,10 +50,11 @@ All entry points reach `lucille.cobol.cli.parse.main`: the console script
   `FUNCTION-ID` calls via `unit.user_function_calls()`, `dynamic_calls`,
   active-branch `copybooks` via `extract_copy_statements(active_only=True)`,
   and `parsed`; `--indent` default 2; missing file exits 2).
-* **Command modules** (`cli/commands/`): `source.py`, `data.py`, `analyze.py`,
-  `lint.py`, `lineage.py`, `codebase.py`, `check.py`, `definition_members.py`,
-  `project.py`, `deps.py`. Command modules import from `cli/_common.py`, never
-  from sibling command modules. Adding a single-file analyzer: add an
+* **Command modules** (`cli/commands/`): `source.py`, `format.py`, `data.py`,
+  `analyze.py`, `chunks.py`, `lint.py`, `rename.py`, `lineage.py`,
+  `codebase.py`, `check.py`, `definition_members.py`, `project.py`, `deps.py`.
+  Command modules import from `cli/_common.py`, never from sibling command
+  modules. Adding a single-file analyzer: add an
   `AnalyzerCommand(help=..., examples=..., profiling=...)` to `ANALYZERS` in
   `cli/commands/analyze.py` and `_add_analyzer(subparsers, "name")` in
   `_build_parser()` (using `analyzer=("module", "Class", "method")` for simple
@@ -85,10 +86,12 @@ All entry points reach `lucille.cobol.cli.parse.main`: the console script
     (stderr `error: ...`, exit `lucille.core.exit_codes.USAGE` = 2).
   * Shared flag helpers in `_common.py`: `_add_compact_arg`,
     `_add_source_format_args` (`lucille.core.cli_flags.add_exclusive_option`),
-    `_add_debug_lines_arg`, `_add_dialect_arg`, `_add_error_recovery_arg`,
-    `_add_copybook_args`, `_add_program_arg`, `_add_define_args`,
-    `_add_output_arg` (`lucille.core.cli_flags.add_output_file`, adding
-    `--no-clobber`), `_add_profiling_args`, `_add_record_file_args`,
+    `_add_debug_lines_arg`, `_add_dialect_arg`
+    (`ibm-enterprise`, `ansi-cobol`, `micro-focus`, `gnu-cobol`),
+    `_add_error_recovery_arg`, `_add_copybook_args`, `_add_program_arg`,
+    `_add_define_args`, `_add_output_arg`
+    (`lucille.core.cli_flags.add_output_file`, adding `--no-clobber`),
+    `_add_profiling_args`, `_add_record_file_args`,
     `_add_min_clone_statements_arg`, `_add_direction_args`.
   * `_cache_dir` / `_keeps_results` recognize PostgreSQL URLs
     (`postgresql://` / `postgres://`) via `--cache-dir`, `LUCILLE_DB_URL`, or
@@ -99,8 +102,8 @@ All entry points reach `lucille.cobol.cli.parse.main`: the console script
 | Code | Meaning |
 |---|---|
 | `0` | Ran to completion; findings alone never change it. Analyzer subcommands exit 0 on partial parses too with a stderr warning (`_parse_result_or_fail`). |
-| `1` | A gate tripped: `--fail-on` (`lint`, `call-check`, `widen-check`, `check`; uses `FAIL_ON_CHOICES` / `exit_for`), `jcl --strict`, `defs --strict`, `compare` files differ, or question/impact subcommands matched nothing. |
-| `2` | CLI/tool failure (`_fail()`): unreadable file, `ast is None`, unwritable output, `lucille.toml` error, invalid option, copybook failure, argparse error, `parse` with recovered errors (`_exit_if_partial_parse`), `batch`/`scan`/`lint`/graph/call-check file failures (`_exit_on_graph_errors`), `gen-fixtures --strict` unresolved items. |
+| `1` | A gate tripped: `--fail-on` (`lint`, `call-check`, `widen-check`, `check`; uses `FAIL_ON_CHOICES` / `exit_for`), `diff --expect*` scope violations, `format --check` changes needed, `jcl --strict`, `defs --strict`, `compare` files differ, or question/impact subcommands matched nothing. |
+| `2` | CLI/tool failure (`_fail()`): unreadable file, `ast is None`, unwritable output, `lucille.toml` error, invalid option, copybook failure, argparse error, `parse` with recovered errors (`_exit_if_partial_parse`), `batch`/`scan`/`lint`/graph/call-check file failures (`_exit_on_graph_errors`), `gen-fixtures --strict` unresolved items, `rename` refusal, or `format` parse error. |
 | `141` | stdout closed (128 + SIGPIPE). |
 
 ## Output format
@@ -109,14 +112,25 @@ All entry points reach `lucille.cobol.cli.parse.main`: the console script
 `tests/cobol/contracts/test_cli_output_format.py`):
 
 * `install_format_flags()` gives every subcommand except `NO_FORMAT`
-  (`preprocess`, `mcp`) `--format` and `--json`. Commands with custom formats
-  keep their choices/dest (`args.format` for `program-flow`/`gen-fixtures`,
-  `args.output_format` for others) with `text` appended unless in `NO_TEXT`
-  (`parse`, `batch`, `tokenize`, `expand`, `gen-data`, `decode`,
-  `gen-fixtures`). Defaults: `text` for `TEXT_DEFAULT` (`compare`, `config`,
-  question subcommands), else command's own.
+  (`preprocess`, `format`) `--format`, `--json`, and `--caveat-envelope`.
+  Commands with custom formats keep their choices/dest (`args.format` for
+  `program-flow`/`gen-fixtures`, `args.output_format` for others) with `text`
+  appended unless in `NO_TEXT` (`parse`, `batch`, `tokenize`, `expand`,
+  `gen-data`, `decode`, `gen-fixtures`, `chunks`, `rename`). Defaults: `text`
+  for `TEXT_DEFAULT` (`compare`, `config`, question subcommands), else
+  command's own.
 * `--json` resolves to `--format json` in `resolve_format()` (after
   `lucille.toml` merge); contradicts any non-`json` `--format` (exit 2).
+  `resolve_format()` returns `(error, FormatTokens)` and `cli/parse.py::run`
+  always restores both `GENERIC_TEXT` and `CAVEAT_ENVELOPE` via
+  `reset_format()` in a `try ... finally` block so neither ContextVar leaks
+  across in-process invocations or exits.
+* **`--caveat-envelope`**: opt-in flag (`CAVEAT_ENVELOPE` ContextVar in
+  `_format.py`, read by `_emit_report`, `_with_parse_caveats`, `_json_out`, and
+  `chunks --format jsonl`) that attaches a structured `"caveat_envelope"`
+  object via `with_caveat_envelope()` alongside unchanged `"caveats": list[str]`
+  in JSON/JSONL output (100% backwards-compatible when omitted; skipped for
+  generic text).
 * **Generic text**: `--format text` on commands without `_native_text` arms
   `GENERIC_TEXT`, routing `_json_out` (which uses `lucille.core.output.render`)
   through `_render.render_report_text` (`<cmd> -- <program_id> (<file>)`,
@@ -144,7 +158,7 @@ All entry points reach `lucille.cobol.cli.parse.main`: the console script
   `widen-check`, `scan`, `analyze`, `data-items`, `program-signature`) attach
   theirs directly. Exempt: `gen-fixtures`, SARIF, `gen-data`/`decode` records.
 * Text: Mermaid starts with `%% Program: <name>`; DOT names the digraph;
-  `preprocess` is intentionally unidentified.
+  `preprocess` and `format` are intentionally unidentified.
 
 ## Project config file (`lucille.toml`)
 
@@ -159,7 +173,7 @@ and `resolve` come from `lucille.core.config` (see [../../core/config.md](../../
 | Section | Keys -> `ProjectConfig` field |
 |---|---|
 | top level (`[cobol]`) | `version`, `project`, `data`, `lint`, `limits`, `analyzer` (unknown keys error) |
-| `[cobol.project]` | `copybook_path`, `callee_path`, `proc_path` (lists resolved against config dir via `_path_list` with `expanduser`/`expandvars`), `source_format`, `debug_lines`, `dialect`, `error_recovery`, `seed`, `extensions`, `define` (`SYMBOL=VALUE`), `abend_programs` |
+| `[cobol.project]` | `copybook_path`, `callee_path`, `proc_path` (lists resolved against config dir via `_path_list` with `expanduser`/`expandvars`), `source_format`, `debug_lines`, `dialect` (`ibm-enterprise`, `ansi-cobol`, `micro-focus`, `gnu-cobol`), `error_recovery`, `seed`, `extensions`, `define` (`SYMBOL=VALUE`), `abend_programs` |
 | `[cobol.data]` -> `DataDefaults` | `charset`, `endian`, `record_format`, `record_separator`, `rows` |
 | `[cobol.lint]` -> `LintDefaults` | `rules`, `min_severity`, `fail_on`, `disable`, `severity`, `exclude`, `baseline`, `scope` |
 | `[cobol.limits]` -> `LimitDefaults` | `timeout_seconds`, `max_file_bytes` (also fills `lu mcp` limits) |
@@ -188,6 +202,8 @@ and `resolve` come from `lucille.core.config` (see [../../core/config.md](../../
 
 ## Shared flags
 
+* **`--dialect`**: `ibm-enterprise` (default), `ansi-cobol`, `micro-focus`, or
+  `gnu-cobol` (`_DIALECT_MAP` in `_common.py`, backed by `lucille.cobol.dialects`).
 * **`--error-recovery`**: default `collect-all` (`_add_error_recovery_arg` /
   `_get_error_recovery`).
 * **`--copybook-path` / `--define`**: `_do_parse()` uses

@@ -496,6 +496,7 @@ def _substitute_symbols_bounded(
     warnings: list[str] | None = None,
     collapse_double_amp: bool = True,
     keep_undefined: Callable[[str], bool] | None = None,
+    _resolving: frozenset[str] = frozenset(),
 ) -> str:
     """:func:`substitute_symbols` that raises :class:`_SymbolOverflow` on overflow."""
     return _SYMBOL_SUB_PATTERN.sub(
@@ -507,6 +508,7 @@ def _substitute_symbols_bounded(
             warnings=warnings,
             collapse_double_amp=collapse_double_amp,
             keep_undefined=keep_undefined,
+            _resolving=_resolving,
         ),
         text,
     )

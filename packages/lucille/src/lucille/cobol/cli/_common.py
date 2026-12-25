@@ -23,7 +23,12 @@ from ..models.program import CobolProgram
 from ..parser import parse_cobol
 from ..plugins.options import DialectType, ErrorRecoveryMode
 
-_DIALECT_MAP = {"ibm-enterprise": DialectType.IBM_ENTERPRISE}
+_DIALECT_MAP = {
+    "ibm-enterprise": DialectType.IBM_ENTERPRISE,
+    "ansi-cobol": DialectType.ANSI_COBOL,
+    "micro-focus": DialectType.MICRO_FOCUS,
+    "gnu-cobol": DialectType.GNU_COBOL,
+}
 
 
 # -- Shared argument helpers --------------------------------------------------
@@ -32,7 +37,7 @@ _DIALECT_MAP = {"ibm-enterprise": DialectType.IBM_ENTERPRISE}
 def _add_dialect_arg(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--dialect",
-        choices=["ibm-enterprise"],
+        choices=list(_DIALECT_MAP),
         default="ibm-enterprise",
         help="COBOL dialect (default: ibm-enterprise)",
     )
@@ -382,7 +387,7 @@ def _json_out(data: Any, compact: bool, output_path: str | None = None) -> None:
     no text renderer of its own, as text in the shared layout
     (:mod:`lucille.cobol.cli._format`, :func:`~lucille.cobol.cli._render.render_report_text`).
     """
-    from ._format import GENERIC_TEXT
+    from ._format import CAVEAT_ENVELOPE, GENERIC_TEXT
 
     command = GENERIC_TEXT.get()
     if command is not None:
@@ -390,6 +395,15 @@ def _json_out(data: Any, compact: bool, output_path: str | None = None) -> None:
 
         _text_out(render_report_text(command, data), output_path)
         return
+    if CAVEAT_ENVELOPE.get() and isinstance(data, dict):
+        from ..analysis.caveats import (
+            CAVEAT_ENVELOPE_KEY,
+            CAVEATS_KEY,
+            with_caveat_envelope,
+        )
+
+        if CAVEATS_KEY in data and CAVEAT_ENVELOPE_KEY not in data:
+            data = with_caveat_envelope(dict(data))
     # core's emit() would create missing parent directories and let an
     # OSError escape; here an unwritable -o stays a clean usage error.
     text = render(data, Format.JSON, indent=0 if compact else 2)
@@ -444,14 +458,22 @@ def _emit_report(
     # With --copybook-path every location counts lines of the expanded
     # text; stamp each with the file and line it really came from, the way
     # lint does. Additive: nothing is added without an expansion map.
-    from ..analysis.caveats import CAVEATS_KEY, input_caveats, with_caveats
+    from ..analysis.caveats import (
+        CAVEATS_KEY,
+        input_caveats,
+        with_caveat_envelope,
+        with_caveats,
+    )
     from ..analysis.lint import stamp_report_origins
+    from ._format import GENERIC_TEXT
 
     data = stamp_report_origins(data, getattr(args, "_expansion_source_map", None))
     data = dict(data)
     if CAVEATS_KEY not in data:
         data[CAVEATS_KEY] = input_caveats(ast)
     data = with_caveats(data, getattr(args, "_parse_caveats", None))
+    if getattr(args, "caveat_envelope", False) and GENERIC_TEXT.get() is None:
+        data = with_caveat_envelope(data)
     output = {**_identification(args, ast), **data}
     if prof is not None:
         output["profiling"] = prof.to_dict()
@@ -464,9 +486,13 @@ def _with_parse_caveats(
     """*data* (copied) with what the parse of ``args.file`` lost added to its
     ``caveats``, for a command that prints a report without
     :func:`_emit_report`."""
-    from ..analysis.caveats import with_caveats
+    from ..analysis.caveats import with_caveat_envelope, with_caveats
+    from ._format import GENERIC_TEXT
 
-    return with_caveats(dict(data), getattr(args, "_parse_caveats", None))
+    out = with_caveats(dict(data), getattr(args, "_parse_caveats", None))
+    if getattr(args, "caveat_envelope", False) and GENERIC_TEXT.get() is None:
+        with_caveat_envelope(out)
+    return out
 
 
 def _document_caveats(result: Any) -> list[str]:

@@ -194,6 +194,7 @@ class Heartbeat:
         if logger.isEnabledFor(TRACE):
             for line in _stacks(threading.get_ident()):
                 logger.log(TRACE, "%s", line)
+        flush()
 
     def stop(self) -> None:
         self._stopped.set()
@@ -203,6 +204,22 @@ class Heartbeat:
             _activity.watched -= 1
             if not _activity.watched:
                 _activity.items.clear()
+
+
+def flush() -> None:
+    """Flush every log handler on ``lucille`` / ``lucille.scan`` so buffered
+    records reach stderr or ``--log-file`` before a slow call or ``fork()``."""
+    seen: set[int] = set()
+    for name in ("lucille", "lucille.scan"):
+        for handler in logging.getLogger(name).handlers:
+            hid = id(handler)
+            if hid in seen:
+                continue
+            seen.add(hid)
+            try:
+                handler.flush()
+            except (OSError, ValueError):
+                pass  # a closed/broken sink must never stop a scan
 
 
 @contextmanager
@@ -271,14 +288,16 @@ def log_preprocessors(stats: Mapping[Path, ModuleStats]) -> None:
     were answered without a call. Worker processes keep their own counts,
     which are not in it: ``--jobs 1`` extracts here."""
     for module, held in sorted(stats.items()):
+        extra = f", {held.timeouts} timed out" if held.timeouts else ""
         logger.info(
-            "preprocessor %s: %d calls, %.2fs, slowest %.3fs (%s), %d reads reused",
+            "preprocessor %s: %d calls, %.2fs, slowest %.3fs (%s), %d reads reused%s",
             module,
             held.calls,
             held.seconds,
             held.slowest,
             held.slowest_path or "-",
             held.reused,
+            extra,
         )
 
 

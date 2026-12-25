@@ -427,6 +427,7 @@ def _cmd_ims_dli(args: argparse.Namespace) -> None:
     report = IMSSegmentAnalyzer(_declared_wrappers(args)).report(ast)
     output = report.to_dict()
 
+    psb_report = None
     psb_path = getattr(args, "psb", None)
     if psb_path:
         # The PSB says which database each PCB is a view of and what the
@@ -444,16 +445,38 @@ def _cmd_ims_dli(args: argparse.Namespace) -> None:
         # What the PSB check could not settle is a gap in this report too.
         output["caveats"] = merge_caveats(output["caveats"], psb_report.caveats)
 
+    dbd_paths = getattr(args, "dbd", None) or []
+    if dbd_paths:
+        from ...analysis.caveats import merge_caveats
+        from ...analysis.ims_dbd_check import check_against_dbds
+        from .definition_members import _load_dbds
+
+        dbds = _load_dbds(dbd_paths)
+        dbd_report = check_against_dbds(
+            ast, dbds, psb_report=psb_report, calls=report.calls
+        )
+        output["dbd"] = {"files": list(dbd_paths), **dbd_report.to_dict()}
+        output["caveats"] = merge_caveats(output["caveats"], dbd_report.caveats)
+
     _emit_report(output, args, ast=ast)
 
 
-def _add_psb_arg(p: argparse.ArgumentParser) -> None:
+def _add_ims_dli_args(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--psb",
         metavar="FILE",
         help="The program's PSBGEN member: map each PCB parameter to its PCB "
         "(database, PROCOPT, sensitive segments) and report calls the PSB does "
         "not allow (a segment with no SENSEG, a function the PROCOPT lacks)",
+    )
+    p.add_argument(
+        "--dbd",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="IMS DBDGEN member(s) to validate DL/I segments, multi-SSA "
+        "hierarchy paths, and qualified SSA search fields and comparison "
+        "values against (repeatable)",
     )
 
 
@@ -967,8 +990,9 @@ ANALYZERS: dict[str, AnalyzerCommand] = {
         help="Extract IMS DLI segment references from CBLTDLI/AIBTDLI/CEETDLI calls",
         handler=_cmd_ims_dli,
         examples="  lu cobol analyze ims-dli program.cbl\n"
-        "  lu cobol analyze ims-dli program.cbl --psb PROGPSB.psb",
-        extra_args=_add_psb_arg,
+        "  lu cobol analyze ims-dli program.cbl --psb PROGPSB.psb\n"
+        "  lu cobol analyze ims-dli program.cbl --psb PROGPSB.psb --dbd CUSTDBD.dbd",
+        extra_args=_add_ims_dli_args,
     ),
     "dclgen-check": AnalyzerCommand(
         help="Cross-check EXEC SQL host variables against the DCLGEN DECLARE TABLE "

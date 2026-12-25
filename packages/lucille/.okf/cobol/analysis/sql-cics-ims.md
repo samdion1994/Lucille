@@ -1,9 +1,9 @@
 ---
 type: Module
 title: SQL, CICS and IMS Analyzers
-description: Analyzers for embedded DB2 SQL, CICS and IMS DL/I surfaces -- HostVariableResolver, DclgenChecker, SqlCicsAnalyzer (sql_cics_lint.py), IMSSegmentAnalyzer and ims_psb_check.
-tags: [analysis, sql, dclgen, host-variables, cics, ims, dli, psb]
-timestamp: 2026-12-19T00:00:00Z
+description: Analyzers for embedded DB2 SQL, CICS and IMS DL/I surfaces -- HostVariableResolver, DclgenChecker, SqlCicsAnalyzer (sql_cics_lint.py), IMSSegmentAnalyzer, ims_psb_check and ims_dbd_check.
+tags: [analysis, sql, dclgen, host-variables, cics, ims, dli, psb, dbd]
+timestamp: 2026-12-25T00:00:00Z
 ---
 
 # SQL, CICS and IMS Analyzers
@@ -11,12 +11,14 @@ timestamp: 2026-12-19T00:00:00Z
 Checks on the non-COBOL EXEC and DL/I surfaces the compiler does not see:
 embedded DB2 SQL (host-variable resolution, DCLGEN type agreement, unchecked
 SQLCODE, dynamic-SQL injection), CICS commands (missing RESP handling) and
-IMS DL/I calls (segment names and PSB sensitivity/PROCOPT checks). Entry
-points: `HostVariableResolver().resolve(ast)`, `DclgenChecker().check(ast)`,
+IMS DL/I calls (segment names, PSB sensitivity/PROCOPT checks, and DBD
+segment/hierarchy/SSA field validation). Entry points:
+`HostVariableResolver().resolve(ast)`, `DclgenChecker().check(ast)`,
 `SqlCicsAnalyzer().analyze(ast)`, `IMSSegmentAnalyzer().analyze(ast)` /
-`.report(ast)`, and `check_against_psb(ast, psb)`. Language Environment
-services and intrinsic functions live in [language-env.md](language-env.md);
-EXEC node models live in [../dialects.md](../dialects.md).
+`.report(ast)`, `check_against_psb(ast, psb)`, and
+`check_against_dbds(ast, dbds)`. Language Environment services and intrinsic
+functions live in [language-env.md](language-env.md); EXEC node models live
+in [../dialects.md](../dialects.md).
 
 ## Contents
 
@@ -25,6 +27,7 @@ EXEC node models live in [../dialects.md](../dialects.md).
 * [SqlCicsAnalyzer](#sqlcicsanalyzer)
 * [IMSSegmentAnalyzer](#imssegmentanalyzer)
 * [DL/I calls against the PSB](#dli-calls-against-the-psb)
+* [DL/I calls and qualified SSAs against DBDs](#dli-calls-and-qualified-ssas-against-dbds)
 * [Caveats](#caveats)
 * [See also](#see-also)
 
@@ -267,6 +270,61 @@ I/O PCB). AIBTDLI, non-parameter PCB operands, and unresolved function codes /
 SSAs produce caveats. `cli/commands/definitions.py`'s `_load_psb` picks the
 only PSB in the member, else the one whose `PSBNAME` matches `PROGRAM-ID`.
 Tests: `tests/cobol/unit/analysis/test_ims_psb_check.py`.
+
+## DL/I calls and qualified SSAs against DBDs
+
+```python
+from lucille.cobol.analysis.ims_dbd_check import (
+    DbdCheckReport,
+    DbdFinding,
+    SsaQualification,
+    check_against_dbds,
+)
+report = check_against_dbds(ast, parse_dbd(text).databases, psb_report=psb_report, calls=calls)
+# report.dbds, .qualifications: list[SsaQualification], .findings: list[DbdFinding],
+# .caveats: list[str], .to_dict()
+```
+
+Backs `ims-dli --dbd FILE` (repeatable; attaches `output["dbd"]` and merges
+`report.caveats` into `output["caveats"]`; loaded by
+`cli/commands/definition_members.py:_load_dbds` via
+`lucille.defs.api.parse_dbd`). Extracts qualified SSA clauses from both COBOL
+SSA data items beyond the 8-byte segment name (group leaves skipping
+`REDEFINES`, elementary `VALUE`/single `MOVE`, optional `*` command codes,
+compound `&`/`*`/`+`/`|` clauses) and `EXEC DLI ... SEGMENT(...) WHERE(...)`
+(with optional `FIELDLENGTH(...)`), and reports:
+
+* `unknown-segment`: SSA names a segment not defined in the resolved DBD
+  (status `AC`).
+* `invalid-hierarchy`: multi-SSA call places a segment after a segment that is
+  not its ancestor in `ImsDatabase.path(...)` (status `AC`).
+* `unknown-field`: qualified SSA / `WHERE` names a search field that is neither
+  an `ImsSegment.find_field(...)` `FIELD` nor an `xdfields` `XDFLD` (status
+  `AK`). Each resolved `SsaQualification` records `is_key_field` (`field.sequence`)
+  and `is_xdfield`.
+* `value-length-mismatch`: statically known byte width (COBOL item
+  `calculate_size()`, static literal, or `FIELDLENGTH`) disagrees with
+  `ImsField.bytes` (or XDFLD `SRCH` field total bytes).
+* `value-type-mismatch`: comparison value representation (`packed` COMP-3,
+  `zoned` DISPLAY numeric, `binary` COMP/BINARY, `alphanumeric`, `literal`)
+  disagrees with `ImsField.type` (`P`, `Z`, `H`/`F`, `C`/`X`; omitted `TYPE=`
+  is not flagged).
+
+**DBD selection and caveats.** When `psb_report` maps a call's PCB to a DB
+`DBDNAME`, that exact DBD is used (and a `DBDNAME` missing from `--dbd` emits a
+caveat). When `psb_report` is supplied but a call's PCB could not be mapped,
+`_resolve_call_dbd` does not blindly fall back to `dbd_list[0]`: it uses the
+PSB's sole DB DBD only when `io_pcb_passed` is known and the PSB references a
+single DB DBD, otherwise emitting a caveat. Without `--psb`, a single supplied
+DBD is used; with multiple DBDs, a call is checked only when its resolved
+segments identify one DBD uniquely, emitting a caveat when multiple DBDs match.
+SSA parsing preserves multi-chunk leaf values before a chunk containing `)`,
+requires word boundaries on 2-letter ops (`EQ`/`NE`/`GT`/`GE`/`LT`/`LE`) in
+relaxed clauses, and splits `EXEC DLI WHERE(...)` quote-aware while preserving
+unary `+` numeric literals. Dynamic SSA tails, unresolved segment names,
+multi-candidate `A/B` segments, duplicate DBD names, and undeclared `EXEC DLI
+WHERE` operands are reported in `caveats` rather than guessed. Tests:
+`tests/cobol/unit/analysis/test_ims_dbd_check.py`.
 
 ## Caveats
 

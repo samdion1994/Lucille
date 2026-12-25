@@ -169,7 +169,7 @@ FACTORY and OBJECT scopes separate; `_whole_group_references` and
   computes copybook-declared names from `ParseResult.expansion_source_map`
   (used by `lint` and `scan`; `unused-variables`/`redundancy` CLIs diff an
   unexpanded parse in `cli/commands/analyze.py`, which also hosts
-  `dclgen-check --ddl`, `ims-dli --psb` + `_declared_wrappers`, and
+  `dclgen-check --ddl`, `ims-dli --psb`/`--dbd` + `_declared_wrappers`, and
   `business-rules`/`le-info` caveats, [../cli.md](../cli.md#output-format)).
   `include_copybook_variables=False` filters them into `skipped_copybook_count`
   (no-op when `copybook_item_names` is None).

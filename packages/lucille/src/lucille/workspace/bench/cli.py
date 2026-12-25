@@ -22,6 +22,9 @@ def _positive(value: str) -> int:
     return number
 
 
+_EVAL_SUBCOMMANDS: frozenset[str] = frozenset({"generate", "score", "-h", "--help"})
+
+
 def _parser(prog: str) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=prog,
@@ -29,6 +32,11 @@ def _parser(prog: str) -> argparse.ArgumentParser:
             "Run a read-only, offline self-benchmark on a mainframe repository: "
             "measure cold and incremental scan speed, memory footprint, query "
             "latency, parse health by language, and reference resolution."
+        ),
+        epilog=(
+            f"Subcommands: '{prog} eval {{generate,score}}' generates or scores "
+            f"an offline COBOL comprehension eval corpus (run '{prog} eval --help' "
+            "for details). Pass './eval' to benchmark a local directory named 'eval'."
         ),
     )
     parser.add_argument("repo", help="the repository (a directory) to benchmark")
@@ -87,6 +95,14 @@ def _parser(prog: str) -> argparse.ArgumentParser:
     return parser
 
 
+def _is_eval_invocation(raw_argv: list[str]) -> bool:
+    if raw_argv[:1] != ["eval"]:
+        return False
+    if len(raw_argv) > 1 and raw_argv[1] in _EVAL_SUBCOMMANDS:
+        return True
+    return not Path("eval").is_dir()
+
+
 def _write_output(text: str, out_file: str | None) -> None:
     if out_file is None:
         sys.stdout.write(text)
@@ -98,8 +114,13 @@ def _write_output(text: str, out_file: str | None) -> None:
 
 def main(argv: list[str] | None = None, prog: str = "lu bench") -> int:
     """Run ``lu bench``; 0 when complete, 2 on usage or I/O errors."""
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if _is_eval_invocation(raw_argv):
+        from lucille.workspace.bench.eval_cli import main as eval_main
+
+        return eval_main(raw_argv[1:], prog=f"{prog} eval")
     try:
-        args = _parser(prog).parse_args(argv)
+        args = _parser(prog).parse_args(raw_argv)
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 2
 

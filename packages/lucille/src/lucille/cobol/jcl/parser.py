@@ -686,6 +686,53 @@ class _JobConverter:
 _SYMBOL = re.compile(r"(?<!&)&([A-Z@#$][A-Z0-9@#$]{0,7})", re.IGNORECASE)
 
 
+def _record_seen_dataset(
+    seen: dict[str, str],
+    step_dds_seen: set[str],
+    step_key: str,
+    dd: DDStatement,
+) -> None:
+    """Record *dd*'s resolved dataset in *seen* if it is the first for its name."""
+    if not step_key or not dd.name:
+        return
+    owner = f"{step_key}.{dd.procstep.upper()}" if dd.procstep else step_key
+    dd_key = f"{owner}.{dd.name.upper()}"
+    if dd_key in step_dds_seen:
+        return
+    step_dds_seen.add(dd_key)
+    dataset = dd.dataset
+    if dataset is not None and not dataset.startswith("*."):
+        seen[dd_key] = dataset
+
+
+def _resolve_backward_refs_in_steps(steps: Iterable[JobStep]) -> None:
+    """Resolve ``DSN=*.step.dd`` (and ``*.dd``) backward references in place.
+
+    Walks *steps* in execution order using
+    :func:`lucille.jcl.api.resolve_dataset_reference`. A reference whose target
+    DD exists is replaced by that DD's dataset; an unresolvable reference stays
+    as coded so :func:`_diagnose` records it in ``unresolved``.
+    """
+    from lucille.jcl.api import resolve_dataset_reference
+
+    seen: dict[str, str] = {}
+    for step in steps:
+        step_key = step.name.upper()
+        step_dds_seen: set[str] = set()
+        for top in step.dd_statements:
+            for dd in top.flatten():
+                if dd.dataset is not None and dd.dataset.startswith("*."):
+                    dd_step = (
+                        f"{step.name}.{dd.procstep}"
+                        if dd.procstep and step.name
+                        else step.name
+                    )
+                    resolved = resolve_dataset_reference(dd.dataset, dd_step, seen)
+                    if resolved is not None:
+                        dd.dataset = resolved
+                _record_seen_dataset(seen, step_dds_seen, step_key, dd)
+
+
 def _diagnose(job: JclJob, unresolved: list[str]) -> None:
     """Report what ``lucille.jcl`` read but could not resolve, rather than let
     an unresolved name pass for a real one."""
@@ -862,10 +909,12 @@ class JclParser:
                         "message": "JOB statement has no job name",
                     }
                 )
+            _resolve_backward_refs_in_steps(converted.steps)
             _diagnose(converted, unresolved)
             if has_job_card or converted.steps:
                 jobs.append(converted)
             for name, steps in converter.procedures().items():
+                _resolve_backward_refs_in_steps(steps)
                 procedures.setdefault(name, steps)
             symbols.update(job.set_statements)
             templates += sorted(set(converter.template_names) - set(templates))

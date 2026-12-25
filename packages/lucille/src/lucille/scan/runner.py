@@ -197,6 +197,42 @@ def _quiet(_phase: str, _done: int, _total: int) -> None:
     """The default progress callback: report nothing."""
 
 
+def _prepare_jcl(
+    ctx: _Context,
+    source: Source,
+    data: bytes,
+    labels: dict[str, dict[str, str]],
+) -> None:
+    """Decode/preprocess, classify, and index one JCL source during ``_prepare``."""
+    inputs = ctx.inputs
+    tracing = logger.isEnabledFor(TRACE)
+    started = time.perf_counter()
+    if tracing:
+        logger.log(TRACE, "reading %s", source.rel)
+        timing.flush()
+    with timing.working(f"reading {source.rel}"):
+        text = _decode_noted(ctx, source.rel, data, source.path)
+        kind = jcl.classify(text)
+        inputs.jcl_kind[source.rel] = kind
+        # a member of only steps reads as a PROC with no PROC statement
+        if kind in ("member", "proc"):
+            inputs.includes.setdefault(_stem(source), {})[source.rel] = text
+        if kind == "proc":
+            member, _ = jcl.proc_member_text(text, _stem(source))
+            inputs.procs.setdefault(_stem(source), {})[source.rel] = member
+            label = jcl.proc_name(text, _stem(source))
+            if label != _stem(source):
+                labels.setdefault(label, {})[source.rel] = member
+    if tracing:
+        logger.log(
+            TRACE,
+            "read %s: kind=%s (%.4fs)",
+            source.rel,
+            kind,
+            time.perf_counter() - started,
+        )
+
+
 def _prepare(
     sources: list[Source],
     progress: ProgressFn = _quiet,
@@ -249,21 +285,8 @@ def _prepare(
         ctx.sha[s.rel] = hashlib.sha256(data).hexdigest()
         ctx.size[s.rel] = len(data)
         _note_preprocessors(ctx, s.rel, s.path)
-        if s.language != "jcl":
-            continue
-        logger.log(TRACE, "reading %s", s.rel)
-        with timing.working(f"reading {s.rel}"):
-            text = _decode_noted(ctx, s.rel, data, s.path)
-        inputs.jcl_kind[s.rel] = kind = jcl.classify(text)
-        # a member of only steps reads as a PROC with no PROC statement
-        if kind in ("member", "proc"):
-            inputs.includes.setdefault(_stem(s), {})[s.rel] = text
-        if kind == "proc":
-            member, _ = jcl.proc_member_text(text, _stem(s))
-            inputs.procs.setdefault(_stem(s), {})[s.rel] = member
-            label = jcl.proc_name(text, _stem(s))
-            if label != _stem(s):
-                labels.setdefault(label, {})[s.rel] = member
+        if s.language == "jcl":
+            _prepare_jcl(ctx, s, data, labels)
     # A procedure library finds a PROC by member name; a PROC statement label
     # (often copied from another member) answers only where no member has
     # that name.
@@ -330,15 +353,20 @@ def _control_members(root: str | None) -> dict[str, dict[str, str]]:
         return found
     base = Path(root)
     home = _safe_resolve(base)
+    tracing = logger.isEnabledFor(TRACE)
     for directory, dirs, files in os.walk(base):
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
         for entry in sorted(files):
             path = Path(directory, entry)
             if not jcl_api.is_control_member(path) or not _inside(path, home):
                 continue
-            text = jcl_api.read_member(path)
+            rel = path.relative_to(base).as_posix()
+            if tracing:
+                logger.log(TRACE, "reading control member %s", rel)
+                timing.flush()
+            with timing.working(f"reading control member {rel}"):
+                text = jcl_api.read_member(path)
             if text is not None:
-                rel = path.relative_to(base).as_posix()
                 found.setdefault(path.stem.upper(), {})[rel] = text
     return found
 
@@ -631,6 +659,19 @@ def scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
     return record
 
 
+def _dispatch_extract(
+    record: ScannedFile, source: Source, text: str, inputs: _Inputs, stem: str
+) -> None:
+    if source.language == "cobol":
+        _extract_cobol(record, source, text, inputs)
+    elif source.language == "jcl":
+        _extract_jcl(record, source, text, inputs)
+    elif source.language == "rexx":
+        record.connections = rexx.extract_exec(text, source.rel, stem).connections
+    else:
+        _extract_other(record, source, text, inputs)
+
+
 def _scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
     stem = _stem(source)
     record = ScannedFile(
@@ -641,21 +682,40 @@ def _scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
         record.parse_status = FAILED
         record.error = too_big[:1000]
         return record
+    tracing = logger.isEnabledFor(TRACE)
+    t0 = time.perf_counter()
     try:
+        if tracing:
+            logger.log(TRACE, "preprocessing %s (%s)", source.rel, source.language)
+            timing.flush()
         data = source.path.read_bytes()
         record.sha256 = hashlib.sha256(data).hexdigest()
         record.mtime = source.path.stat().st_mtime
         text = decode(data, source.path)
-        if source.language == "cobol":
-            _extract_cobol(record, source, text, inputs)
-        elif source.language == "jcl":
-            _extract_jcl(record, source, text, inputs)
-        elif source.language == "rexx":
-            record.connections = rexx.extract_exec(text, source.rel, stem).connections
-        else:
-            _extract_other(record, source, text, inputs)
+        t_prep = time.perf_counter()
+        if tracing:
+            logger.log(
+                TRACE,
+                "parsing %s (%s, read+preprocess %.4fs)",
+                source.rel,
+                source.language,
+                t_prep - t0,
+            )
+            timing.flush()
+        _dispatch_extract(record, source, text, inputs, stem)
         sizes = measures.text_measures(text, len(data), source.language)
         record.measures = {**sizes, **record.measures}
+        if tracing:
+            t_done = time.perf_counter()
+            logger.log(
+                TRACE,
+                "extracted %s (%s, %s, extract %.4fs, total %.4fs)",
+                source.rel,
+                source.language,
+                record.parse_status,
+                t_done - t_prep,
+                t_done - t0,
+            )
     except Exception as exc:  # one bad file must not stop a scan
         record.parse_status = FAILED
         record.error = f"{type(exc).__name__}: {exc}"[:1000]
@@ -760,6 +820,22 @@ def _failed(source: Source, reason: str) -> ScannedFile:
     return record
 
 
+def _log_worker_done(source: Source, record: ScannedFile) -> None:
+    if record.seconds < 0:
+        logger.warning(
+            "worker failed on %s (%s): %s", source.rel, source.language, record.error
+        )
+    elif logger.isEnabledFor(TRACE):
+        logger.log(
+            TRACE,
+            "finished %s (%s, %s, %.4fs)",
+            source.rel,
+            source.language,
+            record.parse_status,
+            record.seconds,
+        )
+
+
 def _extract(
     sources: list[Source],
     ctx: _Context,
@@ -777,6 +853,8 @@ def _extract(
     order they finish."""
     if not _worth_workers(sources, ctx, jobs):
         return _extract_here(sources, ctx, tick)
+    timing.flush()
+    preprocessors.stop_idle_runners()
     order = sorted(range(len(sources)), key=lambda i: -ctx.size.get(sources[i].rel, 0))
     results: list[ScannedFile | None] = [None] * len(sources)
     finished = iter_isolated(
@@ -809,7 +887,9 @@ def _extract(
                 for i, done in zip(missing, rest, strict=True):
                     results[i] = done
                 break
-            timing.end(_extracting(sources[order[index]]))
+            src = sources[order[index]]
+            timing.end(_extracting(src))
+            _log_worker_done(src, record)
             results[order[index]] = record
             tick()
     finally:
@@ -825,7 +905,9 @@ def _extracting(source: Source) -> str:
 def _handed_out(source: Source) -> None:
     """*source* went to a worker: the heartbeat names it from now on."""
     timing.begin(_extracting(source))
-    logger.log(TRACE, "extracting %s (%s) in a worker", source.rel, source.language)
+    if logger.isEnabledFor(TRACE):
+        logger.log(TRACE, "extracting %s (%s) in a worker", source.rel, source.language)
+        timing.flush()
 
 
 def _extract_left(
@@ -858,9 +940,12 @@ def _extract_here(
     from lucille.cobol.api import cached_copybook_lookups, copybook_lookups_paused
 
     out = []
+    tracing = logger.isEnabledFor(TRACE)
     with cached_copybook_lookups():  # as a worker keeps them (_init_worker)
         for source in sources:
-            logger.log(TRACE, "extracting %s (%s)", source.rel, source.language)
+            if tracing:
+                logger.log(TRACE, "extracting %s (%s)", source.rel, source.language)
+                timing.flush()
             with timing.working(_extracting(source)):
                 out.append(scan_file(source, ctx.inputs))
             # the caller's progress callback: what it parses reads the disk
@@ -992,6 +1077,22 @@ def _cobol_config_error(root: Path) -> str | None:
     return None
 
 
+def _read_configured_proc(ctx: _Context, path: Path, name: str) -> None:
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return
+    label = str(_safe_resolve(path))
+    _note_preprocessors(ctx, label, path)
+    if logger.isEnabledFor(TRACE):
+        logger.log(TRACE, "reading configured PROC %s", path.name)
+        timing.flush()
+    with timing.working(f"reading PROC {path.name}"):
+        member, _ = jcl.proc_member_text(_decode_noted(ctx, label, data, path), name)
+    ctx.inputs.procs[name] = {label: member}
+    ctx.sha[label] = hashlib.sha256(data).hexdigest()
+
+
 def _add_configured_procs(ctx: _Context, root: Path) -> None:
     """The PROC members of the config's ``proc_path`` folders (a PROC
     library kept outside the checkout): a job's ``EXEC MYPROC`` expands
@@ -1023,17 +1124,7 @@ def _add_configured_procs(ctx: _Context, root: Path) -> None:
                 continue  # PAYPROC.bak is no member of the library
             if not path.is_file() or name in ctx.inputs.procs:
                 continue
-            try:
-                data = path.read_bytes()
-            except OSError:
-                continue
-            label = str(_safe_resolve(path))
-            _note_preprocessors(ctx, label, path)
-            member, _ = jcl.proc_member_text(
-                _decode_noted(ctx, label, data, path), name
-            )
-            ctx.inputs.procs[name] = {label: member}
-            ctx.sha[label] = hashlib.sha256(data).hexdigest()
+            _read_configured_proc(ctx, path, name)
 
 
 #: The files of a PROC library that are members: those the JCL loader
@@ -1501,6 +1592,25 @@ def _resolve_all(files: list[ScannedFile], ctx: _Context, root: Path) -> None:
     datasets.resolve_datasets(files)
 
 
+def _log_active_preprocessors(root: Path) -> None:
+    if not logger.isEnabledFor(TRACE):
+        return
+    probe = root / "_"
+    modules = preprocessors.modules_for(probe)
+    if not modules:
+        return
+    timeout = preprocessors.timeout_for(probe)
+    limit = "none" if timeout is None else f"{timeout:g}s"
+    logger.log(
+        TRACE,
+        "active preprocessors (%d, timeout %s): %s",
+        len(modules),
+        limit,
+        ", ".join(str(m) for m in modules),
+    )
+    timing.flush()
+
+
 def _scan_repository(
     repo: str | Path,
     db: Path | str,
@@ -1530,6 +1640,7 @@ def _scan_repository(
             program_suffixes=configured_extensions(root),
         )
     logger.info("found %d files under %s", len(sources), root)
+    _log_active_preprocessors(root)
     limits = _Inputs()
     _load_limits(root, limits)  # before any file is read
     with timed(logger, "reading files (copybooks, PROCs, JCL kinds)"):

@@ -9,9 +9,9 @@ timestamp: 2026-12-19T00:00:00Z
 # Analysis, Codebase, Lineage & Workspace Commands
 
 Covers `src/lucille/cobol/cli/commands/analyze.py`,
-`cli/commands/definition_members.py`, `cli/commands/lineage.py`, and
-`cli/commands/codebase.py`, plus the workspace command slots wired in
-`cli/parse.py`. For the full flag table see
+`cli/commands/chunks.py`, `cli/commands/definition_members.py`,
+`cli/commands/lineage.py`, and `cli/commands/codebase.py`, plus the workspace
+command slots wired in `cli/parse.py`. For the full flag table see
 [../cli.md#subcommand-reference](../cli.md#subcommand-reference).
 
 ## Contents
@@ -38,11 +38,12 @@ in [../analysis.md](../analysis.md).
 | `complexity` | `ComplexityAnalyzer` (per-paragraph McCabe, `extended_complexity`, nesting, fan-in/out, rating) |
 | `health` | `TechnicalDebtAnalyzer` (0-100 score, A-F grade; parse errors exit 0 with `"grade": null` and caveat; missing COPY keeps grade with caveat) |
 | `io-sequence` / `move-type-check` / `linkage-check` / `language-env` | `IOSequenceAnalyzer` / `MoveTypeChecker` / `LinkageChecker` / `LanguageEnvironmentAnalyzer` (`language-env --lookup` routes to `le-info`) |
-| `ims-dli` | `IMSSegmentAnalyzer` (`is_ims_program` via `ast.has_ims() or ast.uses_ims_interface()` or `[wrappers.NAME]` `_declared_wrappers`; `--psb` loads PSBGEN via `definition_members._load_psb` and runs `check_against_psb`) |
+| `ims-dli` | `IMSSegmentAnalyzer` (`is_ims_program` via `ast.has_ims() or ast.uses_ims_interface()` or `[wrappers.NAME]` `_declared_wrappers`; `--psb` loads PSBGEN via `definition_members._load_psb` and runs `check_against_psb`; repeatable `--dbd FILE` loads DBDGEN via `definition_members._load_dbds` and runs `check_against_dbds`, attaching `output["dbd"]` and merging caveats) |
 | `data-items` | `compute_program_data_items()` ([../generators/record-data.md](../generators/record-data.md)). Wraps bare copybooks (`args._wrap_copybook_fragment`), exits 1 if no DATA DIVISION, and groups level-01-less fragments under `<STEM>-RECORD` (`_group_fragment` / `group_fragment_records`, `args._fragment_records`) with a caveat per synthetic record |
 | `dclgen-check` | `DclgenChecker().check(ast)`; `--ddl` loads DB2 DDL via `definition_members._load_ddl` |
 | `redundancy` | `RedundancyAnalyzer` (`--min-clone-statements` shared with `scan` via `_add_min_clone_statements_arg`) |
 | `xref` | `XrefReport` (`entries`, `undefined`, `duplicate_declarations`, `caveats`, `summary`) |
+| `chunks` | `ProgramChunker.chunk()` (`cli/commands/chunks.py`): runs dialect pre-source directives (`_prepare_source_for_expansion`) before expanding copybooks (preserving comments and source-location map), emits paragraph/section chunks (`--include-data` adds DATA DIVISION sections, `--max-lines N` splits into linked continuations, `--format json\|jsonl`; JSON goes through `_emit_report`, JSONL attaches `caveat_envelope` per record under `--caveat-envelope`) |
 | `program-signature` | `{"signatures": [...]}` for every unit by default (`--program` narrows) |
 | `sql-cics-check` | `SqlCicsReport` |
 | `pii` | `PiiReport` (`PiiAnalyzer`) |
@@ -112,13 +113,20 @@ Covers `cli/commands/lineage.py` (see [../analysis/lineage.md](../analysis/linea
 * **`diff`** (`_cmd_diff`): `old new`, `--rename-threshold` (0.0–1.0, default
   0.8), `--format json|text`. Both sides share the same parse flags;
   `_stamp_diff_origin` adds `old_origin`/`new_origin` from each side's source
-  map. No `--program`.
+  map. No `--program`. Scope guardrail flags (`analysis/diff_expect.py`):
+  repeatable `--expect SCOPE` (`paragraph:`, `data:`, `file:`, or bare),
+  `--expect-paragraph NAME`, `--expect-data NAME`, `--expect-file NAME`, plus
+  `--allow-add`, `--allow-remove`, `--allow-reorder`, `--fail-on-caveats`;
+  attaches `"expectation"` to JSON / appends `ExpectReport.to_text()` to text
+  and exits 1 (`FINDINGS`) on violations (2 on invalid `--expect` prefix).
 * **`codebase-graph` / `copybook-impact` / `call-check` / `unused`**
   (`commands/codebase.py`): accept one or more directories OR a list of files
   (mixing both is a usage error; duplicate files deduplicated; single-directory
   cache reuse). `_walk_program_files` skips copybook-shaped members
   (`may_be_program`) and includes suffix-less files `sniff_member` classifies
-  as programs. `codebase-graph` emits JSON/DOT/Mermaid; `copybook-impact` emits
+  as programs. `codebase-graph` emits JSON/DOT/Mermaid and accepts repeatable
+  `--jcl PATH` and `--proc-path DIR` to attach JCL jobs, steps, datasets, and
+  `executes`/`reads_dataset`/`writes_dataset` edges; `copybook-impact` emits
   `ImpactReport`; `call-check` emits `CallInterfaceReport` or SARIF (exit 1 on
   `--fail-on` after `--min-severity`, 2 on missing/unparseable files); `unused`
   (`_cmd_unused`) adds `--jcl` via `jcl_runs_from_files` and emits

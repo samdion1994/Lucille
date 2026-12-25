@@ -208,6 +208,53 @@ ENVIRONMENT/IDENTIFICATION content, duplicate procedure names, near-miss
 renames, and statements outside named paragraphs. Tests:
 `tests/cobol/unit/analysis/ast_diff/`.
 
+### Diff Expectation Guardrail (`diff_expect.py`)
+
+`analysis/diff_expect.py` verifies that a `DiffReport` stays within a declared
+edit scope:
+
+```python
+from lucille.cobol.analysis.diff_expect import (
+    DiffExpectation, ExpectViolation, ExpectReport,
+    check_diff_expectations, expectation_from_cli, parse_expect_spec,
+)
+
+expectation = DiffExpectation(
+    allowed_paragraphs=("CALC-TAX",),
+    allowed_data_items=("WS-RATE",),
+    allowed_files=("CUST-FILE",),
+    allow_add=False, allow_remove=False, allow_reorder=False,
+    fail_on_caveats=False,
+)
+result = check_diff_expectations(diff_report, expectation)  # ExpectReport
+```
+
+* **Matching:** case-insensitive by category + symbol. Procedure specs match
+  paragraph/section names and `OLD -> NEW` renames (by old, new, or pair). Data
+  specs accept bare leaf names, group prefixes, qualified paths, and optional
+  section prefixes (`WORKING-STORAGE:WS-GROUP.WS-RATE`, rejecting mismatches
+  like `WORKING-STORAGE:` vs `LINKAGE:`), stripping `#N` disambiguators.
+  `FILE:` specs match SELECT/FD file changes and `FILE SECTION` data items
+  (dotted `FILE:REC.FLD` routes to data; non-`FILE` section prefixes never
+  match).
+* **Structural gates:** structural additions (`paragraph-added`,
+  `data-item-added`, `file-added`, etc.) require `allow_add`; structural
+  removals require `allow_remove`; moves (`paragraph-moved`, `section-moved`,
+  `data-item-moved`) require `allow_reorder`. Whenever any `allowed_*` scope is
+  non-empty, structural changes must also be in scope (structural flags never
+  bypass `--expect`). Statement edits inside an allowed paragraph remain in
+  scope without `allow_add`/`allow_remove`.
+  `fail_on_caveats=True` turns genuine `DiffReport.caveats` entries into
+  `caveat` violations while ignoring `ProgramDiffer`'s unconditional ID/ENV
+  structural scope disclaimers; when passed alone without scope or structural
+  flags, diff changes are not rejected as `out-of-scope`.
+* **CLI (`diff`):** `--expect SCOPE` (`paragraph:`, `data:`, `file:`, or bare),
+  `--expect-paragraph`, `--expect-data`, `--expect-file`, `--allow-add`,
+  `--allow-remove`, `--allow-reorder`, `--fail-on-caveats`. Attaches
+  `expectation` to JSON (or appends `ExpectReport.to_text()` to text) and exits
+  `1` (`FINDINGS`) on any violation. Tests:
+  `tests/cobol/unit/analysis/test_diff_expect.py`.
+
 ## Caveats
 
 `CallInterfaceReport` builds `caveats` from `unchecked`, unreadable files, and
