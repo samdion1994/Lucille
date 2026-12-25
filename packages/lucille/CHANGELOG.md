@@ -4,6 +4,24 @@ All notable changes to lucille are recorded here. From 1.0.0 on, release-please
 writes each entry from the Conventional Commits merged since the previous
 release (see `.github/workflows/release-please.yml`).
 
+## [2.8.0](https://github.com/samdion1994/Lucille/compare/v2.7.0...v2.8.0) (2026-12-25)
+
+
+### Features
+
+* **cobol,core,scan,workspace:** fix CI & [#203](https://github.com/samdion1994/Lucille/issues/203) scan hangs, add IMS DBD, JCL codebase-graph, dialects, AI guardrails/eval, formatter, lint --fix, and rename ([#239](https://github.com/samdion1994/Lucille/issues/239)) ([4158dba](https://github.com/samdion1994/Lucille/commit/4158dbaf6d1dea99261d2a9a140fd99bbef5f8de))
+* **mock,workspace:** add lu mock improve and lu testdata --ai ([#237](https://github.com/samdion1994/Lucille/issues/237)) ([884fd96](https://github.com/samdion1994/Lucille/commit/884fd96a848eda9dc9c34a5e88c44789f3158a0c))
+* **mock:** pin gnucobol-3.2-1 release hashes for lu mock setup ([#235](https://github.com/samdion1994/Lucille/issues/235)) ([6b3ca85](https://github.com/samdion1994/Lucille/commit/6b3ca85805e6546013eff371f2f717f74846e519))
+* **workspace:** add AI CLI support for floorplan describe --fill and docs --enrich ([#228](https://github.com/samdion1994/Lucille/issues/228)) ([74b63f0](https://github.com/samdion1994/Lucille/commit/74b63f0a91e830b995642ac7d40a345f93043aec))
+
+
+### Bug Fixes
+
+* **cobol,scan:** classify CALL USING group subordinates under via_group ([#230](https://github.com/samdion1994/Lucille/issues/230)) ([5323c92](https://github.com/samdion1994/Lucille/commit/5323c92ae99156e6b8840c3245aa3cca19f35307))
+* **floorplan:** resolve visual, responsive, UX, and accessibility audit issues ([#236](https://github.com/samdion1994/Lucille/issues/236)) ([1b1a691](https://github.com/samdion1994/Lucille/commit/1b1a691e0a3dfa18fc33e174f5489d8c3f6ef30a))
+* resolve 42 verified issues across cobol, jcl, pl1, asm, defs, scan, workspace, and mock ([#231](https://github.com/samdion1994/Lucille/issues/231)) ([e000e83](https://github.com/samdion1994/Lucille/commit/e000e832e3662db21b8b722be4b4c5ad57d7de2e))
+* resolve 64 Wave-2 verified issues across cobol, jcl, pl1, asm, defs, scan, workspace, and mock ([#233](https://github.com/samdion1994/Lucille/issues/233)) ([3e72347](https://github.com/samdion1994/Lucille/commit/3e72347175e8c8cecfa244f45cd7fcf34ade01db))
+
 ## [2.7.0](https://github.com/samdion1994/Lucille/compare/v2.6.0...v2.7.0) (2026-12-22)
 
 
