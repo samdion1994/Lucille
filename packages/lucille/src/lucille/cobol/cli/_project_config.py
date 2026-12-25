@@ -241,6 +241,18 @@ def apply_project_config(
         value = read(config)
         if value is not None:
             setattr(args, dest, value)
+    if getattr(args, "copybook_path", None):
+        from pathlib import Path
+
+        from lucille.core.discovery import fill_exclusions, path_excluded
+
+        excluded = fill_exclusions()
+        if excluded:
+            args.copybook_path = [
+                path
+                for path in args.copybook_path
+                if not path_excluded(Path(path), excluded)
+            ]
 
 
 # The settings that change *which program* a COBOL-parsing subcommand sees,

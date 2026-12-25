@@ -9,9 +9,13 @@ unresolved, as the caveat says.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
+import pytest
+
 from lucille.cobol.api import ProjectConfig
+from lucille.core.discovery import SCAN_EXCLUDES_ENV
 from lucille.workspace.agent import CobolTools, Workspace
 
 PROGRAM = """      IDENTIFICATION DIVISION.
@@ -28,6 +32,21 @@ PROGRAM = """      IDENTIFICATION DIVISION.
           END-IF
           GOBACK.
 """
+
+
+def test_workspace_program_files_honor_scan_exclusions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    keep = tmp_path / "keep.cbl"
+    keep.write_text(PROGRAM, encoding="utf-8")
+    (archive / "old.cbl").write_text(PROGRAM, encoding="utf-8")
+    (tmp_path / "skip.cbl").write_text(PROGRAM, encoding="utf-8")
+    monkeypatch.setenv(
+        SCAN_EXCLUDES_ENV, json.dumps([str(archive), str(tmp_path / "skip.cbl")])
+    )
+    assert Workspace(tmp_path).program_files() == [keep]
 
 
 def _program_with(tools: CobolTools) -> list[str]:

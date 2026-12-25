@@ -20,6 +20,30 @@ Answers "what connects to what" across a whole checkout (COBOL, copybooks, JCL, 
 
 ## CLI commands
 
+`[scan] exclude = ["archive"]` in the project config excludes literal paths
+relative to the scan root, including directory descendants, from discovery
+and the result-fill subprocesses. Incremental scans drop excluded files.
+
+`scan_is_current` checks the recorded repository, schema, extractor, source
+and auxiliary stamps, then uses the incremental scanner's content and
+dependency checks. A caller requiring stored results only reuses a scan whose
+result fill recorded completion; older scans without the marker are refreshed.
+Its optional debug callback reports timings for each check; discovery is
+included in the metadata check, and input preparation also reports the
+included file reading, preprocessor and JCL indexing costs. The discovered
+sources are reused for the content and dependency checks.
+Incremental reuse and `scan_is_current` are disabled when any applicable
+preprocessor hook has undeclared inputs or a declared dependency that is not a
+regular file or may be imported Python code; a FIFO's changing contents cannot
+be safely fingerprinted, and imported modules can retain old state.
+During a floorplan build, JCL decoded while preparing the scan is eligible for
+the processed-text cache, shared with the floorplan batch model.
+
+When deriving data relations, field-flow evidence is collected only for
+store-name pairs the relations can use. The field-flow table is streamed once
+and irrelevant pairs are discarded rather than kept in memory; if evidence is
+found, relations are derived again with it.
+
 ```text
 lu scan [<repo>] [--db FILE|URL] [--incremental] [--jobs N] [--suffix-only] [--no-results]
                  [--no-progress] [-v|-vv|-vvv|--debug|--trace] [--heartbeat SECONDS] [--log-file FILE]

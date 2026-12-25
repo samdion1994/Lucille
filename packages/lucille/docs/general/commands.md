@@ -271,6 +271,32 @@ database: oraclemix.db
 
 Draws an interactive map of a checkout: programs, copybooks, jobs and definitions grouped into parts, the calls, includes and job steps between them, and the tables, datasets and IMS databases they use. The self-contained page is built on the [floorplan](https://github.com/haydenschmitty/floorplan) viewer (MIT); open it in a browser. Without `--out` the map goes to `<repo>/.lucille/floorplan/`.
 
+The build checks an existing scan's inputs and reuses it without rewriting the database when it is current; otherwise it runs an incremental scan without filling analysis results (`lu scan --no-results`). Previously stored results for unchanged files are carried over, but changed files' analysis results are not refreshed; run `lu scan --incremental` to fill them. `--db FILE` reads a scan as-is without checking or updating it.
+
+Build progress and elapsed time are reported on stderr, including scan refresh,
+batch processing and dataset layouts. Use `--no-progress` to suppress them.
+Add `--debug-freshness` for timed freshness substeps, including reading and
+hashing, preprocessing and dependency checks. It also works with
+`--no-progress`; preprocessing is included in the input-preparation total.
+
+Processed JCL is cached in `<out>/.cache/preprocessed-jcl.sqlite` for the
+freshness check and batch model. Changing the source, hook, declared
+dependencies, Python runtime or Lucille build invalidates the corresponding
+entries. If the cache cannot be used, a warning is logged and the hooks run
+normally. Hooks must declare their external inputs as described in
+[Templated sources](../getting-started.md#templated-sources-preprocessors).
+On Windows, processed-JCL caching is disabled because private cache permissions
+cannot be verified.
+
+Dataset layouts are collected for all bound programs and datasets. A warning
+identifies unreadable programs and file bindings without a record layout.
+Builds reuse successful layouts from a cache under the output directory when
+their inputs are unchanged; unreadable programs are retried. Preprocessors
+must declare their external inputs as described in
+[Templated sources](../getting-started.md#templated-sources-preprocessors) for
+cached layouts to be reused safely. The COBOL parser caps pathological
+`OCCURS` expansion and notes this in layout caveats.
+
 ```bash
 lu floorplan build examples/mock/oraclemix/src --out /tmp/oraclemix-map --no-progress
 ```

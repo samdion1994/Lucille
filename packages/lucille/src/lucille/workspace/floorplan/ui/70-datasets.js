@@ -283,17 +283,29 @@
   const resById = new Map(resources.map((r) => [r.id, r]));
   const presentTags = ['Dataset', 'VSAM', 'IMS', 'DB2'].filter((t) => resources.some((r) => r.tag === t));
   let activeTag = '';
+  let visibleRows = 200;
 
-  function renderList(q = '') {
+  function renderList(q = '', reset = true) {
+    if (reset) visibleRows = 200;
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     const hit = (r) => (!activeTag || r.tag === activeTag) && (!words.length || words.every((w) => `${r.name} ${r.tag} ${r.sub}`.toLowerCase().includes(w)));
-    const rows = resources.filter(hit).slice(0, 200);
+    const matches = resources.filter(hit);
+    const rows = matches.slice(0, visibleRows);
     const list = menu.querySelector('.ds-l');
     list.innerHTML = rows.length
-      ? rows.map((r) => `<button class="ds-r" data-dsm="${hk(r.id)}"><div class="ds-top"><b>${h(r.name)}</b><em class="ds-tag" data-t="${hk(r.tag)}" style="font-style:normal">${h(r.tag)}</em></div><span>${h(r.sub)}</span></button>`).join('')
+      ? rows.map((r) => `<button class="ds-r" data-dsm="${hk(r.id)}"><div class="ds-top"><b>${h(r.name)}</b><em class="ds-tag" data-t="${hk(r.tag)}" style="font-style:normal">${h(r.tag)}</em></div><span>${h(r.sub)}</span></button>`).join('') + (rows.length < matches.length ? `<button class="ds-r" data-ds-more>Show more (${rows.length} of ${matches.length})</button>` : '')
       : `<div class="ds-none">No resource matches “${h(q || activeTag)}”.</div>`;
     list.querySelectorAll('[data-dsm]').forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); resById.get(b.dataset.dsm)?.go(); });
-    list.querySelector('.ds-r')?.classList.add('on');
+    list.querySelector('[data-ds-more]')?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      visibleRows += 200;
+      renderList(q, false);
+      const firstNew = list.querySelectorAll('[data-dsm]')[rows.length];
+      list.querySelector('[data-dsm].on')?.classList.remove('on');
+      firstNew?.classList.add('on');
+      firstNew?.focus();
+    });
+    list.querySelector('[data-dsm]')?.classList.add('on');
   }
   function openMenu() {
     document.body.click();
@@ -312,7 +324,7 @@
       renderList(input.value);
     });
     input.onkeydown = (ev) => {
-      const rows = [...menu.querySelectorAll('.ds-r')];
+      const rows = [...menu.querySelectorAll('[data-dsm]')];
       const cur = rows.findIndex((r) => r.classList.contains('on'));
       if (ev.key === 'Enter' && rows[cur]) { ev.preventDefault(); rows[cur].click(); }
       else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {

@@ -68,6 +68,14 @@ silent one beyond `silent-except-baseline.txt` (tests in
 
 2026-12-14: `tests/core/test_db.py` expects `[scan] db` relative to lucille.toml's folder and INTEGER translated to BIGINT for PostgreSQL.
 
+Preprocessor dependency tests in `test_preprocessors.py` cover config-relative
+dependency paths, content edits, deletion, declaration changes, invalid
+cache-safety declarations, non-regular dependencies (including a FIFO without
+blocking), and File-AID card/hook cache invalidation. The `examples/preprocess/scan-speed/` sample adds 240 parameterized JCL jobs and a fixed File-AID SYSIN card for benchmark and cache-invalidation coverage. `test_fileaid.py` also
+checks that a fixed card takes precedence over a nearer nested card while the
+default hook keeps its nearest-card behavior. `tests/scan/test_issue_197.py`
+checks that incremental scans re-extract and report stale when a declared
+dependency is a FIFO.
 2026-12-19: `tests/core/test_failure_modes.py` covers failure-mode and fault-injection tests for `lucille.core` (`config`, `discovery`, `source_io`, `output`, `atomic_write`, `preprocessors`) and public parser entry points (`cobol`, `jcl`, `pl1`, `asm`, `defs`), including symlink-loop guards in `config._walk`.
 
 2026-12-22: `tests/core/test_ai.py` covers `lucille.core.ai` (`[ai]` / `[tool.lucille.ai]` config loading/validation, rejection of executable paths in repo TOML, safe `model` validation, `MAX_TIMEOUT` / `MAX_MAX_TURNS` upper bounds across TOML/env/CLI, CLI > env > config precedence, `find_cli` / `pick_engine` / `resolve_cli` / `prompt_budget`, case-insensitive `cli_env` scrubbing, `secret_paths`, JSON extraction, protocol-envelope guards, zero-exit plain non-JSON classification, non-whitespace control-char stripping, `OSError`/`ValueError` handling, error classification, and `run_structured` against stand-in Claude Code and GitHub Copilot CLIs).

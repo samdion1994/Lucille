@@ -407,7 +407,7 @@ def _previous_snapshot(out: Path, db: Path) -> dict[str, str]:
         }
     if db.is_file():
         try:
-            return saved.snapshot(load_scan(db))
+            return saved.snapshot(load_scan(db, include_flow_nodes=False))
         except (ScanDataError, OSError, sqlite3.Error):
             logger.debug("could not seed previous snapshot from %s", db, exc_info=True)
     return {}
@@ -505,6 +505,30 @@ def build_map_artifacts(
     progress: Callable[[str, int, int], None] | None = None,
 ) -> BuildResult:
     """Incrementally scan *repo* into *db* and atomically write *out*."""
+    from lucille.core import preprocessors
+
+    with preprocessors.cached_results(out / ".cache" / "preprocessed-jcl.sqlite"):
+        return _build_map_artifacts(
+            repo,
+            out,
+            db,
+            store_results=store_results,
+            lint=lint,
+            mode=mode,
+            progress=progress,
+        )
+
+
+def _build_map_artifacts(
+    repo: Path,
+    out: Path,
+    db: Path,
+    *,
+    store_results: bool = False,
+    lint: bool = False,
+    mode: str | None = None,
+    progress: Callable[[str, int, int], None] | None = None,
+) -> BuildResult:
     if not repo.is_dir():
         raise ScanDataError(f"{repo} is not a directory")
     before = _previous_snapshot(out, db)
@@ -518,7 +542,7 @@ def build_map_artifacts(
     )
     if progress is not None:
         progress("build", 0, 1)
-    scan = load_scan(db)
+    scan = load_scan(db, include_flow_nodes=False)
     warnings: list[str] = []
     found = load_descriptions(out)
     arch = load_architecture(out)
@@ -530,6 +554,7 @@ def build_map_artifacts(
         warnings,
         lint=cobol_lint if lint else None,
         mode=mode if mode is not None else _kept_mode(out, arch),
+        layout_cache_path=out / ".cache" / "dataset-layouts.json",
     )
     now = saved.snapshot(scan)
     saved.add_custom_flows(out, graph, warnings)

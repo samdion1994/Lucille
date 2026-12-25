@@ -8,6 +8,7 @@ import os
 import re
 import sys
 from collections.abc import Callable, Iterator, Mapping
+from pathlib import Path
 from typing import Any
 
 from lucille.core.exit_codes import FAIL_ON_CHOICES, FINDINGS, NEVER, exit_for
@@ -392,20 +393,31 @@ def _missing_field_hint(copybook_caveat: str | None) -> str:
 def _cobol_files(paths: list[str], extensions: list[str] | None = None) -> list[str]:
     """*paths*, each folder expanded to its COBOL programs: the default
     suffixes plus *extensions* (``[cobol.project] extensions``)."""
+    from lucille.core.discovery import fill_exclusions, path_excluded
+
+    excluded = fill_exclusions()
     suffixes = _COBOL_EXTENSIONS + tuple(
         (e if e.startswith(".") else f".{e}").lower() for e in extensions or ()
     )
     files: list[str] = []
     for raw in paths:
+        if path_excluded(Path(raw), excluded):
+            continue
         if os.path.isdir(raw):
-            for root, _dirs, names in sorted(os.walk(raw)):
+            for root, dirs, names in os.walk(raw):
+                dirs[:] = sorted(
+                    d for d in dirs if not path_excluded(Path(root) / d, excluded)
+                )
                 files += [
                     os.path.join(root, n)
                     for n in sorted(names)
-                    if n.lower().endswith(suffixes)
-                    or (
-                        "." not in n
-                        and sniff_member(os.path.join(root, n)) == "program"
+                    if not path_excluded(Path(root) / n, excluded)
+                    and (
+                        n.lower().endswith(suffixes)
+                        or (
+                            "." not in n
+                            and sniff_member(os.path.join(root, n)) == "program"
+                        )
                     )
                 ]
         else:

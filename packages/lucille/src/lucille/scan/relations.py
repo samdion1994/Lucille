@@ -376,7 +376,9 @@ def _has_vsam_word(dsn: str) -> bool:
 def _load_snapshot(
     con: DbConnection,
 ) -> tuple[
-    dict[int, RelationFile], list[RelationConn], dict[int, set[tuple[str, str]]]
+    dict[int, RelationFile],
+    list[RelationConn],
+    dict[int, set[tuple[str, str]]] | _FieldPairs,
 ]:
     cols = set(table_columns(con, "files"))
     defines_col = "defines_json" if "defines_json" in cols else "NULL"
@@ -426,19 +428,41 @@ def _load_snapshot(
     return files, conns, field_pairs
 
 
+class _FieldPairs:
+    """Collect possible evidence, then retain only matching field flows."""
+
+    def __init__(self, con: DbConnection) -> None:
+        self._con = con
+        self._programs: set[int] = set()
+        self._candidates: set[tuple[str, str]] = set()
+
+    def collect(
+        self, prog_ids: Iterable[int], src_keys: set[str], dst_keys: set[str]
+    ) -> None:
+        self._programs.update(prog_ids)
+        self._candidates.update((src, dst) for src in src_keys for dst in dst_keys)
+
+    def resolve(self) -> dict[int, set[tuple[str, str]]]:
+        found: dict[int, set[tuple[str, str]]] = defaultdict(set)
+        if not self._candidates or not self._programs:
+            return found
+        for file_id, src, dst in self._con.execute(
+            "SELECT file_id, source, target FROM field_flows"
+            " WHERE source != '' AND target != '' AND source != target"
+        ):
+            file_id = int(file_id)
+            if file_id in self._programs:
+                pair = (str(src).upper(), str(dst).upper())
+                if pair in self._candidates:
+                    found[file_id].add(pair)
+        return found
+
+
 def _load_field_flow_pairs(
     con: DbConnection,
-) -> dict[int, set[tuple[str, str]]]:
-    """Optional field-flow store/FD pairs per file_id if ``field_flows`` exists."""
-    if not has_table(con, "field_flows"):
-        return {}
-    pairs: dict[int, set[tuple[str, str]]] = defaultdict(set)
-    for file_id, src, dst in con.execute(
-        "SELECT DISTINCT file_id, source, target FROM field_flows"
-        " WHERE source != '' AND target != '' AND source != target"
-    ):
-        pairs[int(file_id)].add((str(src).upper(), str(dst).upper()))
-    return pairs
+) -> dict[int, set[tuple[str, str]]] | _FieldPairs:
+    """Optional field-flow store/FD pairs, read after candidates are known."""
+    return _FieldPairs(con) if has_table(con, "field_flows") else {}
 
 
 class _Context:
@@ -448,7 +472,7 @@ class _Context:
         self,
         files: dict[int, RelationFile],
         conns: list[RelationConn],
-        field_pairs: dict[int, set[tuple[str, str]]],
+        field_pairs: dict[int, set[tuple[str, str]]] | _FieldPairs,
     ) -> None:
         self.files = files
         self.conns = conns
@@ -508,6 +532,9 @@ class _Context:
     ) -> bool:
         src_keys = {k for k in (src.fd, src.name) if k}
         dst_keys = {k for k in (dst.fd, dst.name) if k}
+        if isinstance(self.field_pairs, _FieldPairs):
+            self.field_pairs.collect(prog_ids, src_keys, dst_keys)
+            return False
         for pid in prog_ids:
             pairs = self.field_pairs.get(pid)
             if not pairs:
@@ -1654,10 +1681,19 @@ def segment_stores(
 def derive_relations(
     files: dict[int, RelationFile],
     conns: list[RelationConn],
-    field_pairs: dict[int, set[tuple[str, str]]] | None = None,
+    field_pairs: dict[int, set[tuple[str, str]]] | _FieldPairs | None = None,
 ) -> list[DataRelation]:
     """Derive all dataflow relations from an in-memory scan snapshot."""
     ctx = _Context(files, conns, field_pairs or {})
+    if isinstance(ctx.field_pairs, _FieldPairs):
+        without_evidence = _derive_relations(ctx)
+        ctx.field_pairs = ctx.field_pairs.resolve()
+        if not ctx.field_pairs:
+            return without_evidence
+    return _derive_relations(ctx)
+
+
+def _derive_relations(ctx: _Context) -> list[DataRelation]:
     batch_rels, emitted_batch, batch_progs = _derive_batch_relations(ctx)
     prog_rels = _derive_program_relations(ctx, emitted_batch, batch_progs)
     ddl_rels = _derive_ddl_relations(ctx)

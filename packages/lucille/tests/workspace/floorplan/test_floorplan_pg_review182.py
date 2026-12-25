@@ -48,7 +48,7 @@ def test_failed_read_keeps_the_maps_earlier_cache(
     stale.write_bytes(b"earlier build")
     monkeypatch.setattr(cli, "_scan", lambda *a, **k: None)
 
-    def unreadable(db: object) -> object:
+    def unreadable(db: object, *, include_flow_nodes: bool = True) -> object:
         raise scan_data.ScanDataError("cannot read the scan")
 
     monkeypatch.setattr(cli, "load_scan", unreadable)

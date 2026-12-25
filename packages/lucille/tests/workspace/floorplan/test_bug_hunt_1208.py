@@ -159,11 +159,9 @@ def test_build_reads_the_checkouts_scan_database(
     assert "PGMA" in capsys.readouterr().out
 
 
-def test_build_keeps_storing_results_in_the_checkouts_database(
+def test_build_refreshes_checkout_without_filling_results(
     shop: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # review of PR 141: the check was "the database sits in the repo root",
-    # false once it moved into .lucille/, so a build dropped COBOL results
     from lucille.workspace.floorplan import cli as floorplan_cli
 
     db = shop / ".lucille" / "lucille-connections.db"
@@ -175,9 +173,12 @@ def test_build_keeps_storing_results_in_the_checkouts_database(
         seen.append(results)
         real(*args, results=results, **kwargs)
 
+    monkeypatch.setattr(
+        floorplan_cli.scan_api, "scan_is_current", lambda *a, **k: False
+    )
     monkeypatch.setattr(floorplan_cli, "_scan", spy)
     assert main(["build", str(shop), "--no-progress"]) == 0
-    assert seen == [True]
+    assert seen == [False]
 
 
 def test_the_shell_has_no_coming_soon_entry_and_screens_skip_mq() -> None:

@@ -97,3 +97,13 @@ def test_a_failed_write_stops_the_streaming() -> None:
         streamed.computed(FileFacts(path=name, display=name, failed="x"))
     streamed.close()
     assert len(tries) == 1 and not streamed.written
+
+
+def test_stored_facts_release_their_heavy_fields_from_memory() -> None:
+    from lucille.workspace.agent.facts import FileFacts
+    from lucille.workspace.agent.scope_store import _release_heavy
+
+    facts = FileFacts(path="a", display="a", lineage_problems=["x"], statements=[1])
+    _release_heavy(facts)
+    assert not facts.heavy
+    assert facts.lineage_problems == [] and facts.statements == []

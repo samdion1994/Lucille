@@ -18,6 +18,20 @@ Database target selection order: `--db FILE|URL`, then `$LUCILLE_DB_URL`, then `
 - **Schema version:** Stored in `PRAGMA user_version` on SQLite and in `schema_meta` on PostgreSQL (currently `12`).
 - **Skipping deep COBOL analysis:** Pass `--no-results` for a faster scan that omits per-program COBOL analysis tables (`data_items`, `field_flows`, `statements`, etc.).
 
+To exclude files or directories from a scan, list their literal paths relative
+to the scanned repository root in `lucille.toml`:
+
+```toml
+[scan]
+exclude = ["archive", "generated/old.cbl"]
+```
+
+Excluded directories include their descendants. Paths are not glob patterns;
+they must stay inside the scan root. Incremental scans remove previously
+scanned excluded files from the current results. The setting affects `lu scan`,
+not standalone analysis commands. An explicitly configured external library
+or a non-excluded library may still provide dependencies to included files.
+
 ## Tables and views
 
 ### Core graph

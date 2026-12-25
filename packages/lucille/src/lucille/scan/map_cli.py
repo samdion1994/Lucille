@@ -17,8 +17,9 @@ import argparse
 import json
 import sqlite3
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from lucille.core.db import (
     DB_ERRORS,
@@ -44,6 +45,9 @@ from lucille.scan.entry_points import (
     find_entry_points,
     load_graph,
 )
+
+if TYPE_CHECKING:
+    from lucille.scan.discover import Source
 
 #: The schema version that added the program traits (``files.traits_json``).
 TRAITS_VERSION = 3
@@ -280,7 +284,36 @@ def _same_extractor(detail_json: str | None) -> bool:
     )
 
 
-def _up_to_date(path: Path | str, root: Path) -> bool:
+def _discovered_mtimes(
+    root: Path,
+    sources_out: list[Source] | None,
+    debug: Callable[[str], None] | None,
+) -> dict[str, float]:
+    from lucille.core.discovery import scan_exclusions
+    from lucille.scan.discover import discover
+    from lucille.scan.runner import _freshness_step, configured_extensions
+
+    with _freshness_step(
+        debug, "discovering source files", included_in="metadata checks"
+    ):
+        sources = discover(
+            root,
+            program_suffixes=configured_extensions(root),
+            excluded_paths=scan_exclusions(root),
+        )
+    if sources_out is not None:
+        sources_out.extend(sources)
+    return {source.rel: source.path.stat().st_mtime for source in sources}
+
+
+def _up_to_date(
+    path: Path | str,
+    root: Path,
+    *,
+    require_results: bool = False,
+    sources_out: list[Source] | None = None,
+    debug: Callable[[str], None] | None = None,
+) -> bool:
     """Whether the database at *path* already describes *root* as it is:
     written by this lucille, with the same files, control members, test
     suites, mock artifacts and config at the same modification times. Then
@@ -288,10 +321,8 @@ def _up_to_date(path: Path | str, root: Path) -> bool:
     say the same)."""
     from lucille import __version__
     from lucille.scan import store
-    from lucille.scan.discover import discover
     from lucille.scan.relations import relations_failed
-    from lucille.scan.results import results_failed
-    from lucille.scan.runner import configured_extensions
+    from lucille.scan.results import RESULTS_COMPLETE, results_failed
 
     try:
         con = scan_db.connect(path, readonly=True)
@@ -299,14 +330,23 @@ def _up_to_date(path: Path | str, root: Path) -> bool:
             if get_schema_version(con) != store.SCHEMA_VERSION:
                 return False
             last = con.execute(
-                "SELECT lucille_version, detail_json FROM scans ORDER BY id DESC LIMIT 1"
+                "SELECT lucille_version, detail_json, repo_root"
+                " FROM scans ORDER BY id DESC LIMIT 1"
             ).fetchone()
             stored = dict(con.execute("SELECT path, mtime FROM files"))
             stored_suites = _stored_suites(con)
         finally:
             con.close()
-        if last is None or last[0] != __version__:
+        if (
+            last is None
+            or last[0] != __version__
+            or Path(last[2]).resolve() != root.resolve()
+        ):
             return False
+        if require_results:
+            detail = json.loads(last[1] or "{}")
+            if not isinstance(detail, dict) or detail.get(RESULTS_COMPLETE) is not True:
+                return False
         if not _same_extractor(last[1]):
             # schema and version match, but another extractor wrote it
             return False
@@ -319,14 +359,11 @@ def _up_to_date(path: Path | str, root: Path) -> bool:
         recorded_aux = _stored_auxiliary(last[1])
         if recorded_aux is None:
             return False
-        found = {
-            source.rel: source.path.stat().st_mtime
-            for source in discover(root, program_suffixes=configured_extensions(root))
-        }
+        found = _discovered_mtimes(root, sources_out, debug)
         if found != stored:
             return False
         return _auxiliary_up_to_date(root, recorded_aux, stored_suites)
-    except (OSError, sqlite3.Error, DatabaseError):
+    except (OSError, sqlite3.Error, DatabaseError, ValueError, TypeError):
         return False
 
 

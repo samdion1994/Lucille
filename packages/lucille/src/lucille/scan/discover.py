@@ -340,6 +340,7 @@ def discover(
     *,
     sniff_extensionless: bool = True,
     program_suffixes: tuple[str, ...] = (),
+    excluded_paths: tuple[Path, ...] = (),
 ) -> list[Source]:
     """Every source file under *root* (hidden directories skipped), sorted by
     path: the files with a known suffix and, with *sniff_extensionless*, the
@@ -352,7 +353,11 @@ def discover(
         table[dotted] = ("cobol", "program")
     sources = []
     home = _resolved(root)
-    for path in iter_sources([root], suffixes=None if sniff_extensionless else table):
+    for path in iter_sources(
+        [root],
+        suffixes=None if sniff_extensionless else table,
+        excluded_paths=excluded_paths,
+    ):
         if home is not None and not _stays_under(path, home):
             # a link to a file outside the checkout: the scan (and the agent
             # tools reading its database) would store what lies outside

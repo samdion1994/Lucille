@@ -106,6 +106,13 @@ def test_the_scan_stores_data_items_and_field_flows(
     assert stored == {"graph": 2, "scan": 2}
 
 
+def test_completed_cobol_results_allow_fresh_scan_reuse(
+    scanned: tuple[Path, Path],
+) -> None:
+    root, db = scanned
+    assert runner.scan_is_current(root, db, require_results=True)
+
+
 def test_reach_answers_from_the_stored_results(scanned: tuple[Path, Path]) -> None:
     root, db = scanned
     parsed = _reach(root, "--no-disk-cache")

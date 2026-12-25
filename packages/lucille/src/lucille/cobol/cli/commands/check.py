@@ -39,7 +39,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -280,6 +280,28 @@ class Layout:
         return None
 
 
+def _layout_walk(root: str) -> Iterator[tuple[str, list[str]]]:
+    from lucille.core.discovery import fill_exclusions, path_excluded
+
+    excluded = fill_exclusions()
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if not d.startswith(".")
+            and d not in SKIPPED_DIRECTORIES
+            and not path_excluded(Path(dirpath) / d, excluded)
+        )
+        yield (
+            dirpath,
+            sorted(
+                name
+                for name in filenames
+                if not path_excluded(Path(dirpath) / name, excluded)
+            ),
+        )
+
+
 def discover_layout(
     root: str,
     *,
@@ -300,13 +322,8 @@ def discover_layout(
     proc_dirs: set[str] = set()
     jcl_dirs: set[str] = set()
     found_programs: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(
-            d
-            for d in dirnames
-            if not d.startswith(".") and d not in SKIPPED_DIRECTORIES
-        )
-        for name in sorted(filenames):
+    for dirpath, filenames in _layout_walk(root):
+        for name in filenames:
             path = os.path.join(dirpath, name)
             suffix = Path(name).suffix.lower()
             if suffix in COPYBOOK_EXTENSIONS:

@@ -406,3 +406,63 @@ def test_rewriting_relations_after_field_flows_adds_their_evidence(
     assert rel.confidence == 0.9
     assert rel.detail.get("field_evidence") is True
     assert relations.RELATIONS_ERROR not in detail
+
+
+def test_field_flow_pairs_keep_only_candidates_for_relevant_programs() -> None:
+    with closing(sqlite3.connect(":memory:")) as con:
+        con.execute(
+            "CREATE TABLE field_flows (file_id INTEGER, source TEXT, target TEXT)"
+        )
+        con.executemany(
+            "INSERT INTO field_flows VALUES (?, ?, ?)",
+            [
+                (1, "source", "target"),
+                (1, "source", "target"),
+                (1, "unrelated", "target"),
+                (2, "SOURCE", "TARGET"),
+                (3, "SOURCE", "TARGET"),
+                (1, "", "target"),
+                (1, "same", "same"),
+                (1, "same", "SAME"),
+            ],
+        )
+        statements: list[str] = []
+        con.set_trace_callback(statements.append)
+        pairs = relations._load_field_flow_pairs(con)
+        assert isinstance(pairs, relations._FieldPairs)
+        pairs.collect({1, 2}, {"SOURCE", "SAME"}, {"TARGET", "SAME"})
+        assert not any("FROM field_flows" in s for s in statements)
+        assert pairs.resolve() == {
+            1: {("SOURCE", "TARGET"), ("SAME", "SAME")},
+            2: {("SOURCE", "TARGET")},
+        }
+        assert sum("FROM field_flows" in s for s in statements) == 1
+
+
+def test_lazy_field_evidence_matches_eager_for_called_programs() -> None:
+    files = {
+        1: relations.RelationFile(1, "P.cbl", "cobol", "program", "P"),
+        2: relations.RelationFile(2, "Q.cbl", "cobol", "program", "Q"),
+    }
+    conns = [
+        relations.RelationConn(
+            1, "P", "program", "calls", "Q", "program", 2, "internal", 1
+        ),
+        relations.RelationConn(
+            1, "P", "program", "reads_table", "T_IN", "table", None, "external", 2
+        ),
+        relations.RelationConn(
+            2, "Q", "program", "writes_table", "T_OUT", "table", None, "external", 3
+        ),
+    ]
+    with closing(sqlite3.connect(":memory:")) as con:
+        con.execute(
+            "CREATE TABLE field_flows (file_id INTEGER, source TEXT, target TEXT)"
+        )
+        con.execute("INSERT INTO field_flows VALUES (2, 't_in', 't_out')")
+        expected = relations.derive_relations(files, conns, {2: {("T_IN", "T_OUT")}})
+        actual = relations.derive_relations(
+            files, conns, relations._load_field_flow_pairs(con)
+        )
+    assert actual == expected
+    assert any(r.detail.get("field_evidence") for r in actual)

@@ -138,9 +138,23 @@ When your sources are templates that another tool fills in before they reach the
 ```toml
 [preprocess]
 modules = ["tools/placeholders.py"]   # relative to this lucille.toml
+dependencies = ["data/parameters.txt"] # every external file read by the hook
 ```
 
 The module defines `preprocess(text, path)` and returns the new text, or `None` to keep it. Two no-op samples to start from, and the rules (keep the line count, `LUCILLE_NO_PREPROCESS=1` turns them off), are in [examples/preprocess](../examples/preprocess/README.md). Without one, `lu jcl lint` reports a placeholder name such as `@jobname@` as a warning, not an error, and reads it as written.
+
+Declare every file the hook reads under `dependencies`, relative to the
+configuration file; use `dependencies = []` if it reads no external files.
+Their contents participate in scan freshness and invalidate cached layouts and
+preprocessed JCL. Without that declaration, scan reuse and these persistent
+caches are disabled; external state not declared here cannot be detected.
+For caching to be reliable, hooks must be deterministic from their text,
+path, code and declared files, without relying on environment variables,
+the clock, randomness or network state. A cache hit skips the hook, including
+any side effects or warnings it would emit.
+Declared importable Python-code dependencies disable persistent reuse. Declare
+project-local imported helpers too, then restart the process after changing
+them, or make the hook reload them.
 
 Coming from the old per-language `cobol.yml` files? `lu config migrate . --dry-run` prints the equivalent `lucille.toml`. Every key is documented in [project-config](../design/cobol/project-config.md).
 
