@@ -169,6 +169,9 @@ def _resolve_output_refs(job: Job) -> None:
                     )
 
 
+_StepScopeKey = tuple[tuple[str, str], ...]
+
+
 def _resolve_symbolic_proc_names(job: Job, strict: bool = False) -> None:
     """Substitute active SET symbols in step PROC names before PROC loading."""
     if not job.set_statements:
@@ -181,7 +184,7 @@ def _resolve_symbolic_proc_names(job: Job, strict: bool = False) -> None:
     if not steps_with_sym_proc:
         return
     set_scope = _scope_for_table(job.set_statements, job.warnings, strict)
-    step_scopes: dict[int, SymbolScope] = {}
+    step_scopes: dict[_StepScopeKey, SymbolScope] = {}
     for step in steps_with_sym_proc:
         step_scope = _scope_for_step(step, job, set_scope, step_scopes, strict)
         _substitute_step_names(step, step_scope)
@@ -334,7 +337,7 @@ def resolve_set_symbols(job: Job, strict: bool = False) -> None:
     # A step read before a SET redefined a symbol sees the value in effect at
     # that point (Step.set_symbols); symbols it has no snapshot for (forward
     # references) still fall back to the job's final table.
-    _step_scopes: dict[int, SymbolScope] = {}
+    _step_scopes: dict[_StepScopeKey, SymbolScope] = {}
 
     from .model import iter_execution_steps
 
@@ -355,12 +358,15 @@ def resolve_set_symbols(job: Job, strict: bool = False) -> None:
                 )
             _substitute_step_parameters(_step, _step_scope, job.warnings)
         _substitute_step_names(_step, _step_scope)
-    _substitute_joblib_dds(job, _set_scope, strict)
+    _substitute_joblib_dds(job, _set_scope, _step_scopes, strict)
     _substitute_job_conditions(job.steps, job, _set_scope, _step_scopes, strict)
 
 
 def _substitute_joblib_dds(
-    job: Job, set_scope: SymbolScope, strict: bool = False
+    job: Job,
+    set_scope: SymbolScope,
+    step_scopes: dict[_StepScopeKey, SymbolScope],
+    strict: bool = False,
 ) -> None:
     """Substitute active SET symbols into ``job.joblib_dds``."""
     if not job.joblib_dds:
@@ -370,11 +376,15 @@ def _substitute_joblib_dds(
     snapshots: dict[int, dict[str, str]] = getattr(job, "_joblib_set_symbols", {})
     for idx, dd in enumerate(job.joblib_dds):
         snapshot = snapshots.get(idx)
-        scope = (
-            _scope_for_table({**job.set_statements, **snapshot}, job.warnings, strict)
-            if snapshot is not None
-            else set_scope
-        )
+        if snapshot is not None:
+            key = tuple(sorted(snapshot.items()))
+            scope = step_scopes.get(key)
+            if scope is None:
+                scope = step_scopes[key] = _scope_for_table(
+                    {**job.set_statements, **snapshot}, job.warnings, strict
+                )
+        else:
+            scope = set_scope
         substitute_dd_statement(
             dd,
             scope,
@@ -389,7 +399,7 @@ def _substitute_job_conditions(
     items: list[Step | ConditionalBlock],
     job: Job,
     set_scope: SymbolScope,
-    step_scopes: dict[int, SymbolScope],
+    step_scopes: dict[_StepScopeKey, SymbolScope],
     strict: bool = False,
 ) -> None:
     """Substitute SET symbols into the job's IF conditions (not a PROC's)."""
@@ -504,31 +514,30 @@ def _preresolve_set_table(table: dict[str, str]) -> tuple[dict[str, str], list[s
 
     # Pre-resolve the symbol table so every value is fully expanded before
     # we apply it to DD dataset names.  On each pass we substitute symbols
-    # within each SET value using the *other* symbols in the table
-    # (excluding the symbol itself prevents direct self-reference loops).
-    # We repeat until no value changes or we reach the pass limit.
+    # within each SET value using the shared scope while marking the symbol
+    # itself in ``_resolving`` (prevents direct self-reference loops without
+    # copying the entire SET table per symbol).
     _raw: dict[str, str] = dict(table)
+    _scope_for_val = SymbolScope(set_symbols=_raw)
     _overflowed: list[str] = []
+    _overflowed_set: set[str] = set()
     for _pass in range(10):
         _changed = False
         for _name, _val in list(_raw.items()):
-            if "&" not in _val or _name in _overflowed:
+            if "&" not in _val or _name in _overflowed_set:
                 continue
-            # Build a temporary scope that excludes this symbol's own name
-            # so "&A." inside SET A's value does not expand to itself.
-            _scope_for_val = SymbolScope(
-                set_symbols={k: v for k, v in _raw.items() if k != _name}
-            )
             try:
                 _new_val = _substitute_symbols_bounded(
                     _val,
                     _scope_for_val,
                     allow_undefined=True,
                     collapse_double_amp=False,
+                    _resolving=frozenset({_name.upper()}),
                 )
             except _SymbolOverflow:
                 # Values only grow from pass to pass: never retry it.
                 _overflowed.append(_name)
+                _overflowed_set.add(_name)
                 continue
             if _new_val != _val:
                 _raw[_name] = _new_val
@@ -598,21 +607,23 @@ def _scope_for_step(
     step: Step | ConditionalBlock,
     job: Job,
     set_scope: SymbolScope,
-    step_scopes: dict[int, SymbolScope],
+    step_scopes: dict[_StepScopeKey, SymbolScope],
     strict: bool = False,
 ) -> SymbolScope:
-    """Return the SET scope in effect for *step*, memoised in *step_scopes*.
+    """Return the SET scope in effect for *step*, memoised by SET snapshot.
 
     *set_scope* is the scope of the job's final SET table, used for steps
     with no ``set_symbols`` snapshot.
     """
     if step.set_symbols is None:
         return set_scope
-    if id(step) not in step_scopes:
-        step_scopes[id(step)] = _scope_for_table(
+    key = tuple(sorted(step.set_symbols.items()))
+    found = step_scopes.get(key)
+    if found is None:
+        found = step_scopes[key] = _scope_for_table(
             {**job.set_statements, **step.set_symbols}, job.warnings, strict
         )
-    return step_scopes[id(step)]
+    return found
 
 
 def _substitute_step_parameters(

@@ -153,8 +153,44 @@ def classify(text: str) -> str:
     return "member"
 
 
+def _leading_proc_name(text: str) -> tuple[bool, str | None]:
+    """Scan leading JCL records for a ``//LABEL PROC`` header.
+
+    Returns ``(decided, label)``: ``decided=True`` means the member's own
+    header was determined without full parsing (``label`` is the uppercased
+    PROC name, or ``None`` if nameless or no PROC card precedes EXEC/JOB);
+    ``decided=False`` means an ``INCLUDE`` appeared first and the caller
+    should fall back to :func:`_parse`.
+    """
+    for raw in split_source_lines(text):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("//*"):
+            continue
+        if not raw.startswith("//"):
+            return True, None
+        body = raw[2:]
+        tokens = body.split(None, 2)
+        if not tokens:
+            continue
+        has_label = not body[:1].isspace()
+        op_index = 1 if has_label else 0
+        if op_index >= len(tokens):
+            continue
+        op = tokens[op_index].upper().split("(", 1)[0]
+        if op == "INCLUDE":
+            return False, None
+        if op == "PROC":
+            return True, (tokens[0].upper() if has_label else None)
+        if op in ("EXEC", "JOB"):
+            return True, None
+    return True, None
+
+
 def proc_name(text: str, stem: str) -> str:
     """The name on the PROC statement of a PROC member (else *stem*)."""
+    decided, label = _leading_proc_name(text)
+    if decided:
+        return label or stem
     try:
         job, _skipped = _parse(text)
     except Exception:  # the member name is the fallback

@@ -56,6 +56,7 @@ from lucille.core.db import (
     table_columns,
 )
 from lucille.core.isolated import ITEM_TIMEOUT_ENV
+from lucille.core.lines import split_source_lines
 from lucille.core.selfexec import module_command
 from lucille.scan import db as scan_db
 from lucille.scan import relations, timing
@@ -1006,7 +1007,7 @@ def _only_files_failed(stderr_text: str) -> bool:
     and a first scan for a reader deleted the database it had just
     written. Any other error line (a missing file, a traceback) is still a
     failure."""
-    lines = [line for line in stderr_text.splitlines() if line.strip()]
+    lines = [line for line in split_source_lines(stderr_text) if line.strip()]
     if not lines or not _FILES_FAILED.fullmatch(lines[-1].strip()):
         return False
     return not any(line.startswith(("error:", "Traceback")) for line in lines[:-1])
@@ -1047,6 +1048,9 @@ class _Fill:
     def _start(
         self, command: list[str], err_file: IO[bytes]
     ) -> subprocess.Popen[bytes]:
+        label = _label(command)
+        log.debug("results: started %s", label)
+        timing.flush()
         process = subprocess.Popen(  # noqa: S603 -- our own interpreter and module
             command,
             cwd=self.root,
@@ -1060,7 +1064,6 @@ class _Fill:
         )
         self.running.append((command, process, err_file))
         self.started[id(process)] = time.monotonic()
-        log.debug("results: started %s", " ".join(command[4:7]))
         timing.begin(_running(command, process), lambda: _last_logged(err_file))
         return process
 
@@ -1088,22 +1091,22 @@ class _Fill:
             return
         timing.end(_running(command, process))
         logged, stderr_text = tracing.split(_read_stderr(err_file))
+        label = _label(command)
         for line in logged:
-            log.debug("  results: %s | %s", _label(command), line)
+            log.debug("  results: %s | %s", label, line)
         # the commands run side by side and are waited for in turn: a time
         # is when it was seen done, at most that long
         log.info(
             "  results: %s: done within %.2fs (exit %s)",
-            " ".join(command[4:7]),
+            label,
             time.monotonic() - self.started.get(id(process), time.monotonic()),
             rc,
         )
         if not _is_expected_fill_exit(command, rc, stderr_text):
-            first_line = (
-                stderr_text.strip().splitlines()[0] if stderr_text.strip() else ""
-            )
+            err_lines = split_source_lines(stderr_text.strip())
+            first_line = err_lines[0] if err_lines else ""
             suffix = f" ({first_line})" if first_line else ""
-            self.error = f"{_label(command)}: exited {rc}{suffix}"
+            self.error = f"{label}: exited {rc}{suffix}"
 
 
 def _has_cobol_programs(db: Path | str) -> bool:

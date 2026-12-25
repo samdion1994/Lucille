@@ -326,3 +326,141 @@ def test_a_slow_call_is_logged(
     assert preprocessors.stats()[root / "tools" / "pp.py"].slowest_path == str(
         root / "j.jcl"
     )
+
+
+def test_a_hanging_hook_times_out_and_is_not_memoized(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#203: a hanging preprocessor times out cleanly, counts a failure and
+    timeout, leaves the text unchanged, and does not cache the failed read."""
+    flag = tmp_path / "hang"
+    flag.write_text("", encoding="utf-8")
+    hook_code = (
+        "import os, time\n"
+        "def preprocess(text, path):\n"
+        f"    if os.path.exists({str(flag)!r}):\n"
+        "        for _ in range(1500):\n"
+        "            time.sleep(0.02)\n"
+        "    return text.replace('@hlq@', 'PROD')\n"
+    )
+    root = tmp_path / "p"
+    root.mkdir()
+    (root / "lucille.toml").write_text(
+        '[preprocess]\nmodules = ["pp.py"]\ntimeout_seconds = 0.15\n',
+        encoding="utf-8",
+    )
+    (root / "pp.py").write_text(hook_code, encoding="utf-8")
+    target = root / "J.jcl"
+    target.write_text("DSN=@hlq@.X\n", encoding="utf-8")
+
+    before = preprocessors.failures()
+    with caplog.at_level(logging.WARNING, logger="lucille.core.preprocessors"):
+        assert preprocessors.apply(target, "DSN=@hlq@.X\n") == "DSN=@hlq@.X\n"
+    assert preprocessors.failures() == before + 1
+    held = preprocessors.stats()[root / "pp.py"]
+    assert held.timeouts == 1
+    assert any("timed out" in r.getMessage() for r in caplog.records)
+
+    # Once the hang clears, the uncached file succeeds on the next read.
+    flag.unlink()
+    assert preprocessors.apply(target, "DSN=@hlq@.X\n") == "DSN=PROD.X\n"
+
+
+def test_a_hanging_module_import_times_out(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import time
+
+    root = tmp_path / "p"
+    root.mkdir()
+    (root / "lucille.toml").write_text(
+        '[preprocess]\nmodules = ["slow_load.py"]\ntimeout_seconds = 0.25\n',
+        encoding="utf-8",
+    )
+    mod = root / "slow_load.py"
+    mod.write_text(
+        "import time\n"
+        "for _ in range(1500):\n"
+        "    time.sleep(0.02)\n"
+        "def preprocess(text, path): return text\n",
+        encoding="utf-8",
+    )
+    before = preprocessors.failures()
+    with caplog.at_level(logging.WARNING, logger="lucille.core.preprocessors"):
+        assert preprocessors.apply(root / "a.jcl", "DATA\n") == "DATA\n"
+    assert preprocessors.failures() == before + 1
+    assert preprocessors.stats()[mod].timeouts == 1
+
+    # Second file with the same unchanged module fails fast without waiting another timeout.
+    t0 = time.monotonic()
+    assert preprocessors.apply(root / "b.jcl", "DATA\n") == "DATA\n"
+    elapsed = time.monotonic() - t0
+    assert elapsed < 0.1
+    assert preprocessors.failures() == before + 2
+
+    # Editing the module changes its stamp so it reloads and succeeds.
+    mod.write_text(UPPER, encoding="utf-8")
+    assert preprocessors.apply(root / "b.jcl", "@hlq@\n") == "PROD\n"
+
+
+def test_timeout_env_override_and_invalid_config(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    root = tmp_path / "p"
+    root.mkdir()
+    (root / "lucille.toml").write_text(
+        '[preprocess]\nmodules = ["pp.py"]\ntimeout_seconds = -5\n',
+        encoding="utf-8",
+    )
+    (root / "pp.py").write_text(UPPER, encoding="utf-8")
+    target = root / "J.jcl"
+    with caplog.at_level(logging.WARNING, logger="lucille.core.preprocessors"):
+        assert (
+            preprocessors.timeout_for(target) == preprocessors.DEFAULT_TIMEOUT_SECONDS
+        )
+    assert any("timeout_seconds must be" in r.getMessage() for r in caplog.records)
+
+    monkeypatch.setenv(preprocessors.TIMEOUT_ENV, "2.5")
+    assert preprocessors.timeout_for(target) == 2.5
+    monkeypatch.setenv(preprocessors.TIMEOUT_ENV, "off")
+    assert preprocessors.timeout_for(target) is None
+    monkeypatch.setenv(preprocessors.TIMEOUT_ENV, "bad")
+    assert preprocessors.timeout_for(target) == preprocessors.DEFAULT_TIMEOUT_SECONDS
+
+
+def test_trace_logs_started_and_cache_hit(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from lucille.core.tracing import TRACE
+
+    root = _project(tmp_path / "p", ["tools/pp.py"], {"tools/pp.py": UPPER})
+    target = root / "J.jcl"
+    with caplog.at_level(TRACE, logger="lucille.core.preprocessors"):
+        assert preprocessors.apply(target, "@hlq@\n") == "PROD\n"
+        assert preprocessors.apply(target, "@hlq@\n") == "PROD\n"
+    msgs = [r.getMessage() for r in caplog.records]
+    assert any("preprocessor call started (1/1)" in m for m in msgs)
+    assert any("preprocessor cache hit (1 module(s))" in m for m in msgs)
+
+
+def test_recursive_apply_inside_hook_does_not_deadlock(tmp_path: Path) -> None:
+    code = (
+        "from pathlib import Path\n"
+        "from lucille.core.source_io import read_source\n"
+        "def preprocess(text, path):\n"
+        "    if path.endswith('A.jcl'):\n"
+        "        helper = Path(path).with_name('B.jcl')\n"
+        "        return text + read_source(helper)\n"
+        "    return text.replace('@x@', 'OK')\n"
+    )
+    root = _project(
+        tmp_path / "p",
+        ["pp.py"],
+        {"pp.py": code, "A.jcl": "A\n", "B.jcl": "@x@\n"},
+    )
+    assert read_source(root / "A.jcl") == "A\nOK\n"

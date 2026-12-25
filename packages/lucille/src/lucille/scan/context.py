@@ -37,6 +37,8 @@ from typing import Any
 
 from lucille.cobol import api as cobol_api
 from lucille.core import preprocessors
+from lucille.core.tracing import TRACE
+from lucille.scan import timing
 from lucille.scan.discover import decode
 
 logger = logging.getLogger(__name__)
@@ -280,7 +282,15 @@ class CopybookFiles:
             if found is None:
                 data = self._read(path)
                 failed = preprocessors.failures()
-                found = [] if data is None else members(decode(data, path), path)
+                if data is None:
+                    found = []
+                else:
+                    label = os.path.basename(path)
+                    logger.log(TRACE, "reading copybook %s", label)
+                    if logger.isEnabledFor(TRACE):
+                        timing.flush()
+                    with timing.working(f"reading copybook {label}"):
+                        found = members(decode(data, path), path)
                 # a list read while a hook failed is not kept: the next scan
                 # reads the member again (the hook may work by then)
                 if sha and preprocessors.failures() == failed:

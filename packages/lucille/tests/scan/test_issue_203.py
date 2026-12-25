@@ -242,4 +242,114 @@ def test_children_log_into_the_scan_log_and_still_succeed(
     assert os.environ.get(tracing.ENV) == env_before
     text = log_file.read_text()
     assert "results: cobol analyze reach | " in text
+    assert "results: started cobol analyze reach" in text
+    assert "results: cobol analyze reach: done within " in text
     assert "results_error" not in text
+
+
+def test_hanging_jcl_preprocessor_times_out_and_scan_recovers(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#203: a JCL deparam preprocessor that hangs during ``_prepare`` /
+    extraction times out cleanly via ``[preprocess] timeout_seconds`` instead
+    of hanging ``lu scan`` forever, and retries on the next incremental scan."""
+    flag = tmp_path / "hang"
+    flag.write_text("", encoding="utf-8")
+    root = tmp_path / "repo"
+    (root / "jcl").mkdir(parents=True)
+    (root / "tools").mkdir(parents=True)
+    (root / "lucille.toml").write_text(
+        '[preprocess]\nmodules = ["tools/deparam.py"]\ntimeout_seconds = 0.2\n',
+        encoding="utf-8",
+    )
+    (root / "tools" / "deparam.py").write_text(
+        "import os, time\n"
+        "def preprocess(text, path):\n"
+        f"    if path.endswith('BAD.jcl') and os.path.exists({str(flag)!r}):\n"
+        "        for _ in range(1500):\n"
+        "            time.sleep(0.02)\n"
+        "    return text.replace('@hlq@', 'PROD')\n",
+        encoding="utf-8",
+    )
+    (root / "jcl" / "BAD.jcl").write_text(
+        "//BADJOB JOB 1\n//S1 EXEC PGM=P1\n//IN DD DSN=@hlq@.BAD,DISP=SHR\n",
+        encoding="utf-8",
+    )
+    (root / "jcl" / "GOOD.jcl").write_text(
+        "//GOODJOB JOB 1\n//S1 EXEC PGM=P2\n//IN DD DSN=@hlq@.GOOD,DISP=SHR\n",
+        encoding="utf-8",
+    )
+    db = tmp_path / "s.db"
+    started = time.monotonic()
+    rc = main(
+        [
+            str(root),
+            "--db",
+            str(db),
+            "--no-progress",
+            "--no-results",
+            "--jobs",
+            "1",
+            "-v",
+        ]
+    )
+    elapsed = time.monotonic() - started
+    err = capsys.readouterr().err
+    assert rc == 0
+    assert elapsed < 15.0
+    assert "timed out" in err
+
+    # Once the preprocessor stops hanging, --incremental re-extracts BAD.jcl.
+    flag.unlink()
+    rc2 = main(
+        [
+            str(root),
+            "--db",
+            str(db),
+            "--incremental",
+            "--no-progress",
+            "--no-results",
+            "--jobs",
+            "1",
+        ]
+    )
+    assert rc2 == 0
+    import sqlite3
+
+    with sqlite3.connect(db) as con:
+        dsns = {
+            row[0]
+            for row in con.execute(
+                "SELECT target_name FROM connections WHERE target_kind = 'dataset'"
+            )
+        }
+    assert "PROD.GOOD" in dsns
+    assert "PROD.BAD" in dsns
+
+
+def test_trace_logs_active_preprocessors_and_per_file_stages(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = tmp_path / "s.db"
+    flags = ["--no-progress", "--no-results", "--jobs", "1", "--trace"]
+    assert main([str(repo), "--db", str(db), *flags]) == 0
+    err = capsys.readouterr().err
+    assert "active preprocessors (1, timeout 60s):" in err
+    assert "TRACE lucille.scan.runner: reading jcl/J1.jcl" in err
+    assert "TRACE lucille.scan.runner: read jcl/J1.jcl: kind=job" in err
+    assert "TRACE lucille.scan.runner: preprocessing jcl/J1.jcl (jcl)" in err
+    assert "TRACE lucille.scan.runner: parsing jcl/J1.jcl (jcl, read+preprocess" in err
+    assert "TRACE lucille.scan.runner: extracted jcl/J1.jcl (jcl, ok, extract" in err
+
+
+def test_proc_name_fast_path_and_include_fallback() -> None:
+    from lucille.scan import jcl as scan_jcl
+
+    assert (
+        scan_jcl.proc_name("//* comment\n//MYPROC  PROC HLQ=PROD\n", "STEM") == "MYPROC"
+    )
+    assert scan_jcl.proc_name("//  PROC HLQ=PROD\n//S1 EXEC PGM=A\n", "STEM") == "STEM"
+    assert scan_jcl.proc_name("//S1 EXEC PGM=A\n", "STEM") == "STEM"
+    assert (
+        scan_jcl.proc_name("// INCLUDE MEMBER=HDR\n//S1 EXEC PGM=A\n", "STEM") == "STEM"
+    )
