@@ -622,6 +622,13 @@ VIEWER_TEXT += [
         "  askSend.title = b ? 'Stop' : 'Ask';\n"
         "  askSend.setAttribute('aria-label', b ? 'Stop' : 'Send question');",
     ),
+    (
+        '<input id="search" placeholder="Search programs, transactions, '
+        'copybooks, datasets…" autocomplete="off" spellcheck="false">',
+        '<input id="search" aria-label="Search programs, transactions, copybooks, '
+        'and datasets" placeholder="Search programs, transactions, '
+        'copybooks, datasets…" autocomplete="off" spellcheck="false">',
+    ),
 ]
 
 

@@ -181,11 +181,67 @@ body.zl-has-sidebar #toast {
   body.zl-has-sidebar #context {
     max-width: min(520px, calc(100% - var(--pw, 0px) - 104px));
   }
+  /* De-duplicate description when right #panel is open showing the same item */
+  body.zl-has-sidebar:not(.no-panel) #context .cd,
+  body.zl-has-sidebar:not(.no-panel) #context .cx,
+  body.zl-has-sidebar:not(.no-panel) #context .ctx-more {
+    display: none !important;
+  }
   body.zl-has-sidebar #flowbar {
     width: min(640px, calc(100% - var(--pw, 0px) - 136px));
   }
   body.zl-has-sidebar #ask {
     width: min(720px, calc(100% - var(--pw, 0px) - 48px)) !important;
+    min-width: 0 !important;
+  }
+}
+/* Cap Full Map dropdown menu heights so they never clip past viewport bottom */
+body.zl-has-sidebar #flowmenu {
+  max-height: min(68vh, 540px);
+  overflow-y: auto;
+  padding-bottom: 10px;
+}
+/* Keep Full Map Ask bar single-row without wrapping submit button onto row 2 */
+body.zl-has-sidebar #ask-form {
+  flex-wrap: nowrap !important;
+  min-width: 0;
+}
+body.zl-has-sidebar #ask-input {
+  min-width: 0 !important;
+  flex: 1 1 auto;
+}
+@media (max-width: 960px) {
+  body.zl-has-sidebar #ask {
+    width: calc(100% - var(--pw, 0px) - 24px) !important;
+    min-width: 0 !important;
+  }
+}
+@media (max-width: 700px) {
+  body.zl-has-sidebar #panel {
+    left: calc(var(--zl-side-w) + 8px) !important;
+    right: 8px !important;
+  }
+  body.zl-has-sidebar #flowmenu,
+  body.zl-has-sidebar #legend {
+    left: calc(var(--zl-side-w) + 8px) !important;
+    right: 8px !important;
+  }
+  body.zl-has-sidebar > header {
+    padding: 6px 8px !important;
+    gap: 2px 4px !important;
+  }
+  body.zl-has-sidebar > header .hr {
+    justify-content: flex-end !important;
+    gap: 4px !important;
+  }
+  body.zl-has-sidebar #ask-form {
+    padding-left: 10px !important;
+    gap: 6px !important;
+  }
+  body.zl-has-sidebar #ask-engine {
+    padding: 3px 7px;
+    font-size: 11px;
+    flex-shrink: 0;
   }
 }
 
@@ -197,7 +253,17 @@ body.zl-has-sidebar #toast {
 }
 :root:not([data-theme="light"]) .sec h3 .c,
 :root:not([data-theme="light"]) #panel .c,
-:root:not([data-theme="light"]) #panel .gd { color: var(--text-3); }
+:root:not([data-theme="light"]) #panel .gd,
+:root:not([data-theme="light"]) #panel .more,
+:root:not([data-theme="light"]) .sec .more { color: var(--text-3); }
+:root:not([data-theme="light"]) .card .meta,
+:root:not([data-theme="light"]) #stage .meta { color: var(--text-2); }
+:root:not([data-theme="light"]) #palette .rk,
+:root:not([data-theme="light"]) .res .rk,
+:root:not([data-theme="light"]) #palette .hint,
+:root:not([data-theme="light"]) #palette .hint span,
+:root:not([data-theme="light"]) #palette .pfoot,
+:root:not([data-theme="light"]) #palette .pfoot span { color: var(--text-2); }
 :root:not([data-theme="light"]) #legend label.off { color: var(--text-3); }
 :root:not([data-theme="light"]) #search-btn,
 :root:not([data-theme="light"]) #search-btn .st { color: var(--text-2); }
@@ -1397,6 +1463,57 @@ html.zl-side-collapsed .zl-map-arrow {
   height: 10px;
   border-radius: 2px;
 }
+.zl-bms-topbar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.zl-bms-fit-btn {
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--hair-2);
+  background: var(--frappe-surface0);
+  color: var(--frappe-subtext1);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.zl-bms-fit-btn:hover,
+.zl-bms-fit-btn[aria-pressed="true"] {
+  border-color: var(--frappe-lavender);
+  color: var(--frappe-lavender);
+}
+.zl-bms-scroll-hint {
+  display: none;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--frappe-lavender);
+}
+@media (max-width: 640px) {
+  .zl-bms-scroll-hint { display: inline; }
+}
+.zl-home-search-ico {
+  width: 17px;
+  height: 17px;
+  color: var(--frappe-subtext0);
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+}
+.zl-home-search-ico svg { width: 17px; height: 17px; }
+.zl-home-results {
+  width: 100%;
+  margin-top: 12px;
+  background: var(--frappe-mantle);
+  border: 1px solid var(--hair-2);
+  border-radius: 10px;
+  padding: 6px;
+  text-align: left;
+  box-sizing: border-box;
+  max-height: 320px;
+  overflow-y: auto;
+}
 .zl-icon-actions {
   display: inline-flex;
   align-items: center;
@@ -2176,10 +2293,15 @@ html.zl-side-collapsed .zl-map-arrow {
     }
   }
 
-  // Helper: open target in the full map
+  // Helper: open target in the full map (reveal leaf nodes in their parent
+  // container so datasets and childless members never open an empty canvas)
   function openInMap(id) {
     setView('map');
-    if (id && SC.exists(id)) SC.go(id);
+    if (!id || !SC.exists(id)) return;
+    const kids = SC.children ? SC.children(id) : [];
+    if (kids && kids.length > 0) SC.go(id);
+    else if (SC.reveal) SC.reveal(id);
+    else SC.go(id);
   }
   function editorHref(relPath, line = 1) {
     if (!relPath || !G.meta?.root) return '';
@@ -2274,7 +2396,13 @@ html.zl-side-collapsed .zl-map-arrow {
       ? (engineOk
           ? `Press ${kbdBtn} anytime to search across the codebase.`
           : `No AI CLI detected — click the provider pill above to switch, or press ${kbdBtn} to jump anywhere.`)
-      : `Static map export — run <code>lu floorplan serve</code> for live AI Q&amp;A, or press ${kbdBtn} to search.`;
+      : `Static map export — instant local search enabled (or run <code>lu floorplan serve</code> for live AI Q&amp;A). Press ${kbdBtn} anywhere.`;
+    const offlineQuickPicks = [
+      areaNodes[0] ? { label: `Domain: ${areaNodes[0].label || areaNodes[0].id}`, run: () => openInMap('n:' + areaNodes[0].id) } : null,
+      busiestDsName ? { label: `Dataset: ${busiestDsName}`, run: () => { const it = resourceItems().find((x) => x.name === busiestDsName); if (it) { setView('resources'); renderResourceDetail(it, renderResources); } else setView('resources'); } } : null,
+      topBatch ? { label: `Job: ${topBatch.id.replace(/^(all\.)?(job|chain)\./, '')}`, run: () => playInMap(topBatch.id) } : null,
+      mainRoute ? { label: `Transaction: ${mainRoute.p}`, run: () => { const fid = 'tran.' + mainRoute.p; if (flowById.has(fid)) playInMap(fid); else openInMap('f:' + mainRoute.f); } } : null,
+    ].filter(Boolean);
     main.innerHTML = `
       <div class="zl-home">
         <div class="zl-home-inner">
@@ -2282,14 +2410,26 @@ html.zl-side-collapsed .zl-map-arrow {
           <div class="zl-home-stats" aria-label="Codebase summary">
             ${statChips.map((st) => `<button type="button" class="zl-stat-chip" data-home-view="${hk(st.view)}"><strong>${st.count.toLocaleString()}</strong> ${h(st.label)}</button>`).join('')}
           </div>
-          <form class="zl-home-ask" id="zl-home-ask-form" autocomplete="off">
-            <input id="zl-home-ask-input" type="text" placeholder="Ask anything about ${h(projectName)}..." aria-label="Ask a question about ${hk(projectName)}" spellcheck="false">
-            ${canAsk ? `<button type="button" class="zl-engine-btn" id="zl-home-engine" aria-haspopup="menu" aria-expanded="false" title="Click to choose AI provider / harness"><i></i>${h(currentEngineName())} ▾</button>` : ''}
-            <button type="submit" aria-label="Submit question">${ICONS.arrow_upward}</button>
-          </form>
-          <div class="zl-pills-row">
-            ${suggestions.map((s) => `<button type="button" class="zl-sug-pill">${h(s)}</button>`).join('')}
-          </div>
+          ${canAsk ? `
+            <form class="zl-home-ask" id="zl-home-ask-form" autocomplete="off">
+              <input id="zl-home-ask-input" type="text" placeholder="Ask anything about ${h(projectName)}..." aria-label="Ask a question about ${hk(projectName)}" spellcheck="false">
+              <button type="button" class="zl-engine-btn" id="zl-home-engine" aria-haspopup="menu" aria-expanded="false" title="Click to choose AI provider / harness"><i></i>${h(currentEngineName())} ▾</button>
+              <button type="submit" aria-label="Submit question">${ICONS.arrow_upward}</button>
+            </form>
+            <div class="zl-pills-row">
+              ${suggestions.map((s) => `<button type="button" class="zl-sug-pill">${h(s)}</button>`).join('')}
+            </div>
+          ` : `
+            <form class="zl-home-ask" id="zl-home-ask-form" autocomplete="off">
+              <span class="zl-home-search-ico" aria-hidden="true">${ICONS.search}</span>
+              <input id="zl-home-ask-input" type="text" placeholder="Search ${h(projectName)} domains, programs, datasets, screens, jobs..." aria-label="Search ${hk(projectName)} codebase" spellcheck="false">
+              <button type="submit" aria-label="Open first search match">${ICONS.arrow_forward}</button>
+            </form>
+            <div class="zl-home-results" id="zl-home-results" hidden></div>
+            <div class="zl-pills-row">
+              ${offlineQuickPicks.map((p, i) => `<button type="button" class="zl-sug-pill zl-offline-pick" data-opick="${i}">${h(p.label)}</button>`).join('')}
+            </div>
+          `}
           <div class="zl-home-note" id="zl-home-note">${homeNoteHtml}</div>
           <div class="zl-home-answer" id="zl-home-answer" hidden></div>
         </div>
@@ -2304,6 +2444,48 @@ html.zl-side-collapsed .zl-map-arrow {
       btn.addEventListener('click', () => setView(btn.dataset.homeView));
     });
     document.getElementById('zl-home-cmd')?.addEventListener('click', () => openCmdPalette());
+    if (!canAsk) {
+      const resBox = document.getElementById('zl-home-results');
+      let localMatches = [];
+      const drawLocalSearch = () => {
+        const q = input.value.trim().toLowerCase();
+        if (!q) {
+          localMatches = [];
+          resBox.hidden = true;
+          resBox.innerHTML = '';
+          return;
+        }
+        const pool = typeof cmdIndex !== 'undefined' ? cmdIndex : [];
+        const rank = (x) => { const l = x.label.toLowerCase(); return l === q ? 0 : l.startsWith(q) ? 1 : l.includes(q) ? 2 : 3; };
+        localMatches = pool
+          .filter((x) => x.label.toLowerCase().includes(q) || x.sub.toLowerCase().includes(q) || x.kind.toLowerCase().includes(q))
+          .map((x, i) => [rank(x), i, x])
+          .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+          .map((e) => e[2])
+          .slice(0, 12);
+        resBox.hidden = false;
+        resBox.innerHTML = localMatches.map((m, i) => `
+          <button type="button" class="zl-cmd-item" data-lidx="${i}">
+            <span class="zl-trunc"><strong class="zl-mono">${h(m.label)}</strong> <span style="color:var(--frappe-subtext0);margin-left:6px;">${h(m.sub)}</span></span>
+            <span class="zl-badge muted">${h(m.kind)}</span>
+          </button>
+        `).join('') || '<div class="zl-empty" style="padding:18px;">No matching domains, programs, datasets, or jobs.</div>';
+        resBox.querySelectorAll('[data-lidx]').forEach((b) => b.addEventListener('click', () => {
+          const item = localMatches[+b.dataset.lidx];
+          if (item) item.run();
+        }));
+      };
+      input.addEventListener('input', drawLocalSearch);
+      form.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        if (localMatches[0]) localMatches[0].run();
+        else openCmdPalette();
+      });
+      main.querySelectorAll('.zl-offline-pick').forEach((b) => {
+        b.addEventListener('click', () => offlineQuickPicks[+b.dataset.opick]?.run());
+      });
+      return;
+    }
     let homeAskCtl = null;
     // A session resumes only with the provider that issued it.
     let homeSession = undefined;
@@ -2552,12 +2734,18 @@ html.zl-side-collapsed .zl-map-arrow {
     const rules = Array.isArray(rulesRaw) ? rulesRaw : (rulesRaw?.rules || []);
     const hot = (G.architect?.hot || []).find((x) => x.ref === 'f:' + prog.path);
     const fileByPath = new Map(files.map((f) => [f.p, f]));
+    const inCrud = (G.crud?.members || []).some((m) => m.ref === 'f:' + prog.path || m.name === prog.name);
+    const fmtLines = (arr) => (Array.isArray(arr) && arr.length ? `${arr.length === 1 ? 'Line' : 'Lines'} ${arr.join(', ')}` : '');
 
     main.innerHTML = `
       <div class="zl-page">
         <div class="zl-detail-actions">
           <button type="button" class="zl-back-btn" id="zl-prog-back">← Back to Programs</button>
-          ${SC.exists('f:' + prog.path) ? `<button type="button" class="zl-back-btn" id="zl-prog-map">Open in map →</button>` : ''}
+          <div class="zl-detail-actions-right">
+            <button type="button" class="zl-back-btn" id="zl-prog-impact">Impact →</button>
+            ${inCrud ? '<button type="button" class="zl-back-btn" id="zl-prog-crud">CRUD →</button>' : ''}
+            ${SC.exists('f:' + prog.path) ? `<button type="button" class="zl-back-btn" id="zl-prog-map">Open in map →</button>` : ''}
+          </div>
         </div>
         <header class="zl-page-hdr">
           <div>
@@ -2578,14 +2766,14 @@ html.zl-side-collapsed .zl-map-arrow {
               <div class="zl-table-body">
                 ${calls.map((c) => {
                   const name = Array.isArray(c) ? c[0] : (c.name || c.target || '');
-                  const lines = Array.isArray(c) && Array.isArray(c[1]) ? c[1].join(', ') : '';
+                  const lineTxt = Array.isArray(c) ? fmtLines(c[1]) : '';
                   const target = Array.isArray(c) ? (c[2] || '') : '';
                   const via = Array.isArray(c) ? (c[3] || '') : '';
                   const exists = !!(target && fileByPath.has(target));
                   return `<div class="zl-row ${exists ? 'zl-prog-call' : 'zl-row-static'}" ${exists ? `tabindex="0" role="button" data-target="${hk(target)}"` : ''}>
                     <div class="zl-col-4 zl-mono zl-cell-title">${h(name)}</div>
                     <div class="zl-col-3">${via ? `<span class="zl-badge blue">${h(via)}</span>` : '<span class="zl-badge muted">CALL</span>'}</div>
-                    <div class="zl-col-3 zl-mono zl-cell-muted">${lines ? 'Lines ' + h(lines) : '—'}</div>
+                    <div class="zl-col-3 zl-mono zl-cell-muted">${lineTxt ? h(lineTxt) : '—'}</div>
                     <div class="zl-col-2 zl-right zl-mono zl-cell-muted">${exists ? 'Inspect →' : 'External'}</div>
                   </div>`;
                 }).join('')}
@@ -2601,13 +2789,13 @@ html.zl-side-collapsed .zl-map-arrow {
               <div class="zl-table-body">
                 ${copies.map((c) => {
                   const name = Array.isArray(c) ? c[0] : (c.name || '');
-                  const lines = Array.isArray(c) && Array.isArray(c[1]) ? c[1].join(', ') : '';
+                  const lineTxt = Array.isArray(c) ? fmtLines(c[1]) : '';
                   const target = Array.isArray(c) ? (c[2] || '') : '';
                   const exists = !!(target && fileByPath.has(target));
                   return `<div class="zl-row ${exists ? 'zl-prog-call' : 'zl-row-static'}" ${exists ? `tabindex="0" role="button" data-target="${hk(target)}"` : ''}>
                     <div class="zl-col-4 zl-mono zl-cell-title">${h(name)}</div>
                     <div class="zl-col-3"><span class="zl-badge blue">Copybook</span></div>
-                    <div class="zl-col-3 zl-mono zl-cell-muted">${lines ? 'Lines ' + h(lines) : '—'}</div>
+                    <div class="zl-col-3 zl-mono zl-cell-muted">${lineTxt ? h(lineTxt) : '—'}</div>
                     <div class="zl-col-2 zl-right zl-mono zl-cell-muted">${exists ? 'Inspect →' : 'IBM / External'}</div>
                   </div>`;
                 }).join('')}
@@ -2625,11 +2813,11 @@ html.zl-side-collapsed .zl-map-arrow {
                   const name = Array.isArray(d) ? d[0] : (d.name || '');
                   const kind = Array.isArray(d) ? d[1] : '';
                   const access = Array.isArray(d) ? d[2] : '';
-                  const lines = Array.isArray(d) && Array.isArray(d[3]) ? d[3].join(', ') : '';
+                  const lineTxt = Array.isArray(d) ? fmtLines(d[3]) : '';
                   return `<div class="zl-row zl-row-static">
                     <div class="zl-col-4 zl-mono zl-cell-title zl-trunc">${h(name)}</div>
                     <div class="zl-col-3"><span class="zl-badge ${access.includes('write') ? 'peach' : 'green'}">${h(access || kind)}</span></div>
-                    <div class="zl-col-5 zl-right zl-mono zl-cell-muted">${lines ? 'Lines ' + h(lines) : h(kind)}</div>
+                    <div class="zl-col-5 zl-right zl-mono zl-cell-muted">${lineTxt ? h(lineTxt) : h(kind)}</div>
                   </div>`;
                 }).join('')}
               </div>
@@ -2655,6 +2843,8 @@ html.zl-side-collapsed .zl-map-arrow {
     `;
 
     document.getElementById('zl-prog-back').addEventListener('click', () => (returnFn || renderPrograms)());
+    document.getElementById('zl-prog-impact')?.addEventListener('click', () => window.ZL_OPEN_IMPACT?.('f:' + prog.path));
+    document.getElementById('zl-prog-crud')?.addEventListener('click', () => window.ZL_OPEN_CRUD?.(prog.name));
     document.getElementById('zl-prog-map')?.addEventListener('click', () => openInMap('f:' + prog.path));
     bindRowActivation(main, '.zl-prog-call[data-target]', (el) => {
       const t = el.dataset.target;
@@ -4034,7 +4224,7 @@ html.zl-side-collapsed .zl-map-arrow {
                   <span class="zl-badge blue">${h(it.entry)}</span>
                   <span class="zl-badge muted">${h(it.prog)}</span>
                 </div>
-                <p>${h(it.desc)}${m ? ` · ${m.kind === 'mfs' ? 'MFS' : 'BMS'} source: <span class="zl-mono">${h(m.file)}</span>` : ''}</p>
+                <p>${h(String(it.desc || '').replace(/\.\s*$/, ''))}${m ? ` · ${m.kind === 'mfs' ? 'MFS' : 'BMS'} source: <span class="zl-mono">${h(m.file)}</span>` : ''}</p>
               </div>
             </header>
 
@@ -4050,13 +4240,16 @@ html.zl-side-collapsed .zl-map-arrow {
                 <div class="zl-bms-bezel">
                   <div class="zl-bms-topbar">
                     <span>3270 TERMINAL · ${h(m.mapset)} / ${h(m.map)}</span>
-                    <span>${(m.fields || []).length} fields (${(m.fields || []).filter((f) => f.k === 'input').length} input, ${(m.fields || []).filter((f) => f.k === 'output').length} output)</span>
+                    <span class="zl-bms-topbar-right">
+                      <span>${(m.fields || []).length} fields (${(m.fields || []).filter((f) => f.k === 'input').length} input, ${(m.fields || []).filter((f) => f.k === 'output').length} output)</span>
+                      <button type="button" class="zl-bms-fit-btn" id="zl-bms-fit-btn" aria-pressed="false" title="Scale 80-column screen to fit container width">Fit width</button>
+                    </span>
                   </div>
-                  <div class="zl-bms-viewport">
-                    <div class="zl-bms-grid" style="width:${cols}ch;height:${(rows * 1.38).toFixed(2)}em;">${cellsHtml}</div>
+                  <div class="zl-bms-viewport" id="zl-bms-viewport">
+                    <div class="zl-bms-grid" id="zl-bms-grid" style="width:${cols}ch;height:${(rows * 1.38).toFixed(2)}em;">${cellsHtml}</div>
                   </div>
                   <div class="zl-bms-statusbar">
-                    <span id="zl-bms-hover">Hover a named field to inspect its COBOL name, position, and attributes.</span>
+                    <span id="zl-bms-hover">Hover a named field to inspect its COBOL name, position, and attributes. <span class="zl-bms-scroll-hint">Swipe horizontally or tap Fit width.</span></span>
                     <div class="zl-bms-legend">
                       <span class="zl-bms-swatch"><i style="background:rgba(96,165,250,0.45);border-bottom:1px solid #60a5fa"></i>Input</span>
                       <span class="zl-bms-swatch"><i style="background:rgba(203,213,225,0.25);border-bottom:1px dashed #94a3b8"></i>Output</span>
@@ -4119,6 +4312,37 @@ html.zl-side-collapsed .zl-map-arrow {
         document.getElementById('zl-scr-journey')?.addEventListener('click', () => playInMap(it.journey));
         document.getElementById('zl-scr-behind')?.addEventListener('click', () => showScreenBehind(s));
         document.getElementById('zl-scr-map')?.addEventListener('click', () => openInMap('f:' + it.file));
+        const fitBtn = document.getElementById('zl-bms-fit-btn');
+        const bmsVp = document.getElementById('zl-bms-viewport');
+        const bmsGrid = document.getElementById('zl-bms-grid');
+        if (fitBtn && bmsVp && bmsGrid) {
+          let fitted = false;
+          const applyBmsFit = () => {
+            bmsGrid.style.transform = '';
+            bmsGrid.style.transformOrigin = '';
+            bmsGrid.style.marginBottom = '';
+            bmsVp.style.overflowX = '';
+            if (!fitted) {
+              fitBtn.setAttribute('aria-pressed', 'false');
+              fitBtn.textContent = 'Fit width';
+              return;
+            }
+            const pad = parseFloat(getComputedStyle(bmsVp).paddingLeft) + parseFloat(getComputedStyle(bmsVp).paddingRight);
+            const avail = Math.max(160, bmsVp.clientWidth - pad - 4);
+            const natW = bmsGrid.offsetWidth || 1;
+            const natH = bmsGrid.offsetHeight || 0;
+            const scale = Math.min(1, avail / natW);
+            if (scale < 0.995) {
+              bmsGrid.style.transformOrigin = 'top left';
+              bmsGrid.style.transform = `scale(${scale.toFixed(4)})`;
+              bmsGrid.style.marginBottom = `${-Math.round(natH * (1 - scale))}px`;
+              bmsVp.style.overflowX = 'hidden';
+            }
+            fitBtn.setAttribute('aria-pressed', 'true');
+            fitBtn.textContent = '100%';
+          };
+          fitBtn.addEventListener('click', () => { fitted = !fitted; applyBmsFit(); });
+        }
         bindRowActivation(main, '.zl-scr-behind-row', (el) => openInMap(el.dataset.ref));
         bindRowActivation(main, '.zl-scr-next-row', (el) => {
           const nx = nextList[+el.dataset.nidx];
@@ -4572,9 +4796,12 @@ html.zl-side-collapsed .zl-map-arrow {
                         const lines = locsByRef.get(ref) || [];
                         const lineSuffix = lines.length ? ':' + lines.join(', ') : '';
                         const missing = notes[ref] || '';
-                        return `<div class="zl-metric-link" tabindex="0" role="button" data-ref="${hk(ref)}" title="Click to open ${hk(file)} on the map" style="display:flex;justify-content:space-between;gap:8px;padding:4px 6px;border-radius:4px;cursor:pointer;font-family:var(--mono);font-size:11.5px;">
-                          <span class="zl-trunc" style="color:var(--frappe-lavender)">${h(file)}${h(lineSuffix)}</span>
-                          <span style="color:var(--frappe-peach);flex-shrink:0;">${h(missing)} →</span>
+                        return `<div class="zl-metric-link" tabindex="0" role="button" data-ref="${hk(ref)}" title="Click to open ${hk(file)} on the map" style="display:flex;flex-direction:column;gap:2px;padding:5px 6px;border-radius:4px;cursor:pointer;font-family:var(--mono);font-size:11.5px;">
+                          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;min-width:0;">
+                            <span class="zl-trunc" style="color:var(--frappe-lavender);min-width:0;">${h(file)}${h(lineSuffix)}</span>
+                            <span style="color:var(--frappe-subtext0);flex-shrink:0;">→</span>
+                          </div>
+                          ${missing ? `<div style="color:var(--frappe-peach);white-space:normal;overflow-wrap:anywhere;line-height:1.4;">${h(missing)}</div>` : ''}
                         </div>`;
                       }).join('')}
                     </div>
@@ -4725,7 +4952,7 @@ html.zl-side-collapsed .zl-map-arrow {
                 <h2>IMS / Online vs. Batch Footprint</h2>
                 <p>${cicsTxCount} CICS · ${imsTxCount} IMS txns vs. ${batchJobCount} batch jobs</p>
               </div>
-              <span class="zl-mono" style="font-size:12px;color:var(--frappe-blue)">${onlineProgs.size} online · ${batchProgs.size} batch</span>
+              <span class="zl-mono" style="font-size:12px;color:var(--frappe-blue)">${onlineProgs.size} online progs · ${batchProgs.size} batch progs</span>
             </div>
             <div class="zl-prog-list">
               <div>
@@ -4892,6 +5119,10 @@ html.zl-side-collapsed .zl-map-arrow {
     }
 
     if (isMap) {
+      if (window.matchMedia('(max-width: 960px)').matches && !userToggledMapPanel) {
+        document.body.classList.add('no-panel');
+        document.getElementById('btn-panel')?.setAttribute('aria-expanded', 'false');
+      }
       syncMapA11y();
       setTimeout(() => { syncMapA11y(); try { SC.fit(); } catch { /* ignore */ } }, 220);
       return;
@@ -5018,6 +5249,8 @@ html.zl-side-collapsed .zl-map-arrow {
     applyCollapsed(ev.matches ? true : userCollapsed, false);
   });
 
+  let userToggledMapPanel = false;
+  document.getElementById('btn-panel')?.addEventListener('click', () => { userToggledMapPanel = true; });
   // Capture-phase keyboard guard: handle Stitch shortcuts & prevent map hotkeys from leaking when zl-shell-active
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !engineMenu.hidden) {
@@ -5044,7 +5277,7 @@ html.zl-side-collapsed .zl-map-arrow {
     if (!document.body.classList.contains('zl-shell-active')) return;
     const tag = document.activeElement?.tagName || '';
     const inField = /INPUT|TEXTAREA|SELECT/.test(tag);
-    const input = main.querySelector('.zl-search-input, #zl-home-ask-input');
+    const input = main.querySelector('.zl-search-input, #zl-lin-input, #zl-home-ask-input');
 
     if (e.key === '/' && !inField) {
       e.preventDefault();

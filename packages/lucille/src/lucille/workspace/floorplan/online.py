@@ -530,12 +530,24 @@ def _journey(walk: _Walk, target: str, deeper: bool = False) -> dict[str, Any]:
         "id": f"online.{screen.name}",
         "title": f"Online: {screen.title or screen.name}"
         + (f" ({screen.tran})" if screen.tran else ""),
-        "description": (
-            "What a user goes through to reach this screen from the first one, "
-            "what the screen reads and changes, and where it hands control back."
-        ),
+        "description": _journey_description(walk, path, target, back),
         "steps": steps,
     }
+
+
+def _journey_description(
+    walk: _Walk, path: list[str], target: str, back: list[str]
+) -> str:
+    start = walk.screens[path[0]].label()
+    screen = walk.screens[target]
+    dest = screen.title or screen.name
+    if path[0] == target:
+        base = f"Starts at {screen.label()}"
+    else:
+        base = f"{start} → {dest} ({screen.name})"
+    if back:
+        return f"{base}, returning to {walk.screens[back[0]].label()}."
+    return f"{base}."
 
 
 def _below(walk: _Walk, node: str) -> list[str]:
