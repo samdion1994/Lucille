@@ -76,7 +76,7 @@ from lucille.scan.relations import (
     query_lineage,
     segment_stores,
 )
-from lucille.scan.runner import scan_repository
+from lucille.scan.runner import scan_is_current, scan_repository
 from lucille.scan.testdata.build import CODE_PAGE as TESTDATA_CODE_PAGE
 from lucille.scan.testdata.build import INVARIANT as TESTDATA_INVARIANT
 from lucille.scan.testdata.build import (
@@ -185,6 +185,7 @@ __all__ = [
     "resolve_db",
     "segment_stores",
     "scan_repository",
+    "scan_is_current",
     "stale_files",
     "table_columns",
     "testdata_dataset_name",

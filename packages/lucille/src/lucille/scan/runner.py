@@ -21,7 +21,7 @@ import os
 import pickle
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -33,6 +33,7 @@ from lucille.asm import DirectoryMacroLibrary
 from lucille.core import preprocessors, workdir
 from lucille.core.config import ConfigError
 from lucille.core.db import is_postgres_url, redact_db_url
+from lucille.core.discovery import scan_exclusions
 from lucille.core.isolated import iter_isolated, oversize_reason
 from lucille.core.tracing import TRACE
 from lucille.core.wrappers import Wrapper, load_wrappers
@@ -153,6 +154,9 @@ class _Context:
     #: config) that apply to each file (rel path, or a configured PROC
     #: member's label); files with none are left out.
     preprocess: dict[str, str] = field(default_factory=dict)
+    #: Persistent scan reuse is unsafe for undeclared, non-regular or
+    #: importable Python hook dependencies.
+    preprocess_cache_safe: bool = True
 
 
 def _now() -> str:
@@ -176,6 +180,8 @@ def _note_preprocessors(ctx: _Context, key: str, path: Path) -> None:
     """Keep the fingerprint of the preprocessors that apply to *path* (its
     nearest config's, which may be a nested one): editing one of them reads
     the files under it again, and the files that read those."""
+    if not preprocessors.cache_safe(path.parent):
+        ctx.preprocess_cache_safe = False
     tag = preprocessors.fingerprint(path.parent)
     if tag:
         ctx.preprocess[key] = tag
@@ -186,6 +192,7 @@ def _decode_noted(ctx: _Context, key: str, data: bytes, path: Path) -> str:
     (a PROC or INCLUDE member): when a hook failed on it, its fingerprint
     is marked so, and the context of every job that expanded it differs
     from the next scan's, when the hook works again."""
+    preprocessors.register_cached(path)
     failed = preprocessors.failures()
     text = decode(data, path)
     if preprocessors.failures() != failed:
@@ -197,10 +204,47 @@ def _quiet(_phase: str, _done: int, _total: int) -> None:
     """The default progress callback: report nothing."""
 
 
+class _PreparationTimings:
+    def __init__(self, debug: Callable[[str], None] | None) -> None:
+        self.debug = debug
+        self.seconds: dict[str, float] = {}
+        self.jcl_count = 0
+
+    def start(self) -> float:
+        return time.perf_counter() if self.debug is not None else 0.0
+
+    def finish(self, label: str, started: float) -> None:
+        if self.debug is not None:
+            self.seconds[label] = self.seconds.get(label, 0.0) + (
+                time.perf_counter() - started
+            )
+
+    def report(self) -> None:
+        if self.debug is None:
+            return
+        for label in (
+            "reading and hashing files",
+            "preprocessor fingerprints",
+            "JCL decoding and preprocessing",
+            "JCL classification and member indexing",
+        ):
+            detail = (
+                f"{self.jcl_count} files; "
+                if label == "JCL decoding and preprocessing"
+                else ""
+            )
+            self.debug(
+                f"{label}: {self.seconds.get(label, 0.0):.2f}s "
+                f"({detail}included in input preparation)"
+            )
+
+
 def _prepare(
     sources: list[Source],
     progress: ProgressFn = _quiet,
     max_file_bytes: int | None = None,
+    *,
+    freshness_debug: Callable[[str], None] | None = None,
 ) -> _Context:
     """Hash every file; collect the copybook directories and the PROC
     members, so a job can expand the PROCs scanned anywhere in the
@@ -238,19 +282,31 @@ def _prepare(
         *(d for d in from_env if d not in asm_members),
     ]
     labels: dict[str, dict[str, str]] = {}
+    timings = _PreparationTimings(freshness_debug)
     for number, s in enumerate(sources, 1):
         progress(READ, number, len(sources))
+        started = timings.start()
         if oversize_reason(str(s.path), max_file_bytes):
+            timings.finish("reading and hashing files", started)
             continue
         try:
             data = s.path.read_bytes()
         except OSError:
+            timings.finish("reading and hashing files", started)
             continue
         ctx.sha[s.rel] = hashlib.sha256(data).hexdigest()
         ctx.size[s.rel] = len(data)
+        timings.finish("reading and hashing files", started)
+        started = timings.start()
         _note_preprocessors(ctx, s.rel, s.path)
+        timings.finish("preprocessor fingerprints", started)
         if s.language != "jcl":
             continue
+        started = timings.start()
+        text = _decode_noted(ctx, s.rel, data, s.path)
+        timings.finish("JCL decoding and preprocessing", started)
+        timings.jcl_count += 1
+        started = timings.start()
         logger.log(TRACE, "reading %s", s.rel)
         with timing.working(f"reading {s.rel}"):
             text = _decode_noted(ctx, s.rel, data, s.path)
@@ -264,6 +320,8 @@ def _prepare(
             label = jcl.proc_name(text, _stem(s))
             if label != _stem(s):
                 labels.setdefault(label, {})[s.rel] = member
+        timings.finish("JCL classification and member indexing", started)
+    timings.report()
     # A procedure library finds a PROC by member name; a PROC statement label
     # (often copied from another member) answers only where no member has
     # that name.
@@ -670,6 +728,8 @@ def _scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
 def _reuse(
     source: Source, ctx: _Context, previous: dict[str, store.StoredFile]
 ) -> ScannedFile | None:
+    if not ctx.preprocess_cache_safe:
+        return None
     old = previous.get(source.rel)
     sha = ctx.sha.get(source.rel)
     if (
@@ -1488,6 +1548,67 @@ def scan_repository(
         )
 
 
+@contextlib.contextmanager
+def _freshness_step(
+    debug: Callable[[str], None] | None, label: str, *, included_in: str = ""
+) -> Iterator[None]:
+    if debug is None:
+        yield
+        return
+    started = time.perf_counter()
+    try:
+        yield
+    finally:
+        suffix = f" (included in {included_in})" if included_in else ""
+        debug(f"{label}: {time.perf_counter() - started:.2f}s{suffix}")
+
+
+def scan_is_current(
+    repo: str | Path,
+    db: Path | str,
+    *,
+    require_results: bool = False,
+    debug: Callable[[str], None] | None = None,
+) -> bool:
+    """Whether an incremental scan would reuse every file and its results."""
+    from lucille.scan.map_cli import _up_to_date
+
+    root = Path(repo).resolve()
+    sources: list[Source] = []
+    with _freshness_step(debug, "metadata, timestamps and auxiliary inputs"):
+        up_to_date = _up_to_date(
+            db, root, require_results=require_results, sources_out=sources, debug=debug
+        )
+    if not up_to_date:
+        return False
+    with _freshness_step(debug, "loading previous extractions"):
+        previous, _, reason = store.load_previous(db)
+    if reason is not None or {s.rel for s in sources} != set(previous):
+        return False
+    limits = _Inputs()
+    _load_limits(root, limits)
+    failures = preprocessors.failures()
+    with _freshness_step(debug, "input preparation (reading, hashing and indexing)"):
+        ctx = _prepare(
+            sources, max_file_bytes=limits.max_file_bytes, freshness_debug=debug
+        )
+    with _freshness_step(debug, "configured PROCs and wrappers"):
+        _add_configured_procs(ctx, root)
+        wrappers_error = _load_wrappers(root, ctx)
+    if wrappers_error is not None:
+        return False
+    if not ctx.preprocess_cache_safe:
+        return False
+    if preprocessors.failures() != failures:
+        return False
+    with _freshness_step(debug, "loading cached copybook members"):
+        if ctx.copybooks is not None:
+            ctx.copybooks.members_by_sha = store.load_copy_members(db, _members_tag())
+    with _freshness_step(debug, "checking content and dependency fingerprints"):
+        reusable = all(_reuse(source, ctx, previous) is not None for source in sources)
+    return reusable and preprocessors.failures() == failures
+
+
 def _resolve_all(files: list[ScannedFile], ctx: _Context, root: Path) -> None:
     """Resolve the names the extracted *files* use, against each other."""
     _own_transactions(files)
@@ -1528,6 +1649,7 @@ def _scan_repository(
             root,
             sniff_extensionless=sniff_extensionless,
             program_suffixes=configured_extensions(root),
+            excluded_paths=scan_exclusions(root),
         )
     logger.info("found %d files under %s", len(sources), root)
     limits = _Inputs()
@@ -1541,6 +1663,9 @@ def _scan_repository(
             store.load_previous(db) if incremental else ({}, [], None)
         )
     mode = INCREMENTAL if incremental and reason is None else FULL
+    if mode == INCREMENTAL and not ctx.preprocess_cache_safe:
+        reason = "preprocessor dependencies are not cache-safe"
+        mode = FULL
     if reason is not None:
         logger.info("incremental scan falls back to a rebuild: %s", reason)
     if mode == INCREMENTAL and ctx.copybooks is not None:

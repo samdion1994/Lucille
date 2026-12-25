@@ -8,6 +8,7 @@ list the same files in the same order.
 from __future__ import annotations
 
 import fnmatch
+import json
 import os
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -31,17 +32,77 @@ def _excluded(relative: str, exclude: Sequence[str]) -> bool:
     )
 
 
-def _walk(directory: Path, recursive: bool) -> Iterable[tuple[Path, str]]:
+SCAN_EXCLUDES_ENV = "LUCILLE_SCAN_EXCLUDED_PATHS"
+
+
+def scan_exclusions(root: Path) -> tuple[Path, ...]:
+    """Literal paths excluded by the scan config, relative to its root."""
+    from .config import ConfigError, load_config
+
+    config = load_config(root)
+    if config is None:
+        return ()
+    table = config.table("scan") or {}
+    entries = table.get("exclude", [])
+    if not isinstance(entries, list) or any(
+        not isinstance(entry, str) or not entry.strip() for entry in entries
+    ):
+        raise ConfigError(f"{config.path}: [scan] exclude must be a list of paths")
+    root = root.resolve()
+    paths = []
+    for entry in entries:
+        if Path(entry).is_absolute():
+            raise ConfigError(
+                f"{config.path}: [scan] exclude must be relative: {entry}"
+            )
+        path = (root / entry).resolve()
+        if path == root or not path.is_relative_to(root):
+            raise ConfigError(
+                f"{config.path}: [scan] exclude path outside root: {entry}"
+            )
+        paths.append(path)
+    return tuple(paths)
+
+
+def fill_exclusions() -> tuple[Path, ...]:
+    """Excluded absolute paths passed to a scan's result-fill subprocess."""
+    value = os.environ.get(SCAN_EXCLUDES_ENV)
+    return tuple(Path(path) for path in json.loads(value)) if value else ()
+
+
+def path_excluded(path: Path, excluded: Sequence[Path]) -> bool:
+    if not excluded:
+        return False
+    try:
+        resolved = path.resolve()
+    except (OSError, RuntimeError):
+        resolved = Path(os.path.abspath(path))
+    return any(resolved == item or resolved.is_relative_to(item) for item in excluded)
+
+
+def _walk(
+    directory: Path, recursive: bool, excluded_paths: Sequence[Path]
+) -> Iterable[tuple[Path, str]]:
     """Every file under *directory* that is not hidden and does not sit in a
     hidden directory, with its path relative to *directory*."""
     for root, dirs, files in os.walk(directory):
-        dirs[:] = [] if not recursive else [d for d in dirs if not d.startswith(".")]
+        dirs[:] = (
+            []
+            if not recursive
+            else [
+                d
+                for d in dirs
+                if not d.startswith(".")
+                and not path_excluded(Path(root) / d, excluded_paths)
+            ]
+        )
         base = Path(root)
         for name in files:
             if name.startswith("."):
                 continue
             path = base / name
-            yield path, path.relative_to(directory).as_posix()
+            if not path_excluded(path, excluded_paths):
+                yield path, path.relative_to(directory).as_posix()
 
 
 def iter_sources(
@@ -50,6 +111,8 @@ def iter_sources(
     globs: Sequence[str] = (),
     exclude: Sequence[str] = (),
     recursive: bool = True,
+    *,
+    excluded_paths: Sequence[Path] = (),
 ) -> list[Path]:
     """The source files *paths* name.
 
@@ -78,10 +141,12 @@ def iter_sources(
 
     for given in paths:
         path = Path(given)
+        if path_excluded(path, excluded_paths):
+            continue
         if not path.is_dir():
             add(path)
             continue
-        for candidate, relative in _walk(path, recursive):
+        for candidate, relative in _walk(path, recursive, excluded_paths):
             if _matches(candidate.name, wanted, globs) and not _excluded(
                 relative, exclude
             ):

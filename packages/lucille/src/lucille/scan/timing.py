@@ -380,6 +380,10 @@ def level_for(verbose: int, debug: bool, trace: bool = False) -> int | None:
     return None
 
 
+#: The logger of the project preprocessors (and their children).
+_PREPROCESSORS = "lucille.core.preprocessors"
+
+
 def configure(
     level: int,
     prog: str = "lu scan",
@@ -411,7 +415,9 @@ def configure(
     if log_file is not None:
         handlers[1].setLevel(level)
     root = logging.getLogger("lucille")
+    hooks = logging.getLogger(_PREPROCESSORS)
     before = (root.level, logger.level, root.propagate)
+    hooks_before = hooks.level
     # a host's handlers already on these loggers keep the detail they had
     gate = _HostGate({root.name: root.level, logger.name: logger.level})
     hosts = [h for log in (root, logger) for h in log.handlers]
@@ -426,6 +432,9 @@ def configure(
     # would bury them, so only --debug lets the rest of lucille through
     root.setLevel(level if level <= logging.DEBUG else logging.WARNING)
     logger.setLevel(level)
+    # the project's preprocessors say what they changed at -v, as the scan does
+    hooks.setLevel(level)
+    logger.debug("python %s (%s)", sys.version.split()[0], sys.executable)
     beat = Heartbeat(heartbeat) if heartbeat > 0 else None
 
     def remove() -> None:
@@ -435,6 +444,7 @@ def configure(
         # package loggers at the scan's levels
         root.setLevel(before[0])
         logger.setLevel(before[1])
+        hooks.setLevel(hooks_before)
         root.propagate = before[2]
         for host in hosts:
             host.removeFilter(gate)

@@ -440,14 +440,23 @@ def _walk_program_files(root: str, extensions: tuple[str, ...]) -> list[str]:
     with no division header and no PROGRAM-ID is a copybook, left out), and
     every member saved with no suffix that holds a PROGRAM-ID (a PDS
     download: ``src/PAYROLL``)."""
+    from lucille.core.discovery import fill_exclusions, path_excluded
+
     from ...preprocess.path_resolver import may_be_program, sniff_member
 
     wanted = {(ext if ext.startswith(".") else f".{ext}").lower() for ext in extensions}
     found: list[str] = []
+    excluded = fill_exclusions()
     for dirpath, dirnames, filenames in os.walk(Path(root)):
-        dirnames.sort()
+        dirnames[:] = sorted(
+            name
+            for name in dirnames
+            if not path_excluded(Path(dirpath) / name, excluded)
+        )
         for filename in sorted(filenames):
             path = str(Path(dirpath) / filename)
+            if path_excluded(Path(path), excluded):
+                continue
             suffix = Path(filename).suffix.lower()
             if suffix in wanted and may_be_program(path):
                 found.append(path)

@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import argparse
 import base64
+import builtins
 import hashlib
 import json
+import os
 import re
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
 from lucille.cli import main as lucille_main
 from lucille.scan.api import scan_repository
+from lucille.workspace.floorplan import cli as floorplan_cli
 from lucille.workspace.floorplan import graph as graph_mod
 from lucille.workspace.floorplan.cli import main
 from lucille.workspace.floorplan.graph import build_graph
@@ -29,6 +35,374 @@ def _links(graph: dict[str, object]) -> set[tuple[str, str, str]]:
     links = graph["links"]
     assert isinstance(links, list)
     return {(link["a"], link["b"], link["k"]) for link in links}
+
+
+def test_floorplan_reuses_complete_scan_and_refreshes_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "archive").mkdir()
+    (root / "archive" / "OLD.jcl").write_text("//OLD JOB\n")
+    (root / "lucille.toml").write_text('[scan]\nexclude = ["archive"]\n')
+    job = root / "JOB.jcl"
+    job.write_text("//JOB JOB\n//S EXEC PGM=IEFBR14\n")
+    db = root / ".lucille" / "lucille-connections.db"
+    scan_repository(root, db, jobs=1, store_results=True)
+    original = db.stat().st_ino
+    args = argparse.Namespace(repo=str(root), out=None, db=None, no_progress=True)
+    scans: list[bool] = []
+    real_scan = floorplan_cli._scan
+
+    def tracking_scan(*args: object, **kwargs: object) -> None:
+        scans.append(True)
+        real_scan(*args, **kwargs)
+
+    monkeypatch.setattr(floorplan_cli, "_scan", tracking_scan)
+    _, _, data = floorplan_cli._prepare(args, "lu floorplan")
+    assert not scans
+    assert db.stat().st_ino == original
+    assert [f.path for f in data.files] == ["JOB.jcl"]
+    assert data.entry_points
+    assert all(not entry.nodes for entry in data.entry_points)
+
+    job.write_text("//JOB JOB\n//S EXEC PGM=IEBGENER\n")
+    _, _, data = floorplan_cli._prepare(args, "lu floorplan")
+    assert len(scans) == 1
+    assert any(link.target_name == "IEBGENER" for link in data.links)
+
+
+def test_floorplan_checks_extraction_inputs_and_completed_results(
+    tmp_path: Path,
+) -> None:
+    from lucille.scan.api import scan_is_current
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    job = root / "JOB.jcl"
+    job.write_text("//JOB JOB\n//S EXEC PGM=IEFBR14\n")
+    hook = root / "hook.py"
+    hook.write_text("def preprocess(text, path):\n    return text\n")
+    (root / "lucille.toml").write_text(
+        '[preprocess]\nmodules = ["hook.py"]\ndependencies = []\n'
+    )
+    db = root / ".lucille" / "lucille-connections.db"
+    scan_repository(root, db, jobs=1, store_results=False)
+    assert not scan_is_current(root, db, require_results=True)
+    scan_repository(root, db, jobs=1, store_results=True)
+    assert scan_is_current(root, db, require_results=True)
+
+    with sqlite3.connect(db) as con:
+        raw = con.execute("SELECT detail_json FROM scans ORDER BY id DESC").fetchone()
+        detail = json.loads(raw[0])
+        detail["results_error"] = "fill failed"
+        con.execute(
+            "UPDATE scans SET detail_json = ? WHERE id = (SELECT MAX(id) FROM scans)",
+            (json.dumps(detail),),
+        )
+    assert not scan_is_current(root, db, require_results=True)
+    scan_repository(root, db, jobs=1, store_results=True)
+
+    hook.write_text("def preprocess(text, path):\n    return text + '\\n'\n")
+    assert not scan_is_current(root, db, require_results=True)
+    scan_repository(root, db, jobs=1, store_results=True)
+    stamp = job.stat().st_mtime_ns
+    job.write_text("//JOB JOB\n//S EXEC PGM=IEBGENER\n")
+    os.utime(job, ns=(stamp, stamp))
+    assert not scan_is_current(root, db, require_results=True)
+
+
+def test_freshness_discovers_once_and_short_circuits_missing_db(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import lucille.scan.discover as discovery
+    from lucille.scan import runner
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    job = root / "JOB.jcl"
+    job.write_text("//JOB JOB\n//S EXEC PGM=IEFBR14\n")
+    db = tmp_path / "scan.db"
+    scan_repository(root, db, jobs=1, store_results=False)
+    tracked = Mock(wraps=discovery.discover)
+    monkeypatch.setattr(discovery, "discover", tracked)
+    monkeypatch.setattr(runner, "discover", tracked)
+
+    assert not runner.scan_is_current(root, tmp_path / "missing.db")
+    tracked.assert_not_called()
+    assert runner.scan_is_current(root, db)
+    assert tracked.call_count == 1
+
+    tracked.reset_mock()
+    stamp = job.stat().st_mtime_ns
+    job.write_text("//JOB JOB\n//S EXEC PGM=IEBGENER\n")
+    os.utime(job, ns=(stamp, stamp))
+    assert not runner.scan_is_current(root, db)
+    assert tracked.call_count == 1
+
+    tracked.reset_mock()
+    (root / "OTHER.jcl").write_text("//OTHER JOB\n")
+    assert not runner.scan_is_current(root, db)
+    assert tracked.call_count == 1
+
+
+def test_optional_flow_nodes_preserves_map_and_entry_metadata(
+    repo: Path, db: Path
+) -> None:
+    full = load_scan(db)
+    light = load_scan(db, include_flow_nodes=False)
+    assert any(entry.nodes for entry in full.entry_points)
+    assert [
+        replace(entry, nodes=[]) for entry in full.entry_points
+    ] == light.entry_points
+
+    complete_graph = build_graph(full, repo, datasets=False)
+    light_graph = build_graph(light, repo, datasets=False)
+    for graph in (complete_graph, light_graph):
+        graph["meta"].pop("generatedAt")
+        graph["meta"].pop("exported")
+    assert complete_graph == light_graph
+
+
+def test_freshness_detects_declared_preprocessor_input(tmp_path: Path) -> None:
+    from lucille.scan.api import scan_is_current
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "JOB.jcl").write_text("//JOB JOB\n//S EXEC PGM=TOKEN\n")
+    (root / "hook.py").write_text(
+        "from pathlib import Path\n"
+        "def preprocess(text, path):\n"
+        "    return text.replace('TOKEN', Path(__file__).with_name('params.data').read_text())\n"
+    )
+    (root / "lucille.toml").write_text(
+        '[preprocess]\nmodules = ["hook.py"]\ndependencies = ["params.data"]\n'
+    )
+    card = root / "params.data"
+    card.write_text("IEFBR14")
+    db = root / ".lucille" / "lucille-connections.db"
+    scan_repository(root, db, jobs=1)
+    assert scan_is_current(root, db)
+    card.write_text("IEBGENER")
+    assert not scan_is_current(root, db)
+    scan_repository(root, db, jobs=1, incremental=True)
+    assert scan_is_current(root, db)
+    with sqlite3.connect(db) as con:
+        assert (
+            con.execute(
+                "SELECT count(*) FROM connections WHERE target_name = 'IEBGENER'"
+            ).fetchone()[0]
+            > 0
+        )
+
+
+@pytest.mark.skipif(os.name == "nt", reason="persistent cache requires private ACLs")
+@pytest.mark.parametrize("explicit_db", [False, True])
+def test_floorplan_reuses_processed_jcl_for_freshness_and_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, explicit_db: bool
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    job = root / "JOB.jcl"
+    job.write_text(
+        "//JOB JOB\n//STEP EXEC PGM=IDCAMS\n//SYSIN DD *\n  DELETE TOKEN\n/*\n"
+    )
+    (root / "hook.py").write_text(
+        "import builtins\n"
+        "from pathlib import Path\n"
+        "def preprocess(text, path):\n"
+        "    builtins._lucille_test_hook_calls.append(path)\n"
+        "    return text.replace('TOKEN', Path(path).with_name('params.data').read_text())\n"
+    )
+    (root / "lucille.toml").write_text(
+        '[preprocess]\nmodules = ["hook.py"]\ndependencies = ["params.data"]\n'
+    )
+    card = root / "params.data"
+    card.write_text("APP.INPUT")
+    calls: list[str] = []
+    monkeypatch.setattr(builtins, "_lucille_test_hook_calls", calls, raising=False)
+    db = root / ".lucille" / "lucille-connections.db"
+    scan_repository(root, db, jobs=1)
+    calls.clear()
+    args = ["build", str(root), "--no-progress"]
+    if explicit_db:
+        args += ["--db", str(db)]
+
+    assert main(args) == 0
+    assert len(calls) == 1
+    graph_path = root / ".lucille" / "floorplan" / "graph.json"
+    cold = json.loads(graph_path.read_text())
+    assert "APP.INPUT" in json.dumps(cold)
+    calls.clear()
+
+    assert main(args) == 0
+    assert calls == []
+    warm = json.loads(graph_path.read_text())
+    cold["meta"].pop("generatedAt")
+    warm["meta"].pop("generatedAt")
+    cold["meta"]["exported"].pop("at")
+    warm["meta"]["exported"].pop("at")
+    assert warm == cold
+
+    if not explicit_db:
+        stamp = card.stat().st_mtime_ns
+        card.write_text("APP.OTHER")
+        os.utime(card, ns=(stamp, stamp))
+        assert main(args) == 0
+        assert calls
+        assert "APP.OTHER" in graph_path.read_text()
+        calls.clear()
+        stamp = job.stat().st_mtime_ns
+        job.write_text(job.read_text().replace("TOKEN", "ALPHA"))
+        os.utime(job, ns=(stamp, stamp))
+        assert main(args) == 0
+        assert calls
+        assert "ALPHA" in graph_path.read_text()
+
+
+def test_build_reports_phases_to_stderr_and_can_suppress_them(
+    repo: Path, db: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["build", str(repo), "--db", str(db)]) == 0
+    captured = capsys.readouterr()
+    phases = [
+        "loading scan database",
+        "building map connections",
+        "building batch model",
+        "building map structure and flows",
+        "building dataset record layouts",
+        "building code, architecture and lineage",
+        "writing map files",
+        "map complete",
+    ]
+    positions = [captured.err.index(phase) for phase in phases]
+    assert positions == sorted(positions)
+    assert "map:" in captured.out
+    assert "building batch model" not in captured.out
+
+    assert main(["build", str(repo), "--db", str(db), "--no-progress"]) == 0
+    quiet = capsys.readouterr()
+    assert quiet.err == ""
+    assert "map:" in quiet.out
+
+
+def test_build_reports_current_scan_reuse(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "JOB.jcl").write_text("//JOB JOB\n//S EXEC PGM=IEFBR14\n")
+    db = root / ".lucille" / "lucille-connections.db"
+    scan_repository(root, db, jobs=1, store_results=True)
+    capsys.readouterr()
+    assert main(["build", str(root)]) == 0
+    captured = capsys.readouterr()
+    assert "checking scan freshness" in captured.err
+    assert "scan is current; reusing database" in captured.err
+    assert "running incremental scan" not in captured.err
+
+
+def test_build_debug_freshness_reports_timed_steps(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "JOB.jcl").write_text("//JOB JOB\n//S EXEC PGM=IEFBR14\n")
+    db = root / ".lucille" / "lucille-connections.db"
+    scan_repository(root, db, jobs=1, store_results=False)
+    capsys.readouterr()
+
+    assert main(["build", str(root), "--no-progress", "--debug-freshness"]) == 0
+    captured = capsys.readouterr()
+    for label in (
+        "metadata, timestamps and auxiliary inputs",
+        "discovering source files",
+        "loading previous extractions",
+        "reading and hashing files",
+        "preprocessor fingerprints",
+        "JCL decoding and preprocessing",
+        "JCL classification and member indexing",
+        "input preparation (reading, hashing and indexing)",
+        "configured PROCs and wrappers",
+        "loading cached copybook members",
+        "checking content and dependency fingerprints",
+    ):
+        assert re.search(rf"freshness: {re.escape(label)}: \d+\.\d{{2}}s", captured.err)
+    assert "(included in metadata checks)" in captured.err
+    assert "(1 files; included in input preparation)" in captured.err
+    assert "building batch model" not in captured.err
+
+    assert main(["build", str(root), "--no-progress"]) == 0
+    assert "freshness:" not in capsys.readouterr().err
+
+
+def test_freshness_debug_reports_early_stale_check(tmp_path: Path) -> None:
+    from lucille.scan.api import scan_is_current
+
+    messages: list[str] = []
+    assert not scan_is_current(tmp_path, tmp_path / "missing.db", debug=messages.append)
+    assert len(messages) == 1
+    assert messages[0].startswith("metadata, timestamps and auxiliary inputs: ")
+
+
+def test_build_reuses_no_results_scan_then_refreshes_without_filling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    job = root / "JOB.jcl"
+    job.write_text("//JOB JOB\n//S EXEC PGM=IEFBR14\n")
+    db = root / ".lucille" / "lucille-connections.db"
+    scan_repository(root, db, jobs=1, store_results=False)
+    original = db.stat().st_ino
+    seen: list[bool] = []
+    real_scan = floorplan_cli.scan_api.scan_repository
+
+    def tracking_scan(*args: object, **kwargs: object) -> object:
+        seen.append(bool(kwargs["store_results"]))
+        return real_scan(*args, **kwargs)
+
+    monkeypatch.setattr(floorplan_cli.scan_api, "scan_repository", tracking_scan)
+    assert main(["build", str(root), "--no-progress"]) == 0
+    assert seen == []
+    assert db.stat().st_ino == original
+
+    job.write_text("//JOB JOB\n//S EXEC PGM=IEBGENER\n")
+    assert main(["build", str(root), "--no-progress"]) == 0
+    assert seen == [False]
+    with sqlite3.connect(db) as con:
+        assert (
+            con.execute(
+                "SELECT count(*) FROM connections WHERE target_name = 'IEBGENER'"
+            ).fetchone()[0]
+            > 0
+        )
+        detail = json.loads(
+            con.execute("SELECT detail_json FROM scans ORDER BY id DESC").fetchone()[0]
+        )
+    assert "results_complete" not in detail
+    capsys.readouterr()
+
+    assert main(["build", str(root), "--no-progress"]) == 0
+    assert seen == [False]
+
+
+def test_scan_progress_reports_result_filling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_scan(*args: object, **kwargs: object) -> None:
+        progress = kwargs["progress"]
+        assert callable(progress)
+        progress("write", 1, 1)
+        progress("results", 0, 1)
+        progress("results", 1, 1)
+
+    monkeypatch.setattr(floorplan_cli.scan_api, "scan_repository", fake_scan)
+    phases: list[str] = []
+    floorplan_cli._scan(
+        tmp_path, tmp_path / "scan.db", "lu floorplan build", True, notify=phases.append
+    )
+    assert phases == ["scan: writing scan database", "scan: storing analysis results"]
 
 
 def test_graph_parts_links_routes_and_flows(db: Path, repo: Path) -> None:

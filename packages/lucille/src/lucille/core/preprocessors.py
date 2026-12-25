@@ -26,15 +26,15 @@ leaves the text unchanged and is reported once as a warning. Setting
 ``LUCILLE_NO_PREPROCESS=1`` turns every preprocessor off, and so does
 ``--no-config`` for the length of its command (:func:`suppressed`).
 
-A hook's answer is kept for the process (:func:`apply`): the same text read
-again from the same path, as a copybook is for every program that COPYs it,
-does not call the hooks again while they are unchanged. :func:`stats` says
-how often each module ran and how long it took (``lu scan -v``, #203).
-
 :func:`fingerprint` is what caches key on, per folder (a nested
-``lucille.toml`` may name other modules): editing a preprocessor, or the
-list, reads the files under it again. :func:`failures` counts the hooks that
-failed, so a scan stores nothing it read while one did.
+``lucille.toml`` may name other modules): editing a preprocessor, a declared
+dependency, or either list reads the files under it again. List every
+external file a hook reads under ``dependencies`` (paths relative to the
+config). A hook without that declaration, or with an importable Python-code
+dependency, is not safe for a persistent cache; :func:`cache_safe` lets caches
+decline to persist or reuse its results.
+:func:`failures` counts the hooks that failed, so a scan stores nothing it
+read while one did.
 
 The modules are the project's own code, run with the rights of whoever runs
 Lucille, as a ``conftest.py`` is for pytest: read a checkout's
@@ -44,20 +44,23 @@ Lucille, as a ``conftest.py`` is for pytest: read a checkout's
 from __future__ import annotations
 
 import hashlib
+import importlib.machinery
 import importlib.util
 import logging
 import os
+import stat
 import sys
 import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 
-from lucille.core.tracing import TRACE
+from lucille.core.preprocessor_cache import CacheStore
 
 log = logging.getLogger(__name__)
 
@@ -68,10 +71,15 @@ DISABLE_ENV = "LUCILLE_NO_PREPROCESS"
 #: How long a folder's config lookup is trusted before it is checked again
 #: (a long-lived MCP server sees a ``lucille.toml`` written after it started).
 _LOOKUP_SECONDS = 2.0
+_PYTHON_DEPENDENCY_SUFFIXES = tuple(
+    suffix.lower()
+    for suffix in (*importlib.machinery.all_suffixes(), ".zip", ".egg", ".whl", ".pyd")
+)
 
 #: What a module's ``preprocess`` is: it should return text or None, and what
 #: it does return is checked.
 Hook = Callable[[str, str], object]
+Stamp = tuple[int, int, int, int, int, int]
 
 
 @dataclass(frozen=True)
@@ -80,17 +88,18 @@ class _Chain:
 
     config: Path
     modules: tuple[Path, ...]
+    dependencies: tuple[Path, ...] | None = None
 
 
 _lock = threading.RLock()
 #: folder -> (when looked up, the chain or None)
 _lookups: dict[str, tuple[float, _Chain | None]] = {}
 #: config path -> (its stamp, the chain it names)
-_chains: dict[Path, tuple[tuple[int, int] | None, _Chain]] = {}
-#: module path -> (its stamp, the hook, or None when it failed)
-_hooks: dict[Path, tuple[tuple[int, int] | None, Hook | None]] = {}
+_chains: dict[Path, tuple[Stamp | None, _Chain]] = {}
+#: module path -> (its stamp, its declared-input fingerprint, the hook)
+_hooks: dict[Path, tuple[Stamp | None, str, Hook | None]] = {}
 #: (module path, stamp, what failed) already warned about
-_warned: set[tuple[Path, tuple[int, int] | None, str]] = set()
+_warned: set[tuple[Path, Stamp | None, str]] = set()
 #: config path -> (its modules' stamps, their fingerprint)
 _prints: dict[Path, tuple[tuple[object, ...], str]] = {}
 #: How many commands in this process run with ``--no-config``.
@@ -99,41 +108,113 @@ _suppressed = 0
 _saved_env: str | None = None
 #: How many times a hook was skipped (not loaded, raised, returned a non-text)
 _failures = 0
-#: A call slower than this is logged at INFO with its path (``lu scan -v``).
-SLOW_CALL_SECONDS = 1.0
-#: The most bytes of text :func:`apply` keeps answers for (inputs and
-#: results together); the least recently used go first.
-MEMO_BYTES = 64 * 1024 * 1024
-#: (path, the modules' stamps, digest of the text in) -> the text out, or
-#: None when it is the text in (no copy kept)
-_memo: OrderedDict[tuple[str, tuple[object, ...], str], tuple[str | None, int]] = (
-    OrderedDict()
-)
-_memo_bytes = 0
 
 
 @dataclass
 class ModuleStats:
-    """What one module's hook cost in this process: :func:`stats`."""
+    """What one module hook call cost in this process."""
 
     calls: int = 0
     seconds: float = 0.0
     slowest: float = 0.0
     slowest_path: str = ""
-    #: reads answered from the memo, without calling any hook
     reused: int = 0
 
 
-#: module path -> its stats
 _stats: dict[Path, ModuleStats] = {}
+SLOW_CALL_SECONDS = 1.0
+MEMO_BYTES = 64 * 1024 * 1024
+_memo: OrderedDict[tuple[str, tuple[object, ...], str, str], tuple[str | None, int]] = OrderedDict()
+_memo_bytes = 0
 
 
-def _stamp(path: Path) -> tuple[int, int] | None:
+@dataclass(frozen=True)
+class _CacheScope:
+    """Persistent results and the explicitly registered source paths."""
+
+    cache_path: Path
+    store: CacheStore
+    paths: frozenset[str] = frozenset()
+
+
+_cache_scope: ContextVar[_CacheScope | None] = ContextVar(
+    "lucille_preprocessor_cache", default=None
+)
+
+
+def _stamp(path: Path) -> Stamp | None:
     try:
         info = path.stat()
+        content = _read_regular(path) if _content_stamp_required() else None
     except OSError:
         return None
-    return info.st_mtime_ns, info.st_size
+    digest = int.from_bytes(hashlib.sha256(content).digest(), "big") if content else 0
+    return (
+        info.st_mtime_ns,
+        info.st_size,
+        info.st_ctime_ns,
+        info.st_ino,
+        info.st_mode,
+        digest,
+    )
+
+
+def _content_stamp_required() -> bool:
+    return os.name == "nt"
+
+
+def _read_regular(path: Path) -> bytes | None:
+    """Read a regular file without blocking if it changes to a special file."""
+    try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            return None
+    except OSError:
+        raise
+    fd = os.open(
+        path,
+        os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0),
+    )
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        with os.fdopen(fd, "rb") as source:
+            fd = -1
+            return source.read()
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def _module_is_regular(path: Path) -> bool:
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except OSError:
+        return False
+
+
+def _dependency_is_cacheable(path: Path) -> bool:
+    if str(path).lower().endswith(_PYTHON_DEPENDENCY_SUFFIXES):
+        _warn_python_dependency(path)
+        return False
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+
+def _warn_python_dependency(path: Path) -> None:
+    key = (path, None, "importable Python dependency")
+    with _lock:
+        if key in _warned:
+            return
+        _warned.add(key)
+    log.warning(
+        "preprocessor dependency %s may be imported Python code; "
+        "persistent reuse is disabled",
+        path,
+    )
 
 
 def _disabled() -> bool:
@@ -185,7 +266,154 @@ def _failed() -> None:
         _failures += 1
 
 
-def _warn_once(module: Path, stamp: tuple[int, int] | None, what: str) -> None:
+@contextmanager
+def cached_results(cache_path: Path) -> Iterator[None]:
+    """Use a persistent cache for paths registered in this execution scope.
+
+    Nested scopes get their own registrations and cache file; leaving one
+    restores the enclosing scope.
+    """
+    absolute = Path(os.path.abspath(cache_path))
+    scope = _CacheScope(absolute, CacheStore(absolute))
+    token = _cache_scope.set(scope)
+    try:
+        yield
+    finally:
+        _cache_scope.reset(token)
+        scope.store.close()
+
+
+def register_cached(path: str | Path) -> None:
+    """Allow *path* to use persistent preprocessor results in this scope."""
+    scope = _cache_scope.get()
+    if scope is None:
+        return
+    absolute = os.path.abspath(path)
+    _cache_scope.set(
+        _CacheScope(scope.cache_path, scope.store, scope.paths | {absolute})
+    )
+
+
+def _scope_build_fingerprint(scope: _CacheScope) -> str:
+    """Resolve the running build once, then retain it for this context."""
+    return scope.store.build_fingerprint()
+
+
+def _runtime_identity() -> str:
+    return f"{sys.implementation.name}\0{sys.version}"
+
+
+def _cache_key(
+    path: str,
+    text: str,
+    hook_fingerprint: str,
+    build_fingerprint: str,
+    layout: str,
+) -> str:
+    """Hash every input that can change the result of a preprocessor chain."""
+    digest = hashlib.sha256()
+    for value in (
+        path,
+        text,
+        hook_fingerprint,
+        build_fingerprint,
+        layout,
+        _runtime_identity(),
+    ):
+        encoded = value.encode("utf-8", errors="surrogatepass")
+        digest.update(len(encoded).to_bytes(8, "big"))
+        digest.update(encoded)
+    return digest.hexdigest()
+
+
+def _cache_read(scope: _CacheScope, path: str, key: str) -> str | None:
+    """Read one result; cache errors are deliberately non-fatal."""
+    return scope.store.get(path, key)
+
+
+def _cache_write(scope: _CacheScope, path: str, key: str, result: str) -> None:
+    """Buffer one replacement for a source path until scope exit."""
+    scope.store.put(path, key, result)
+
+
+def _prepare_cache(
+    scope: _CacheScope | None, path: str, text: str, chain: _Chain | None
+) -> tuple[_CacheScope | None, str, str, str, str | None]:
+    """Return a cache key and hit only for a safe, registered source."""
+    if (
+        scope is None
+        or _disabled()
+        or path not in scope.paths
+        or chain is None
+        or not _chain_cache_safe(chain)
+    ):
+        return None, "", "", "", None
+    try:
+        hook_fingerprint = _fingerprint_chain(chain)
+        layout = _chain_layout(chain)
+        current = _chain_for(Path(path).parent)
+        if (
+            not _same_chain(chain, current)
+            or current is None
+            or _fingerprint_chain(current) != hook_fingerprint
+        ):
+            return None, "", "", "", None
+        build = _scope_build_fingerprint(scope)
+        key = _cache_key(path, text, hook_fingerprint, build, layout)
+    except (OSError, UnicodeError, ValueError) as exc:
+        log.warning("preprocessor result cache key failed (%s)", type(exc).__name__)
+        return None, "", "", "", None
+    cached = _cache_read(scope, path, key)
+    if cached is not None:
+        try:
+            current = _chain_for(Path(path).parent)
+            if (
+                _same_chain(chain, current)
+                and current is not None
+                and _chain_cache_safe(current)
+                and _chain_layout(current) == layout
+                and _fingerprint_chain(current) == hook_fingerprint
+            ):
+                return scope, key, hook_fingerprint, layout, cached
+        except (OSError, UnicodeError, ValueError) as exc:
+            log.warning(
+                "preprocessor result cache hit validation failed (%s)",
+                type(exc).__name__,
+            )
+        return None, "", "", "", None
+    return scope, key, hook_fingerprint, layout, None
+
+
+def _persist_cache(
+    scope: _CacheScope | None,
+    path: str,
+    key: str,
+    hook_fingerprint: str,
+    layout: str,
+    chain: _Chain | None,
+    result: str,
+    failures_before: int,
+) -> None:
+    """Store a successful result if the hook inputs remained unchanged."""
+    if scope is None or _disabled() or failures() != failures_before:
+        return
+    try:
+        current = _chain_for(Path(path).parent)
+        if (
+            _same_chain(chain, current)
+            and current is not None
+            and _chain_cache_safe(current)
+            and _chain_layout(current) == layout
+            and _fingerprint_chain(current) == hook_fingerprint
+        ):
+            _cache_write(scope, path, key, result)
+    except (OSError, UnicodeError, ValueError) as exc:
+        log.warning(
+            "preprocessor result cache validation failed (%s)", type(exc).__name__
+        )
+
+
+def _warn_once(module: Path, stamp: Stamp | None, what: str) -> None:
     key = (module, stamp, what)
     with _lock:
         if key in _warned:
@@ -224,7 +452,17 @@ def _read_chain(config: Path) -> _Chain:
         )
     else:
         log.warning("lucille.toml: [%s] modules must be a list of paths", TABLE)
-    chain = _Chain(config, modules)
+    dependencies: tuple[Path, ...] | None = None
+    declared = (table or {}).get("dependencies")
+    if isinstance(declared, list) and all(
+        isinstance(name, str) and name.strip() for name in declared
+    ):
+        dependencies = tuple(
+            Path(os.path.abspath(config.parent / name)) for name in declared
+        )
+    elif declared is not None:
+        log.warning("lucille.toml: [%s] dependencies must be a list of paths", TABLE)
+    chain = _Chain(config, modules, dependencies)
     with _lock:
         _chains[config] = (stamp, chain)
     return chain
@@ -276,14 +514,14 @@ def _chain_for(folder: Path) -> _Chain | None:
     return chain
 
 
-def _load(module: Path) -> Hook | None:
+def _load(module: Path, inputs: str) -> Hook | None:
     """The ``preprocess`` function of *module*, loaded again when the file
     changed; None (warned once) when it cannot be loaded."""
     stamp = _stamp(module)
     with _lock:
         held = _hooks.get(module)
-        if held is not None and held[0] == stamp:
-            return held[1]
+        if held is not None and held[:2] == (stamp, inputs):
+            return held[2]
     hook: Hook | None = None
     if stamp is None:
         _warn_once(module, stamp, "file not found")
@@ -303,7 +541,7 @@ def _load(module: Path) -> Hook | None:
             else:
                 _warn_once(module, stamp, "defines no preprocess(text, path)")
     with _lock:
-        _hooks[module] = (stamp, hook)
+        _hooks[module] = (stamp, inputs, hook)
     return hook
 
 
@@ -316,7 +554,10 @@ def _exec_module(name: str, module: Path) -> ModuleType:
     if spec is None:
         raise ImportError("not a Python module")
     loaded = importlib.util.module_from_spec(spec)
-    code = compile(module.read_bytes(), str(module), "exec", dont_inherit=True)
+    source = _read_regular(module)
+    if source is None:
+        raise ImportError("not a regular Python module")
+    code = compile(source, str(module), "exec", dont_inherit=True)
     previous = sys.modules.get(name)
     sys.modules[name] = loaded
     try:
@@ -341,22 +582,25 @@ def modules_for(path: str | Path) -> tuple[Path, ...]:
 
 
 def apply(path: str | Path, text: str) -> str:
-    """*text*, read from *path*, after the preprocessors that apply to it.
-
-    The answer is kept (:data:`MEMO_BYTES`): the same text from the same
-    path, while no module changed, is answered without calling a hook again.
-    A read on which a hook failed is not kept, so it is tried (and counted
-    in :func:`failures`) again next time."""
-    modules = modules_for(path)
-    if not modules:
+    """*text*, read from *path*, after the preprocessors that apply to it."""
+    if _disabled():
         return text
     shown = os.path.abspath(path)
+    chain = _chain_for(Path(shown).parent)
+    modules = chain.modules if chain is not None else ()
+    if not modules:
+        return text
+    scope, cache_key, hook_fingerprint, layout, cached = _prepare_cache(
+        _cache_scope.get(), shown, text, chain
+    )
+    if cached is not None:
+        return cached
+    original_text = text
     key = (
         shown,
-        tuple(_stamp(m) for m in modules),
-        hashlib.blake2b(
-            text.encode("utf-8", "surrogatepass"), digest_size=16
-        ).hexdigest(),
+        tuple(_stamp(module) for module in modules),
+        _fingerprint_chain(chain),
+        hashlib.blake2b(text.encode("utf-8", "surrogatepass"), digest_size=16).hexdigest(),
     )
     with _lock:
         held = _memo.get(key)
@@ -365,56 +609,156 @@ def apply(path: str | Path, text: str) -> str:
             for module in modules:
                 _stats.setdefault(module, ModuleStats()).reused += 1
             return text if held[0] is None else held[0]
-    failed_before = _failures
-    result = _run_chain(modules, shown, text)
-    if _failures == failed_before:
-        _remember(key, text, result)
-    return result
-
-
-def _run_chain(modules: tuple[Path, ...], shown: str, text: str) -> str:
+    failures_before = failures()
+    inputs = hook_fingerprint or (
+        _fingerprint_chain(chain)
+        if chain is not None and chain.dependencies is not None
+        else ""
+    )
     for module in modules:
-        hook = _load(module)
+        hook = _load(module, inputs)
         if hook is None:
             _failed()
             continue
         started = time.perf_counter()
         try:
             result = hook(text, shown)
-        except Exception as exc:  # the project's code: any failure is reported
+        except Exception as exc:
             _failed()
             _warn_once(module, _stamp(module), f"raised {type(exc).__name__}: {exc}")
             continue
         finally:
             _timed(module, shown, time.perf_counter() - started)
         if result is None:
+            log.debug("preprocessor %s: %s unchanged", module.name, shown)
             continue
         if not isinstance(result, str):
             _failed()
             _warn_once(module, _stamp(module), "returned neither text nor None")
             continue
+        if result != text:
+            log.info("preprocessor %s: changed %s", module.name, shown)
         text = result
+    if failures() == failures_before:
+        _remember(key, original_text, text)
+    _persist_cache(
+        scope,
+        shown,
+        cache_key,
+        hook_fingerprint,
+        layout,
+        chain,
+        text,
+        failures_before,
+    )
     return text
 
 
-def _timed(module: Path, shown: str, seconds: float) -> None:
-    """Count one call of *module*'s hook on *shown* that took *seconds*."""
+def _same_chain(left: _Chain | None, right: _Chain | None) -> bool:
+    return (
+        left is not None
+        and right is not None
+        and left.config == right.config
+        and left.modules == right.modules
+        and left.dependencies == right.dependencies
+    )
+
+
+def _chain_layout(chain: _Chain) -> str:
+    """Encode ordered hook and dependency lists with explicit boundaries."""
+    digest = hashlib.sha256()
+    groups = (
+        (b"modules", tuple(map(str, chain.modules))),
+        (
+            b"dependencies-declared",
+            (b"yes",) if chain.dependencies is not None else (b"no",),
+        ),
+        (b"dependencies", tuple(map(str, chain.dependencies or ()))),
+    )
+    for label, values in groups:
+        digest.update(len(label).to_bytes(4, "big"))
+        digest.update(label)
+        digest.update(len(values).to_bytes(8, "big"))
+        for value in values:
+            encoded = value if isinstance(value, bytes) else value.encode()
+            digest.update(len(encoded).to_bytes(8, "big"))
+            digest.update(encoded)
+    return digest.hexdigest()
+
+
+def _chain_cache_safe(chain: _Chain) -> bool:
+    return not chain.modules or (
+        chain.dependencies is not None
+        and all(_module_is_regular(module) for module in chain.modules)
+        and all(_dependency_is_cacheable(path) for path in chain.dependencies)
+    )
+
+
+def _fingerprint_chain(chain: _Chain) -> str:
+    """Digest ordered hooks and declared dependencies with typed boundaries."""
+    if not chain.modules:
+        return ""
+    paths = (chain.modules, chain.dependencies or ())
+    stamps = (
+        ("modules", tuple((path, _stamp(path)) for path in chain.modules)),
+        (
+            "dependencies-declared",
+            chain.dependencies is not None,
+        ),
+        (
+            "dependencies",
+            tuple((path, _stamp(path)) for path in chain.dependencies or ()),
+        ),
+    )
     with _lock:
-        held = _stats.setdefault(module, ModuleStats())
-        held.calls += 1
-        held.seconds += seconds
-        if seconds > held.slowest:
-            held.slowest = seconds
-            held.slowest_path = shown
-    # No path in these lines: which file and module is in :func:`stats` and
-    # in the caller's own log (``lu scan`` names each file as it reads it).
-    if seconds >= SLOW_CALL_SECONDS:
-        log.info("a preprocessor call took %.2fs", seconds)
-    else:
-        log.log(TRACE, "preprocessor call: %.4fs", seconds)
+        held = _prints.get(chain.config)
+        if held is not None and held[0] == stamps:
+            return held[1]
+    digest = hashlib.sha256()
+    for label, group in zip((b"modules", b"dependencies"), paths, strict=True):
+        digest.update(len(label).to_bytes(4, "big"))
+        digest.update(label)
+        digest.update(len(group).to_bytes(8, "big"))
+        for path in group:
+            encoded_path = os.fsencode(path)
+            digest.update(len(encoded_path).to_bytes(8, "big"))
+            digest.update(encoded_path)
+            try:
+                source = _read_regular(path)
+            except FileNotFoundError:
+                digest.update(b"M")
+                continue
+            except OSError as exc:
+                digest.update(b"E")
+                digest.update(str(exc.errno).encode())
+                continue
+            if source is None:
+                digest.update(b"N")
+                continue
+            digest.update(b"F")
+            digest.update(len(source).to_bytes(8, "big"))
+            digest.update(source)
+    digest.update(b"dependencies-declared")
+    digest.update(b"\x01" if chain.dependencies is not None else b"\x00")
+    found = digest.hexdigest()[:16]
+    with _lock:
+        _prints[chain.config] = (stamps, found)
+    return found
 
 
-def _remember(key: tuple[str, tuple[object, ...], str], text: str, result: str) -> None:
+def fingerprint(folder: str | Path) -> str:
+    """A digest of the preprocessors that apply under *folder* (their paths
+    and bytes) and their declared external dependencies (including missing
+    files); non-regular paths contribute a sentinel and are never read.
+    ``""`` when none applies, so a checkout without any keeps the cache keys
+    it had."""
+    if _disabled():
+        return ""
+    chain = _chain_for(Path(os.path.abspath(folder)))
+    return "" if chain is None else _fingerprint_chain(chain)
+
+
+def _remember(key: tuple[str, tuple[object, ...], str, str], text: str, result: str) -> None:
     global _memo_bytes
     size = len(text) + (0 if result is text else len(result))
     if size > MEMO_BYTES:
@@ -429,39 +773,33 @@ def _remember(key: tuple[str, tuple[object, ...], str], text: str, result: str) 
             _memo_bytes -= gone
 
 
+def _timed(module: Path, shown: str, seconds: float) -> None:
+    """Record hook timing for verbose scan reporting."""
+    with _lock:
+        held = _stats.setdefault(module, ModuleStats())
+        held.calls += 1
+        held.seconds += seconds
+        if seconds > held.slowest:
+            held.slowest = seconds
+            held.slowest_path = shown
+    if seconds >= SLOW_CALL_SECONDS:
+        log.info("a preprocessor call took %.2fs", seconds)
+    else:
+        log.debug("preprocessor call: %.4fs", seconds)
+
+
 def stats() -> dict[Path, ModuleStats]:
-    """A copy of what each module's hook cost in this process so far."""
+    """A copy of what each preprocessor hook cost in this process."""
     with _lock:
-        return {m: ModuleStats(**vars(s)) for m, s in _stats.items()}
+        return {module: ModuleStats(**vars(held)) for module, held in _stats.items()}
 
 
-def fingerprint(folder: str | Path) -> str:
-    """A digest of the preprocessors that apply under *folder* (their paths
-    and bytes); ``""`` when none does, so a checkout without any keeps the
-    cache keys it had."""
+def cache_safe(folder: str | Path) -> bool:
+    """Whether hooks declare cacheable inputs and present files are regular."""
     if _disabled():
-        return ""
+        return True
     chain = _chain_for(Path(os.path.abspath(folder)))
-    if chain is None or not chain.modules:
-        return ""
-    stamps = tuple((m, _stamp(m)) for m in chain.modules)
-    with _lock:
-        held = _prints.get(chain.config)
-        if held is not None and held[0] == stamps:
-            return held[1]
-    digest = hashlib.sha256()
-    for module in chain.modules:
-        digest.update(str(module).encode())
-        digest.update(b"\0")
-        try:
-            digest.update(module.read_bytes())
-        except OSError:
-            digest.update(b"<missing>")
-        digest.update(b"\0")
-    found = digest.hexdigest()[:16]
-    with _lock:
-        _prints[chain.config] = (stamps, found)
-    return found
+    return True if chain is None else _chain_cache_safe(chain)
 
 
 def clear_caches() -> None:
@@ -472,12 +810,7 @@ def clear_caches() -> None:
         _hooks.clear()
         _warned.clear()
         _prints.clear()
-        _forget_answers()
-
-
-def _forget_answers() -> None:
-    global _memo_bytes
-    with _lock:
+        global _memo_bytes
         _memo.clear()
         _memo_bytes = 0
         _stats.clear()
@@ -485,13 +818,15 @@ def _forget_answers() -> None:
 
 __all__ = [
     "DISABLE_ENV",
-    "ModuleStats",
     "TABLE",
     "apply",
+    "cached_results",
+    "cache_safe",
     "clear_caches",
     "failures",
     "fingerprint",
     "modules_for",
-    "stats",
+    "ModuleStats",
+    "register_cached",
     "suppressed",
 ]

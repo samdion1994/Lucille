@@ -7,6 +7,7 @@ connections of a database-backed facts cache.
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from pathlib import Path
@@ -23,6 +24,27 @@ from lucille.cobol._facts_cache import (
 )
 from lucille.cobol.analysis.context import ProgramContext
 from lucille.cobol.analysis.field_lineage import FieldFlowAnalyzer
+
+
+def test_result_fill_walkers_honor_exclusions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.cobol.cli.commands.codebase import _walk_program_files
+    from lucille.cobol.cli.commands.lineage import _cobol_files
+    from lucille.core.discovery import SCAN_EXCLUDES_ENV
+
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    keep = tmp_path / "keep.cbl"
+    keep.write_text(PROGRAM, encoding="utf-8")
+    (archive / "old.cbl").write_text(PROGRAM, encoding="utf-8")
+    (tmp_path / "skip.cbl").write_text(PROGRAM, encoding="utf-8")
+    monkeypatch.setenv(
+        SCAN_EXCLUDES_ENV, json.dumps([str(archive), str(tmp_path / "skip.cbl")])
+    )
+    assert _cobol_files([str(tmp_path)]) == [str(keep)]
+    assert _walk_program_files(str(tmp_path), (".cbl",)) == [str(keep)]
+
 
 PROGRAM = """\
        IDENTIFICATION DIVISION.
@@ -346,6 +368,18 @@ def test_store_reports_keeps_each_report_once_and_reports_failures(
     assert all(cache.holds(p) for p in paths)
     held, scan = store_reports(paths, options, 1)
     assert (held, scan.files) == (2, [])
+
+
+def test_store_reports_returns_no_report_bodies(tmp_path: Path) -> None:
+    from lucille.cobol.portfolio import store_reports
+
+    paths = _programs(tmp_path, "PROGA")
+    options = _lineage_options(tmp_path)
+    _, scan = store_reports(paths, options, 1)
+    assert scan.files[0].units[0].reports == {"lineage": {}}
+    cache = FactsCache(options.cache_dir, "scan", options.cache_settings())
+    stored = cache.get(paths[0])
+    assert stored is not None and stored["units"][0]["reports"]["lineage"]
 
 
 def test_a_damaged_stored_report_is_computed_again(tmp_path: Path) -> None:

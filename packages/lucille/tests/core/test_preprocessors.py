@@ -6,6 +6,8 @@ from __future__ import annotations
 import importlib.util
 import logging
 import os
+import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -126,6 +128,134 @@ def test_fingerprint_follows_the_modules_bytes(tmp_path: Path) -> None:
     assert first
     (root / "pp.py").write_text(UPPER + "# edited\n")
     assert preprocessors.fingerprint(root) != first
+
+
+def test_fingerprint_tracks_declared_hook_dependencies(tmp_path: Path) -> None:
+    root = _project(tmp_path / "p", ["pp.py"], {"pp.py": UPPER, "input.data": "one"})
+    assert not preprocessors.cache_safe(root)
+    (root / "lucille.toml").write_text(
+        '[preprocess]\nmodules = ["pp.py"]\ndependencies = ["input.data"]\n'
+    )
+    assert preprocessors.cache_safe(root)
+    first = preprocessors.fingerprint(root)
+    dependency = root / "input.data"
+    stamp = dependency.stat()
+    dependency.write_text("two")
+    os.utime(dependency, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert preprocessors.fingerprint(root) != first
+    before_delete = preprocessors.fingerprint(root)
+    dependency.unlink()
+    assert preprocessors.fingerprint(root) != before_delete
+
+
+def test_dependency_declarations_are_relative_and_affect_the_fingerprint(
+    tmp_path: Path,
+) -> None:
+    root = _project(
+        tmp_path / "p",
+        ["pp.py"],
+        {"pp.py": UPPER, "first.data": "same", "second.data": "same"},
+    )
+    config = root / "lucille.toml"
+    config.write_text(
+        '[preprocess]\nmodules = ["pp.py"]\ndependencies = ["first.data"]\n'
+    )
+    first = preprocessors.fingerprint(root)
+    config.write_text(
+        '[preprocess]\nmodules = ["pp.py"]\ndependencies = ["second.data"]\n'
+    )
+    assert preprocessors.fingerprint(root) != first
+
+
+@pytest.mark.parametrize(
+    ("declaration", "safe"),
+    [
+        ("", False),
+        ("dependencies = []", True),
+        ('dependencies = "input.data"', False),
+        ('dependencies = [""]', False),
+    ],
+)
+def test_cache_safety_requires_a_valid_dependency_declaration(
+    tmp_path: Path, declaration: str, safe: bool
+) -> None:
+    root = _project(tmp_path / "p", ["pp.py"], {"pp.py": UPPER})
+    (root / "lucille.toml").write_text(
+        f'[preprocess]\nmodules = ["pp.py"]\n{declaration}\n'
+    )
+    assert preprocessors.cache_safe(root) is safe
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires POSIX FIFOs")
+def test_fingerprint_does_not_read_nonregular_dependencies(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path / "p", ["pp.py"], {"pp.py": UPPER})
+    fifo = root / "input.pipe"
+    os.mkfifo(fifo)
+    (root / "lucille.toml").write_text(
+        '[preprocess]\nmodules = ["pp.py"]\ndependencies = ["input.pipe"]\n'
+    )
+    env = os.environ.copy()
+    source = Path(__file__).resolve().parents[2] / "src"
+    env["PYTHONPATH"] = os.pathsep.join(
+        item for item in (str(source), env.get("PYTHONPATH", "")) if item
+    )
+    script = (
+        "import sys; from lucille.core import preprocessors; "
+        "print(preprocessors.cache_safe(sys.argv[1])); "
+        "print(preprocessors.fingerprint(sys.argv[1]))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(root)],
+        capture_output=True,
+        check=True,
+        cwd=source.parent,
+        env=env,
+        text=True,
+        timeout=5,
+    )
+    safe, fingerprint = result.stdout.splitlines()
+    assert safe == "False"
+    assert fingerprint
+
+
+def test_cache_safety_rejects_directory_dependencies(tmp_path: Path) -> None:
+    root = _project(tmp_path / "p", ["pp.py"], {"pp.py": UPPER})
+    (root / "input-dir").mkdir()
+    (root / "lucille.toml").write_text(
+        '[preprocess]\nmodules = ["pp.py"]\ndependencies = ["input-dir"]\n'
+    )
+    assert not preprocessors.cache_safe(root)
+
+
+def test_fileaid_card_dependency_invalidates_hook_and_card_caches(
+    tmp_path: Path,
+) -> None:
+    card_path = tmp_path / "p" / "data" / "$MEPPROD.data"
+    module = "from lucille.core.fileaid import preprocess\n"
+    root = _project(
+        tmp_path / "p",
+        ["tools/lucille_preprocess.py"],
+        {
+            "tools/lucille_preprocess.py": module,
+            "data/$MEPPROD.data": "EA=(1,0,C'OLD',C'ONE')\n",
+            "jcl/J.jcl": "//J JOB OLD\n",
+        },
+    )
+    (root / "lucille.toml").write_text(
+        "[preprocess]\n"
+        'modules = ["tools/lucille_preprocess.py"]\n'
+        'dependencies = ["data/$MEPPROD.data"]\n'
+    )
+    source = root / "jcl" / "J.jcl"
+    first = preprocessors.fingerprint(root)
+    assert read_source(source) == "//J JOB ONE\n"
+    stamp = card_path.stat()
+    card_path.write_text("EA=(1,0,C'OLD',C'TWO')\n")
+    os.utime(card_path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert preprocessors.fingerprint(root) != first
+    assert read_source(source) == "//J JOB TWO\n"
 
 
 def test_an_edited_module_is_loaded_again(tmp_path: Path) -> None:
@@ -326,3 +456,22 @@ def test_a_slow_call_is_logged(
     assert preprocessors.stats()[root / "tools" / "pp.py"].slowest_path == str(
         root / "j.jcl"
     )
+
+def test_scan_speed_fileaid_sample() -> None:
+    """The preprocess benchmark sample has 240 jobs and a valid fixed card."""
+    root = EXAMPLES / "scan-speed"
+    jobs = sorted((root / "jcl").glob("*.jcl"))
+    assert len(jobs) >= 200
+
+    spec = importlib.util.spec_from_file_location(
+        "scan_speed_fileaid", root / "tools" / "fileaid_sysin.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    text = jobs[0].read_text(encoding="utf-8")
+    rewritten = module.preprocess(text, str(jobs[0]))
+    assert rewritten is not None
+    assert "@ENV@" not in rewritten
+    assert "SET ENV=PROD" in rewritten

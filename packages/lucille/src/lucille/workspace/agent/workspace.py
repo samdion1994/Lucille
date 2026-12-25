@@ -989,9 +989,24 @@ class Workspace:
         too: a flat export keeps programs beside their copybooks, and
         :meth:`_resolved_in` keeps only the members there with a PROGRAM-ID
         as programs (skipping the folder made it hold none)."""
+        from lucille.core.discovery import fill_exclusions, path_excluded
+
+        excluded = fill_exclusions()
         for directory, dirnames, filenames in os.walk(self.root):
-            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
-            yield directory, sorted(filenames)
+            dirnames[:] = sorted(
+                d
+                for d in dirnames
+                if not d.startswith(".")
+                and not path_excluded(Path(directory) / d, excluded)
+            )
+            yield (
+                directory,
+                sorted(
+                    name
+                    for name in filenames
+                    if not path_excluded(Path(directory) / name, excluded)
+                ),
+            )
 
     def _in_copybook_folder(self, directory: str) -> bool:
         """True for a configured copybook folder inside the root (not the

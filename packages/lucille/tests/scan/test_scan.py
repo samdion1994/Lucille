@@ -22,6 +22,95 @@ from lucille.scan.resolve import build_index, resolve_connection
 from lucille.scan.store import SCHEMA_VERSION
 from lucille.scan.systems import system_type
 
+
+def test_scan_excludes_paths_and_removes_them_incrementally(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    archive = root / "archive"
+    archive.mkdir(parents=True)
+    (root / "main.cbl").write_text(SUBPGM, encoding="utf-8")
+    (archive / "old.cbl").write_text(SUBPGM, encoding="utf-8")
+    (root / "old.jcl").write_text(DAILY, encoding="utf-8")
+    db = tmp_path / "scan.sqlite"
+    api.scan_repository(root, db, jobs=1, store_results=False)
+    (root / "lucille.toml").write_text(
+        '[scan]\nexclude = ["archive", "old.jcl"]\n', encoding="utf-8"
+    )
+    api.scan_repository(root, db, jobs=1, incremental=True, store_results=False)
+    with sqlite3.connect(db) as con:
+        paths = {row[0] for row in con.execute("SELECT path FROM files")}
+    assert paths == {"main.cbl"}
+
+
+@pytest.mark.parametrize("value", ['"archive"', '["../outside"]', '[""]'])
+def test_scan_rejects_invalid_exclusions(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], value: str
+) -> None:
+    (tmp_path / "lucille.toml").write_text(
+        f"[scan]\nexclude = {value}\n", encoding="utf-8"
+    )
+    assert main([str(tmp_path), "--no-results"]) == 2
+    assert "[scan] exclude" in capsys.readouterr().err
+
+
+def test_scan_result_fill_excludes_archived_programs(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    archive = root / "archive"
+    archive.mkdir(parents=True)
+    (root / "keep.cbl").write_text(SUBPGM, encoding="utf-8")
+    (archive / "old.cbl").write_text(SUBPGM, encoding="utf-8")
+    db = tmp_path / "scan.sqlite"
+    api.scan_repository(root, db, jobs=1, store_results=True)
+    (root / "lucille.toml").write_text(
+        '[scan]\nexclude = ["archive"]\n', encoding="utf-8"
+    )
+    summary = api.scan_repository(
+        root, db, jobs=1, incremental=True, store_results=True
+    )
+    assert not summary.results.get("error")
+    with sqlite3.connect(db) as con:
+        assert {row[0] for row in con.execute("SELECT path FROM files")} == {"keep.cbl"}
+        paths = {
+            Path(row[0]).name for row in con.execute("SELECT path FROM scope_files")
+        }
+        assert paths == {"keep.cbl"}
+
+
+def test_result_fill_does_not_use_excluded_configured_copybook_dir(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    archive = root / "archive"
+    archive.mkdir(parents=True)
+    (archive / "secret.cpy").write_text(
+        "       01 ARCHIVE-VALUE PIC X.\n", encoding="utf-8"
+    )
+    (root / "keep.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. KEEP.\n"
+        "       DATA DIVISION.\n"
+        "       WORKING-STORAGE SECTION.\n"
+        "       01 INCLUDED-VALUE PIC X.\n"
+        "           COPY SECRET.\n"
+        "       PROCEDURE DIVISION.\n"
+        "           GOBACK.\n",
+        encoding="utf-8",
+    )
+    (root / "lucille.toml").write_text(
+        '[cobol.project]\ncopybook_path = ["archive"]\n[scan]\nexclude = ["archive"]\n',
+        encoding="utf-8",
+    )
+    db = tmp_path / "scan.sqlite"
+    summary = api.scan_repository(root, db, jobs=1, store_results=True)
+    assert not summary.results.get("error")
+    with sqlite3.connect(db) as con:
+        assert con.execute(
+            "SELECT name FROM field_declarations WHERE name = 'INCLUDED-VALUE'"
+        ).fetchall()
+        assert not con.execute(
+            "SELECT name FROM field_declarations WHERE name = 'ARCHIVE-VALUE'"
+        ).fetchall()
+
+
 MAINPGM = """\
        IDENTIFICATION DIVISION.
        PROGRAM-ID. MAINPGM.

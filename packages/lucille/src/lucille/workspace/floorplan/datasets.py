@@ -18,12 +18,13 @@ repository's copybook folders, are the layout. Each layout carries:
 
 ``lu floorplan serve`` generates records on request through
 :func:`generate` (CSV, an annotated hex dump, or the record file itself).
-Programs are parsed only for this, at most :data:`MAX_PROGRAMS` of them.
+Programs are parsed only for this.
 """
 
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import re
 import shlex
@@ -33,10 +34,12 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from lucille.cobol import api as cobol_api
+from lucille.core import preprocessors
 from lucille.core.lines import split_source_lines
 from lucille.core.source_io import read_source
 from lucille.jcl.api import gdg_reference
 from lucille.scan.api import MockDataError as MockDataError
+from lucille.workspace.floorplan import layout_cache, layout_workers
 from lucille.workspace.floorplan.scan_data import (
     ScanData,
     ScanFile,
@@ -48,20 +51,6 @@ from lucille.workspace.floorplan.scan_data import (
 
 logger = logging.getLogger(__name__)
 
-#: Programs parsed for their FD layouts, at most.
-MAX_PROGRAMS = 200
-#: Datasets listed, at most (those with a layout first).
-MAX_DATASETS = 500
-#: Lines of a copybook or FD shown, at most.
-MAX_SOURCE_LINES = 400
-#: Fields listed per view, and views per record, at most.
-MAX_FIELDS = 400
-MAX_VIEWS = 12
-#: Records listed per FD, at most.
-MAX_RECORDS = 8
-#: Placed fields all layouts of one map list, at most: past it, layouts are
-#: left out (warned) so the page stays light.
-MAX_TOTAL_FIELDS = 60_000
 #: Rows in the sample a layout carries.
 SAMPLE_ROWS = 5
 #: Rows ``generate`` writes, at most.
@@ -188,15 +177,15 @@ def record_json(record: Any) -> dict[str, Any]:
     options = cobol_api.DataGeneratorOptions().for_record_image()
     views = cobol_api.build_record_views(record, options)
     out = []
-    for view in views.views[:MAX_VIEWS]:
+    for view in views.views:
         out.append(
             {
                 "name": view.name,
                 "redefines": view.redefines,
                 "offset": view.offset,
                 "length": view.length,
-                "fields": [_field(p) for p in view.fields[:MAX_FIELDS]],
-                "more": max(len(view.fields) - MAX_FIELDS, 0),
+                "fields": [_field(p) for p in view.fields],
+                "more": 0,
             }
         )
     return {
@@ -204,8 +193,8 @@ def record_json(record: Any) -> dict[str, Any]:
         "length": views.framing_length,
         "views": out,
         "redefines": len(out) - 1,
-        "moreViews": max(len(views.views) - MAX_VIEWS, 0),
-        "caveats": list(views.caveats)[:5],
+        "moreViews": 0,
+        "caveats": list(views.caveats),
     }
 
 
@@ -376,36 +365,63 @@ def _include_dirs(scan: ScanData) -> dict[int, set[str]]:
     return out
 
 
+def _layout_key(program: str, fd: str, dd: str) -> str:
+    return json.dumps([program, fd, dd], separators=(",", ":"))
+
+
 class _Layouts:
     """FD layouts, each program parsed once."""
 
-    def __init__(self, scan: ScanData, root: Path) -> None:
+    def __init__(
+        self,
+        scan: ScanData,
+        root: Path,
+        progress: Callable[[str], None] | None = None,
+        cached: dict[str, Any] | None = None,
+    ) -> None:
         self.root = root
+        self.progress = progress
         self.ids = {f.path: f.id for f in scan.files}
         self.dirs = _include_dirs(scan)
         self.records: dict[str, tuple[list[Any], list[str]] | None] = {}
-        self.skipped = 0
         self.failed: set[str] = set()
+        self.missing: set[tuple[str, str, str]] = set()
+        self.cached: dict[str, Any] = cached if cached is not None else {}
+        self.dirty = False
+        self.hook_failed = False
         self.copybooks = {
             f.name.upper(): f.path for f in scan.files if f.kind == "copybook"
         }
 
+    def _record(self, result: tuple[str, list[Any] | None, list[str], bool]) -> None:
+        path, records, notes, failed = result
+        self.hook_failed |= failed and records is not None
+        self.records[path] = (records, notes) if records is not None else None
+        if records is None:
+            self.failed.add(path)
+        if self.progress is not None and len(self.records) % 10 == 0:
+            with cobol_api.copybook_lookups_paused():
+                self.progress(f"dataset layouts: processed {len(self.records)} members")
+
+    def prefetch(self, bindings: set[tuple[str, str, str]]) -> None:
+        paths = sorted(
+            {
+                program
+                for program, fd, dd in bindings
+                if _layout_key(program, fd, dd) not in self.cached
+            }
+        )
+        jobs = [(path, str(self.root), self.dirs_of(path)) for path in paths]
+        for result in layout_workers.parse_jobs(jobs):
+            self._record(result)
+
     def program(self, path: str) -> tuple[list[Any], list[str]] | None:
         """*path*'s records and the notes on COPYs left out, parsed once."""
         if path not in self.records:
-            if len(self.records) >= MAX_PROGRAMS:
-                self.skipped += 1
-                return None
-            notes: list[str] = []
-            try:
-                found = program_records(self.root / path, self.dirs_of(path), notes)
-                self.records[path] = (found, notes)
-            except Exception:  # one odd program costs only its layouts
-                logger.debug(
-                    "cannot read the record layouts of %s", path, exc_info=True
-                )
-                self.failed.add(path)
-                self.records[path] = None
+            (result,) = layout_workers.parse_jobs(
+                [(path, str(self.root), self.dirs_of(path))]
+            )
+            self._record(result)
         return self.records[path]
 
     def dirs_of(self, path: str) -> list[str]:
@@ -423,21 +439,36 @@ class _Layouts:
         source: dict[str, Any] = {"path": book if member else program, "line": line}
         if member:
             source["member"] = member
-        source["text"] = "\n".join(block[:MAX_SOURCE_LINES])
-        source["more"] = max(len(block) - MAX_SOURCE_LINES, 0)
+        source["text"] = "\n".join(block)
+        source["more"] = 0
         return source
 
     def get(self, program: str, fd: str, dd: str) -> dict[str, Any] | None:
+        key = _layout_key(program, fd, dd)
+        if key in self.cached:
+            result = self.cached[key]
+            if result is None:
+                self.missing.add((program, fd, dd))
+            if result is None or isinstance(result, dict):
+                return result
         parsed = self.program(program)
         records = of_fd(parsed[0], fd) if parsed else []
         if not parsed or not records:
+            if parsed:
+                self.missing.add((program, fd, dd))
+                self.cached[key] = None
+                self.dirty = True
             return None
         try:
-            return self._layout(program, fd, dd, records[:MAX_RECORDS], parsed[1])
+            layout = self._layout(program, fd, dd, records, parsed[1])
         except Exception:  # a layout that cannot be read is left off the map
             logger.debug("cannot read the record layout of %s", program, exc_info=True)
             self.failed.add(program)
             return None
+        if layout["sample"]["csv"]:
+            self.cached[key] = layout
+            self.dirty = True
+        return layout
 
     def _layout(
         self, program: str, fd: str, dd: str, records: list[Any], notes: list[str]
@@ -454,7 +485,7 @@ class _Layouts:
             "records": [record_json(r) for r in records],
             "sample": {"record": first.name, "csv": _sample(first)},
             "command": gen_command(program, first.name, dirs, self.root),
-            "notes": notes[:5],
+            "notes": notes,
         }
 
 
@@ -466,7 +497,11 @@ def _unique(ds: _Dataset, layouts: _Layouts) -> list[dict[str, Any]]:
         layout = layouts.get(program, fd, dd)
         if layout is None:
             continue
-        same = (layout["source"]["path"], tuple(r["name"] for r in layout["records"]))
+        same = (
+            layout["source"]["path"],
+            json.dumps(layout["records"], sort_keys=True),
+            json.dumps(layout["notes"], sort_keys=True),
+        )
         if same not in seen:
             seen.add(same)
             found.append(layout)
@@ -554,6 +589,31 @@ def _gdg_uses(
     }
 
 
+def _dataset_entries(
+    collected: dict[str, _Dataset],
+    layouts: _Layouts,
+    defined: dict[str, list[str]],
+    gdg: dict[str, dict[str, Any]] | None,
+    gdg_uses: dict[str, list[dict[str, Any]]],
+) -> list[dict[str, Any]]:
+    out = []
+    for ds in sorted(collected.values(), key=lambda d: d.name):
+        entry: dict[str, Any] = {
+            "name": ds.name,
+            "readers": ds.readers,
+            "writers": ds.writers,
+            "layouts": _unique(ds, layouts),
+        }
+        if ds.name in defined:
+            entry["cics_files"] = sorted(defined[ds.name])
+        if gdg and ds.name in gdg:
+            entry["gdg"] = gdg[ds.name]
+            entry["uses"] = gdg_uses.get(ds.name, [])
+        out.append(entry)
+    out.sort(key=lambda d: (not d["layouts"], d["name"]))
+    return out
+
+
 def build_datasets(
     scan: ScanData,
     root: Path,
@@ -562,12 +622,13 @@ def build_datasets(
     warnings: list[str],
     *,
     gdg: dict[str, dict[str, Any]] | None = None,
+    progress: Callable[[str], None] | None = None,
+    cache_path: Path | None = None,
 ) -> list[dict[str, Any]]:
     """The graph's ``datasets``: each dataset the programs and jobs read or
     write, with the layouts of the FDs bound to it (see the module
     docstring), a copybook's and the fullest first. Those with a layout come
     first. GDG entries also carry ``gdg`` and generation-level ``uses``."""
-    layouts = _Layouts(scan, root)
     called = run_procs(scan)
     collected = _collect(scan, by_id, normalize, called=called)
     gdg_uses = _gdg_uses(scan, by_id, normalize, gdg, called=called) if gdg else {}
@@ -577,46 +638,44 @@ def build_datasets(
     defined: dict[str, list[str]] = {}
     for file, dataset in cics_datasets(scan, normalize).items():
         defined.setdefault(dataset, []).append(file)
-    out = []
-    budget, dropped = MAX_TOTAL_FIELDS, 0
-    for ds in sorted(collected.values(), key=lambda d: d.name):
-        found = []
-        for layout in _unique(ds, layouts):
-            size = sum(len(v["fields"]) for r in layout["records"] for v in r["views"])
-            if size > budget:
-                dropped += 1
-                continue
-            budget -= size
-            found.append(layout)
-        entry: dict[str, Any] = {
-            "name": ds.name,
-            "readers": ds.readers,
-            "writers": ds.writers,
-            "layouts": found,
-        }
-        if ds.name in defined:  # a CICS file (CSD DEFINE FILE) names it
-            entry["cics_files"] = sorted(defined[ds.name])
-        if gdg and ds.name in gdg:
-            entry["gdg"] = gdg[ds.name]
-            entry["uses"] = gdg_uses.get(ds.name, [])
-        out.append(entry)
-    out.sort(key=lambda d: (not d["layouts"], d["name"]))
-    if dropped:
-        warnings.append(
-            f"datasets: {dropped} record layout(s) were left off the map to keep "
-            f"it under {MAX_TOTAL_FIELDS} fields"
-        )
+    layouts = _Layouts(scan, root, progress)
+    dirs = {directory for found in layouts.dirs.values() for directory in found}
+    bindings = {binding for ds in collected.values() for binding in ds.files}
+    if cache_path is not None and bindings and progress is not None:
+        progress("dataset layouts: checking cached inputs")
+    key = (
+        layout_cache.fingerprint(scan, root, dirs) if cache_path and bindings else None
+    )
+    if key is not None and cache_path is not None:
+        layouts.cached = layout_cache.load(cache_path, key)
+        reused = sum(_layout_key(*binding) in layouts.cached for binding in bindings)
+        if reused and progress is not None:
+            progress(f"dataset layouts: reusing {reused} cached file bindings")
+    failures = preprocessors.failures()
+    with cobol_api.cached_copybook_lookups():
+        layouts.prefetch(bindings)
+        out = _dataset_entries(collected, layouts, defined, gdg, gdg_uses)
+    if (
+        cache_path is not None
+        and key is not None
+        and layouts.dirty
+        and not layouts.hook_failed
+        and preprocessors.failures() == failures
+        and layout_cache.fingerprint(scan, root, dirs) == key
+    ):
+        layout_cache.save(cache_path, key, layouts.cached)
     if layouts.failed:
         warnings.append(
             f"datasets: the record layouts of {len(layouts.failed)} program(s) "
             f"could not be read: {', '.join(sorted(layouts.failed)[:5])}"
         )
-    if layouts.skipped:
+    if layouts.missing:
+        programs = sorted({program for program, _, _ in layouts.missing})
         warnings.append(
-            f"datasets: only {MAX_PROGRAMS} programs were read for record layouts; "
-            f"{layouts.skipped} file binding(s) have none on the map"
+            f"datasets: {len(layouts.missing)} file binding(s) have no record "
+            f"layout: {', '.join(programs[:5])}"
         )
-    return out[:MAX_DATASETS]
+    return out
 
 
 @dataclass

@@ -55,6 +55,71 @@ def test_scan_reads_the_preprocessed_text(templated: Path, tmp_path: Path) -> No
     assert ("PAYJOB", "PROD.PAY.MASTER") in _datasets(db)
 
 
+def test_incremental_scan_invalidates_on_a_declared_dependency_edit(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    (root / "tools").mkdir(parents=True)
+    (root / "data").mkdir()
+    (root / "jcl").mkdir()
+    (root / "tools" / "lucille_preprocess.py").write_text(
+        "from lucille.core.fileaid import preprocess\n"
+    )
+    card = root / "data" / "$MEPPROD.data"
+    card.write_text("EA=(1,0,C'@DSN@',C'OLD.DATA')\n")
+    (root / "lucille.toml").write_text(
+        "[preprocess]\n"
+        'modules = ["tools/lucille_preprocess.py"]\n'
+        'dependencies = ["data/$MEPPROD.data"]\n'
+    )
+    (root / "jcl" / "J1.jcl").write_text(
+        "//J1 JOB (A),'X'\n//S1 EXEC PGM=PROG\n//IN DD DSN=@DSN@\n"
+    )
+    db = tmp_path / "scan.db"
+    api.scan_repository(root, db)
+    assert ("J1", "OLD.DATA") in _datasets(db)
+
+    stamp = card.stat()
+    card.write_text("EA=(1,0,C'@DSN@',C'NEW.DATA')\n")
+    os.utime(card, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    api.scan_repository(root, db, incremental=True)
+    assert ("J1", "NEW.DATA") in _datasets(db)
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires POSIX FIFOs")
+def test_incremental_scan_does_not_reuse_with_a_fifo_dependency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "repo"
+    (root / "tools").mkdir(parents=True)
+    (root / "jcl").mkdir()
+    (root / "tools" / "pp.py").write_text(
+        "import os\n"
+        "def preprocess(text, path):\n"
+        "    return text.replace('@jobname@', os.environ['LUCILLE_SCAN_JOB'])\n"
+    )
+    (root / "jcl" / "J1.jcl").write_text(
+        "//@jobname@ JOB (A),'X'\n//S1 EXEC PGM=PROG\n//IN DD DSN=PROD.DATA\n"
+    )
+    os.mkfifo(root / "input.pipe")
+    (root / "lucille.toml").write_text(
+        '[preprocess]\nmodules = ["tools/pp.py"]\ndependencies = ["input.pipe"]\n'
+    )
+    db = tmp_path / "scan.db"
+
+    monkeypatch.setenv("LUCILLE_SCAN_JOB", "JOBONE")
+    api.scan_repository(root, db)
+    assert ("JOBONE", "PROD.DATA") in _datasets(db)
+
+    monkeypatch.setenv("LUCILLE_SCAN_JOB", "JOBTWO")
+    summary = api.scan_repository(root, db, incremental=True)
+    assert summary.detail["fallback"] == "preprocessor dependencies are not cache-safe"
+    assert summary.detail["reused"] == 0
+    assert summary.detail["extracted"] > 0
+    assert ("JOBTWO", "PROD.DATA") in _datasets(db)
+    assert not runner.scan_is_current(root, db)
+
+
 def test_editing_the_preprocessor_reads_the_files_again(
     templated: Path, tmp_path: Path
 ) -> None:

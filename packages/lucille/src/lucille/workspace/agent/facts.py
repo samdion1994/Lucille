@@ -98,6 +98,21 @@ DEFAULT_MAX_FILE_BYTES = 16 * 1024 * 1024
 DEFAULT_FILE_TIMEOUT_SECONDS = 300.0
 
 
+#: Files between two "computed" progress lines (``--verbose``).
+_COMPUTE_PROGRESS_EVERY = 50
+
+
+def _log_computed(done: int, total: int, display: str, started: float) -> None:
+    log.debug("facts of %s computed (%d/%d)", display, done, total)
+    if done % _COMPUTE_PROGRESS_EVERY == 0 or done == total:
+        log.info(
+            "facts computed: %d/%d files (%.1fs)",
+            done,
+            total,
+            time.monotonic() - started,
+        )
+
+
 @dataclass
 class LineageFacts:
     """One unit's field-flow report, as the ``lineage`` index joins it."""
@@ -712,6 +727,11 @@ class FactsStore:
         _drop_legacy(cache)
         if not cache.is_file():
             return
+        if cache.stat().st_size == 0:
+            # just created by a command that has not written its tables yet
+            # (or one that was stopped): nothing to read, nothing to warn of
+            log.debug("facts cache %s is empty", cache)
+            return
         if not _has_sqlite_header(cache):
             log.warning(
                 "facts cache %s unreadable, starting afresh: not a SQLite database",
@@ -880,7 +900,10 @@ class FactsStore:
         heavy = None
         if facts.heavy:
             held = {name: getattr(facts, name) for name in HEAVY_FIELDS}
-            heavy = dumps({**stamped, **held})
+            # scope_store releases them from another thread once stored: read
+            # them first, then check they were still in memory
+            if facts.heavy:
+                heavy = dumps({**stamped, **held})
         scope = None
         if facts.scope_rows is not None:
             scope = dumps({**stamped, "rows": facts.scope_rows})
@@ -1047,11 +1070,12 @@ class FactsStore:
             for p in stale
             if p in self._facts and not self._facts[p].current(stamp_of)
         )
-        # Under a deadline only a worker process can be stopped: ``lu scan``
-        # gives its results commands one (``inherited_timeout``), so a few
-        # files are computed in the pool too rather than here unbounded.
-        pooled = self.workers > 1 and total >= PARALLEL_THRESHOLD
-        if pooled or (self.timeout_seconds is None and inherited_timeout()):
+        log.info(
+            "computing facts of %d file(s) with %d worker(s)",
+            total,
+            self.workers if total >= PARALLEL_THRESHOLD else 1,
+        )
+        if self.workers > 1 and total >= PARALLEL_THRESHOLD:
             retry: list[str] = []
             try:
                 with contextlib.closing(self._in_pool(stale)) as results:
@@ -1061,6 +1085,7 @@ class FactsStore:
                             retry.append(facts.path)
                         done += 1
                         progress(facts.display)
+                        _log_computed(done, total, facts.display, started)
             except Cancelled:
                 # A pool failure not retried yet must not stand as the
                 # file's facts: the next call computes it again.
@@ -1085,6 +1110,7 @@ class FactsStore:
                 self._dirty.add(path)
                 self._announce(facts)
                 done += 1
+                _log_computed(done, total, facts.display, started)
         self.last_compute = (time.monotonic() - started, total)
         log.info("computed facts of %d file(s) in %.1fs", total, self.last_compute[0])
 

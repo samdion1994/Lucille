@@ -709,6 +709,20 @@ class _Streamed:
             self._discard.set()
             return
         self.written.update(facts.path for facts in batch)
+        for facts in batch:
+            _release_heavy(facts)
+
+
+def _release_heavy(facts: Any) -> None:
+    """Drop what the database now holds from memory: a checkout's lineage
+    and statements, kept for every file until the scan ended, took gigabytes.
+    The facts store reads them back from the database when a tool asks."""
+    if facts.failed is not None or not facts.heavy:
+        return
+    facts.heavy = False  # first: FactsStore._row re-checks it after reading
+    facts.lineage = []
+    facts.lineage_problems = []
+    facts.statements = []
 
 
 def read_only(workspace: Any) -> bool:

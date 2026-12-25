@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import TextIO
 
 from lucille.core import workdir
+from lucille.core.config import ConfigError
 from lucille.core.db import (
     DB_URL_ENV,
     DatabaseError,
@@ -487,6 +488,12 @@ def _start_logging(
     )
 
 
+def _scan_error(exc: Exception, db: Path | str) -> str:
+    if isinstance(exc, ConfigError):
+        return str(exc)
+    return f"cannot write {redact_db_url(db)}: {exc}"
+
+
 def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
     """Run ``lu scan``; 0 when the database was written, 1 when it was
     written but ``lucille.toml`` could not be read (its settings ignored,
@@ -530,9 +537,10 @@ def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
             progress=line,
             store_results=not args.no_results,
         )
-    except (OSError, sqlite3.Error, DatabaseError) as exc:
+    except (ConfigError, OSError, sqlite3.Error, DatabaseError) as exc:
+        detail = _scan_error(exc, db_arg)
         print(
-            f"{prog}: error: cannot write {redact_db_url(db_arg)}: {exc}",
+            f"{prog}: error: {detail}",
             file=sys.stderr,
         )
         return 2

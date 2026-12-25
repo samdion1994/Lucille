@@ -69,7 +69,7 @@ def scan(tmp_path_factory: pytest.TempPathFactory) -> ScanData:
         path.write_text(text)
     db = root / "scan.db"
     scan_api.scan_repository(root, db, jobs=1)
-    return load_scan(db)
+    return load_scan(db, include_flow_nodes=False)
 
 
 def test_the_map_reads_each_program_s_region(scan: ScanData) -> None:

@@ -10,7 +10,12 @@ Name the modules in the checkout's `lucille.toml`, relative to its folder:
 ```toml
 [preprocess]
 modules = ["tools/placeholders.py"]
+dependencies = [] # list external input files here, relative to lucille.toml
 ```
+
+Declare every external file read by the modules so changes invalidate scan
+and dataset-layout caches. Use an empty list when there are none; without a
+declaration, scan reuse and persistent dataset-layout caching are disabled.
 
 Each module defines `preprocess(text: str, path: str) -> str | None`. It gets
 the decoded text and the absolute path of every source member Lucille reads

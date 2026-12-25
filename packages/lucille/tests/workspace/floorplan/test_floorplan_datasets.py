@@ -12,11 +12,11 @@ from pathlib import Path
 import pytest
 
 from lucille.scan.api import scan_repository
-from lucille.workspace.floorplan import datasets, serve
+from lucille.workspace.floorplan import datasets, layout_workers, serve
 from lucille.workspace.floorplan.cli import main
 from lucille.workspace.floorplan.graph import build_graph
 from lucille.workspace.floorplan.page import render_page
-from lucille.workspace.floorplan.scan_data import load_scan
+from lucille.workspace.floorplan.scan_data import ScanData, load_scan
 
 CUSTREC = """       01  CUST-REC.
            05  CUST-ID            PIC 9(6).
@@ -89,6 +89,20 @@ def graph(bank: Path, tmp_path: Path) -> dict:
 
 def _named(graph: dict, name: str) -> dict:
     return next(d for d in graph["datasets"] if d["name"] == name)
+
+
+def test_layout_progress_counts_members_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(datasets, "program_records", lambda *args: [])
+    messages: list[str] = []
+    layouts = datasets._Layouts(
+        ScanData(str(tmp_path), "", [], []), tmp_path, messages.append
+    )
+    for i in range(10):
+        layouts.program(f"P{i}.cbl")
+    layouts.program("P0.cbl")
+    assert messages == ["dataset layouts: processed 10 members"]
 
 
 def test_a_dataset_gets_the_copybook_and_layout_of_its_fd(graph: dict) -> None:
@@ -252,18 +266,124 @@ def test_the_server_generates_only_for_layouts_on_the_map(bank: Path) -> None:
     assert "CUST-PERSON REDEFINES" in page
 
 
-def test_build_without_programs_to_read(
-    bank: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(datasets, "MAX_PROGRAMS", 0)
+def test_build_can_skip_datasets(bank: Path, tmp_path: Path) -> None:
     db = tmp_path / "scan.db"
     scan_repository(bank, db, jobs=1)
-    warnings: list[str] = []
-    graph = build_graph(load_scan(db), bank, warnings=warnings)
-    assert not any(d["layouts"] for d in graph["datasets"])
-    assert any("record layouts" in w for w in warnings)
     assert "datasets" not in build_graph(load_scan(db), bank, datasets=False)
-    assert json.dumps(graph)
+
+
+def test_empty_bindings_do_not_fingerprint_layout_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forbidden(*args: object) -> str:
+        raise AssertionError("no layout inputs need fingerprinting")
+
+    monkeypatch.setattr(datasets.layout_cache, "fingerprint", forbidden)
+    scan = ScanData(str(tmp_path), "", [], [])
+    assert (
+        datasets.build_datasets(
+            scan,
+            tmp_path,
+            {},
+            lambda name: name,
+            [],
+            cache_path=tmp_path / "cache.json",
+        )
+        == []
+    )
+
+
+def test_layouts_are_cached_and_invalidated_by_copybook_changes(
+    bank: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "scan.db"
+    scan_repository(bank, db, jobs=1)
+    scan = load_scan(db)
+    cache = tmp_path / "cache" / "layouts.json"
+    first = build_graph(scan, bank, layout_cache_path=cache)["datasets"]
+    assert cache.is_file()
+    original = layout_workers._parse_job
+    calls: list[str] = []
+
+    def tracking(job: layout_workers.Job) -> layout_workers.Result:
+        calls.append(job[0])
+        return original(job)
+
+    monkeypatch.setattr(layout_workers, "_parse_job", tracking)
+    assert build_graph(scan, bank, layout_cache_path=cache)["datasets"] == first
+    assert not calls
+    book = bank / "cpy" / "CUSTREC.cpy"
+    book.write_text(CUSTREC.replace("PIC 9(6)", "PIC 9(7)", 1))
+    changed = build_graph(scan, bank, layout_cache_path=cache)["datasets"]
+    assert calls
+    assert changed != first
+
+
+def test_parallel_parsing_matches_sequential(bank: Path, tmp_path: Path) -> None:
+    (bank / "cbl" / "OTHER.cbl").write_text(CUSTUPD.replace("CUSTUPD", "OTHER"))
+    db = tmp_path / "scan.db"
+    scan_repository(bank, db, jobs=1)
+    scan = load_scan(db)
+    layouts = datasets._Layouts(scan, bank)
+    paths = ["cbl/CUSTUPD.cbl", "cbl/OTHER.cbl"]
+    expected = {
+        path: datasets.program_records(bank / path, layouts.dirs_of(path), [])
+        for path in paths
+    }
+    layouts.prefetch({(path, "CUST-IN", "CUSTIN") for path in paths})
+    for path in paths:
+        actual = layouts.records[path]
+        assert actual is not None
+        assert [r.to_dict() for r in actual[0]] == [r.to_dict() for r in expected[path]]
+
+
+def test_layouts_include_all_fields_and_datasets(tmp_path: Path) -> None:
+    from lucille.cobol import api as cobol_api
+
+    text = "       01 REC.\n" + "".join(
+        f"          05 ITEM-{i:03d} PIC X.\n" for i in range(405)
+    )
+    (record,) = cobol_api.parse_copybook_records(text)
+    assert len(datasets.record_json(record)["views"][0]["fields"]) == 405
+    scan = ScanData(str(tmp_path), "", [], [])
+    layouts = datasets._Layouts(scan, tmp_path)
+    all_datasets = {str(i): datasets._Dataset(str(i)) for i in range(505)}
+    assert len(datasets._dataset_entries(all_datasets, layouts, {}, None, {})) == 505
+
+
+def test_distinct_layouts_from_same_copybook_are_not_merged() -> None:
+    class Layouts:
+        def get(self, program: str, fd: str, dd: str) -> dict:
+            return {
+                "source": {"path": "cpy/REC.cpy"},
+                "records": [{"name": "REC", "views": [{"fields": [program]}]}],
+                "notes": [],
+            }
+
+    item = datasets._Dataset("DSN", files=[("A", "FD", "DD"), ("B", "FD", "DD")])
+    assert len(datasets._unique(item, Layouts())) == 2  # type: ignore[arg-type]
+
+
+def test_layouts_include_all_records_and_views(tmp_path: Path) -> None:
+    source = (
+        "       DATA DIVISION.\n"
+        "       FILE SECTION.\n"
+        "       FD CUSTOMER-FILE.\n"
+        "       01 REC-0.\n"
+        "          05 BASE-FIELD PIC X.\n"
+        + "".join(
+            f"          05 ALT-{i} REDEFINES BASE-FIELD PIC X.\n" for i in range(13)
+        )
+        + "".join(
+            f"       01 REC-{i}.\n          05 FIELD-{i} PIC X.\n" for i in range(1, 9)
+        )
+    )
+    (tmp_path / "CUSTOMER.cbl").write_text(source)
+    layouts = datasets._Layouts(ScanData(str(tmp_path), "", [], []), tmp_path)
+    layout = layouts.get("CUSTOMER.cbl", "CUSTOMER-FILE", "CUSTOMER")
+    assert layout is not None
+    assert len(layout["records"]) == 9
+    assert len(layout["records"][0]["views"]) == 14
 
 
 def test_mockdata_over_http(bank: Path) -> None:
@@ -310,16 +430,22 @@ def test_one_unreadable_layout_never_stops_the_build(
     assert any("could not be read: cbl/CUSTUPD.cbl" in w for w in warnings)
 
 
-def test_layouts_past_the_field_budget_are_left_out(
+def test_missing_record_layout_is_reported_on_cached_builds(
     bank: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(datasets, "MAX_TOTAL_FIELDS", 12)
+    monkeypatch.setattr(datasets, "of_fd", lambda records, fd: [])
     db = tmp_path / "scan.db"
     scan_repository(bank, db, jobs=1)
-    warnings: list[str] = []
-    graph = build_graph(load_scan(db), bank, warnings=warnings)
-    assert [bool(d["layouts"]) for d in graph["datasets"]] == [True, False]
-    assert any("under 12 fields" in w for w in warnings)
+    scan = load_scan(db)
+    cache = tmp_path / "layouts.json"
+    for _ in range(2):
+        warnings: list[str] = []
+        graph = build_graph(scan, bank, warnings=warnings, layout_cache_path=cache)
+        assert not any(d["layouts"] for d in graph["datasets"])
+        assert any(
+            "file binding(s) have no record layout: cbl/CUSTUPD.cbl" in w
+            for w in warnings
+        )
 
 
 def test_generation_errors_come_back_as_errors(

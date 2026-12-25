@@ -239,9 +239,9 @@ def _detail(text: str) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def load_scan(db_path: Path | str) -> ScanData:
+def load_scan(db_path: Path | str, *, include_flow_nodes: bool = True) -> ScanData:
     """The scan stored in *db_path*; raises :class:`ScanDataError` when it
-    cannot be read."""
+    cannot be read. Flow nodes can be omitted when only entry metadata is used."""
     shown = scan_api.redact_db_url(db_path)
     if not scan_api.is_postgres_url(db_path) and not Path(db_path).is_file():
         raise ScanDataError(f"{shown} does not exist")
@@ -250,14 +250,16 @@ def load_scan(db_path: Path | str) -> ScanData:
         try:
             # one scan's tables: a PostgreSQL scan landing meanwhile is not mixed in
             with scan_api.read_snapshot(con):
-                return _read(con, shown)
+                return _read(con, shown, include_flow_nodes=include_flow_nodes)
         finally:
             con.close()
     except scan_api.DB_ERRORS as exc:
         raise ScanDataError(f"{shown} is unreadable: {exc}") from exc
 
 
-def _read(con: scan_api.DbConnection, db_label: str) -> ScanData:
+def _read(
+    con: scan_api.DbConnection, db_label: str, *, include_flow_nodes: bool
+) -> ScanData:
     version = scan_api.get_schema_version(con)
     if version not in SCHEMA_VERSIONS:
         raise ScanDataError(
@@ -312,7 +314,11 @@ def _read(con: scan_api.DbConnection, db_label: str) -> ScanData:
         )
     ]
     repo_root, scanned_at = run if run else ("", "")
-    entries = _entry_points(con) if version >= 3 else []
+    entries = (
+        _entry_points(con, include_flow_nodes=include_flow_nodes)
+        if version >= 3
+        else []
+    )
     rules = _rules(con) if version >= 4 else {}
     metrics = _metrics(con) if version >= 5 else {}
     lint, unused = _findings(con) if version >= 10 else (None, [])
@@ -493,7 +499,9 @@ def _list(text: str | None) -> list[str]:
     return [str(v) for v in value] if isinstance(value, list) else []
 
 
-def _entry_points(con: scan_api.DbConnection) -> list[EntryPoint]:
+def _entry_points(
+    con: scan_api.DbConnection, *, include_flow_nodes: bool
+) -> list[EntryPoint]:
     tables = scan_api.list_tables(con)
     if not {"entry_points", "flow_nodes"} <= tables:
         return []
@@ -507,6 +515,8 @@ def _entry_points(con: scan_api.DbConnection) -> list[EntryPoint]:
             f" FROM entry_points WHERE kind IN ({kinds}) ORDER BY id"
         )
     }
+    if not include_flow_nodes:
+        return list(entries.values())
     # only the nodes the map can show: members, not datasets, tables, ...
     for row in con.execute(
         "SELECT n.entry_point_id, n.id, n.parent_id, n.depth, n.name, n.kind,"

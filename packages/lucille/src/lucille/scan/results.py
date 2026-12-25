@@ -744,9 +744,15 @@ def _copybook_args(db: Path | str, root: Path) -> list[str]:
     in their order, and the checkout's other copybook folders follow: a
     folder added after ``lu init`` wrote the list used to be left out, and
     its copybooks' fields with it."""
+    from lucille.core.discovery import path_excluded, scan_exclusions
+
+    excluded = scan_exclusions(root)
     configured = _configured_folders(root)
     if configured is None:
         return []
+    configured = [
+        folder for folder in configured if not path_excluded(root / folder, excluded)
+    ]
     try:
         con = scan_db.connect(db, timeout=30.0)
         try:
@@ -871,12 +877,45 @@ def _commands(
     return (
         [
             [*cobol, "reach", "--all-paths", FILL_FIELD, ".", "--store-only", *cache],
-            [*cobol, "change-scope", FILL_FIELD, "--root", ".", *cache],
+            [
+                *cobol,
+                "change-scope",
+                FILL_FIELD,
+                "--root",
+                ".",
+                *cache,
+                *_log_flags(),
+            ],
         ],
         [[*cobol, "copybook-impact", FILL_FIELD, ".", *cache]],
     )
 
 
+#: Seconds between the "still running" lines of a fill command.
+_HEARTBEAT = 15.0
+
+
+def _tail(handle: IO[bytes], size: int = 2000) -> str:
+    """The last line a fill command wrote to its stderr file so far."""
+    try:
+        end = handle.seek(0, os.SEEK_END)
+        handle.seek(max(0, end - size))
+        text = handle.read().decode("utf-8", errors="replace")
+        handle.seek(end)
+    except (OSError, ValueError):
+        return ""
+    lines = [line for line in text.splitlines() if line.strip()]
+    return lines[-1].strip() if lines else ""
+
+
+def _log_flags() -> list[str]:
+    """``change-scope``'s own log flag for the scan's level: what it logs
+    goes to the file the scan shows the last line of (``lu scan -v``)."""
+    if log.isEnabledFor(logging.DEBUG):
+        return ["--debug"]
+    if log.isEnabledFor(logging.INFO):
+        return ["--verbose"]
+    return []
 _ERR_FILE_PREFIX = "lucille-fill-stderr-"
 
 
@@ -1060,9 +1099,43 @@ class _Fill:
         )
         self.running.append((command, process, err_file))
         self.started[id(process)] = time.monotonic()
+        log.debug(
+            "results: started %s (pid %s, timeout %.0fs): %s",
+            " ".join(command[4:7]),
+            getattr(process, "pid", "?"),
+            FILL_TIMEOUT,
+            " ".join(command[3:]),
+        )
         log.debug("results: started %s", " ".join(command[4:7]))
         timing.begin(_running(command, process), lambda: _last_logged(err_file))
         return process
+
+    def _wait_logging(
+        self,
+        command: list[str],
+        process: subprocess.Popen[bytes],
+        err_file: IO[bytes],
+    ) -> int:
+        """Wait for *process* until the deadline, saying every
+        :data:`_HEARTBEAT` seconds (``lu scan -v``) that it still runs, how
+        long, and the last line it wrote to stderr."""
+        label = " ".join(command[4:7])
+        began = self.started.get(id(process), time.monotonic())
+        while True:
+            left = self.deadline - time.monotonic()
+            try:
+                return process.wait(timeout=max(0.0, min(_HEARTBEAT, left)))
+            except subprocess.TimeoutExpired:
+                if left <= _HEARTBEAT:
+                    raise
+            log.info(
+                "  results: %s: still running after %.0fs (pid %s, %.0fs left): %s",
+                label,
+                time.monotonic() - began,
+                getattr(process, "pid", "?"),
+                self.deadline - time.monotonic(),
+                _tail(err_file) or "no output yet",
+            )
 
     def wait(
         self,
@@ -1071,8 +1144,17 @@ class _Fill:
         err_file: IO[bytes],
     ) -> None:
         try:
-            rc = process.wait(timeout=max(0.0, self.deadline - time.monotonic()))
+            rc = self._wait_logging(command, process, err_file)
         except subprocess.TimeoutExpired:
+            log.warning(
+                "  results: %s: killed after %.0fs; what it printed last: %s",
+                " ".join(command[4:7]),
+                FILL_TIMEOUT,
+                _tail(err_file) or "(nothing)",
+            )
+            process.kill()
+            process.wait()
+            err_file.close()
             _kill_group(process)
             try:
                 process.wait(timeout=_STOP_GRACE)
@@ -1206,8 +1288,30 @@ def fill(
     ``error``, why a command could not run (None when all did)."""
     if not _has_cobol_programs(db):
         # Nothing to store: the commands would only report "no COBOL program".
+        _mark_complete(db, run_id)
         return {"data_items": 0, "field_flows": 0, "error": None}
     copybooks = _copybook_args(db, root)
+    first, then = _commands(db, copybooks)
+    # The folders found are passed in path order: each program takes the
+    # member nearest it, as its ``includes`` row does, not the first
+    # folder's namesake. A configured copybook_path keeps its own order: a
+    # folder found besides it must not change which member supplies fields.
+    nearest = copybooks and not _configured_folders(root)
+    # The commands may keep the database open while they run: this scan
+    # holds it, so nothing replaces it meanwhile (``reusing_cache_connections``).
+    from lucille.core.discovery import SCAN_EXCLUDES_ENV, scan_exclusions
+
+    env = {
+        **os.environ,
+        SCAN_FILL_ENV: "1",
+        SCAN_EXCLUDES_ENV: json.dumps([str(path) for path in scan_exclusions(root)]),
+    }
+    if nearest:
+        env["LUCILLE_COPYBOOK_ORDER"] = "nearest"
+    password = split_db_password(str(db))[1] if is_postgres_url(db) else None
+    if password is not None:
+        env["PGPASSWORD"] = password
+    run = _Fill(root, env)
     try:
         first, then = _commands(db, copybooks)
         # The folders found are passed in path order: each program takes the
@@ -1264,6 +1368,8 @@ def fill(
         return {"error": error or _SUPERSEDED}
     if error:
         _mark_incomplete(db, run_id, error)
+    else:
+        _mark_complete(db, run_id)
     return {**counts, "error": error}
 
 
@@ -1280,9 +1386,42 @@ _SUPERSEDED = (
 #: database is removed instead, ``map_cli._scan_first``; a PostgreSQL one is
 #: kept, so it needs the mark).
 RESULTS_ERROR = "results_error"
+RESULTS_COMPLETE = "results_complete"
 
 #: What a fill that was stopped (or failed outright) records.
 _STOPPED = "results not stored: the scan was stopped"
+
+
+def _mark_complete(db: Path | str, run_id: str | None) -> None:
+    """Mark a completed fill only on the scan that requested it."""
+    if run_id is None:
+        return
+    try:
+        con = scan_db.connect(db, timeout=30.0)
+        try:
+            if not is_postgres(con):
+                con.execute("BEGIN IMMEDIATE")
+            if not relations.scanned_by(con, run_id):
+                con.rollback()
+                return
+            row = con.execute(
+                "SELECT id, detail_json FROM scans ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            if row is not None:
+                detail = json.loads(row[1] or "{}")
+                if isinstance(detail, dict):
+                    detail[RESULTS_COMPLETE] = True
+                    con.execute(
+                        "UPDATE scans SET detail_json = ? WHERE id = ?",
+                        (json.dumps(detail, sort_keys=True), row[0]),
+                    )
+            con.commit()
+        finally:
+            con.close()
+    except DB_ERRORS:
+        log.debug("completed results not marked", exc_info=True)
+    except ValueError:
+        log.debug("completed results not marked", exc_info=True)
 
 
 def results_failed(detail_json: str | None) -> bool:

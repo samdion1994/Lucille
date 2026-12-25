@@ -12,7 +12,9 @@ root, with copybook lines cited in the copybook and fields a
 
 from __future__ import annotations
 
+import logging
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import Any
@@ -22,6 +24,13 @@ from lucille.cobol.api import code_area, has_plain_sequence_area, is_fixed_comme
 from ..envelope import Caveat, Response, ToolError
 from ..workspace import ParsedProgram
 from .common import BaseTools, _carry_index_caveats, _listed
+
+log = logging.getLogger(__name__)
+
+#: Files between two progress lines of ``change_scope`` (``--verbose``).
+_PROGRESS_EVERY = 100
+#: Seconds one file's parse takes before it is logged on its own.
+_SLOW_PARSE = 2.0
 
 _UNRESOLVED_COPY_RE = re.compile(
     r"\b(?:COPY|EXEC\s+SQL\s+INCLUDE)\s+"
@@ -423,6 +432,36 @@ def _starts_by_file(parsed: ParsedProgram, unit: Any) -> dict[str, set[int]]:
 _DECLARED_KINDS = frozenset({"data-item", "condition-name"})
 
 
+def _log_progress(number: int, total: int, parsed: int, began: float) -> None:
+    if number % _PROGRESS_EVERY == 0:
+        log.info(
+            "change-scope: %d/%d programs (%d parsed, %.1fs)",
+            number,
+            total,
+            parsed,
+            time.monotonic() - began,
+        )
+
+
+def _timed_parse(workspace: Any, path: Path, shown: str) -> ParsedProgram:
+    """``workspace.cached_or_parse(path)``, logging a failure and the time a
+    slow parse took."""
+    parse_began = time.monotonic()
+    try:
+        parsed: ParsedProgram = workspace.cached_or_parse(path)
+    except ToolError as exc:
+        log.debug("change-scope: %s not parsed: %s", shown, exc)
+        raise
+    took = time.monotonic() - parse_began
+    log.log(
+        logging.INFO if took >= _SLOW_PARSE else logging.DEBUG,
+        "change-scope: %s parsed in %.2fs",
+        shown,
+        took,
+    )
+    return parsed
+
+
 class ScopeTools(BaseTools):
     """``change_scope``."""
 
@@ -464,8 +503,19 @@ class ScopeTools(BaseTools):
             declared_in,
             programs_declaring,
         )
+        began = time.monotonic()
+        log.info("change-scope %s: reading the facts of every program", field)
         scope_facts, database = self._scope_facts(leaf)
-        for path in self.workspace.program_files():
+        program_paths = list(self.workspace.program_files())
+        log.info(
+            "change-scope: facts of %d of %d programs held (%.1fs); the rest parse",
+            len(scope_facts),
+            len(program_paths),
+            time.monotonic() - began,
+        )
+        parsed_count = 0
+        for number, path in enumerate(program_paths, 1):
+            _log_progress(number, len(program_paths), parsed_count, began)
             shown = self.workspace.display(path)
             known = scope_facts.get(str(path))
             if known is not None:
@@ -490,10 +540,11 @@ class ScopeTools(BaseTools):
                     totals.add_file(shown, held, program_files)
                     continue
             try:
-                parsed = self.workspace.cached_or_parse(path)
+                parsed = _timed_parse(self.workspace, path, shown)
             except ToolError as exc:
                 failed.append(f"{shown}: {exc}")
                 continue
+            parsed_count += 1
             if parsed.is_copybook:
                 continue
             # A member that was not expanded may be where FIELD is declared:
@@ -520,8 +571,19 @@ class ScopeTools(BaseTools):
                 + (" ..." if len(failed) > 5 else ""),
                 "references and records in them are missing",
             )
+        log.info(
+            "change-scope: %d programs read in %.1fs; working out what to recompile",
+            len(program_paths),
+            time.monotonic() - began,
+        )
         recompile, through = self._recompile(
             declared_in, programs_declaring, program_files, response
+        )
+        log.info(
+            "change-scope: done in %.1fs (%d to recompile, %d records)",
+            time.monotonic() - began,
+            len(recompile),
+            len(records),
         )
         found = bool(programs_declaring)
         if not wanted_copybook and len(declared_in) > 1:
@@ -634,9 +696,11 @@ class ScopeTools(BaseTools):
         through: dict[str, list[str]] = {}
         if not members:
             return recompile or set(programs_declaring), through
+        log.info("change-scope: building the COPY graph for %d members", len(members))
         index = programs_index(self.workspace)
         _carry_index_caveats(index, response, "COPY statements")
         for member in members:
+            log.debug("change-scope: copybook impact of %s", member)
             report = CopybookImpactAnalyzer(index.graph).analyze(member)
             reached = {*report.direct_programs, *report.transitive_programs}
             through[member] = sorted(reached)

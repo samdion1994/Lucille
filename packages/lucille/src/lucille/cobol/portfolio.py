@@ -986,7 +986,8 @@ def store_reports(
     that the stored value still decompresses): what ``lu scan`` runs to fill
     its database. Returns how many files the cache already held complete and
     the scans of the others, failures included (a file error is never
-    stored; a stored scan where an analyzer failed comes back here)."""
+    stored; a stored scan where an analyzer failed comes back here), each
+    without its report bodies (:func:`_store_one`)."""
     from ._facts_cache import FactsCache
     from ._file_limits import run_with_timeouts, validate_limits
 
@@ -1002,12 +1003,14 @@ def store_reports(
     if not todo:
         return held, ScanReport(options=options)
     resolved_workers = workers if workers is not None else (os.cpu_count() or 1)
+    if options.timeout_seconds is None and resolved_workers == 1:
+        fresh = [_store_one(path, options) for path in todo]
     timeout = _timeout(options)
     if timeout is None and resolved_workers == 1:
         fresh = [scan_one(path, options) for path in todo]
     else:
         fresh = run_with_timeouts(
-            scan_one,
+            _store_one,
             [(p, options) for p in todo],
             timeout_seconds=timeout,
             workers=resolved_workers,
@@ -1016,6 +1019,18 @@ def store_reports(
             warmup_args=(options,),
         )
     return held, ScanReport(options=options, files=fresh)
+
+
+def _store_one(path: str, options: ScanOptions) -> FileScan:
+    """:func:`scan_one` (which stores the report), sent back without the
+    report bodies: each unit keeps the names of its reports, mapped to an
+    empty dict. Keeping a whole checkout's lineage reports in the parent
+    until the last file took gigabytes."""
+    scan = scan_one(path, options)
+    scan.reports = {}
+    for unit in scan.units:
+        unit.reports = dict.fromkeys(unit.reports, {})
+    return scan
 
 
 # ---------------------------------------------------------------------------

@@ -160,13 +160,18 @@ def _discover_copybook_dirs(root: Path) -> tuple[str, ...]:
     directories that hold copybooks too, so a program's own folder is
     searched (ranked nearest first, as the scan ranks them: see
     :func:`_config_for`)."""
+    from lucille.core.discovery import fill_exclusions, path_excluded
+
+    excluded = fill_exclusions()
     discovered: set[Path] = set()
     program_dirs: set[Path] = set()
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(
             d
             for d in dirnames
-            if not d.startswith(".") and d.lower() not in _SKIPPED_WALK_DIRS
+            if not d.startswith(".")
+            and d.lower() not in _SKIPPED_WALK_DIRS
+            and not path_excluded(Path(dirpath) / d, excluded)
         )
         current = Path(dirpath)
         if current != root and current.name.lower() in _CONVENTIONAL_COPYBOOK_DIRS:
@@ -180,6 +185,8 @@ def _discover_copybook_dirs(root: Path) -> tuple[str, ...]:
     shared: set[Path] = set()
     for entry in layout.copybook_dirs:
         candidate = Path(entry).resolve()
+        if path_excluded(candidate, excluded):
+            continue
         if candidate == root or candidate not in program_dirs:
             discovered.add(candidate)
         else:
@@ -217,6 +224,18 @@ def _config_for(args: argparse.Namespace, root: Path) -> ProjectConfig:
             if "LUCILLE_COPYBOOK_ORDER" not in os.environ:
                 os.environ["LUCILLE_COPYBOOK_ORDER"] = "nearest"
                 args._copybook_order_set = True
+    from lucille.core.discovery import fill_exclusions, path_excluded
+
+    excluded = fill_exclusions()
+    if excluded:
+        config = replace(
+            config,
+            copybook_path=tuple(
+                path
+                for path in config.copybook_path
+                if not path_excluded(root / path, excluded)
+            ),
+        )
     return config
 
 
@@ -714,6 +733,18 @@ def _build_change_scope_parser(subparsers: Subparsers) -> None:
         help="With --to: folder of cataloged PROCs, to expand EXEC PROC= "
         "steps in --jcl (repeatable; default: the PROC library under --root)",
     )
+    p.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="log on stderr how far it is: the facts found, a line every 100 "
+        "programs, each slow parse",
+    )
+    p.add_argument(
+        "--debug",
+        action="store_true",
+        help="log everything, with every program's parse time",
+    )
     _add_workspace_args(p)
     p.set_defaults(func=_cmd_change_scope, limit=None)
 
@@ -848,7 +879,33 @@ def _typed_proc_path(args: argparse.Namespace) -> list[str]:
     return [p for p in args.proc_path or [] if p not in from_config]
 
 
+def _log_to_stderr(args: argparse.Namespace) -> None:
+    """Send ``lucille``'s log records to stderr at the level ``-v`` or
+    ``--debug`` asks for; nothing without either."""
+    import logging
+
+    level = (
+        logging.DEBUG
+        if getattr(args, "debug", False)
+        else logging.INFO
+        if getattr(args, "verbose", False)
+        else None
+    )
+    if level is None:
+        return
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(
+        logging.Formatter(
+            "lu cobol analyze: %(asctime)s %(levelname)s %(name)s: %(message)s"
+        )
+    )
+    root = logging.getLogger("lucille")
+    root.addHandler(handler)
+    root.setLevel(level)
+
+
 def _cmd_change_scope(args: argparse.Namespace) -> None:
+    _log_to_stderr(args)
     if args.to is not None:
         if args.copybook:
             _fail("--copybook does not go with --to")

@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -1033,6 +1033,11 @@ def _add_tech_stats(
             node["techStats"] = _stats(all_paths, loc, lang)
 
 
+def _notify(progress: Callable[[str], None] | None, message: str) -> None:
+    if progress is not None:
+        progress(message)
+
+
 def build_graph(
     scan: ScanData,
     root: Path | None = None,
@@ -1042,6 +1047,8 @@ def build_graph(
     lint: LintFn | None = None,
     datasets: bool = True,
     mode: str | None = None,
+    progress: Callable[[str], None] | None = None,
+    layout_cache_path: Path | None = None,
 ) -> dict[str, Any]:
     """The viewer's graph for *scan*; *root* (default: the scanned
     repository) is where line counts are read. *arch* replaces the parts by
@@ -1054,9 +1061,12 @@ def build_graph(
     scan's tables (``rules.py``)."""
     base = root or Path(scan.repo_root)
     notes = warnings if warnings is not None else []
+    _notify(progress, "building map connections")
     builder = _Builder(scan, base)
     builder.file_links()
+    _notify(progress, "building batch model")
     model = build_batch(scan, base)
+    _notify(progress, "building map structure and flows")
     builder.dataset_links(model)
     _add_bms_links(builder, scan, base)
     words = _words(scan, base, model)
@@ -1111,9 +1121,18 @@ def build_graph(
     if arch is None or not arch.tour:
         graph["tour"] = _tour(graph)
     if datasets:
+        _notify(progress, "building dataset record layouts")
         graph["datasets"] = build_datasets(
-            scan, base, builder.by_id, _dataset, notes, gdg=gdg
+            scan,
+            base,
+            builder.by_id,
+            _dataset,
+            notes,
+            gdg=gdg,
+            progress=progress,
+            cache_path=layout_cache_path,
         )
+    _notify(progress, "building code, architecture and lineage")
     graph["meta"]["mode"] = default_mode(mode, arch.audience if arch else None)
     # whether ``build --mode`` chose it, so a refresh keeps it (and a mode
     # the audience implied follows a later audience change)

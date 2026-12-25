@@ -6,9 +6,12 @@ import argparse
 import json
 import sqlite3
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from lucille.core import preprocessors, workdir
 from lucille.core import workdir
 from lucille.core.ai import AIError, add_ai_flags, resolve_ai_config
 from lucille.core.config import ConfigError
@@ -74,7 +77,7 @@ def _common(verb: argparse.ArgumentParser) -> None:
     verb.add_argument(
         "--no-progress",
         action="store_true",
-        help="do not show the scan's percent-complete line on stderr",
+        help="do not show build or scan progress on stderr",
     )
 
 
@@ -102,6 +105,11 @@ def _parser(prog: str) -> argparse.ArgumentParser:
         ),
     )
     _common(build)
+    build.add_argument(
+        "--debug-freshness",
+        action="store_true",
+        help="show timings for scan freshness checks on stderr",
+    )
     build.add_argument(
         "--lint",
         action="store_true",
@@ -285,14 +293,44 @@ def _serve_verb(verbs: Any) -> None:
 
 
 def _scan(
-    repo: Path, db: Path | str, prog: str, progress: bool, *, results: bool = False
+    repo: Path,
+    db: Path | str,
+    prog: str,
+    progress: bool,
+    *,
+    results: bool = False,
+    notify: Callable[[str], None] | None = None,
 ) -> None:
     if isinstance(db, Path):
         db.parent.mkdir(parents=True, exist_ok=True)
     line = scan_api.ProgressLine(prog=prog) if progress else None
+    last_phase = ""
+    labels = {
+        "discover": "finding files",
+        "read": "reading files",
+        "extract": "extracting files",
+        "resolve": "resolving connections",
+        "write": "writing scan database",
+        "results": "storing analysis results",
+    }
+
+    def show(phase: str, done: int, total: int) -> None:
+        nonlocal last_phase
+        if notify is not None and phase != last_phase:
+            if line is not None:
+                line.clear()
+            notify(f"scan: {labels[phase]}")
+            last_phase = phase
+        if line is not None:
+            line(phase, done, total)
+
     try:
         scan_api.scan_repository(
-            repo, db, incremental=True, progress=line, store_results=results
+            repo,
+            db,
+            incremental=True,
+            progress=show if progress else None,
+            store_results=results,
         )
     finally:
         if line is not None:
@@ -349,11 +387,46 @@ def _report(graph: dict[str, Any], page: Path, warnings: list[str]) -> str:
     return "\n".join([*lines, f"map: {page}"])
 
 
-def _prepare(args: argparse.Namespace, prog: str) -> tuple[Path, Path, ScanData]:
+def _ensure_scan(
+    repo: Path,
+    db: Path | str,
+    results: bool,
+    prog: str,
+    progress: bool,
+    notify: Callable[[str], None] | None,
+    freshness_debug: Callable[[str], None] | None = None,
+) -> None:
+    if notify is not None:
+        notify("checking scan freshness")
+    current = scan_api.scan_is_current(
+        repo, db, require_results=results, debug=freshness_debug
+    )
+    if current:
+        if notify is not None:
+            notify("scan is current; reusing database")
+    else:
+        if notify is not None:
+            notify("scan is missing or stale; running incremental scan")
+        _scan(repo, db, prog, progress, results=results, notify=notify)
+
+
+def _prepare(
+    args: argparse.Namespace,
+    prog: str,
+    notify: Callable[[str], None] | None = None,
+    *,
+    fill_results: bool = True,
+    freshness_debug: Callable[[str], None] | None = None,
+    output: Path | None = None,
+) -> tuple[Path, Path, ScanData]:
     repo = Path(args.repo)
     if not repo.is_dir():
         raise ScanDataError(f"{repo} is not a directory")
-    out = Path(args.out) if args.out else _default_out(repo, prog)
+    out = (
+        output
+        if output is not None
+        else (Path(args.out) if args.out else _default_out(repo, prog))
+    )
     # The checkout's database only when the map sits directly in the
     # checkout's .lucille/: readers (query, serve, the MCP tool) look for it
     # beside the map folder (`map_scan_db`), so any other --out keeps its own
@@ -383,10 +456,18 @@ def _prepare(args: argparse.Namespace, prog: str) -> tuple[Path, Path, ScanData]
     else:
         db = checkout_db or out / CACHE_DB
     if not args.db:
-        # the checkout's own `lu scan` database, brought up to date, is the
-        # one the questions read: one database to keep fresh, not two
-        _scan(repo, db, prog, not args.no_progress, results=db == checkout_db)
-    data = load_scan(db)
+        _ensure_scan(
+            repo,
+            db,
+            fill_results and db == checkout_db,
+            prog,
+            not args.no_progress,
+            notify,
+            freshness_debug,
+        )
+    if notify is not None:
+        notify("loading scan database")
+    data = load_scan(db, include_flow_nodes=False)
     if not args.db:
         stale = out / CACHE_DB
         # only once the new database reads: a failed read keeps the map's
@@ -464,8 +545,51 @@ def _scanned_root(db: Path | str) -> str | None:
     return str(row[0]) if row and row[0] else None
 
 
+def _progress(prog: str) -> Callable[[str], None]:
+    started = time.monotonic()
+    broken = False
+
+    def report(message: str) -> None:
+        nonlocal broken
+        if broken:
+            return
+        try:
+            print(
+                f"{prog}: {time.monotonic() - started:7.2f}s {message}",
+                file=sys.stderr,
+                flush=True,
+            )
+        except (OSError, ValueError):
+            broken = True
+
+    return report
+
+
 def _build(args: argparse.Namespace, prog: str) -> str:
-    repo, out, scan = _prepare(args, prog)
+    repo = Path(args.repo)
+    if not repo.is_dir():
+        raise ScanDataError(f"{repo} is not a directory")
+    out = Path(args.out) if args.out else _default_out(repo, prog)
+    with preprocessors.cached_results(out / ".cache" / "preprocessed-jcl.sqlite"):
+        return _build_cached(args, prog, out)
+
+
+def _build_cached(args: argparse.Namespace, prog: str, out: Path) -> str:
+    notify = None if args.no_progress else _progress(prog)
+    debug_progress = _progress(prog) if args.debug_freshness else None
+    freshness_debug = (
+        (lambda message: debug_progress(f"freshness: {message}"))
+        if debug_progress is not None
+        else None
+    )
+    repo, out, scan = _prepare(
+        args,
+        prog,
+        notify,
+        fill_results=False,
+        freshness_debug=freshness_debug,
+        output=out,
+    )
     warnings: list[str] = []
     found = load_descriptions(out)
     graph = build_graph(
@@ -476,6 +600,8 @@ def _build(args: argparse.Namespace, prog: str) -> str:
         warnings,
         lint=cobol_lint if args.lint else None,
         mode=args.mode,
+        progress=notify,
+        layout_cache_path=out / ".cache" / "dataset-layouts.json",
     )
     now = saved.snapshot(scan)
     saved.add_custom_flows(out, graph, warnings)
@@ -550,9 +676,14 @@ def _rebuild_after_fill(
     _warn_stale_descriptions(out, found.files, now, warnings)
     from lucille.workspace.floorplan.refresh import map_lock
 
+    if notify is not None:
+        notify("writing map files")
+    # the page, graph and snapshot as one step against a serve refresh
     with map_lock(out):
         page = _write(out, graph)
         saved.save_snapshot(out, now)
+    if notify is not None:
+        notify("map complete")
     return _report(graph, page, warnings)
 
 
