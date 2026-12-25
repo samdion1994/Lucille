@@ -1,0 +1,1 @@
+       01 CP00463-RECORD PIC X(16).

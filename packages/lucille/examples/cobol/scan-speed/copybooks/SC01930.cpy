@@ -1,0 +1,1 @@
+       01 CP01930-RECORD PIC X(16).

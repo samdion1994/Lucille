@@ -1,0 +1,1 @@
+       01 CP01936-RECORD PIC X(16).

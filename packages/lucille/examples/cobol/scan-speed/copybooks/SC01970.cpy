@@ -1,0 +1,1 @@
+       01 CP01970-RECORD PIC X(16).

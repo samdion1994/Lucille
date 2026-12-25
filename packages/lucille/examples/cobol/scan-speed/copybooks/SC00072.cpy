@@ -1,0 +1,1 @@
+       01 CP00072-RECORD PIC X(16).

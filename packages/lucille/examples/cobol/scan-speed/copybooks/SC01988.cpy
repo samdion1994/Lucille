@@ -1,0 +1,1 @@
+       01 CP01988-RECORD PIC X(16).

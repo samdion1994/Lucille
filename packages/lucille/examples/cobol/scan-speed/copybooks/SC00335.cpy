@@ -1,0 +1,1 @@
+       01 CP00335-RECORD PIC X(16).

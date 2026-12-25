@@ -1,0 +1,1 @@
+       01 CP01992-RECORD PIC X(16).

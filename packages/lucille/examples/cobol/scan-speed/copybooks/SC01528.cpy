@@ -1,0 +1,1 @@
+       01 CP01528-RECORD PIC X(16).

@@ -1,0 +1,1 @@
+       01 CP00444-RECORD PIC X(16).

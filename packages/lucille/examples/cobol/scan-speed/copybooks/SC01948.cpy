@@ -1,0 +1,1 @@
+       01 CP01948-RECORD PIC X(16).

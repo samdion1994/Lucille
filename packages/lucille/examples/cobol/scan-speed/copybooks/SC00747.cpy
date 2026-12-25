@@ -1,0 +1,1 @@
+       01 CP00747-RECORD PIC X(16).

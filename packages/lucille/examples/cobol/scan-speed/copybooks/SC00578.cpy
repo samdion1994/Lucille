@@ -1,0 +1,1 @@
+       01 CP00578-RECORD PIC X(16).

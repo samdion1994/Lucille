@@ -1,0 +1,1 @@
+       01 CP01937-RECORD PIC X(16).

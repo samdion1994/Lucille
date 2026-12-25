@@ -1,0 +1,1 @@
+       01 CP01985-RECORD PIC X(16).

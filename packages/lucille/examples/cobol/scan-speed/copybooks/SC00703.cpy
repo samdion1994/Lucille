@@ -1,0 +1,1 @@
+       01 CP00703-RECORD PIC X(16).

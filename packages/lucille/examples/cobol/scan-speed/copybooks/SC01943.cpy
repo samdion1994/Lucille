@@ -1,0 +1,1 @@
+       01 CP01943-RECORD PIC X(16).

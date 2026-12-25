@@ -1,0 +1,1 @@
+       01 CP01087-RECORD PIC X(16).

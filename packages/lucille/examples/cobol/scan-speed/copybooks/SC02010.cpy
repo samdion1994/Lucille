@@ -1,0 +1,1 @@
+       01 CP02010-RECORD PIC X(16).

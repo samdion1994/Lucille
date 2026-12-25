@@ -1,0 +1,1 @@
+       01 CP01615-RECORD PIC X(16).

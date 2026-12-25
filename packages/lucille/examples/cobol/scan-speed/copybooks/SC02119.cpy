@@ -1,0 +1,1 @@
+       01 CP02119-RECORD PIC X(16).

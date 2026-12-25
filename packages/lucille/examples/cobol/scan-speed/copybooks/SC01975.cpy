@@ -1,0 +1,1 @@
+       01 CP01975-RECORD PIC X(16).

@@ -1,0 +1,1 @@
+       01 CP00477-RECORD PIC X(16).
