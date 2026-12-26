@@ -14,7 +14,7 @@ from lucille.scan.api import scan_repository
 from lucille.workspace.floorplan import batch, online, schedules
 from lucille.workspace.floorplan.batch import build_batch, split_dsn
 from lucille.workspace.floorplan.graph import build_graph
-from lucille.workspace.floorplan.scan_data import ScanLink, load_scan
+from lucille.workspace.floorplan.scan_data import ScanFile, ScanLink, load_scan
 
 
 def _cics(name: str, body: str) -> str:
@@ -513,3 +513,41 @@ def test_idcams_continuations_are_read() -> None:
         "  DELETE -\n    PROD.X.KSDS\n  DEFINE CLUSTER -\n   (NAME(PROD.X.KSDS) -\n",
     )
     assert step.actions == [("deletes", "PROD.X.KSDS"), ("defines", "PROD.X.KSDS")]
+
+
+def test_journey_description_formats_variants() -> None:
+    def _screen(name: str, *, tran: str = "", title: str = "") -> online.Screen:
+        return online.Screen(
+            file=ScanFile(1, f"cbl/{name}.cbl", "cobol", "program", name, "ok"),
+            tran=tran,
+            title=title,
+        )
+
+    walk = online._Walk(
+        screens={
+            "cbl/SIGNON.cbl": _screen("SIGNON", tran="CC00", title="Sign-on"),
+            "cbl/MENU.cbl": _screen("MENU", tran="CM00", title="Main Menu"),
+            "cbl/UPD.cbl": _screen("UPD", tran="AU00", title="Update Account"),
+            "cbl/RAW.cbl": _screen("RAW"),
+        },
+        depth={},
+        parent={},
+        entries=[],
+    )
+    assert (
+        online._journey_description(
+            walk, ["cbl/SIGNON.cbl", "cbl/UPD.cbl"], "cbl/UPD.cbl", ["cbl/MENU.cbl"]
+        )
+        == "Sign-on (CC00 / SIGNON) → Update Account (AU00 / UPD), "
+        "returning to Main Menu (CM00 / MENU)."
+    )
+    assert (
+        online._journey_description(
+            walk, ["cbl/SIGNON.cbl", "cbl/RAW.cbl"], "cbl/RAW.cbl", []
+        )
+        == "Sign-on (CC00 / SIGNON) → RAW."
+    )
+    assert (
+        online._journey_description(walk, ["cbl/SIGNON.cbl"], "cbl/SIGNON.cbl", [])
+        == "Starts at Sign-on (CC00 / SIGNON)."
+    )

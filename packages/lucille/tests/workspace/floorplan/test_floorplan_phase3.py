@@ -247,5 +247,6 @@ def test_viewer_wording_is_swapped() -> None:
         'id="z-in" title="Zoom in (+)" aria-label="Zoom in"',
         'id="ask-input" aria-label="Ask a question about this codebase"',
         'id="ask-send" type="submit" title="Ask" aria-label="Send question"',
+        'id="search" aria-label="Search programs, transactions, copybooks, and datasets"',
     ):
         assert expected in template

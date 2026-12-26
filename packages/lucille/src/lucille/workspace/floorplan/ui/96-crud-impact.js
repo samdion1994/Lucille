@@ -393,11 +393,12 @@
 .zl-crud-type-pill { display:inline-block; padding:1px 6px; border-radius:4px; font: 600 10.5px/1.3 var(--sans, sans-serif); white-space:nowrap; border:1px solid transparent; }
 .zl-type-vsam { background: rgba(186, 187, 241, 0.16); color: var(--frappe-lavender, #babbf1); border-color: rgba(186, 187, 241, 0.35); }
 .zl-type-pdse { background: rgba(129, 200, 190, 0.16); color: var(--frappe-teal, #81c8be); border-color: rgba(129, 200, 190, 0.35); }
-.zl-type-pds { background: rgba(140, 170, 238, 0.16); color: var(--frappe-blue, #8caaee); border-color: rgba(140, 170, 238, 0.35); }
+.zl-type-pds { background: rgba(140, 170, 238, 0.14); color: #a6c2ff; border-color: rgba(166, 194, 255, 0.35); }
 .zl-type-seq { background: rgba(165, 173, 206, 0.14); color: var(--frappe-subtext1, #b5bfe2); border-color: rgba(165, 173, 206, 0.3); }
 .zl-type-db2 { background: rgba(166, 209, 137, 0.16); color: var(--frappe-green, #a6d189); border-color: rgba(166, 209, 137, 0.35); }
 .zl-type-ims { background: rgba(239, 159, 118, 0.16); color: var(--frappe-peach, #ef9f76); border-color: rgba(239, 159, 118, 0.35); }
 .zl-crud-step-tag { display:block; font: 500 10.5px var(--mono, monospace); color: var(--frappe-subtext0, #a5adce); }
+.zl-crud-proc-tag { color: var(--frappe-lavender, #babbf1); }
 .zl-crud-prog-util { color: var(--frappe-subtext0, #a5adce); font-style:italic; }
 .zl-crud-kind-tag { font: 500 10px var(--sans, sans-serif); color: var(--frappe-subtext0, #a5adce); margin-left:4px; }
 .zl-crud-legend { display:flex; gap:10px 14px; align-items:center; font-size:12px; color: var(--frappe-subtext0, #a5adce); margin: 4px 0 8px; flex-wrap:wrap; }
@@ -791,8 +792,10 @@
     return row.jobTag && row.step ? `${row.jobTag}.${row.step}` : row.step;
   }
 
+  const breakDots = (s) => h(s).replace(/\./g, '.<wbr>');
+
   function procTagHtml(row) {
-    return row.proc ? `<span class="zl-crud-kind-tag" title="PROC ${SC.hk(row.proc)}">${h(row.proc)}</span>` : '';
+    return row.proc ? `<span class="zl-crud-step-tag zl-crud-proc-tag" title="PROC ${SC.hk(row.proc)}">PROC ${h(row.proc)}</span>` : '';
   }
 
   function cellTooltip(group, row, store, cell) {
@@ -1022,7 +1025,7 @@
       const t = storeTypeLabel(st);
       const tip = `${st.name} (${t || st.kind}): click for the impact of a change`;
       const cells = shownCols.map(({ group, row }) => renderCellTd(group, row, s, row.cells.get(s))).join('');
-      return `<tr><th class="zl-crud-ds-cell zl-crud-pin-ds" scope="row"><button type="button" class="zl-crud-btn" data-store="${s}" title="${SC.hk(tip)}">${h(st.name)}</button></th><td class="zl-crud-type-cell zl-crud-pin-type">${typeBadgeHtml(st)}</td>${cells}</tr>`;
+      return `<tr><th class="zl-crud-ds-cell zl-crud-pin-ds" scope="row"><button type="button" class="zl-crud-btn" data-store="${s}" title="${SC.hk(tip)}">${breakDots(st.name)}</button></th><td class="zl-crud-type-cell zl-crud-pin-type">${typeBadgeHtml(st)}</td>${cells}</tr>`;
     }).join('');
     return {
       empty: !visibleStores.length,
@@ -1354,6 +1357,19 @@
   }
 
   window.ZL_EXTRA_VIEWS = { crud: renderCrud, impact: renderImpact };
+  window.ZL_OPEN_IMPACT = (target) => {
+    impactState.target = canon(target);
+    window.ZL_SHOW_VIEW?.('impact');
+  };
+  window.ZL_OPEN_CRUD = (query) => {
+    crudState.query = String(query || '');
+    crudState.kind = 'all';
+    crudState.rows = 'all';
+    crudState.risk = 'all';
+    crudState.rowPage = 1;
+    crudState.colPage = 1;
+    window.ZL_SHOW_VIEW?.('crud');
+  };
   // the shell drew its first view before this file ran: draw ours if asked for
   const first = location.hash.match(/^#view=(crud|impact)$/);
   if (first) window.ZL_SHOW_VIEW?.(first[1]);
