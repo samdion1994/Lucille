@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=$(python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"tool_input\", {}).get(\"file_path\", \"\"))' 2>/dev/null); if printf '%s' \"$f\" | grep -qE '(\\.coverage$|coverage\\.xml$|htmlcov/)'; then echo 'Blocked: generated file - do not edit directly' >&2; exit 2; fi; exit 0"
+            "command": "uv run --no-sync --project . python -c \"import json,sys; p=str(json.load(sys.stdin).get('tool_input',{}).get('file_path','')).replace(chr(92),'/').lower().strip('/'); blocked=p.endswith(('.coverage','coverage.xml')) or '/htmlcov/' in '/'+p+'/'; print('Blocked: generated file - do not edit directly',file=sys.stderr) if blocked else None; sys.exit(2 if blocked else 0)\""
           }
         ]
       }
@@ -17,11 +17,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=$(python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"tool_input\", {}).get(\"file_path\", \"\"))' 2>/dev/null); r=\"$CLAUDE_PROJECT_DIR/.venv/bin/ruff\"; case \"$f\" in *.py) [ -x \"$r\" ] && { \"$r\" format --quiet \"$f\"; \"$r\" check --fix --silent \"$f\"; } ;; esac; exit 0"
+            "command": "uv run --no-sync --project . python -c \"import json,os,subprocess,sys; p=str(json.load(sys.stdin).get('tool_input',{}).get('file_path','')); root=os.environ.get('CLAUDE_PROJECT_DIR') or os.getcwd(); [subprocess.run([sys.executable,*args,p],cwd=root,check=True) for args in (('-m','ruff','format','--quiet'),('-m','ruff','check','--fix','--silent')) if p.lower().endswith('.py')]"
           },
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/packages/lucille/tools/okf_staleness_check.py\"",
+            "command": "uv run --no-sync --project . python -c \"import os,subprocess,sys; root=os.environ.get('CLAUDE_PROJECT_DIR') or os.getcwd(); subprocess.run([sys.executable,os.path.join(root,'packages','lucille','tools','okf_staleness_check.py')],cwd=root,check=True)\"",
             "timeout": 10,
             "statusMessage": "Checking OKF freshness..."
           }
