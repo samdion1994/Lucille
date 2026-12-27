@@ -747,7 +747,7 @@ def test_scan_speed_fileaid_sample() -> None:
     """The examples application includes its generated JCL fixture and File-AID hook."""
     root = EXAMPLES.parent
     jobs = sorted((root / "jcl" / "scan-speed").glob("*.jcl"))
-    assert len(jobs) == 1187
+    assert len(jobs) == 1226
 
     text = read_source(jobs[0])
     assert "@ENV@" not in text

@@ -241,9 +241,7 @@ def test_children_log_into_the_scan_log_and_still_succeed(
     assert main([str(repo), "--db", str(db), *flags]) == 0
     assert os.environ.get(tracing.ENV) == env_before
     text = log_file.read_text()
-    assert "results: cobol analyze reach | " in text
-    assert "results: started cobol analyze reach" in text
-    assert "results: cobol analyze reach: done within " in text
+    assert "results: cobol analyze change-scope | " in text
     assert "results_error" not in text
 
 

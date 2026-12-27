@@ -878,15 +878,7 @@ def _commands(
     return (
         [
             [*cobol, "reach", "--all-paths", FILL_FIELD, ".", "--store-only", *cache],
-            [
-                *cobol,
-                "change-scope",
-                FILL_FIELD,
-                "--root",
-                ".",
-                *cache,
-                *_log_flags(),
-            ],
+            [*cobol, "change-scope", FILL_FIELD, "--root", ".", *cache],
         ],
         [[*cobol, "copybook-impact", FILL_FIELD, ".", *cache]],
     )
@@ -909,14 +901,6 @@ def _tail(handle: IO[bytes], size: int = 2000) -> str:
     return lines[-1].strip() if lines else ""
 
 
-def _log_flags() -> list[str]:
-    """``change-scope``'s own log flag for the scan's level: what it logs
-    goes to the file the scan shows the last line of (``lu scan -v``)."""
-    if log.isEnabledFor(logging.DEBUG):
-        return ["--debug"]
-    if log.isEnabledFor(logging.INFO):
-        return ["--verbose"]
-    return []
 _ERR_FILE_PREFIX = "lucille-fill-stderr-"
 
 
@@ -1302,6 +1286,9 @@ def fill(
         SCAN_FILL_ENV: "1",
         SCAN_EXCLUDES_ENV: json.dumps([str(path) for path in scan_exclusions(root)]),
     }
+    _child_log_env(env)
+    if file_timeout is not None:
+        env[ITEM_TIMEOUT_ENV] = f"{file_timeout:g}"
     if nearest:
         env["LUCILLE_COPYBOOK_ORDER"] = "nearest"
     password = split_db_password(str(db))[1] if is_postgres_url(db) else None
@@ -1309,42 +1296,23 @@ def fill(
         env["PGPASSWORD"] = password
     run = _Fill(root, env)
     try:
-        first, then = _commands(db, copybooks)
-        # The folders found are passed in path order: each program takes the
-        # member nearest it, as its ``includes`` row does, not the first
-        # folder's namesake. A configured copybook_path keeps its own order: a
-        # folder found besides it must not change which member supplies fields.
-        nearest = copybooks and not _configured_folders(root)
-        # The commands may keep the database open while they run: this scan
-        # holds it, so nothing replaces it meanwhile (``reusing_cache_connections``).
-        env = {**os.environ, SCAN_FILL_ENV: "1"}
-        _child_log_env(env)
-        if file_timeout is not None:
-            env[ITEM_TIMEOUT_ENV] = f"{file_timeout:g}"
-        if nearest:
-            env["LUCILLE_COPYBOOK_ORDER"] = "nearest"
-        password = split_db_password(str(db))[1] if is_postgres_url(db) else None
-        if password is not None:
-            env["PGPASSWORD"] = password
-        run = _Fill(root, env)
-        try:
-            started = run.start(first)
-            if started:
-                run.wait(*started[-1])
-                run.running.remove(started[-1])
-            run.start(then)
-            while run.running:
-                run.wait(*run.running[0])
-                run.running.pop(0)
-        except BaseException:
-            # Stopped (Ctrl+C, SIGTERM: ``lucille.core.interrupt``), even part
-            # way through starting them: the commands must not go on writing
-            # into the database after the scan is gone.
-            _stop_all(run.running)
-            # the scan row is committed already: a later reader must not take
-            # its results for complete (a SQLite file in place is marked too)
-            _mark_incomplete(db, run_id, _STOPPED)
-            raise
+        started = run.start(first)
+        if started:
+            run.wait(*started[-1])
+            run.running.remove(started[-1])
+        run.start(then)
+        while run.running:
+            run.wait(*run.running[0])
+            run.running.pop(0)
+    except BaseException:
+        # Stopped (Ctrl+C, SIGTERM: ``lucille.core.interrupt``), even part
+        # way through starting them: the commands must not go on writing
+        # into the database after the scan is gone.
+        _stop_all(run.running)
+        # the scan row is committed already: a later reader must not take
+        # its results for complete (a SQLite file in place is marked too)
+        _mark_incomplete(db, run_id, _STOPPED)
+        raise
     finally:
         _remove_copybook_config(copybooks)
     error = run.error
