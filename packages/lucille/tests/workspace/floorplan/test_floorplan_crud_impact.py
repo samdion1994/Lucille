@@ -1783,3 +1783,106 @@ assert.strictEqual(setViews, 0);
 """
     )
     subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
+
+
+def test_crud_impact_show_on_map_stops_flow_and_guards_empty_panel() -> None:
+    """Verify P2-1: showOnMap calls SC.stopFlow() and setView('map', { skipFit: true }),
+    and Map Inspector panel omits 'Show on map' when collectMapItems is empty."""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        return
+    source = (Path(page.__file__).parent / "ui" / "96-crud-impact.js").read_text(
+        "utf-8"
+    )
+    script = (
+        """
+const assert = require('assert');
+const graph = {
+  files: [
+    { p: 'c/TARGET.cbl', name: 'TARGET', kind: 'program' },
+    { p: 'c/CALLER.cbl', name: 'CALLER', kind: 'program' },
+  ],
+  links: [{ a: 'f:c/CALLER.cbl', b: 'f:c/TARGET.cbl', k: 'call' }],
+  routes: [],
+  crud: { stores: [], members: [], cells: [] },
+};
+const existsSet = new Set(['f:c/TARGET.cbl', 'f:c/CALLER.cbl']);
+const events = [];
+let panelFn = null;
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+globalThis.location = { hash: '' };
+globalThis.document = { createElement: () => ({}), head: { appendChild() {} } };
+globalThis.window = {
+  Floorplan: {
+    graph, h: esc, hk: esc,
+    exists: (id) => existsSet.has(id),
+    reveal: () => {},
+    stopFlow: () => events.push('stopFlow'),
+    showBoard: (b) => events.push(['showBoard', b.kind]),
+    addPanelSection: (w, fn) => { if (w === 'item') panelFn = fn; },
+  },
+};
+"""
+        + source
+        + """
+// 1. Map Inspector panel renders Show on map when items exist and calls stopFlow before showBoard.
+const secWithItems = panelFn('f:c/TARGET.cbl');
+assert(secWithItems.html.includes('data-zl-impact-map'));
+assert(secWithItems.html.includes('data-zl-impact-page'));
+let panelMapClick = null;
+secWithItems.bind({
+  querySelectorAll: () => [],
+  querySelector: (s) => (s === '[data-zl-impact-map]' ? { addEventListener: (_, fn) => { panelMapClick = fn; } } : null),
+});
+panelMapClick();
+assert.deepStrictEqual(events, ['stopFlow', ['showBoard', 'Impact']]);
+
+// 2. Impact view Show on map calls setView('map', { skipFit: true }), stopFlow, then showBoard.
+events.length = 0;
+const makeEl = () => {
+  const evs = {};
+  return {
+    innerHTML: '', textContent: '', value: '', hidden: false, dataset: {}, isConnected: true,
+    addEventListener(ev, fn) { (evs[ev] ||= []).push(fn); },
+    fire(ev, e = {}) { (evs[ev] || []).forEach((fn) => fn(e)); },
+    querySelectorAll: () => [],
+  };
+};
+const outEl = makeEl(), mapBtn = makeEl(), clearBtn = makeEl(), inputEl = makeEl(), listEl = makeEl();
+const main = {
+  innerHTML: '',
+  querySelector(s) {
+    if (s === '#zl-impact-out') return outEl;
+    if (s === '#zl-impact-map') return mapBtn;
+    if (s === '#zl-impact-clear') return clearBtn;
+    if (s === '#zl-impact-input') return inputEl;
+    if (s === '#zl-impact-list') return listEl;
+    return makeEl();
+  },
+  querySelectorAll: () => [],
+};
+window.ZL_EXTRA_VIEWS.impact(main, {
+  setView: (v, opts) => events.push(['setView', v, opts]),
+  openInMap: () => {},
+});
+inputEl.value = 'TARGET';
+inputEl.fire('keydown', { key: 'Enter', preventDefault() {} });
+assert.strictEqual(mapBtn.hidden, false);
+mapBtn.onclick();
+assert.deepStrictEqual(events, [
+  ['setView', 'map', { skipFit: true }],
+  'stopFlow',
+  ['showBoard', 'Impact'],
+]);
+
+// 3. Map Inspector panel omits Show on map when collectMapItems(reach).items is empty.
+existsSet.clear();
+const secEmpty = panelFn('f:c/TARGET.cbl');
+assert(!secEmpty.html.includes('data-zl-impact-map'));
+assert(secEmpty.html.includes('data-zl-impact-page'));
+"""
+    )
+    subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)

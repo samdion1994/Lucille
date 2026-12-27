@@ -1170,9 +1170,11 @@
     // Full screen: the diagram moves to a layer over the whole page (the
     // view's own box may not reach over the sidebar)
     let overlay = document.getElementById('zl-lin-overlay');
-    const activeOverlayId = (state.full && overlay && document.activeElement && overlay.contains?.(document.activeElement))
-      ? document.activeElement.id
-      : '';
+    const activeEl = document.activeElement;
+    const wasInOverlay = Boolean(state.full && overlay && activeEl && overlay.contains?.(activeEl));
+    const activeOverlayId = wasInOverlay ? (activeEl.id || '') : '';
+    const activeEdgePair = wasInOverlay ? String(activeEl.dataset?.edgePair ?? activeEl.getAttribute?.('data-edge-pair') ?? '') : '';
+    const activeNodeIdx = wasInOverlay ? String(activeEl.dataset?.nodeIdx ?? activeEl.getAttribute?.('data-node-idx') ?? '') : '';
     if (state.full) {
       if (!overlay) {
         overlay = document.createElement('div');
@@ -1396,9 +1398,27 @@
     } else if (state.pendingFocus === 'overlay-close') {
       state.pendingFocus = null;
       body.querySelector('#zl-lin-full')?.focus?.();
-    } else if (state.full && activeOverlayId) {
-      const target = /^[A-Za-z0-9_-]+$/.test(activeOverlayId) ? overlay?.querySelector(`#${activeOverlayId}`) : null;
-      (target || overlay?.querySelector('#zl-lin-full'))?.focus?.();
+    } else if (state.full && wasInOverlay) {
+      const cssEsc = (val) => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(val)
+        : String(val).replace(/["\\]/g, '\\$&'));
+      let target = null;
+      if (activeOverlayId && /^[A-Za-z0-9_-]+$/.test(activeOverlayId)) {
+        target = overlay?.querySelector?.(`#${activeOverlayId}`) || null;
+      }
+      if (!target && activeEdgePair) {
+        const escPair = cssEsc(activeEdgePair);
+        target = overlay?.querySelector?.(`[data-edge-pair="${escPair}"][tabindex="0"]`)
+          || overlay?.querySelector?.(`[data-edge-pair="${escPair}"]`)
+          || null;
+        if (target && typeof target.getAttribute === 'function' && target.getAttribute('tabindex') === null) {
+          target = null;
+        }
+      }
+      if (!target && activeNodeIdx && /^\d+$/.test(activeNodeIdx)) {
+        target = overlay?.querySelector?.(`[data-node-idx="${activeNodeIdx}"]`) || null;
+      }
+      (target || overlay?.querySelector?.('#zl-lin-full'))?.focus?.();
     }
   }
 

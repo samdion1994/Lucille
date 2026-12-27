@@ -204,6 +204,9 @@ body.zl-has-sidebar #toast {
 }
 
 /* Flowbar text wrapping and compact controls container */
+body.zl-has-sidebar #flowbar[hidden] {
+  display: none !important;
+}
 body.zl-has-sidebar #flowbar .ft {
   overflow-wrap: anywhere;
 }
@@ -296,7 +299,7 @@ body.zl-has-sidebar #ask-input {
   }
 }
 @media (max-width: 640px) {
-  body.zl-has-sidebar #flowbar {
+  body.zl-has-sidebar #flowbar:not([hidden]) {
     left: 50% !important;
     top: calc(var(--hh, 56px) + 6px) !important;
     width: calc(100% - 16px) !important;
@@ -2585,11 +2588,14 @@ html.zl-side-collapsed .zl-map-arrow {
   // container so datasets and childless members never open an empty canvas)
   function openInMap(id) {
     const valid = !!(id && SC.exists(id));
-    setView('map', valid ? { skipPush: true, skipFit: true } : {});
+    const kids = valid && SC.children ? SC.children(id) : [];
+    const hasKids = !!(kids && kids.length > 0);
+    const willReveal = valid && !hasKids && !!SC.reveal && id !== 'root';
+    const changingContainer = valid && Boolean(SC.state && SC.state.container !== id);
+    setView('map', valid ? { skipPush: true, skipFit: willReveal || changingContainer } : {});
     try { SC.stopFlow?.(); } catch { /* ignore */ }
     if (!valid) return;
-    const kids = SC.children ? SC.children(id) : [];
-    if (kids && kids.length > 0) SC.go(id);
+    if (hasKids) SC.go(id);
     else if (SC.reveal) SC.reveal(id);
     else SC.go(id);
   }
@@ -2608,7 +2614,7 @@ html.zl-side-collapsed .zl-map-arrow {
   }
   function playInMap(flowId) {
     const hasFlow = !!(flowId && flowById.has(flowId));
-    setView('map', hasFlow ? { skipPush: true, skipFit: true } : {});
+    setView('map', hasFlow ? { skipPush: true } : {});
     if (flowId) SC.startFlow(flowId);
   }
   function showScreenBehind(s) {
@@ -5716,6 +5722,7 @@ html.zl-side-collapsed .zl-map-arrow {
     else if (e.key === 'Escape') { e.preventDefault(); closeCmdPalette(true); }
   });
   cmdPal.addEventListener('click', (e) => { if (e.target === cmdPal) closeCmdPalette(true); });
+  cmdPal.addEventListener('keydown', (e) => { e.stopPropagation(); });
   sidebar.querySelectorAll('.zl-nav-item').forEach((b) => {
     b.addEventListener('click', () => setView(b.dataset.view));
   });
@@ -5806,6 +5813,8 @@ html.zl-side-collapsed .zl-map-arrow {
       e.stopImmediatePropagation();
       return;
     }
+    // Let viewer.html's #modal handle Escape (and avoid stealing focus with '/')
+    if (document.getElementById('modal')?.classList.contains('open')) return;
     if (!document.body.classList.contains('zl-shell-active')) return;
     const tag = document.activeElement?.tagName || '';
     const inField = /INPUT|TEXTAREA|SELECT/.test(tag);

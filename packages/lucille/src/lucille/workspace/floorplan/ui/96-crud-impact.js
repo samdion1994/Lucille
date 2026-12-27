@@ -228,6 +228,7 @@
     const { items, steps } = collectMapItems(result);
     if (!items.length) return false;
     if (onBeforeShow) onBeforeShow();
+    SC.stopFlow?.();
     SC.showBoard({
       kind: 'Impact',
       icon: 'flow',
@@ -313,10 +314,11 @@
         : `<div class="row" style="cursor:default">${inner}</div>`;
     }).join('');
     const counts = reach ? reach.groups.map((g) => `<div><b>${g.total}</b><span>${h(g.label.split(',')[0].toLowerCase())}</span></div>`).slice(0, 4).join('') : '';
+    const canShowOnMap = Boolean(reach && reach.total && collectMapItems(reach).items.length > 0);
     return {
       html: `${rows.length ? `<div class="sec"><h3>Data it touches</h3><div class="list">${list}</div>${rows.length > 30 ? `<p class="pd">and ${rows.length - 30} more in the CRUD matrix</p>` : ''}</div>` : ''}
         ${reach && reach.total ? `<div class="sec"><h3>If this changes</h3><div class="stats">${counts}</div>
-          <div class="actions" style="margin-top:10px"><button type="button" class="btn soft" data-zl-impact-map>Show on map</button><button type="button" class="btn soft" data-zl-impact-page>All of it</button></div></div>` : ''}`,
+          <div class="actions" style="margin-top:10px">${canShowOnMap ? '<button type="button" class="btn soft" data-zl-impact-map>Show on map</button>' : ''}<button type="button" class="btn soft" data-zl-impact-page>All of it</button></div></div>` : ''}`,
       bind: (el) => {
         if (!el) return;
         // viewer.html already binds click -> reveal() on every [data-go]; only wire keyboard activation
@@ -1391,7 +1393,7 @@
             ? `<button type="button" class="zl-impact-item" data-ref="${SC.hk(it.ref)}" title="${SC.hk(it.ref || it.name)}"><span>${h(it.name)}</span><span>${h(it.note.replace('_', ' '))}</span></button>`
             : `<div class="zl-impact-item zl-impact-item-static" title="${SC.hk(it.ref || it.name)}"><span>${h(it.name)}</span><span>${h(it.note.replace('_', ' '))}</span></div>`)).join('')}</section>`).join('')}</div>`;
       out.querySelectorAll('[data-ref]').forEach((el) => el.addEventListener('click', () => api.openInMap(el.dataset.ref)));
-      mapBtn.onclick = () => showOnMap(result, () => api.setView('map'));
+      mapBtn.onclick = () => showOnMap(result, () => api.setView('map', { skipFit: true }));
     }
     const commitInput = () => {
       clearTimeout(listTimer);

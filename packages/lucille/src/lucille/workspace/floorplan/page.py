@@ -477,11 +477,13 @@ VIEWER_TEXT += [
         "const logo = $('.brand .mark').cloneNode(); logo.src = '__FLOORPLAN_LOGO__';",
     ),
     (
-        # Ignore map keyboard shortcuts while a Stitch shell view covers the canvas
-        # or focus is inside a form control; close #modal on Escape
+        # Ignore map keyboard shortcuts while a Stitch shell view or command
+        # palette covers the canvas, or focus is inside a form control; close
+        # #modal on Escape
         "window.addEventListener('keydown', (ev) => {\n"
         "  if (pal.classList.contains('open') || ev.target.tagName === 'INPUT') return;",
         "window.addEventListener('keydown', (ev) => {\n"
+        "  if (ev.defaultPrevented) return;\n"
         "  if ($('#modal').classList.contains('open')) {\n"
         "    if (ev.key === 'Escape') { ev.preventDefault(); "
         "$('#modal [data-close]')?.click(); }\n"
@@ -489,6 +491,7 @@ VIEWER_TEXT += [
         "  }\n"
         "  const t = ev.target;\n"
         "  if (document.body.classList.contains('zl-shell-active') || "
+        "document.getElementById('zl-cmd-palette')?.hidden === false || "
         "pal.classList.contains('open') || (t && (/^(INPUT|TEXTAREA|SELECT)$/"
         ".test(t.tagName || '') || t.isContentEditable))) return;",
     ),
@@ -816,8 +819,10 @@ VIEWER_TEXT += [
         '    + `<div class="r new" data-new tabindex="0" role="button">'
         "${iconI('spark')}<b>Request a new flow…</b></div>`);\n"
         "  const onKey = (el, fn) => el.addEventListener('keydown', (ev) => { "
-        "if (ev.target.closest('button')) return; "
-        "if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); fn(); } });\n"
+        "if (ev.target.closest('button')) { "
+        "if (ev.key === 'Enter' || ev.key === ' ') ev.stopPropagation(); return; } "
+        "if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); "
+        "ev.stopPropagation(); fn(); } });\n"
         "  fm.querySelectorAll('[data-flow]').forEach((r) => { "
         "const run = () => { fm.classList.remove('open'); "
         "startFlow(r.dataset.flow); }; r.onclick = run; onKey(r, run); });\n"
@@ -867,7 +872,7 @@ VIEWER_TEXT += [
         "      a.addEventListener('keydown', (ev) => {\n"
         "        if (ev.defaultPrevented) return;\n"
         "        if (ev.key === 'Enter' || ev.key === ' ') { "
-        "ev.preventDefault(); fn(); }\n"
+        "ev.preventDefault(); ev.stopPropagation(); fn(); }\n"
         "      });\n"
         "    }\n"
         "  };\n"
