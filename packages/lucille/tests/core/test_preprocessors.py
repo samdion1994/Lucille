@@ -743,6 +743,8 @@ def test_recursive_apply_inside_hook_does_not_deadlock(tmp_path: Path) -> None:
         {"pp.py": code, "A.jcl": "A\n", "B.jcl": "@x@\n"},
     )
     assert read_source(root / "A.jcl") == "A\nOK\n"
+
+
 def test_scan_speed_fileaid_sample() -> None:
     """The examples application includes its generated JCL fixture and File-AID hook."""
     root = EXAMPLES.parent
