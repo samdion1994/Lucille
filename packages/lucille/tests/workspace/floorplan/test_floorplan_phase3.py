@@ -248,5 +248,26 @@ def test_viewer_wording_is_swapped() -> None:
         'id="ask-input" aria-label="Ask a question about this codebase"',
         'id="ask-send" type="submit" title="Ask" aria-label="Send question"',
         'id="search" aria-label="Search programs, transactions, copybooks, and datasets"',
+        "/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || t.isContentEditable",
+        "$('#modal [data-close]')?.click();",
+        "if (/^#view=(?!map$)/.test(location.hash)) return;",
+        'id="flowbar" class="glass" role="region" aria-label="Flow walkthrough" hidden',
+        'id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"',
+        'id="toast" class="glass" role="status" aria-live="polite"',
+        'id="palette" role="dialog" aria-modal="true" aria-label="Search map"',
+        'id="flows-btn" aria-label="Flows" aria-haspopup="true" aria-expanded="false"',
+        'id="filters-btn" title="Connection types" aria-label="Connection types" '
+        'aria-haspopup="true" aria-expanded="false"',
+        "const syncMenuAria = () => {",
+        "let palReturn = null;",
+        '<h2 id="modal-title">${h(title)}</h2>',
+        'aria-label="Delete flow"',
+        'data-new tabindex="0" role="button"',
+        "const wirePanelRow = (a, fn) => {",
+        "panel.querySelector('[data-goroot]')?.addEventListener('click', "
+        "() => { if (state.flow) stopFlow(); go('root'); });",
+        'aria-label="Copy path"',
+        'aria-label="Close answer"',
+        "padding: 1px 4px; border-radius: 5px;",
     ):
         assert expected in template

@@ -18,7 +18,9 @@
   const kindOf = (p) => (files.get(p) || {}).kind || '';
   const nameOf = (p) => (files.get(p) || {}).name || p;
   const LETTERS = { C: 'Create', R: 'Read', U: 'Update', D: 'Delete' };
+  const validLetters = (letters) => [...String(letters || '')].filter((x) => Object.prototype.hasOwnProperty.call(LETTERS, x));
   const MAX_ITEMS = 200;
+  const MAX_PICKER_OPTIONS = 100;
 
   // ---------- the index (impact.py's _Index) ----------
   const moves = new Set();
@@ -207,7 +209,7 @@
     return { target: head, groups: out, total: out.reduce((n, g) => n + g.total, 0) };
   }
 
-  function showOnMap(result) {
+  function collectMapItems(result) {
     const items = [];
     const steps = [];
     for (const g of result.groups) {
@@ -219,26 +221,28 @@
       items.unshift({ id: result.target.ref, note: 'What changes' });
       steps.push({ id: result.target.ref, note: 'What changes' });
     }
+    return { items, steps };
+  }
+
+  function showOnMap(result, onBeforeShow) {
+    const { items, steps } = collectMapItems(result);
+    if (!items.length) return false;
+    if (onBeforeShow) onBeforeShow();
     SC.showBoard({
       kind: 'Impact',
       icon: 'flow',
       title: `If ${result.target.name} changes`,
-      question: `${result.total} ${result.total === 1 ? 'item' : 'items'} it may reach${items.length > 24 ? ', the first 24 shown' : ''}`,
+      question: `${result.total} ${result.total === 1 ? 'item' : 'items'} it may reach${result.total > 24 && items.length > 24 ? ', the first 24 shown' : ''}`,
       items,
       steps,
     });
-  }
-
-  // a click, Enter or Space on a control that is not a native button
-  function activate(el, fn) {
-    el.addEventListener('click', fn);
-    el.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); }
-    });
+    return true;
   }
 
   // ---------- panel sections on the map ----------
-  const letterChips = (letters) => [...letters].map((x) => `<span class="zl-crud-l zl-crud-${x}" title="${LETTERS[x]}">${x}</span>`).join('');
+  const letterChips = (letters) => validLetters(letters)
+    .map((x) => `<span class="zl-crud-l zl-crud-${SC.hk(x)}" title="${SC.hk(LETTERS[x])}">${h(x)}</span>`)
+    .join('');
   const useLoc = ([step, dd, , , line]) => {
     const where = step && dd ? `${step}.${dd}` : (step || dd || '');
     return where + (line ? `${where ? ' ' : ''}(line ${line})` : '');
@@ -302,15 +306,29 @@
     const rows = crudRows(id);
     const reach = impactOf(id);
     if (!rows.length && (!reach || !reach.total)) return null;
-    const list = rows.slice(0, 30).map((r) => `<a class="row" ${r.ref && SC.exists(r.ref) ? `data-go="${SC.hk(r.ref)}" tabindex="0" role="link"` : ''}><span class="rt"><div class="rn">${h(r.name)}</div></span><span class="zl-crud-chips">${chipsFor(r.m, r.s, r.letters)}</span></a>`).join('');
+    const list = rows.slice(0, 30).map((r) => {
+      const inner = `<span class="rt"><div class="rn">${h(r.name)}</div></span><span class="zl-crud-chips">${chipsFor(r.m, r.s, r.letters)}</span>`;
+      return r.ref && SC.exists(r.ref)
+        ? `<a class="row" data-go="${SC.hk(r.ref)}" tabindex="0" role="link">${inner}</a>`
+        : `<div class="row" style="cursor:default">${inner}</div>`;
+    }).join('');
     const counts = reach ? reach.groups.map((g) => `<div><b>${g.total}</b><span>${h(g.label.split(',')[0].toLowerCase())}</span></div>`).slice(0, 4).join('') : '';
     return {
       html: `${rows.length ? `<div class="sec"><h3>Data it touches</h3><div class="list">${list}</div>${rows.length > 30 ? `<p class="pd">and ${rows.length - 30} more in the CRUD matrix</p>` : ''}</div>` : ''}
         ${reach && reach.total ? `<div class="sec"><h3>If this changes</h3><div class="stats">${counts}</div>
-          <div class="actions" style="margin-top:10px"><button class="btn soft" data-zl-impact-map>Show on map</button><button class="btn soft" data-zl-impact-page>All of it</button></div></div>` : ''}`,
+          <div class="actions" style="margin-top:10px"><button type="button" class="btn soft" data-zl-impact-map>Show on map</button><button type="button" class="btn soft" data-zl-impact-page>All of it</button></div></div>` : ''}`,
       bind: (el) => {
         if (!el) return;
-        el.querySelectorAll('[data-go]').forEach((a) => activate(a, () => SC.reveal(a.dataset.go)));
+        // viewer.html already binds click -> reveal() on every [data-go]; only wire keyboard activation
+        el.querySelectorAll('[data-go]').forEach((a) => {
+          a.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              e.stopImmediatePropagation();
+              SC.reveal(a.dataset.go);
+            }
+          });
+        });
         el.querySelector('[data-zl-impact-map]')?.addEventListener('click', () => showOnMap(reach));
         el.querySelector('[data-zl-impact-page]')?.addEventListener('click', () => {
           impactState.target = canon(id);
@@ -441,8 +459,11 @@
 .zl-impact-pick { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:20px; }
 .zl-impact-pick .zl-search-wrap { width: min(440px, 100%); flex: 0 1 440px; }
 .zl-impact-pick input { min-width: min(320px, 100%); }
+#zl-impact-input { padding-right: 40px; }
 .zl-impact-pick .zl-back-btn { height: 36px; box-sizing: border-box; }
 .zl-impact-pick [hidden] { display:none !important; }
+.zl-impact-summary { overflow-wrap: anywhere; }
+.zl-impact-target { overflow-wrap: anywhere; word-break: break-word; }
 .zl-impact-section-hdr { display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap; margin: 22px 0 4px; }
 .zl-impact-section-hdr h2 { font-size:15px; font-weight:600; color: var(--frappe-text, #c6d0f5); margin:0; }
 .zl-impact-section-hdr span { font-size:12px; color: var(--frappe-subtext0, #a5adce); }
@@ -502,10 +523,12 @@
     };
     const up = () => {
       document.removeEventListener('mousemove', move);
-      document.removeEventListener('mouseup', up);
+      window.removeEventListener('mouseup', up);
+      window.removeEventListener('blur', up);
     };
     document.addEventListener('mousemove', move);
-    document.addEventListener('mouseup', up);
+    window.addEventListener('mouseup', up);
+    window.addEventListener('blur', up);
   }
   const impactState = { target: '' };
   // one page of the matrix: at most this many columns and rows are drawn
@@ -818,7 +841,8 @@
       lines.push(`DISP: ${ddText}`);
     }
     if (cell.letters) {
-      lines.push(`CRUD: ${[...cell.letters].map((x) => `${x} (${LETTERS[x]})`).join(', ')}`);
+      const known = validLetters(cell.letters);
+      if (known.length) lines.push(`CRUD: ${known.map((x) => `${x} (${LETTERS[x]})`).join(', ')}`);
     } else if (cell.job_letters) {
       lines.push(`CRUD of the whole job (this map is older and does not say which step did what): ${[...cell.job_letters].join(', ')}`);
     } else if (cell.lines && cell.lines.length) {
@@ -840,8 +864,8 @@
       const label = cell.letters ? 'SYSIN' : firstCmd.replace(/^IDCAMS\s+/, '');
       pieces.push(`<span class="zl-disp zl-disp-cmd">${h(label)}</span>`);
     }
-    for (const ch of cell.letters || '') {
-      pieces.push(`<span class="zl-crud-l zl-crud-${ch}">${ch}</span>`);
+    for (const ch of validLetters(cell.letters)) {
+      pieces.push(`<span class="zl-crud-l zl-crud-${SC.hk(ch)}">${h(ch)}</span>`);
     }
     if (!pieces.length) return '';
     return `<span class="zl-crud-cell-inner">${pieces.join('<span class="zl-crud-sep">,</span>')}</span>`;
@@ -1086,14 +1110,14 @@
             + segBtn('procs', 'show', 'Separate rows', 'Show PROCs on rows of their own too'))}
         </div>
         <div class="zl-crud-legend">
-          ${Object.entries(LETTERS).map(([k, v]) => `<span class="zl-crud-legend-key">${letterChips(k)} ${v}</span>`).join('')}
+          ${Object.entries(LETTERS).map(([k, v]) => `<span class="zl-crud-legend-key">${letterChips(k)} ${h(v)}</span>`).join('')}
           <span class="zl-crud-legend-key" title="Jobs: the DISP their DDs code (hover for the steps)"><span class="zl-disp">DISP</span> JCL disposition</span>
           <button type="button" class="zl-crud-rules-btn" id="zl-crud-rules-btn" aria-expanded="${rulesOpen ? 'true' : 'false'}" aria-controls="zl-crud-rules-panel">
             <span class="zl-crud-risk-dot zl-crud-risk-dot-red" aria-hidden="true"></span>
             <span class="zl-crud-risk-dot zl-crud-risk-dot-yellow" aria-hidden="true"></span>
             <span>Hazard rules ?</span>
           </button>
-          <span id="zl-crud-count" class="zl-crud-count"></span>
+          <span id="zl-crud-count" class="zl-crud-count" aria-live="polite"></span>
         </div>
         <div class="zl-crud-rules-panel" id="zl-crud-rules-panel"${rulesOpen ? '' : ' hidden'}>
           <div><span class="zl-disp">DISP</span> Jobs: the DISP their DDs code (hover for the steps)</div>
@@ -1103,7 +1127,7 @@
         <div id="zl-crud-colpager"></div>
         <div class="zl-crud-wrap" id="zl-crud-wrap"></div>
         <div id="zl-crud-rowpager"></div>
-        <div class="zl-empty" id="zl-crud-empty" hidden>Nothing matches the filter.</div>
+        <div class="zl-empty" id="zl-crud-empty" aria-live="polite" hidden>Nothing matches the filter.</div>
       </div>`;
     const wrap = main.querySelector('#zl-crud-wrap');
     function draw() {
@@ -1142,11 +1166,18 @@
       return true;
     };
     api.bindSearchBox('zl-crud-search', (val) => { crudState.query = val; firstPage(); draw(); }, 200);
-    main.querySelectorAll('[data-axis]').forEach((b) => b.addEventListener('click', () => { takeTyped(); crudState.axis = b.dataset.axis; firstPage(); renderCrud(main, api); }));
-    main.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', () => { takeTyped(); crudState.kind = b.dataset.kind; firstPage(); renderCrud(main, api); }));
-    main.querySelectorAll('[data-rows]').forEach((b) => b.addEventListener('click', () => { takeTyped(); crudState.rows = b.dataset.rows; firstPage(); renderCrud(main, api); }));
-    main.querySelectorAll('[data-risk]').forEach((b) => b.addEventListener('click', () => { takeTyped(); crudState.risk = b.dataset.risk; firstPage(); renderCrud(main, api); }));
-    main.querySelectorAll('[data-procs]').forEach((b) => b.addEventListener('click', () => { takeTyped(); crudState.procs = b.dataset.procs; firstPage(); renderCrud(main, api); }));
+    const bindSeg = (group) => {
+      main.querySelectorAll(`[data-${group}]`).forEach((b) => b.addEventListener('click', () => {
+        const val = b.dataset[group];
+        takeTyped();
+        crudState[group] = val;
+        firstPage();
+        renderCrud(main, api);
+        const safeVal = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(val) : val;
+        main.querySelector?.(`[data-${group}="${safeVal}"]`)?.focus?.();
+      }));
+    };
+    ['axis', 'kind', 'rows', 'risk', 'procs'].forEach(bindSeg);
     const rulesBtn = main.querySelector('#zl-crud-rules-btn');
     const rulesPanel = main.querySelector('#zl-crud-rules-panel');
     rulesBtn?.addEventListener('click', () => {
@@ -1267,6 +1298,30 @@
     return starterCache;
   }
 
+  function impactPickerOptions(options, query) {
+    const q = String(query || '').trim().toUpperCase();
+    if (!q) {
+      return options.slice(0, MAX_PICKER_OPTIONS)
+        .map((o) => `<option value="${SC.hk(o.label)}"></option>`)
+        .join('');
+    }
+    const prefix = [];
+    const rest = [];
+    for (const o of options) {
+      const name = String(o.name || '').toUpperCase();
+      const label = o.label.toUpperCase();
+      if (name.startsWith(q) || label.startsWith(q)) {
+        prefix.push(o);
+        if (prefix.length >= MAX_PICKER_OPTIONS) break;
+      } else if (label.includes(q) && rest.length < MAX_PICKER_OPTIONS) {
+        rest.push(o);
+      }
+    }
+    return [...prefix, ...rest].slice(0, MAX_PICKER_OPTIONS)
+      .map((o) => `<option value="${SC.hk(o.label)}"></option>`)
+      .join('');
+  }
+
   function renderImpact(main, api) {
     const options = choices();
     const optionByTarget = new Map(options.map((o) => [o.target, o]));
@@ -1282,9 +1337,9 @@
         <div class="zl-impact-pick">
           <div class="zl-search-wrap">
             ${SEARCH_ICON}
-            <input id="zl-impact-input" class="zl-search-input" list="zl-impact-list" placeholder="Search program, copybook, job, or store..." value="${SC.hk(current ? current.label : '')}" autocomplete="off" aria-label="Pick a program, copybook, job, or store to analyze impact">
+            <input id="zl-impact-input" class="zl-search-input" list="zl-impact-list" placeholder="Search program, copybook, job, or store..." value="${SC.hk(current ? current.label : '')}" autocomplete="off" spellcheck="false" aria-label="Pick a program, copybook, job, or store to analyze impact">
           </div>
-          <datalist id="zl-impact-list">${options.map((o) => `<option value="${SC.hk(o.label)}"></option>`).join('')}</datalist>
+          <datalist id="zl-impact-list">${impactPickerOptions(options, '')}</datalist>
           <button type="button" class="zl-back-btn" id="zl-impact-map" hidden>Show on map</button>
           <button type="button" class="zl-back-btn" id="zl-impact-clear" hidden>Clear</button>
         </div>
@@ -1294,10 +1349,15 @@
     const mapBtn = main.querySelector('#zl-impact-map');
     const clearBtn = main.querySelector('#zl-impact-clear');
     const input = main.querySelector('#zl-impact-input');
+    const listEl = main.querySelector('#zl-impact-list');
+    let listTimer = null;
+    const syncList = (query) => {
+      if (listEl) listEl.innerHTML = impactPickerOptions(options, query);
+    };
     function draw() {
       const pick = optionByTarget.get(impactState.target);
       const result = pick ? impactOf(pick.target) : null;
-      mapBtn.hidden = !result || !result.total;
+      mapBtn.hidden = !result || !result.total || !collectMapItems(result).items.length;
       clearBtn.hidden = !pick && !String(input.value || '').trim();
       if (!result) {
         const starters = highestBlastRadius();
@@ -1315,48 +1375,73 @@
             impactState.target = target;
             const chosen = optionByTarget.get(target);
             if (chosen) input.value = chosen.label;
+            syncList('');
             draw();
           });
         });
         return;
       }
       if (!result.total) {
-        out.innerHTML = `<p style="margin-top:16px">Nothing on the map depends on ${h(result.target.name)}.</p>`;
+        out.innerHTML = `<p class="zl-impact-summary" style="margin-top:16px">Nothing on the map depends on <b class="zl-impact-target">${breakDots(result.target.name)}</b>.</p>`;
         return;
       }
-      out.innerHTML = `<p style="margin-top:16px">A change to <b>${h(result.target.name)}</b> may reach ${result.total} ${result.total === 1 ? 'item' : 'items'}.</p>
+      out.innerHTML = `<p class="zl-impact-summary" style="margin-top:16px">A change to <b class="zl-impact-target">${breakDots(result.target.name)}</b> may reach ${result.total} ${result.total === 1 ? 'item' : 'items'}.</p>
         <div class="zl-impact-groups">${result.groups.map((g) => `<section class="zl-impact-group"><h2>${h(g.label)}</h2><p>${g.total}${g.total > g.items.length ? `, the first ${g.items.length} listed` : ''}</p>
           ${g.items.map((it) => (it.ref && SC.exists(it.ref)
             ? `<button type="button" class="zl-impact-item" data-ref="${SC.hk(it.ref)}" title="${SC.hk(it.ref || it.name)}"><span>${h(it.name)}</span><span>${h(it.note.replace('_', ' '))}</span></button>`
             : `<div class="zl-impact-item zl-impact-item-static" title="${SC.hk(it.ref || it.name)}"><span>${h(it.name)}</span><span>${h(it.note.replace('_', ' '))}</span></div>`)).join('')}</section>`).join('')}</div>`;
       out.querySelectorAll('[data-ref]').forEach((el) => el.addEventListener('click', () => api.openInMap(el.dataset.ref)));
-      mapBtn.onclick = () => { api.setView('map'); showOnMap(result); };
+      mapBtn.onclick = () => showOnMap(result, () => api.setView('map'));
     }
-    input.addEventListener('change', () => {
+    const commitInput = () => {
+      clearTimeout(listTimer);
+      const trimmed = String(input.value || '').trim();
       const pick = pickOption(options, input.value);
       // no match, or a name several items share: drop the last answer
       impactState.target = pick ? pick.target : null;
       draw();
-      if (!pick && input.value.trim()) {
-        out.innerHTML = `<p style="margin-top:16px">No single item is named ${h(input.value.trim())}: pick one from the list.</p>`;
+      if (!pick && trimmed) {
+        out.innerHTML = `<p class="zl-impact-summary" style="margin-top:16px">No single item is named ${breakDots(trimmed)}: pick one from the list.</p>`;
+      }
+    };
+    input.addEventListener('change', commitInput);
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        commitInput();
       }
     });
-    input.addEventListener('input', () => {
-      if (!String(input.value || '').trim() && impactState.target !== '' && impactState.target != null) {
+    input.addEventListener('input', (ev) => {
+      const trimmed = String(input.value || '').trim();
+      clearBtn.hidden = !optionByTarget.get(impactState.target) && !trimmed;
+      clearTimeout(listTimer);
+      if (!trimmed) {
         impactState.target = null;
         draw();
+        syncList('');
+        return;
       }
+      if ((ev?.inputType === 'insertReplacementText' || ev?.inputType === undefined) && pickOption(options, input.value)) {
+        commitInput();
+        return;
+      }
+      listTimer = setTimeout(() => {
+        if (input.isConnected === false) return;
+        syncList(input.value);
+      }, 100);
     });
     clearBtn?.addEventListener('click', () => {
+      clearTimeout(listTimer);
       impactState.target = null;
       input.value = '';
+      syncList('');
       draw();
       input.focus?.();
     });
     draw();
   }
 
-  window.ZL_EXTRA_VIEWS = { crud: renderCrud, impact: renderImpact };
+  window.ZL_EXTRA_VIEWS = Object.assign(window.ZL_EXTRA_VIEWS || {}, { crud: renderCrud, impact: renderImpact });
   window.ZL_OPEN_IMPACT = (target) => {
     impactState.target = canon(target);
     window.ZL_SHOW_VIEW?.('impact');

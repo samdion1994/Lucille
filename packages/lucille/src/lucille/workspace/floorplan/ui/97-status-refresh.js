@@ -262,6 +262,7 @@
 }
 .zl-st-hist-item summary::-webkit-details-marker { display: none; }
 .zl-st-hist-item summary:hover { background: var(--surface-hover); }
+.zl-st-hist-item summary:focus-visible { outline: 2px solid var(--frappe-lavender); outline-offset: -2px; background: var(--surface-hover); }
 .zl-st-hist-left, .zl-st-hist-right {
   display: flex;
   align-items: center;
@@ -314,8 +315,23 @@
   padding: 4px 6px;
   border-radius: 5px;
 }
-.zl-st-file-row.clickable { cursor: pointer; }
-.zl-st-file-row.clickable:hover { background: var(--frappe-surface0); color: var(--frappe-text); }
+.zl-st-file-row.has-btn { padding: 0; }
+.zl-st-file-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.zl-st-file-btn:hover { background: var(--frappe-surface0); color: var(--frappe-text); }
+.zl-st-file-btn:focus-visible { outline: 2px solid var(--frappe-lavender); outline-offset: -2px; background: var(--frappe-surface0); color: var(--frappe-text); }
 .zl-st-file-tag {
   display: inline-flex;
   align-items: center;
@@ -473,7 +489,14 @@
   function applyStatus(next) {
     if (!next || typeof next !== 'object') return;
     if (typeof next.revision === 'number') {
-      if (next.revision <= lastRevision) return;
+      if (next.revision < lastRevision) return;
+      if (next.revision === lastRevision) {
+        if (!statusError) return;
+        statusError = null;
+        applied += 1;
+        if (onStatusView()) paint(activeMain, activeApi);
+        return;
+      }
       lastRevision = next.revision;
     }
     statusData = next;
@@ -483,7 +506,7 @@
       seededOpen = true;
       const first = next.history[0];
       if ((first.counts?.total || 0) > 0 || first.status === 'error') {
-        openIds.add(first.id);
+        openIds.add(String(first.id));
       }
     }
     updateSidebarDot();
@@ -514,6 +537,7 @@
     if (!SERVER || requesting) return;
     requesting = true;
     uiError = null;
+    if (onStatusView()) paint(activeMain, activeApi);
     try {
       const res = await apiFetch('/api/refresh', { method: 'POST', body: {} });
       if (res.status) applyStatus(res.status);
@@ -521,9 +545,9 @@
       uiError = err.message || 'Refresh request failed';
       // the user may have moved to another view meanwhile: keep the error
       // for when they come back
-      if (onStatusView()) paint(activeMain, activeApi);
     } finally {
       requesting = false;
+      if (onStatusView()) paint(activeMain, activeApi);
     }
   }
 
@@ -566,7 +590,13 @@
     } else {
       html += `<ul class="zl-st-file-list">${rows.map((r) => {
         const canOpen = r.kind !== 'del' && FILE_SET.has(r.path);
-        return `<li class="zl-st-file-row${canOpen ? ' clickable' : ''}"${canOpen ? ` data-open-file="${hk(r.path)}" tabindex="0" role="button" title="Open ${hk(r.path)} on map"` : ''}>
+        if (canOpen) {
+          return `<li class="zl-st-file-row has-btn"><button type="button" class="zl-st-file-btn" data-open-file="${hk(r.path)}" title="Open ${hk(r.path)} on map">
+            <span class="zl-st-file-tag ${r.kind}">${r.label}</span>
+            <span>${h(r.path)}</span>
+          </button></li>`;
+        }
+        return `<li class="zl-st-file-row">
           <span class="zl-st-file-tag ${r.kind}">${r.label}</span>
           <span>${h(r.path)}</span>
         </li>`;
@@ -594,7 +624,7 @@
     const total = num(counts.total);
     const ok = entry.status === 'ok';
     const trig = entry.trigger === 'auto' ? 'auto' : 'manual';
-    const isOpen = openIds.has(entry.id);
+    const isOpen = openIds.has(String(entry.id));
     const pills = [];
     if (added) pills.push(`<span class="zl-st-chg-pill add">+${added} added</span>`);
     if (modified) pills.push(`<span class="zl-st-chg-pill mod">~${modified} modified</span>`);
@@ -687,7 +717,8 @@
   function paintLive(main, api) {
     const st = statusData;
     const state = st ? st.state : 'idle';
-    const busy = state === 'refreshing';
+    const busy = state === 'refreshing' || requesting;
+    const activeProgress = state === 'refreshing' ? st?.progress : null;
     const autoOn = Boolean(st?.autoRefresh);
     const watcher = st?.watcher || {};
     // the switch shows the setting; the labels show whether files are
@@ -711,7 +742,7 @@
       return parts[parts.length - 1] || trimmed;
     };
     const stateSub = busy
-      ? progressText(st?.progress)
+      ? progressText(activeProgress)
       : state === 'error'
         ? 'Last refresh encountered an error'
         : 'Ready for incremental scan';
@@ -726,7 +757,7 @@
           <div class="zl-st-hdr-actions">
             <button type="button" class="zl-st-btn" id="zl-refresh-now-btn"${busy ? ' aria-disabled="true" aria-busy="true"' : ''}>
               <span class="${busy ? 'zl-st-spin' : ''}" style="display:inline-flex;">${ICON_REFRESH}</span>
-              <span>${busy ? h(progressText(st?.progress)) : 'Refresh Now'}</span>
+              <span>${busy ? h(progressText(activeProgress)) : 'Refresh Now'}</span>
             </button>
           </div>
         </header>
@@ -740,7 +771,7 @@
           <div class="zl-st-kpi">
             <div class="zl-st-kpi-label">Index State</div>
             <div class="zl-st-kpi-val">${statePill}</div>
-            <div class="zl-st-kpi-sub" title="${hk(stateSub)}">${h(stateSub)}</div>
+            <div class="zl-st-kpi-sub" role="status" aria-live="polite" title="${hk(stateSub)}">${h(stateSub)}</div>
           </div>
           <div class="zl-st-kpi">
             <div class="zl-st-kpi-label">Indexed Files</div>
@@ -824,22 +855,15 @@
     }
     main.querySelectorAll('details[data-hist-id]').forEach((det) => {
       det.addEventListener('toggle', () => {
-        const id = Number(det.dataset.histId);
+        const id = String(det.dataset.histId || '');
         if (det.open) openIds.add(id);
         else openIds.delete(id);
       });
     });
-    main.querySelectorAll('[data-open-file]').forEach((row) => {
-      const open = () => {
-        const path = row.dataset.openFile;
+    main.querySelectorAll('[data-open-file]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const path = btn.dataset.openFile;
         if (path && api?.openInMap) api.openInMap('f:' + path);
-      };
-      row.addEventListener('click', open);
-      row.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter' || ev.key === ' ') {
-          ev.preventDefault();
-          open();
-        }
       });
     });
   }

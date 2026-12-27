@@ -50,19 +50,22 @@
 .zl-lin-pick input { width: 100%; box-sizing: border-box; height: 36px; border-radius: 8px; border: 1px solid var(--hair-2, rgba(var(--ink), .16)); background: var(--surface, rgba(var(--ink), .05)); color: var(--text); padding: 0 34px 0 36px; font-family: var(--mono); font-size: 13px; outline: none; transition: border-color 150ms ease; }
 .zl-lin-pick input::placeholder { color: var(--text-3); }
 .zl-lin-pick input:focus { border-color: var(--accent, #babbf1); }
+.zl-lin-pick input:focus-visible { border-color: var(--accent, #babbf1); outline: 2px solid var(--accent, #babbf1); outline-offset: 2px; box-shadow: 0 0 0 3px rgba(186, 187, 241, .22); }
 .zl-lin-pick .zl-lin-clear { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); border: 0; background: none; color: var(--text-3); cursor: pointer; font-size: 16px; line-height: 1; padding: 4px; }
+.zl-lin-pick .zl-lin-clear[hidden] { display: none; }
 .zl-lin-pick .zl-lin-clear:hover { color: var(--text); }
 .zl-lin-seg { display: inline-flex; max-width: 100%; background: rgba(var(--ink), .06); border-radius: 9px; padding: 2px; gap: 2px; }
 .zl-lin-seg button { border: 0; background: none; color: var(--text-2); font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
 .zl-lin-seg button.active { background: var(--accent, #babbf1); color: var(--on-text, #232634); font-weight: 600; }
 .zl-lin-select { height: 34px; border-radius: 8px; border: 1px solid var(--hair-2, rgba(var(--ink), .14)); background: var(--surface, rgba(var(--ink), .05)); color: var(--text); font: inherit; font-size: 12px; padding: 0 10px; cursor: pointer; }
+.zl-lin-select:focus-visible { border-color: var(--accent, #babbf1); outline: 2px solid var(--accent, #babbf1); outline-offset: 2px; }
 .zl-lin-tag { display: inline-flex; align-items: center; font-size: 10.5px; font-weight: 600; letter-spacing: .03em; padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
 .zl-lin-trail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; font-size: 12px; color: var(--text-3); }
 .zl-lin-trail button { border: 0; background: rgba(var(--ink), .07); color: var(--text-2); border-radius: 6px; padding: 3px 8px; font-family: var(--mono); font-size: 11.5px; cursor: pointer; }
 .zl-lin-trail button:hover { background: rgba(var(--ink), .14); color: var(--text); }
 .zl-lin-hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-radius: 12px; background: var(--surface, rgba(var(--ink), .05)); border: 1px solid var(--hair, rgba(var(--ink), .1)); margin-bottom: 12px; }
 .zl-lin-hero-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
-.zl-lin-hero-title h2 { margin: 0; font-family: var(--mono); font-size: 16px; word-break: break-all; }
+.zl-lin-hero-title h2 { margin: 0; font-family: var(--mono); font-size: 16px; overflow-wrap: anywhere; }
 .zl-lin-stats { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .zl-lin-stat { font-size: 12px; padding: 4px 10px; border-radius: 8px; background: rgba(var(--ink), .06); color: var(--text-2); }
 .zl-lin-stat b { color: var(--text); }
@@ -79,24 +82,30 @@
 .zl-lin-node { cursor: pointer; }
 .zl-lin-node rect.zl-lin-card { transition: stroke .15s, fill .15s; }
 .zl-lin-node:hover rect.zl-lin-card { stroke: var(--accent, #babbf1); stroke-width: 2; }
+.zl-lin-node:focus-visible { outline: 2px solid var(--accent, #babbf1); outline-offset: 2px; }
+.zl-lin-node:focus-visible rect.zl-lin-card { stroke: var(--accent, #babbf1); stroke-width: 2.4; }
 .zl-lin-edge-g { cursor: pointer; }
+.zl-lin-edge-g:focus-visible { outline: 2px solid var(--accent, #babbf1); outline-offset: 2px; }
 .zl-lin-edge-g path.wire { fill: none; stroke: rgba(140, 170, 238, .48); stroke-width: 1.8; transition: stroke .15s, stroke-width .15s; }
 .zl-lin-edge-g.up path.wire { stroke: rgba(166, 209, 137, .55); }
 .zl-lin-edge-g.down path.wire { stroke: rgba(140, 170, 238, .55); }
-.zl-lin-edge-g.selected path.wire, .zl-lin-edge-g:hover path.wire { stroke: #ef9f76; stroke-width: 2.8; }
+.zl-lin-edge-g.selected path.wire, .zl-lin-edge-g:hover path.wire, .zl-lin-edge-g.hovered path.wire, .zl-lin-edge-g:focus-visible path.wire { stroke: #ef9f76; stroke-width: 2.8; }
 .zl-lin-edge-g rect.pill { fill: var(--bg, #303446); stroke: rgba(var(--ink), .18); stroke-width: 1; }
-.zl-lin-edge-g.selected rect.pill, .zl-lin-edge-g:hover rect.pill { stroke: #ef9f76; }
+.zl-lin-edge-g.selected rect.pill, .zl-lin-edge-g:hover rect.pill, .zl-lin-edge-g.hovered rect.pill, .zl-lin-edge-g:focus-visible rect.pill { stroke: #ef9f76; stroke-width: 2; }
 .zl-lin-proc rect.box { fill: rgba(239, 159, 118, .07); stroke: rgba(239, 159, 118, .45); stroke-width: 1.2; stroke-dasharray: 0; transition: stroke .15s, fill .15s; }
-.zl-lin-edge-g:hover .zl-lin-proc rect.box, .zl-lin-edge-g.selected .zl-lin-proc rect.box { fill: rgba(239, 159, 118, .16); stroke: #ef9f76; stroke-width: 2; }
+.zl-lin-edge-g:hover .zl-lin-proc rect.box, .zl-lin-edge-g.selected .zl-lin-proc rect.box, .zl-lin-edge-g:focus-visible .zl-lin-proc rect.box { fill: rgba(239, 159, 118, .16); stroke: #ef9f76; stroke-width: 2; }
 .zl-lin-legend { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-left: 2px; }
 .zl-lin-legend i { display: inline-block; width: 14px; height: 10px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; }
-.zl-lin-canvas-card.full { position: fixed; inset: 0; z-index: 1000; margin: 0; border-radius: 0; display: flex; flex-direction: column; background: var(--bg, #303446); }
+.zl-lin-canvas-card.full { position: fixed; inset: 0; z-index: 1000; margin: 0; border-radius: 0; display: flex; flex-direction: column; background: var(--bg, #303446); max-width: 100vw; box-sizing: border-box; }
 .zl-lin-canvas-card.full .zl-lin-scroll { flex: 1 1 auto; max-height: none; }
-.zl-lin-canvas-card.full .zl-lin-edge-detail { max-height: 38vh; overflow: auto; flex: 0 0 auto; }
+.zl-lin-canvas-card.full .zl-lin-edge-detail { max-height: 38vh; overflow: auto; flex: 0 0 auto; max-width: 100%; box-sizing: border-box; }
+#zl-lin-overlay button:focus-visible,
+#zl-lin-overlay a:focus-visible,
+#zl-lin-overlay [tabindex]:focus-visible { outline: 2px solid var(--accent, #babbf1); outline-offset: 2px; }
 .zl-lin-scroll.panning { cursor: grabbing; }
 .zl-lin-scroll { cursor: grab; }
-.zl-lin-edge-detail { padding: 12px 16px; border-top: 1px solid var(--hair, rgba(var(--ink), .08)); background: rgba(var(--ink), .03); font-size: 12.5px; }
-.zl-lin-edge-detail h4 { margin: 0 0 8px; font-size: 12.5px; font-family: var(--mono); color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.zl-lin-edge-detail { padding: 12px 16px; border-top: 1px solid var(--hair, rgba(var(--ink), .08)); background: rgba(var(--ink), .03); font-size: 12.5px; overflow-x: auto; max-width: 100%; box-sizing: border-box; }
+.zl-lin-edge-detail h4 { margin: 0 0 8px; font-size: 12.5px; font-family: var(--mono); color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; overflow-wrap: anywhere; }
 .zl-lin-chips { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
 .zl-lin-chip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; }
 .zl-lin-chip-lbl { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-3); min-width: 92px; flex: 0 0 auto; }
@@ -120,7 +129,7 @@
 .zl-lin-hop { display: inline-block; min-width: 24px; text-align: center; font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius: 6px; background: rgba(var(--ink), .08); color: var(--text-2); }
 .zl-lin-ev { font-size: 11px; color: var(--text-3); margin-top: 2px; font-family: var(--mono); }
 .zl-lin-note { color: var(--text-3); font-size: 12.5px; padding: 14px 2px; }
-@media (max-width: 600px) {
+@media (max-width: 640px) {
   .zl-lin-controls { gap: 8px; }
   .zl-lin-pick { flex: 1 1 100%; }
   .zl-lin-pick input { font-size: 12px; padding-right: 28px; }
@@ -129,10 +138,20 @@
   .zl-lin-hero { padding: 12px; gap: 10px; }
   .zl-lin-hero-title h2 { font-size: 14px; }
   .zl-lin-canvas-bar { padding: 8px 10px; }
-  .zl-lin-zoom { flex-wrap: wrap; }
+  .zl-lin-zoom { flex-wrap: wrap; max-width: 100%; }
   .zl-lin-scroll { padding: 10px; max-height: 440px; }
   .zl-lin-chip-lbl { min-width: 0; margin-right: 4px; }
   .zl-lin-tbl th, .zl-lin-tbl td { padding: 8px 9px; }
+  .zl-lin-edge-detail { padding: 10px 12px; }
+  .zl-lin-canvas-card.full .zl-lin-edge-detail { max-height: 44vh; }
+  .zl-lin-edge-detail .zl-lin-tbl { min-width: 0; width: 100%; display: block; }
+  .zl-lin-edge-detail .zl-lin-tbl thead { display: none; }
+  .zl-lin-edge-detail .zl-lin-tbl tbody { display: block; width: 100%; }
+  .zl-lin-edge-detail .zl-lin-tbl tr { display: block; padding: 8px 10px; border-bottom: 1px solid var(--hair, rgba(var(--ink), .1)); }
+  .zl-lin-edge-detail .zl-lin-tbl tr:last-child { border-bottom: 0; }
+  .zl-lin-edge-detail .zl-lin-tbl td { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 3px 0; border: 0; overflow-wrap: anywhere; }
+  .zl-lin-edge-detail .zl-lin-tbl td::before { content: attr(data-label); font-family: var(--mono); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--text-3); flex: 0 0 auto; }
+  .zl-lin-edge-detail .zl-lin-link { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
 }
 `;
   document.head.appendChild(style);
@@ -272,6 +291,8 @@
     full: false, // the diagram fills the window
     history: [], // previous store indices visited
     selectedPair: null, // "s->t" key for edge detail panel
+    scrollEdgeDetail: false,
+    pendingFocus: null,
   };
 
   function kindBadge(kind) {
@@ -301,6 +322,10 @@
 
   function trunc(text, maxLen) {
     return text.length > maxLen ? text.slice(0, maxLen - 1) + '…' : text;
+  }
+
+  function breakAtDots(text) {
+    return h(text).replace(/\./g, '.<wbr>');
   }
 
   // ---------- SVG Layered Flow Diagram ----------
@@ -549,6 +574,8 @@
       const isSel = sel === st.key;
       const cls = `zl-lin-edge-g ${st.side}${isSel ? ' selected' : ''}`;
       const midY = st.y + STEP_H / 2;
+      const e = st.first;
+      const stepAria = `${stepTitle(e)}${e.j ? ` in job ${e.j}${e.st ? ' step ' + e.st : ''}` : ''}, ${st.list.length} ${st.list.length === 1 ? 'link' : 'links'}, show evidence`;
       const ins = [...st.ins].map((i) => {
         const a = pos.get(i);
         return `<path class="wire" d="${wire(a.x + NODE_W, a.y + NODE_H / 2, st.x, midY)}"/>`;
@@ -557,7 +584,7 @@
         const b = pos.get(i);
         return `<path class="wire" d="${wire(st.x + STEP_W, midY, b.x - 4, b.y + NODE_H / 2)}" marker-end="url(#zl-lin-arrow${isSel ? '-sel' : ''})"/>`;
       }).join('');
-      return `<g class="${cls}" data-edge-pair="${hk(st.key)}">${ins}${outs}${stepBox(st)}</g>`;
+      return `<g class="${cls}" data-edge-pair="${hk(st.key)}" tabindex="0" role="button" aria-label="${hk(stepAria)}" aria-expanded="${isSel ? 'true' : 'false'}">${ins}${outs}${stepBox(st)}</g>`;
     }).join('');
 
     // step boxes: the program (or utility) and its job step
@@ -577,8 +604,10 @@
       </g>`;
     }
 
-    // backward (cycle) relations: rounded arches in dedicated top lanes below column headers
-    const backSvg = backItems.map((item) => {
+    // backward (cycle) relations: rounded arches in dedicated top lanes below column headers.
+    // Rendered in two passes (all wires in a lower <g>, then all pills above) so higher-lane
+    // vertical wires never slice across lower-lane pill labels.
+    const backMeta = backItems.map((item) => {
       const { key, g, x1, x2, lbl, pillW, lx, innerLane } = item;
       const a = pos.get(g.s);
       const b = pos.get(g.t);
@@ -590,13 +619,22 @@
       const d = `M ${x1} ${y1} L ${x1} ${apexY + r} Q ${x1} ${apexY} ${x1 + dir * r} ${apexY} L ${x2 - dir * r} ${apexY} Q ${x2} ${apexY} ${x2} ${apexY + r} L ${x2} ${y2 - 3}`;
       const isSel = sel === key;
       const tip = g.list.map((e) => `${stores[e.s].name} → ${stores[e.t].name} via ${e.p || e.v}${e.j ? ` (${e.j}${e.st ? '.' + e.st : ''})` : ''}`).join('\n');
-      return `<g class="zl-lin-edge-g back ${g.side}${isSel ? ' selected' : ''}" data-edge-pair="${hk(key)}">
+      const aria = `Cycle ${stores[g.s].name} to ${stores[g.t].name} via ${pairLabel(g.list)}, show evidence`;
+      return { key, g, lbl, pillW, lx, apexY, d, isSel, tip, aria };
+    });
+    const backWiresSvg = backMeta.length
+      ? `<g class="zl-lin-back-wires">${backMeta.map(({ key, g, d, isSel, tip }) => `<g class="zl-lin-edge-g back ${g.side}${isSel ? ' selected' : ''}" data-edge-pair="${hk(key)}">
         <title>${h(tip)}</title>
         <path class="wire" d="${d}" marker-end="url(#zl-lin-arrow${isSel ? '-sel' : ''})"/>
+      </g>`).join('')}</g>`
+      : '';
+    const backPillsSvg = backMeta.length
+      ? `<g class="zl-lin-back-pills">${backMeta.map(({ key, g, lbl, pillW, lx, apexY, isSel, tip, aria }) => `<g class="zl-lin-edge-g back ${g.side}${isSel ? ' selected' : ''}" data-edge-pair="${hk(key)}" tabindex="0" role="button" aria-label="${hk(aria)}" aria-expanded="${isSel ? 'true' : 'false'}">
+        <title>${h(tip)}</title>
         <rect class="pill" x="${lx - pillW / 2}" y="${apexY - 9.5}" width="${pillW}" height="19" rx="9"/>
         <text x="${lx}" y="${apexY + 3.5}" text-anchor="middle" fill="var(--text-2, #b5bfe2)" font-family="var(--mono)" font-size="10">${h(lbl)}</text>
-      </g>`;
-    }).join('');
+      </g>`).join('')}</g>`
+      : '';
 
     // store boxes: kind, the whole name on up to two lines, counts
     const nodesSvg = [...pos.entries()].map(([idx, p]) => {
@@ -610,7 +648,10 @@
       const tagW = Math.max(32, m.short.length * 7 + 12);
       const lines = nameLines(s.name, NAME_LINE);
       const nameSvg = lines.map((ln, i) => `<text x="14" y="${lines.length === 1 ? 46 : 40 + i * 15}" fill="var(--text, #c6d0f5)" font-family="var(--mono)" font-size="11.5" font-weight="${isCenter ? '700' : '500'}">${h(ln)}</text>`).join('');
-      return `<g class="zl-lin-node" data-node-idx="${idx}" transform="translate(${p.x},${p.y})">
+      const nodeAria = isCenter
+        ? `${s.name} (${m.label}), selected store`
+        : `${s.name} (${m.label}), center lineage here`;
+      return `<g class="zl-lin-node" data-node-idx="${idx}" tabindex="0" role="button" aria-label="${hk(nodeAria)}" transform="translate(${p.x},${p.y})">
         <title>${h(s.name)} (${h(m.label)})${isCenter ? ' — selected store' : ' — click to center lineage here'}</title>
         <rect class="zl-lin-card" width="${NODE_W}" height="${NODE_H}" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="${strokeW}"/>
         <rect x="0" y="0" width="5" height="${NODE_H}" rx="2.5" fill="${m.color}"/>
@@ -647,7 +688,8 @@
         </defs>
         ${headersSvg}
         ${laneHeadersSvg}
-        ${backSvg}
+        ${backWiresSvg}
+        ${backPillsSvg}
         ${stepWires}
         ${nodesSvg}
         ${moreSvg}
@@ -798,7 +840,7 @@
       ['db2', `DB2 (${counts.db2})`],
       ['ims', `IMS (${counts.ims})`],
       ...(counts.cics ? [['cics', `CICS (${counts.cics})`]] : []),
-    ].map(([k, lbl]) => `<button type="button" class="zl-filter-pill ${state.kindFilter === k ? 'active' : ''}" data-lin-kind="${k}">${h(lbl)}</button>`).join('');
+    ].map(([k, lbl]) => `<button type="button" class="zl-filter-pill ${state.kindFilter === k ? 'active' : ''}" data-lin-kind="${k}" aria-pressed="${state.kindFilter === k ? 'true' : 'false'}">${h(lbl)}</button>`).join('');
 
     const datalistOpts = pickerOptions(state.selected === null ? state.query : '');
 
@@ -819,12 +861,12 @@
             <svg class="zl-lin-pick-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
             <input id="zl-lin-input" type="text" list="zl-lin-datalist" placeholder="Search dataset, VSAM, DB2, IMS…" value="${hk(state.query)}" autocomplete="off" aria-label="Choose or search a data store">
             <datalist id="zl-lin-datalist">${datalistOpts}</datalist>
-            ${state.query ? '<button type="button" class="zl-lin-clear" id="zl-lin-clear" title="Clear" aria-label="Clear">×</button>' : ''}
+            <button type="button" class="zl-lin-clear" id="zl-lin-clear" title="Clear" aria-label="Clear"${state.query ? '' : ' hidden'}>×</button>
           </div>
           <div class="zl-lin-seg" role="group" aria-label="Direction">
-            <button type="button" class="${state.direction === 'both' ? 'active' : ''}" data-lin-dir="both">Both</button>
-            <button type="button" class="${state.direction === 'upstream' ? 'active' : ''}" data-lin-dir="upstream">Predecessors</button>
-            <button type="button" class="${state.direction === 'downstream' ? 'active' : ''}" data-lin-dir="downstream">Successors</button>
+            <button type="button" class="${state.direction === 'both' ? 'active' : ''}" data-lin-dir="both" aria-pressed="${state.direction === 'both' ? 'true' : 'false'}">Both</button>
+            <button type="button" class="${state.direction === 'upstream' ? 'active' : ''}" data-lin-dir="upstream" aria-pressed="${state.direction === 'upstream' ? 'true' : 'false'}">Predecessors</button>
+            <button type="button" class="${state.direction === 'downstream' ? 'active' : ''}" data-lin-dir="downstream" aria-pressed="${state.direction === 'downstream' ? 'true' : 'false'}">Successors</button>
           </div>
           <select id="zl-lin-depth" class="zl-lin-select" aria-label="Maximum hops">
             <option value="1" ${state.maxDepth === 1 ? 'selected' : ''}>1 hop</option>
@@ -839,6 +881,9 @@
 
     const body = main.querySelector('#zl-lin-body');
     const input = main.querySelector('#zl-lin-input');
+    const clearBtn = main.querySelector('#zl-lin-clear');
+    const syncClear = () => { if (clearBtn) clearBtn.hidden = !input.value; };
+    syncClear();
 
     function redraw() {
       renderLineage(main, api);
@@ -854,12 +899,14 @@
     main.querySelector('#zl-lin-browse')?.addEventListener('click', () => {
       state.selected = null;
       state.selectedPair = null;
+      state.history = [];
       state.query = '';
       redraw();
     });
-    main.querySelector('#zl-lin-clear')?.addEventListener('click', () => {
+    clearBtn?.addEventListener('click', () => {
       state.selected = null;
       state.selectedPair = null;
+      state.history = [];
       state.query = '';
       redraw();
       main.querySelector('#zl-lin-input')?.focus();
@@ -875,22 +922,34 @@
         redraw();
       }
     };
+    const refreshFilter = () => {
+      // the view was drawn again (cleared, a store picked, another view)
+      if (!input.isConnected) return;
+      const list = main.querySelector('#zl-lin-datalist');
+      if (list) list.innerHTML = pickerOptions(input.value);
+      if (state.selected === null) renderBrowse(body, api, redraw);
+    };
     // typing waits for a pause before it filters the list and the picker
     let typing = null;
     input.addEventListener('input', (ev) => {
       state.query = input.value;
+      syncClear();
       clearTimeout(typing);
       if (ev.inputType === 'insertReplacementText' || ev.inputType === undefined) {
-        commit();  // an option picked from the datalist
+        const trimmed = input.value.trim();
+        const exact = trimmed ? findStoreIndexByPick(trimmed) : null;
+        if (exact !== null) {
+          if (state.selected !== exact) {
+            selectStore(exact);
+            redraw();
+          }
+          return;
+        }
+        // Empty (e.g. Escape clear) or unmatched programmatic input: refresh list & browse table
+        refreshFilter();
         return;
       }
-      typing = setTimeout(() => {
-        // the view was drawn again (cleared, a store picked, another view)
-        if (!input.isConnected) return;
-        const list = main.querySelector('#zl-lin-datalist');
-        if (list) list.innerHTML = pickerOptions(input.value);
-        if (state.selected === null) renderBrowse(body, api, redraw);
-      }, 150);
+      typing = setTimeout(refreshFilter, 150);
     });
     input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') commit(); });
     input.addEventListener('change', commit);
@@ -927,7 +986,7 @@
       .map((s, idx) => ({ s, idx }))
       .filter(({ s }) => (state.kindFilter === 'all' || kindMeta(s.kind).group === state.kindFilter)
         && (!q || s.name.toLowerCase().includes(q) || (s.dbd && s.dbd.toLowerCase().includes(q))))
-      .sort((a, b) => ((b.s.in + b.s.out) - (a.s.in + a.s.out)) || a.s.name.localeCompare(b.s.name));
+      .sort((a, b) => (((b.s.in || 0) + (b.s.out || 0)) - ((a.s.in || 0) + (a.s.out || 0))) || a.s.name.localeCompare(b.s.name));
 
     if (!list.length) {
       body.innerHTML = `<div class="zl-empty">No stores match your filter.</div>`;
@@ -1012,17 +1071,17 @@
         ? `${stepTitle(g.step.first)}${g.step.first.j ? ` in ${g.step.first.j}${g.step.first.st ? '.' + g.step.first.st : ''}` : ''}: ${g.step.ins.size} in, ${g.step.outs.size} out (${n})`
         : `${src.name} → ${dst.name} (${n})`;
       const fromTo = (e) => g.step
-        ? `<td><button type="button" class="zl-lin-link" data-center-idx="${e.s}">${h(stores[e.s].name)}</button> → <button type="button" class="zl-lin-link" data-center-idx="${e.t}">${h(stores[e.t].name)}</button></td>`
+        ? `<td data-label="From → To"><button type="button" class="zl-lin-link" data-center-idx="${e.s}">${breakAtDots(stores[e.s].name)}</button> → <button type="button" class="zl-lin-link" data-center-idx="${e.t}">${breakAtDots(stores[e.t].name)}</button></td>`
         : '';
       return `<div class="zl-lin-edge-detail">
-        <h4><span>${h(title)}</span><button type="button" class="zl-lin-link" id="zl-lin-edge-close">Close</button></h4>
+        <h4><span>${breakAtDots(title)}</span><button type="button" class="zl-lin-link" id="zl-lin-edge-close">Close</button></h4>
         <div class="zl-lin-tbl-wrap"><table class="zl-lin-tbl">
           <thead><tr>${g.step ? '<th>From → To</th>' : ''}<th>Program</th><th>Job / Step</th><th>Via</th><th>Evidence</th></tr></thead>
           <tbody>${g.list.map((e) => `<tr>${fromTo(e)}
-            <td>${e.pf && SC.exists(e.pf) ? `<button type="button" class="zl-lin-link" data-open-ref="${hk(e.pf)}">${h(e.p)}</button>` : `<span class="zl-mono">${h(e.p || '—')}</span>`}</td>
-            <td>${e.jf && SC.exists(e.jf) ? `<button type="button" class="zl-lin-link" data-open-ref="${hk(e.jf)}">${h(e.j + (e.st ? '.' + e.st : ''))}</button>` : `<span class="zl-mono">${h(e.j ? e.j + (e.st ? '.' + e.st : '') : '—')}</span>`}</td>
-            <td>${h(VIA_LABELS[e.v] || e.v)}</td>
-            <td class="zl-mono">${h(evidenceText(e) || '—')}</td>
+            <td data-label="Program">${e.pf && SC.exists(e.pf) ? `<button type="button" class="zl-lin-link" data-open-ref="${hk(e.pf)}">${h(e.p)}</button>` : `<span class="zl-mono">${h(e.p || '—')}</span>`}</td>
+            <td data-label="Job / Step">${e.jf && SC.exists(e.jf) ? `<button type="button" class="zl-lin-link" data-open-ref="${hk(e.jf)}">${h(e.j + (e.st ? '.' + e.st : ''))}</button>` : `<span class="zl-mono">${h(e.j ? e.j + (e.st ? '.' + e.st : '') : '—')}</span>`}</td>
+            <td data-label="Via">${h(VIA_LABELS[e.v] || e.v)}</td>
+            <td data-label="Evidence" class="zl-mono">${h(evidenceText(e) || '—')}</td>
           </tr>`).join('')}</tbody>
         </table></div>
       </div>`;
@@ -1089,7 +1148,7 @@
       <div class="zl-lin-hero">
         <div class="zl-lin-hero-title">
           ${kindBadge(center.kind)}
-          <h2>${h(center.name)}</h2>
+          <h2>${breakAtDots(center.name)}</h2>
           ${center.dbd ? `<span class="zl-lin-stat">DBD <b>${h(center.dbd)}</b></span>` : ''}
           ${center.cics_files?.length ? `<span class="zl-lin-stat">CICS <b>${h(center.cics_files.join(', '))}</b></span>` : ''}
         </div>
@@ -1111,10 +1170,42 @@
     // Full screen: the diagram moves to a layer over the whole page (the
     // view's own box may not reach over the sidebar)
     let overlay = document.getElementById('zl-lin-overlay');
+    const activeOverlayId = (state.full && overlay && document.activeElement && overlay.contains?.(document.activeElement))
+      ? document.activeElement.id
+      : '';
     if (state.full) {
       if (!overlay) {
         overlay = document.createElement('div');
         overlay.id = 'zl-lin-overlay';
+        overlay.setAttribute?.('role', 'dialog');
+        overlay.setAttribute?.('aria-modal', 'true');
+        overlay.setAttribute?.('aria-label', 'Data Lineage Diagram');
+        overlay.addEventListener('keydown', (ev) => {
+          if (ev.key !== 'Tab') return;
+          const focusables = [...overlay.querySelectorAll(
+            'button:not([disabled]):not([hidden]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )].filter((el) => {
+            if (el.hidden || el.disabled) return false;
+            if (typeof el.getBoundingClientRect === 'function') {
+              const r = el.getBoundingClientRect();
+              return r.width > 0 || r.height > 0;
+            }
+            return true;
+          });
+          if (!focusables.length) return;
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          const active = document.activeElement;
+          if (ev.shiftKey) {
+            if (active === first || !overlay.contains?.(active)) {
+              ev.preventDefault();
+              last.focus?.();
+            }
+          } else if (active === last || !overlay.contains?.(active)) {
+            ev.preventDefault();
+            first.focus?.();
+          }
+        });
         document.body.appendChild(overlay);
       }
       overlay.innerHTML = canvasHtml;
@@ -1125,6 +1216,14 @@
     const roots = overlay ? [body, overlay] : [body];
     const $ = (sel) => roots.map((r) => r.querySelector(sel)).find(Boolean) || null;
     const $$ = (sel) => roots.flatMap((r) => [...r.querySelectorAll(sel)]);
+    const onActivateKey = (el, fn) => {
+      el.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          fn();
+        }
+      });
+    };
 
     // Bind the table pagers: the redraw keeps the table in view
     const pageTo = (id, set) => api.bindPager(body, id, (n) => {
@@ -1149,22 +1248,41 @@
     });
     // Bind SVG nodes (re-center)
     $$('[data-node-idx]').forEach((el) => {
-      el.addEventListener('click', () => {
+      const activate = () => {
         const idx = +el.dataset.nodeIdx;
         if (idx !== state.selected) {
           selectStore(idx);
           redraw();
         }
-      });
+      };
+      el.addEventListener('click', activate);
+      onActivateKey(el, activate);
     });
-    // Bind SVG edges (inspect pair)
+    // Bind SVG edges (inspect pair) and sync hover across split cycle wire/pill layers
+    const backEdgesByPair = new Map();
     $$('[data-edge-pair]').forEach((el) => {
-      el.addEventListener('click', () => {
+      const activate = () => {
         const pair = el.dataset.edgePair;
-        state.selectedPair = state.selectedPair === pair ? null : pair;
+        const opening = state.selectedPair !== pair;
+        state.selectedPair = opening ? pair : null;
+        if (opening && !state.full) state.scrollEdgeDetail = true;
         redraw();
-      });
+      };
+      el.addEventListener('click', activate);
+      onActivateKey(el, activate);
     });
+    $$('.zl-lin-edge-g.back[data-edge-pair]').forEach((el) => {
+      const pair = el.dataset.edgePair;
+      if (!backEdgesByPair.has(pair)) backEdgesByPair.set(pair, []);
+      backEdgesByPair.get(pair).push(el);
+    });
+    for (const pairEls of backEdgesByPair.values()) {
+      if (pairEls.length < 2) continue;
+      for (const el of pairEls) {
+        el.addEventListener('mouseenter', () => pairEls.forEach((x) => x.classList.add('hovered')));
+        el.addEventListener('mouseleave', () => pairEls.forEach((x) => x.classList.remove('hovered')));
+      }
+    }
     $('#zl-lin-edge-close')?.addEventListener('click', () => {
       state.selectedPair = null;
       redraw();
@@ -1220,8 +1338,11 @@
       else setFull(false);
     };
     function setFull(on) {
+      const wasFull = state.full;
       state.full = on;
       state.scrollKey = '';
+      if (on && !wasFull) state.pendingFocus = 'overlay-open';
+      else if (!on && wasFull) state.pendingFocus = 'overlay-close';
       redraw();
     }
     const frameDiagram = () => {
@@ -1263,6 +1384,22 @@
       else if (typeof requestAnimationFrame === 'function') requestAnimationFrame(frameDiagram);
     }
     bindPan(scroll);
+    if (state.scrollEdgeDetail) {
+      state.scrollEdgeDetail = false;
+      if (!state.full) {
+        body.querySelector('.zl-lin-edge-detail')?.scrollIntoView?.({ block: 'nearest' });
+      }
+    }
+    if (state.pendingFocus === 'overlay-open') {
+      state.pendingFocus = null;
+      overlay?.querySelector('#zl-lin-full')?.focus?.();
+    } else if (state.pendingFocus === 'overlay-close') {
+      state.pendingFocus = null;
+      body.querySelector('#zl-lin-full')?.focus?.();
+    } else if (state.full && activeOverlayId) {
+      const target = /^[A-Za-z0-9_-]+$/.test(activeOverlayId) ? overlay?.querySelector(`#${activeOverlayId}`) : null;
+      (target || overlay?.querySelector('#zl-lin-full'))?.focus?.();
+    }
   }
 
   // Drag the diagram's background to move around it (a click on a box or a
@@ -1270,9 +1407,54 @@
   function bindPan(scroll) {
     if (!scroll || !scroll.addEventListener) return;
     let start = null;
+    let suppressClick = null;
+    let suppressTimer = null;
+    const clearSuppressor = () => {
+      if (suppressTimer !== null) {
+        clearTimeout(suppressTimer);
+        suppressTimer = null;
+      }
+      if (suppressClick) {
+        scroll.removeEventListener?.('click', suppressClick, { capture: true });
+        suppressClick = null;
+      }
+    };
+    const unbindWindow = () => {
+      if (typeof window.removeEventListener === 'function') {
+        window.removeEventListener('mouseup', end);
+        window.removeEventListener('blur', cancel);
+      }
+    };
+    const end = () => {
+      if (!start) return;
+      const moved = start.moved;
+      start = null;
+      scroll.classList.remove('panning');
+      unbindWindow();
+      if (moved) {
+        // the click that ends a drag opens nothing; expire if no click fires
+        clearSuppressor();
+        suppressClick = (e) => {
+          e.stopPropagation();
+          clearSuppressor();
+        };
+        scroll.addEventListener('click', suppressClick, { capture: true });
+        suppressTimer = setTimeout(clearSuppressor, 0);
+      }
+    };
+    const cancel = () => {
+      if (!start) return;
+      start = null;
+      scroll.classList.remove('panning');
+      unbindWindow();
+    };
     scroll.addEventListener('mousedown', (ev) => {
       if (ev.button !== 0) return;
       start = { x: ev.clientX, y: ev.clientY, left: scroll.scrollLeft, top: scroll.scrollTop, moved: false };
+      if (typeof window.addEventListener === 'function') {
+        window.addEventListener('mouseup', end);
+        window.addEventListener('blur', cancel);
+      }
     });
     scroll.addEventListener('mousemove', (ev) => {
       if (!start) return;
@@ -1285,16 +1467,8 @@
       scroll.scrollTop = start.top - dy;
       ev.preventDefault();
     });
-    const end = () => {
-      if (start?.moved) {
-        // the click that ends a drag opens nothing
-        scroll.addEventListener('click', (e) => e.stopPropagation(), { capture: true, once: true });
-      }
-      start = null;
-      scroll.classList.remove('panning');
-    };
     scroll.addEventListener('mouseup', end);
-    scroll.addEventListener('mouseleave', () => { start = null; scroll.classList.remove('panning'); });
+    scroll.addEventListener('mouseleave', cancel);
   }
 
   const MIN_ZOOM = 0.3;
@@ -1319,9 +1493,16 @@
   // ---------- Registration & cross-view helpers ----------
   window.ZL_EXTRA_VIEWS = Object.assign(window.ZL_EXTRA_VIEWS || {}, { lineage: renderLineage });
   window.ZL_OPEN_LINEAGE = (storeName, storeKind) => {
+    state.history = [];
     const idx = findStoreIndexByName(storeName, storeKind);
-    if (idx !== null) selectStore(idx, false);
-    else { state.selected = null; state.query = String(storeName || ''); }
+    if (idx !== null) {
+      selectStore(idx, false);
+    } else {
+      state.selected = null;
+      state.selectedPair = null;
+      state.kindFilter = 'all';
+      state.query = String(storeName || '');
+    }
     window.ZL_SHOW_VIEW?.('lineage');
   };
   window.ZL_LINEAGE_SUMMARY = (storeName, storeKind) => {

@@ -159,12 +159,59 @@ body.zl-shell-active #tour {
 }
 
 /* Overlay z-index & toast centering with sidebar */
+#zl-tip-layer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: var(--zl-side-w);
+  pointer-events: none;
+  z-index: 52;
+  transition: left 200ms ease;
+}
+body.zl-shell-active #zl-tip-layer { display: none !important; }
+#tooltip { z-index: 52 !important; }
 #ctxmenu { z-index: 55 !important; }
 #palette { z-index: 60 !important; }
 #modal { z-index: 65 !important; }
 #toast { z-index: 70 !important; }
 body.zl-has-sidebar #toast {
   left: calc(var(--zl-side-w) + (100% - var(--zl-side-w) - var(--pw, 0px)) / 2) !important;
+}
+
+/* Keep #legend checkboxes keyboard-focusable (sr-only instead of display: none) */
+#legend label {
+  position: relative;
+}
+#legend input {
+  display: block !important;
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+  opacity: 0 !important;
+}
+#legend label:has(input:focus-visible) {
+  outline: 2px solid var(--frappe-lavender);
+  outline-offset: -2px;
+  background: rgba(var(--ink), .09);
+}
+
+/* Flowbar text wrapping and compact controls container */
+body.zl-has-sidebar #flowbar .ft {
+  overflow-wrap: anywhere;
+}
+body.zl-has-sidebar #flowbar .zl-flow-ctrls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
 }
 
 /* Desktop Full Map: dock #zoom top-right of canvas so #ask never covers -, fit, + */
@@ -238,10 +285,60 @@ body.zl-has-sidebar #ask-input {
     padding-left: 10px !important;
     gap: 6px !important;
   }
+  body.zl-has-sidebar #ask-input {
+    font-size: 13px !important;
+    text-overflow: ellipsis;
+  }
   body.zl-has-sidebar #ask-engine {
     padding: 3px 7px;
     font-size: 11px;
     flex-shrink: 0;
+  }
+}
+@media (max-width: 640px) {
+  body.zl-has-sidebar #flowbar {
+    left: 50% !important;
+    top: calc(var(--hh, 56px) + 6px) !important;
+    width: calc(100% - 16px) !important;
+    max-width: calc(100% - 16px) !important;
+    padding: 10px 12px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 8px !important;
+    box-sizing: border-box;
+  }
+  body.zl-has-sidebar #flowbar .ft {
+    flex: 0 1 auto !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-height: min(24vh, 132px);
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    font-size: 12.5px;
+    line-height: 1.4;
+    padding-right: 2px;
+  }
+  body.zl-has-sidebar #flowbar .dots {
+    flex-wrap: wrap;
+    margin-top: 6px;
+  }
+  body.zl-has-sidebar #flowbar .dots i {
+    width: 12px;
+  }
+  body.zl-has-sidebar #flowbar .zl-flow-ctrls {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--hair);
+  }
+  body.zl-has-sidebar #flowbar .zl-flow-ctrls button.btn.icon,
+  body.zl-has-sidebar #flowbar > button.btn.icon {
+    width: 32px;
+    height: 32px;
+    flex: 0 0 auto;
   }
 }
 
@@ -345,8 +442,14 @@ header .hr #hdr-ext {
 /* Focus-visible outlines across shell */
 #zl-sidebar button:focus-visible,
 #zl-shell-main button:focus-visible,
+#zl-shell-main a:focus-visible,
+#zl-shell-main summary:focus-visible,
+#zl-shell-main select:focus-visible,
+#zl-shell-main input:focus-visible,
 #zl-shell-main [tabindex]:focus-visible,
 #zl-engine-menu button:focus-visible,
+#zl-cmd-palette *:focus-visible,
+#zl-lin-overlay *:focus-visible,
 #ask-engine:focus-visible {
   outline: 2px solid var(--frappe-lavender);
   outline-offset: 2px;
@@ -1013,6 +1116,10 @@ html.zl-side-collapsed .zl-map-arrow {
 }
 .zl-search-input::placeholder { color: var(--frappe-subtext0); }
 .zl-search-input:focus { border-color: var(--frappe-lavender); }
+.zl-search-input:focus-visible {
+  outline: 2px solid var(--frappe-lavender);
+  outline-offset: 2px;
+}
 .zl-search-kbd {
   position: absolute;
   right: 10px;
@@ -1262,6 +1369,80 @@ html.zl-side-collapsed .zl-map-arrow {
 .zl-row.zl-filler { opacity: 0.55; }
 .zl-badge.zl-badge-trunc { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
 .zl-row { position: relative; }
+@media (max-width: 640px) {
+  .zl-tx-table {
+    overflow-x: visible;
+  }
+  .zl-tx-table > .zl-table-hdr,
+  .zl-tx-table > .zl-table-body {
+    min-width: 0;
+  }
+  .zl-tx-table .zl-table-hdr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    padding: 8px 4px;
+  }
+  .zl-tx-table .zl-table-hdr > .zl-tx-hdr-hide {
+    display: none;
+  }
+  .zl-tx-table .zl-table-hdr .zl-sort-btn {
+    width: auto;
+    justify-content: flex-start;
+  }
+  .zl-tx-table .zl-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 10px;
+    padding: 12px 10px;
+    align-items: center;
+  }
+  .zl-tx-table .zl-row > * {
+    grid-column: auto;
+    min-width: 0;
+  }
+  .zl-tx-table .zl-tx-code {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .zl-tx-table .zl-tx-acts {
+    grid-column: 2;
+    grid-row: 1;
+    text-align: right;
+  }
+  .zl-tx-table .zl-tx-desc {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .zl-tx-table .zl-tx-desc .zl-trunc {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
+  .zl-tx-table .zl-tx-tags {
+    grid-column: 1;
+    grid-row: 3;
+  }
+  .zl-tx-table .zl-tx-progs {
+    grid-column: 2;
+    grid-row: 3;
+    text-align: right;
+    white-space: nowrap;
+    font-size: 11.5px;
+  }
+  .zl-rule-row {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 12px 10px;
+  }
+  .zl-rule-row > * {
+    width: 100%;
+    text-align: left;
+  }
+}
 .zl-row-arrow {
   position: absolute;
   right: 8px;
@@ -1407,7 +1588,8 @@ html.zl-side-collapsed .zl-map-arrow {
   border-radius: 2px;
 }
 .zl-bms-cell.is-named { cursor: pointer; }
-.zl-bms-cell.is-named:hover {
+.zl-bms-cell.is-named:hover,
+.zl-bms-cell.is-named:focus-visible {
   outline: 1px solid var(--frappe-lavender);
   background: rgba(186, 187, 241, 0.12);
   z-index: 2;
@@ -1684,6 +1866,22 @@ html.zl-side-collapsed .zl-map-arrow {
 .zl-cmd-item.active {
   background: var(--frappe-surface0);
 }
+.zl-cmd-sub {
+  color: var(--frappe-subtext0);
+  margin-left: 6px;
+}
+.zl-cmd-item:hover .zl-cmd-sub,
+.zl-cmd-item.active .zl-cmd-sub {
+  color: var(--frappe-subtext1);
+}
+.zl-cmd-item .zl-badge {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.zl-cmd-item:hover .zl-badge.muted,
+.zl-cmd-item.active .zl-badge.muted {
+  color: var(--frappe-subtext1);
+}
 .zl-cmd-foot {
   display: flex;
   justify-content: space-between;
@@ -1854,6 +2052,61 @@ html.zl-side-collapsed .zl-map-arrow {
     else document.documentElement.setAttribute('data-theme', 'dark');
   } catch { /* ignore */ }
 
+  const projectName = G.project?.name || 'Codebase';
+  const mobileMq = window.matchMedia('(max-width: 640px)');
+
+  async function parseJsonResponse(res) {
+    const text = await res.text();
+    let data = null;
+    if (text) {
+      try { data = JSON.parse(text); } catch { /* non-JSON body */ }
+    }
+    return { ok: res.ok, status: res.status, data, text };
+  }
+
+  // Lift #tooltip out of #stage's stacking context so it is never clipped behind #panel
+  const mapTooltip = document.getElementById('tooltip');
+  if (mapTooltip && !document.getElementById('zl-tip-layer')) {
+    const tipLayer = document.createElement('div');
+    tipLayer.id = 'zl-tip-layer';
+    document.body.appendChild(tipLayer);
+    tipLayer.appendChild(mapTooltip);
+  }
+
+  // Group #flowbar buttons into a compact controls row for vertical mobile stacking
+  const flowbarEl = document.getElementById('flowbar');
+  if (flowbarEl) {
+    const enhanceFlowbar = () => {
+      const prev = flowbarEl.querySelector('#fl-prev');
+      const next = flowbarEl.querySelector('#fl-next');
+      const exit = flowbarEl.querySelector('#fl-x');
+      if (prev && !prev.getAttribute('aria-label')) prev.setAttribute('aria-label', 'Previous step');
+      if (next && !next.getAttribute('aria-label')) next.setAttribute('aria-label', 'Next step');
+      if (exit && !exit.getAttribute('aria-label')) exit.setAttribute('aria-label', 'Exit flow');
+      if (flowbarEl.querySelector(':scope > .zl-flow-ctrls')) return;
+      const btns = [...flowbarEl.querySelectorAll(':scope > button')];
+      if (!btns.length) return;
+      const row = document.createElement('div');
+      row.className = 'zl-flow-ctrls';
+      for (const b of btns) row.appendChild(b);
+      flowbarEl.appendChild(row);
+    };
+    new MutationObserver(enhanceFlowbar).observe(flowbarEl, { childList: true });
+    enhanceFlowbar();
+  }
+
+  // Keep mobile #ask-input placeholder concise so it never truncates mid-word
+  function syncAskPlaceholder() {
+    const askInput = document.getElementById('ask-input');
+    if (!askInput) return;
+    if (mobileMq.matches) {
+      askInput.placeholder = askInput.disabled ? 'Ask unavailable' : 'Ask codebase…';
+    } else {
+      askInput.placeholder = askInput.disabled ? 'Asking is unavailable' : `Ask anything about ${projectName}…`;
+    }
+  }
+  mobileMq.addEventListener('change', syncAskPlaceholder);
+
   // Ensure Full Map icon-only controls and inputs have accessible names
   function syncMapA11y() {
     const labels = [
@@ -1868,6 +2121,7 @@ html.zl-side-collapsed .zl-map-arrow {
       const el = document.querySelector(sel);
       if (el && !el.getAttribute('aria-label')) el.setAttribute('aria-label', label);
     }
+    syncAskPlaceholder();
   }
   syncMapA11y();
 
@@ -1876,6 +2130,7 @@ html.zl-side-collapsed .zl-map-arrow {
   const engineMenu = document.createElement('div');
   engineMenu.id = 'zl-engine-menu';
   engineMenu.setAttribute('role', 'menu');
+  engineMenu.setAttribute('aria-label', 'AI provider');
   engineMenu.hidden = true;
   document.body.appendChild(engineMenu);
   let engineMenuAnchor = null;
@@ -1889,7 +2144,7 @@ html.zl-side-collapsed .zl-map-arrow {
     engineMenu.hidden = true;
     if (engineMenuAnchor) {
       engineMenuAnchor.setAttribute('aria-expanded', 'false');
-      if (restoreFocus) {
+      if (restoreFocus && engineMenuAnchor.isConnected) {
         try { engineMenuAnchor.focus(); } catch { /* ignore */ }
       }
       engineMenuAnchor = null;
@@ -1926,18 +2181,20 @@ html.zl-side-collapsed .zl-map-arrow {
       const askWarn = document.getElementById('ask-warn');
       if (askWarn) askWarn.hidden = ok;
     }
+    syncAskPlaceholder();
   }
 
   async function chooseEngine(id) {
-    closeEngineMenu(false);
+    closeEngineMenu(true);
     if (!SERVER?.token) return;
     try {
-      const res = await fetch('/api/engine', {
+      const resp = await fetch('/api/engine', {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token },
         body: JSON.stringify({ engine: id }),
-      }).then((r) => r.json());
-      if (res && res.ok) {
+      });
+      const { ok, status, data: res } = await parseJsonResponse(resp);
+      if (ok && res && res.ok) {
         const changed = res.engine !== SERVER.engine;
         SERVER.engine = res.engine;
         SERVER.want = res.want;
@@ -1956,7 +2213,7 @@ html.zl-side-collapsed .zl-map-arrow {
         }
         syncEngineBadges();
       } else {
-        SC.toast?.(res?.error || 'The provider could not be switched.');
+        SC.toast?.(res?.error || (!ok ? `The provider could not be switched (HTTP ${status}).` : 'The provider could not be switched.'));
       }
     } catch {
       SC.toast?.('The provider could not be switched.');
@@ -1966,7 +2223,7 @@ html.zl-side-collapsed .zl-map-arrow {
   function openEngineMenu(anchor) {
     if (!SERVER?.token) return;
     if (!engineMenu.hidden && engineMenuAnchor === anchor) {
-      closeEngineMenu(false);
+      closeEngineMenu(true);
       return;
     }
     closeEngineMenu(false);
@@ -1992,7 +2249,38 @@ html.zl-side-collapsed .zl-map-arrow {
     const top = rect.top > mh + 12 ? rect.top - mh - 6 : rect.bottom + 6;
     engineMenu.style.top = Math.max(8, top) + 'px';
     engineMenu.style.left = Math.min(window.innerWidth - 210, Math.max(8, rect.left)) + 'px';
+    const enabledOpts = [...engineMenu.querySelectorAll('[role="menuitem"]:not(:disabled)')];
+    const focusTarget = enabledOpts.find((b) => b.classList.contains('active')) || enabledOpts[0];
+    if (focusTarget) {
+      try { focusTarget.focus(); } catch { /* ignore */ }
+    }
   }
+
+  engineMenu.addEventListener('keydown', (ev) => {
+    if (engineMenu.hidden) return;
+    const opts = [...engineMenu.querySelectorAll('[role="menuitem"]:not(:disabled)')];
+    if (!opts.length) return;
+    const cur = opts.indexOf(document.activeElement);
+    if (ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      opts[(cur + 1) % opts.length].focus();
+    } else if (ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      opts[(cur - 1 + opts.length) % opts.length].focus();
+    } else if (ev.key === 'Home') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      opts[0].focus();
+    } else if (ev.key === 'End') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      opts[opts.length - 1].focus();
+    } else if (ev.key === 'Tab') {
+      closeEngineMenu(false);
+    }
+  });
 
   document.addEventListener('click', (ev) => {
     if (!engineMenu.hidden && !engineMenu.contains(ev.target)) closeEngineMenu(false);
@@ -2005,7 +2293,7 @@ html.zl-side-collapsed .zl-map-arrow {
       openEngineMenu(mapAskEngine);
     });
     mapAskEngine.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter' || ev.key === ' ') {
+      if (ev.key === 'Enter' || ev.key === ' ' || ev.key === 'ArrowDown') {
         ev.preventDefault();
         ev.stopPropagation();
         openEngineMenu(mapAskEngine);
@@ -2013,6 +2301,7 @@ html.zl-side-collapsed .zl-map-arrow {
     });
     new MutationObserver(() => {
       if (!mapAskEngine.textContent.includes('▾')) syncEngineBadges();
+      else syncAskPlaceholder();
     }).observe(mapAskEngine, { childList: true });
     syncEngineBadges();
   }
@@ -2027,7 +2316,6 @@ html.zl-side-collapsed .zl-map-arrow {
   if (collapsed) document.documentElement.classList.add('zl-side-collapsed');
 
   const logoSrc = document.querySelector('.brand .mark')?.getAttribute('src') || '';
-  const projectName = G.project?.name || 'Codebase';
 
   const sidebar = document.createElement('aside');
   sidebar.id = 'zl-sidebar';
@@ -2296,8 +2584,10 @@ html.zl-side-collapsed .zl-map-arrow {
   // Helper: open target in the full map (reveal leaf nodes in their parent
   // container so datasets and childless members never open an empty canvas)
   function openInMap(id) {
-    setView('map');
-    if (!id || !SC.exists(id)) return;
+    const valid = !!(id && SC.exists(id));
+    setView('map', valid ? { skipPush: true, skipFit: true } : {});
+    try { SC.stopFlow?.(); } catch { /* ignore */ }
+    if (!valid) return;
     const kids = SC.children ? SC.children(id) : [];
     if (kids && kids.length > 0) SC.go(id);
     else if (SC.reveal) SC.reveal(id);
@@ -2317,7 +2607,8 @@ html.zl-side-collapsed .zl-map-arrow {
     }
   }
   function playInMap(flowId) {
-    setView('map');
+    const hasFlow = !!(flowId && flowById.has(flowId));
+    setView('map', hasFlow ? { skipPush: true, skipFit: true } : {});
     if (flowId) SC.startFlow(flowId);
   }
   function showScreenBehind(s) {
@@ -2331,7 +2622,8 @@ html.zl-side-collapsed .zl-map-arrow {
     const steps = items.map((b) => ({ id: b.id, note: b.note }));
     const prog = items.find((b) => b.kind === 'screen');
     const edges = prog ? items.filter((b) => b.kind === 'part').map((b) => ({ a: b.id, b: prog.id, k: 'call', w: 1 })) : [];
-    setView('map');
+    setView('map', { skipFit: true });
+    try { SC.stopFlow?.(); } catch { /* ignore */ }
     SC.showBoard({
       kind: 'Transaction flow',
       icon: 'tx',
@@ -2343,8 +2635,26 @@ html.zl-side-collapsed .zl-map-arrow {
     });
   }
 
+  // ---------- Home Ask SSE lifecycle (module-scoped so view switches abort cleanly) ----------
+  let homeAskCtl = null;
+  let homeAskSeq = 0;
+  function cancelHomeAsk() {
+    homeAskSeq++;
+    if (!homeAskCtl) return;
+    const ctl = homeAskCtl;
+    homeAskCtl = null;
+    try { ctl.abort(); } catch { /* ignore */ }
+    if (SERVER?.token) {
+      fetch('/api/cancel', {
+        method: 'POST',
+        headers: { 'x-floorplan-token': SERVER.token },
+      }).catch(() => {});
+    }
+  }
+
   // ---------- View: Home / Starting Page ----------
   function renderHome() {
+    cancelHomeAsk();
     // Pick busiest dataset (weighted by data links, fallback to reader+writer count)
     const dsWeights = new Map();
     for (const l of links) {
@@ -2426,13 +2736,13 @@ html.zl-side-collapsed .zl-map-arrow {
               <input id="zl-home-ask-input" type="text" placeholder="Search ${h(projectName)} domains, programs, datasets, screens, jobs..." aria-label="Search ${hk(projectName)} codebase" spellcheck="false">
               <button type="submit" aria-label="Open first search match">${ICONS.arrow_forward}</button>
             </form>
-            <div class="zl-home-results" id="zl-home-results" hidden></div>
+            <div class="zl-home-results" id="zl-home-results" aria-live="polite" hidden></div>
             <div class="zl-pills-row">
               ${offlineQuickPicks.map((p, i) => `<button type="button" class="zl-sug-pill zl-offline-pick" data-opick="${i}">${h(p.label)}</button>`).join('')}
             </div>
           `}
           <div class="zl-home-note" id="zl-home-note">${homeNoteHtml}</div>
-          <div class="zl-home-answer" id="zl-home-answer" hidden></div>
+          <div class="zl-home-answer" id="zl-home-answer" aria-live="polite" hidden></div>
         </div>
       </div>
     `;
@@ -2457,9 +2767,9 @@ html.zl-side-collapsed .zl-map-arrow {
           return;
         }
         const pool = getCmdIndex();
-        const rank = (x) => { const l = x.label.toLowerCase(); return l === q ? 0 : l.startsWith(q) ? 1 : l.includes(q) ? 2 : 3; };
+        const rank = (x) => { const l = String(x.label || '').toLowerCase(); return l === q ? 0 : l.startsWith(q) ? 1 : l.includes(q) ? 2 : 3; };
         localMatches = pool
-          .filter((x) => x.label.toLowerCase().includes(q) || x.sub.toLowerCase().includes(q) || x.kind.toLowerCase().includes(q))
+          .filter((x) => String(x.label || '').toLowerCase().includes(q) || String(x.sub || '').toLowerCase().includes(q) || String(x.kind || '').toLowerCase().includes(q))
           .map((x, i) => [rank(x), i, x])
           .sort((a, b) => a[0] - b[0] || a[1] - b[1])
           .map((e) => e[2])
@@ -2467,7 +2777,7 @@ html.zl-side-collapsed .zl-map-arrow {
         resBox.hidden = false;
         resBox.innerHTML = localMatches.map((m, i) => `
           <button type="button" class="zl-cmd-item" data-lidx="${i}">
-            <span class="zl-trunc"><strong class="zl-mono">${h(m.label)}</strong> <span style="color:var(--frappe-subtext0);margin-left:6px;">${h(m.sub)}</span></span>
+            <span class="zl-trunc"><strong class="zl-mono">${h(m.label)}</strong> <span class="zl-cmd-sub">${h(m.sub)}</span></span>
             <span class="zl-badge muted">${h(m.kind)}</span>
           </button>
         `).join('') || '<div class="zl-empty" style="padding:18px;">No matching domains, programs, datasets, or jobs.</div>';
@@ -2494,7 +2804,6 @@ html.zl-side-collapsed .zl-map-arrow {
       });
       return;
     }
-    let homeAskCtl = null;
     // A session resumes only with the provider that issued it.
     let homeSession = undefined;
     let homeSessionEngine = null;
@@ -2504,9 +2813,17 @@ html.zl-side-collapsed .zl-map-arrow {
         ev.stopPropagation();
         openEngineMenu(homeEng);
       });
+      homeEng.addEventListener('keydown', (ev) => {
+        if (ev.key === 'ArrowDown') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          openEngineMenu(homeEng);
+        }
+      });
       syncEngineBadges();
     }
     const renderHomeAnswer = (ans) => {
+      if (!answerBox.isConnected) return;
       const bodyHtml = SC.md ? SC.md(ans.answer || '') : `<p>${h(ans.answer || '')}</p>`;
       const ansItems = (ans.items || []).filter((it) => it && it.id);
       const followups = (ans.followups || []).filter(Boolean);
@@ -2526,7 +2843,8 @@ html.zl-side-collapsed .zl-map-arrow {
         ${followups.length ? `<div class="zl-home-chips">${followups.map((f) => `<button type="button" class="zl-sug-pill zl-ans-follow">${h(f)}</button>`).join('')}</div>` : ''}
       `;
       document.getElementById('zl-home-board')?.addEventListener('click', () => {
-        setView('map');
+        setView('map', { skipFit: true });
+        try { SC.stopFlow?.(); } catch { /* ignore */ }
         SC.showBoard?.({ kind: 'Answer', icon: 'ask', title: ans.title || 'Answer', question: ans.question || '', answer: ans.answer || '', items: ans.items || [], steps: ans.steps || [], followups: ans.followups || [] });
       });
       answerBox.querySelectorAll('.zl-ans-item').forEach((b) => {
@@ -2550,8 +2868,11 @@ html.zl-side-collapsed .zl-map-arrow {
         note.textContent = 'No AI CLI is currently available. Switch provider or install the CLI to ask live questions.';
         return;
       }
-      if (homeAskCtl) homeAskCtl.abort();
-      homeAskCtl = new AbortController();
+      cancelHomeAsk();
+      const ctl = new AbortController();
+      homeAskCtl = ctl;
+      const reqEpoch = ++homeAskSeq;
+      const isCurrent = () => reqEpoch === homeAskSeq && answerBox.isConnected;
       const askEngine = SERVER.engine;
       const session = homeSessionEngine === askEngine ? homeSession : undefined;
       answerBox.hidden = false;
@@ -2563,13 +2884,13 @@ html.zl-side-collapsed .zl-map-arrow {
         <div class="zl-home-answer-body"><p class="zl-mono" style="font-size:12px;color:var(--frappe-subtext0)">${h(q)}</p></div>
       `;
       document.getElementById('zl-home-stop')?.addEventListener('click', () => {
-        if (homeAskCtl) homeAskCtl.abort();
-        answerBox.hidden = true;
+        cancelHomeAsk();
+        if (answerBox.isConnected) answerBox.hidden = true;
       });
       try {
         const res = await fetch('/api/ask', {
           method: 'POST',
-          signal: homeAskCtl.signal,
+          signal: ctl.signal,
           headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token },
           body: JSON.stringify({ question: q, mode: 'ask', session, audience: window.ZL_MODE ? window.ZL_MODE() : undefined }),
         });
@@ -2581,15 +2902,25 @@ html.zl-side-collapsed .zl-map-arrow {
         for (;;) {
           const { value, done } = await reader.read();
           if (done) break;
+          if (!isCurrent()) {
+            try { await reader.cancel(); } catch { /* ignore */ }
+            return;
+          }
           buf += dec.decode(value, { stream: true });
           let idx;
           while ((idx = buf.indexOf('\n\n')) >= 0) {
             const block = buf.slice(0, idx);
             buf = buf.slice(idx + 2);
-            const ev = /^event: (.*)$/m.exec(block)?.[1];
-            const data = JSON.parse(/^data: (.*)$/m.exec(block)?.[1] || 'null');
+            const ev = /^event: (.*)$/m.exec(block)?.[1]?.trim();
+            const rawData = /^data: (.*)$/m.exec(block)?.[1];
+            if (!ev && rawData == null) continue;
+            let data = null;
+            if (rawData != null) {
+              try { data = JSON.parse(rawData); } catch { continue; }
+            }
             if (ev === 'progress') {
-              const pEl = document.getElementById('zl-home-prog');
+              if (!isCurrent()) return;
+              const pEl = answerBox.querySelector('#zl-home-prog');
               if (pEl && data?.text) pEl.textContent = data.text;
             } else if (ev === 'answer') {
               ans = data;
@@ -2602,9 +2933,13 @@ html.zl-side-collapsed .zl-map-arrow {
             }
           }
         }
+        if (homeAskCtl === ctl) homeAskCtl = null;
+        if (!isCurrent()) return;
         if (ans) renderHomeAnswer({ ...ans, question: q });
+        else throw new Error('The answer stream closed before returning a response.');
       } catch (err) {
-        if (err && err.name === 'AbortError') return;
+        if (homeAskCtl === ctl) homeAskCtl = null;
+        if ((err && err.name === 'AbortError') || !isCurrent()) return;
         answerBox.innerHTML = `<div class="zl-home-answer-hdr"><h2>Unable to answer</h2></div><div class="zl-home-answer-body"><p style="color:var(--frappe-red)">${h(err?.message || 'Request failed')}</p></div>`;
       }
     };
@@ -2733,7 +3068,7 @@ html.zl-side-collapsed .zl-map-arrow {
   // ---------- View: Programs & Program Detail ----------
   const progState = { activeLang: 'ALL', query: '', page: 1, sortKey: null, sortDir: 'asc' };
 
-  function renderProgramDetail(prog, returnFn) {
+  function renderProgramDetail(prog, returnFn, backLabel = 'Back to Programs') {
     const code = codeMap[prog.path] || {};
     const calls = code.calls || [];
     const copies = code.copies || [];
@@ -2744,11 +3079,54 @@ html.zl-side-collapsed .zl-map-arrow {
     const fileByPath = new Map(files.map((f) => [f.p, f]));
     const inCrud = (G.crud?.members || []).some((m) => m.ref === 'f:' + prog.path || m.name === prog.name);
     const fmtLines = (arr) => (Array.isArray(arr) && arr.length ? `${arr.length === 1 ? 'Line' : 'Lines'} ${arr.join(', ')}` : '');
+    const humanizeIdent = (s) => s
+      .replace(/\b(?:WS|WK|LS|FD|IO|EIB|SQL|DFH|CICS)-([A-Z0-9-]+)\b/g, '$1')
+      .replace(/\b([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)\b/g, (m) => m.split('-').map((w) => w.charAt(0) + w.slice(1).toLowerCase()).join(' '));
+    const formatRule = (r) => {
+      if (Array.isArray(r)) {
+        let text = String(r[0] || '');
+        const kind = String(r[1] || '').toLowerCase();
+        const line = r[2];
+        const origin = r[3];
+        const para = r[4] ? String(r[4]) : '';
+        const member = r[5] ? String(r[5]) : '';
+        if (origin === 'code') {
+          text = humanizeIdent(text.replace(/^(?:Checks|Calculates)\s+/i, ''));
+        }
+        const isCalc = kind === 'calculation';
+        const locParts = [];
+        if (member) locParts.push(member);
+        if (para) locParts.push(para);
+        if (line != null && line !== '') locParts.push('L' + line);
+        return {
+          badge: isCalc ? 'CALC' : 'CHECK',
+          badgeCls: isCalc ? 'green' : 'blue',
+          text: text || '—',
+          loc: locParts.join(' · '),
+        };
+      }
+      if (typeof r === 'string') {
+        return { badge: 'RULE', badgeCls: 'muted', text: r, loc: '' };
+      }
+      if (r && typeof r === 'object') {
+        const kind = String(r.kind || '').toLowerCase();
+        const isCalc = kind === 'calculation' || kind === 'calc';
+        const badge = kind ? (isCalc ? 'CALC' : 'CHECK') : 'RULE';
+        const badgeCls = kind ? (isCalc ? 'green' : 'blue') : 'muted';
+        const text = String(r.summary || r.rule || r.text || '');
+        const locParts = [];
+        if (r.member) locParts.push(String(r.member));
+        if (r.paragraph) locParts.push(String(r.paragraph));
+        if (r.line != null && r.line !== '') locParts.push('L' + r.line);
+        return { badge, badgeCls, text: text || JSON.stringify(r), loc: locParts.join(' · ') };
+      }
+      return { badge: 'RULE', badgeCls: 'muted', text: String(r ?? ''), loc: '' };
+    };
 
     main.innerHTML = `
       <div class="zl-page">
         <div class="zl-detail-actions">
-          <button type="button" class="zl-back-btn" id="zl-prog-back">← Back to Programs</button>
+          <button type="button" class="zl-back-btn" id="zl-prog-back">← ${h(backLabel)}</button>
           <div class="zl-detail-actions-right">
             <button type="button" class="zl-back-btn" id="zl-prog-impact">Impact →</button>
             ${inCrud ? '<button type="button" class="zl-back-btn" id="zl-prog-crud">CRUD →</button>' : ''}
@@ -2760,7 +3138,7 @@ html.zl-side-collapsed .zl-map-arrow {
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px;">
               <h1 class="zl-mono">${h(prog.name)}</h1>
               <span class="zl-badge ${prog.lang === 'COBOL' ? '' : 'blue'}">${h(formatLangLabel(prog.lang))}</span>
-              ${hot?.cc ? `<span class="zl-badge peach">CC ${hot.cc}</span>` : ''}
+              ${hot?.cc ? `<span class="zl-badge peach">CC ${h(hot.cc)}</span>` : ''}
             </div>
             <p>${h(prog.desc)}</p>
             <p class="zl-mono" style="font-size:12px;color:var(--frappe-subtext0);margin-top:4px;">${h(prog.path)} · ${prog.loc.toLocaleString()} LOC</p>
@@ -2837,11 +3215,16 @@ html.zl-side-collapsed .zl-map-arrow {
           <div class="zl-detail-sec">
             <h2>Extracted Business Rules (${rules.length})</h2>
             <div class="zl-table-body">
-              ${rules.slice(0, 20).map((r) => `
-                <div class="zl-row zl-row-static">
-                  <div class="zl-col-12 zl-cell-muted">${h(typeof r === 'string' ? r : (r.summary || r.rule || r.text || JSON.stringify(r)))}</div>
+              ${rules.slice(0, 20).map((r) => {
+                const it = formatRule(r);
+                return `
+                <div class="zl-row zl-row-static zl-rule-row">
+                  <div class="zl-col-2"><span class="zl-badge ${it.badgeCls}">${h(it.badge)}</span></div>
+                  <div class="${it.loc ? 'zl-col-7' : 'zl-col-10'} zl-cell-title" style="font-weight:400;line-height:1.45;overflow-wrap:anywhere;">${h(it.text)}</div>
+                  ${it.loc ? `<div class="zl-col-3 zl-right zl-mono zl-cell-muted zl-trunc" title="${hk(it.loc)}">${h(it.loc)}</div>` : ''}
                 </div>
-              `).join('')}
+              `;
+              }).join('')}
             </div>
           </div>
         ` : ''}
@@ -2858,7 +3241,7 @@ html.zl-side-collapsed .zl-map-arrow {
       const t = el.dataset.target;
       const f = fileByPath.get(t);
       if (!f) return;
-      renderProgramDetail({ path: f.p, name: f.name || f.p.split('/').pop(), lang: (f.l || f.kind || '').toUpperCase(), desc: f.d || '', loc: f.loc || 0 }, returnFn || renderPrograms);
+      renderProgramDetail({ path: f.p, name: f.name || f.p.split('/').pop(), lang: (f.l || f.kind || '').toUpperCase(), desc: f.d || '', loc: f.loc || 0 }, returnFn || renderPrograms, backLabel);
     });
   }
 
@@ -2924,7 +3307,7 @@ html.zl-side-collapsed .zl-map-arrow {
           ${searchBoxHtml('zl-prog-search', 'Search program, path, or summary...')}
         </header>
         <div class="zl-filter-bar" id="zl-prog-pills">
-          ${langs.map((l) => `<button type="button" class="zl-filter-pill ${l === 'ALL' ? 'active' : ''}" data-lang="${hk(l)}">${h(formatLangLabel(l, true))} (${counts.get(l)})</button>`).join('')}
+          ${langs.map((l) => `<button type="button" class="zl-filter-pill ${l === activeLang ? 'active' : ''}" aria-pressed="${l === activeLang ? 'true' : 'false'}" data-lang="${hk(l)}">${h(formatLangLabel(l, true))} (${counts.get(l)})</button>`).join('')}
         </div>
         <div class="zl-table-scroll">
           <div class="zl-table-hdr">
@@ -2981,7 +3364,7 @@ html.zl-side-collapsed .zl-map-arrow {
         const vsUrl = editorHref(r.path);
         const vsBtn = vsUrl
           ? `<a class="zl-icon-btn" href="${hk(vsUrl)}" data-prog-vs="${i}" title="${hk('Open ' + r.path + ' in VS Code')}" aria-label="${hk('Open ' + r.path + ' in VS Code')}">${ICONS.code}</a>`
-          : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable">${ICONS.code}</button>`;
+          : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable" aria-label="Source path unavailable">${ICONS.code}</button>`;
         const hasMap = SC.exists('f:' + r.path);
         const mapBtn = hasMap
           ? `<button type="button" class="zl-icon-btn" data-prog-map="${i}" title="View in map" aria-label="View in map">${ICONS.map}</button>`
@@ -3033,12 +3416,18 @@ html.zl-side-collapsed .zl-map-arrow {
     if (progSearchEl && query) progSearchEl.value = query;
     bindSearchBox('zl-prog-search', (val) => { query = val; page = 1; syncProgState(); draw(); });
     main.querySelectorAll('#zl-prog-pills .zl-filter-pill').forEach((b) => {
-      b.classList.toggle('active', b.dataset.lang === activeLang);
+      const isAct = b.dataset.lang === activeLang;
+      b.classList.toggle('active', isAct);
+      b.setAttribute('aria-pressed', String(isAct));
       b.addEventListener('click', () => {
         activeLang = b.dataset.lang;
         page = 1;
         syncProgState();
-        main.querySelectorAll('#zl-prog-pills .zl-filter-pill').forEach((x) => x.classList.toggle('active', x === b));
+        main.querySelectorAll('#zl-prog-pills .zl-filter-pill').forEach((x) => {
+          const on = x === b;
+          x.classList.toggle('active', on);
+          x.setAttribute('aria-pressed', String(on));
+        });
         draw();
       });
     });
@@ -3108,14 +3497,14 @@ html.zl-side-collapsed .zl-map-arrow {
               return `<span style="flex:${len} 0 0;background:${fieldColor(f)}" title="${hk(tip)}">${(len * 600 / total) > 36 ? h(f.n || 'FILLER') : ''}</span>`;
             }).join('')}
           </div>
-          <div class="zl-byte-scale"><span>Byte 1</span><span>${v?.length || recLen} bytes</span></div>
+          <div class="zl-byte-scale"><span>Byte 1</span><span>${h(v?.length || recLen)} bytes</span></div>
         ` : '';
         bodyHtml += `
           <div class="zl-detail-sec">
-            <h2>Copybook Layout (${h((l.source?.path || '').split('/').pop() || rec?.name || 'Record')}${recLen ? ` · ${recLen} bytes` : ''})</h2>
-            ${layouts.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 12px;">${layouts.map((x, i) => `<button type="button" class="zl-filter-pill ${i === layoutIdx ? 'active' : ''}" data-lidx="${i}">${h((x.source?.path || '').split('/').pop() || 'Layout ' + (i + 1))}</button>`).join('')}</div>` : ''}
-            ${records.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 12px;">${records.map((r, i) => `<button type="button" class="zl-filter-pill ${i === recIdx ? 'active' : ''}" data-ridx="${i}" title="${r.length || 0} bytes">01 ${h(r.name || 'Record ' + (i + 1))}</button>`).join('')}</div>` : ''}
-            ${rec?.views?.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 12px;">${rec.views.map((vw, i) => `<button type="button" class="zl-filter-pill ${i === viewIdx ? 'active' : ''}" data-vidx="${i}">${h(vw.redefines ? vw.name + ' REDEFINES ' + vw.redefines : 'As declared')}</button>`).join('')}</div>` : ''}
+            <h2>Copybook Layout (${h((l.source?.path || '').split('/').pop() || rec?.name || 'Record')}${recLen ? ` · ${h(recLen)} bytes` : ''})</h2>
+            ${layouts.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 12px;">${layouts.map((x, i) => `<button type="button" class="zl-filter-pill ${i === layoutIdx ? 'active' : ''}" aria-pressed="${i === layoutIdx ? 'true' : 'false'}" data-lidx="${i}">${h((x.source?.path || '').split('/').pop() || 'Layout ' + (i + 1))}</button>`).join('')}</div>` : ''}
+            ${records.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 12px;">${records.map((r, i) => `<button type="button" class="zl-filter-pill ${i === recIdx ? 'active' : ''}" aria-pressed="${i === recIdx ? 'true' : 'false'}" data-ridx="${i}" title="${hk((r.length || 0) + ' bytes')}">01 ${h(r.name || 'Record ' + (i + 1))}</button>`).join('')}</div>` : ''}
+            ${rec?.views?.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 12px;">${rec.views.map((vw, i) => `<button type="button" class="zl-filter-pill ${i === viewIdx ? 'active' : ''}" aria-pressed="${i === viewIdx ? 'true' : 'false'}" data-vidx="${i}">${h(vw.redefines ? vw.name + ' REDEFINES ' + vw.redefines : 'As declared')}</button>`).join('')}</div>` : ''}
             ${byteBar}
             <div class="zl-table-scroll zl-table-compact">
               <div class="zl-table-hdr">
@@ -3126,15 +3515,19 @@ html.zl-side-collapsed .zl-map-arrow {
                 <div class="zl-col-4">PIC / Usage</div>
               </div>
               <div class="zl-table-body">
-                ${fields.map((f) => `
+                ${fields.map((f) => {
+                  const offNum = Number(f.off ?? 0);
+                  const offTxt = Number.isFinite(offNum) ? offNum + 1 : (f.off ?? '—');
+                  return `
                   <div class="zl-row zl-row-static ${f.filler ? 'zl-filler' : ''}">
-                    <div class="zl-col-1 zl-mono zl-cell-muted">${(f.off ?? 0) + 1}</div>
-                    <div class="zl-col-1 zl-mono zl-cell-muted">${f.len ?? '—'}</div>
-                    <div class="zl-col-1 zl-mono zl-cell-muted">${f.lv ?? '—'}</div>
+                    <div class="zl-col-1 zl-mono zl-cell-muted">${h(offTxt)}</div>
+                    <div class="zl-col-1 zl-mono zl-cell-muted">${h(f.len ?? '—')}</div>
+                    <div class="zl-col-1 zl-mono zl-cell-muted">${h(f.lv ?? '—')}</div>
                     <div class="zl-col-5 zl-mono zl-cell-title zl-trunc" title="${hk(f.q || f.n || 'FILLER')}"><span class="zl-sw" style="background:${fieldColor(f)}"></span>${h(f.n || 'FILLER')}${f.sub ? h(`(${f.sub.join(',')})`) : ''}</div>
                     <div class="zl-col-4 zl-mono zl-cell-muted zl-trunc">${h([f.pic ? 'PIC ' + f.pic : '', f.use || '', f.cat || ''].filter(Boolean).join(' · '))}</div>
                   </div>
-                `).join('')}
+                `;
+                }).join('')}
               </div>
             </div>
             ${l.source?.text ? `<div class="zl-detail-sec"><div class="zl-code-hdr"><h2>Copybook Source (${h(l.source.path || '')})</h2><button type="button" class="zl-copy-btn" data-copy-code>Copy</button></div><pre class="zl-code-block">${h(l.source.text)}</pre></div>` : ''}
@@ -3156,7 +3549,7 @@ html.zl-side-collapsed .zl-map-arrow {
               <div class="zl-table-body">
                 ${cols.map((c) => `
                   <div class="zl-row zl-row-static">
-                    <div class="zl-col-1 zl-mono zl-cell-muted">${c.pos}</div>
+                    <div class="zl-col-1 zl-mono zl-cell-muted">${h(c.pos ?? '—')}</div>
                     <div class="zl-col-4 zl-mono zl-cell-title">${h(c.n)}</div>
                     <div class="zl-col-3 zl-mono zl-cell-muted">${h(c.type)}</div>
                     <div class="zl-col-2 zl-mono zl-cell-muted">${c.nullable ? 'YES' : 'NOT NULL'}</div>
@@ -3173,7 +3566,7 @@ html.zl-side-collapsed .zl-map-arrow {
         const psbs = schema.psbs || [];
         bodyHtml += `
           <div class="zl-detail-sec">
-            <h2>IMS Segment Fields (${h(schema.database || '')}${schema.parent ? ` · parent ${h(schema.parent)}` : ''} · ${schema.bytes || 0} bytes)</h2>
+            <h2>IMS Segment Fields (${h(schema.database || '')}${schema.parent ? ` · parent ${h(schema.parent)}` : ''} · ${h(schema.bytes || 0)} bytes)</h2>
             <div class="zl-table-scroll zl-table-compact">
               <div class="zl-table-hdr">
                 <div class="zl-col-2">Offset</div>
@@ -3183,15 +3576,19 @@ html.zl-side-collapsed .zl-map-arrow {
                 <div class="zl-col-2 zl-right">Key</div>
               </div>
               <div class="zl-table-body">
-                ${fields.map((f) => `
+                ${fields.map((f) => {
+                  const offNum = Number(f.off ?? 0);
+                  const offTxt = Number.isFinite(offNum) ? offNum + 1 : (f.off ?? '—');
+                  return `
                   <div class="zl-row zl-row-static">
-                    <div class="zl-col-2 zl-mono zl-cell-muted">${(f.off ?? 0) + 1}</div>
-                    <div class="zl-col-2 zl-mono zl-cell-muted">${f.len ?? '—'}</div>
+                    <div class="zl-col-2 zl-mono zl-cell-muted">${h(offTxt)}</div>
+                    <div class="zl-col-2 zl-mono zl-cell-muted">${h(f.len ?? '—')}</div>
                     <div class="zl-col-4 zl-mono zl-cell-title">${h(f.n)}</div>
                     <div class="zl-col-2 zl-mono zl-cell-muted">${h(f.type || '')}</div>
                     <div class="zl-col-2 zl-right">${f.key ? `<span class="zl-badge green">${f.unique ? 'SEQ U' : 'KEY'}</span>` : '<span class="zl-cell-muted">—</span>'}</div>
                   </div>
-                `).join('') || '<div class="zl-empty">No segment fields defined.</div>'}
+                `;
+                }).join('') || '<div class="zl-empty">No segment fields defined.</div>'}
               </div>
             </div>
           </div>
@@ -3318,7 +3715,7 @@ html.zl-side-collapsed .zl-map-arrow {
         if (ref && SC.exists(ref)) openInMap(ref);
         else {
           const f = fileByPath.get(el.dataset.path);
-          if (f) renderProgramDetail({ path: f.p, name: f.name || f.p.split('/').pop(), lang: (f.l || f.kind || '').toUpperCase(), desc: f.d || '', loc: f.loc || 0 }, () => renderResourceDetail(item));
+          if (f) renderProgramDetail({ path: f.p, name: f.name || f.p.split('/').pop(), lang: (f.l || f.kind || '').toUpperCase(), desc: f.d || '', loc: f.loc || 0 }, () => renderResourceDetail(item), 'Back to Resource');
         }
       });
     }
@@ -3422,14 +3819,14 @@ html.zl-side-collapsed .zl-map-arrow {
             <h1>Resources</h1>
             <p>IMS, DB2, VSAM datasets, and shared data</p>
           </div>
-          ${searchBoxHtml('zl-res-search', 'Search resource or layout...', resourcesState.query)}
+          ${searchBoxHtml('zl-res-search', 'Search resource, type, or layout...', resourcesState.query)}
         </header>
         <div class="zl-filter-bar" id="zl-res-pills">
-          <button type="button" class="zl-filter-pill ${resourcesState.activeType === 'all' ? 'active' : ''}" data-type="all">All (${counts.all})</button>
-          <button type="button" class="zl-filter-pill ${resourcesState.activeType === 'VSAM' ? 'active' : ''}" data-type="VSAM">Datasets / VSAM (${counts.VSAM})</button>
-          <button type="button" class="zl-filter-pill ${resourcesState.activeType === 'DB2' ? 'active' : ''}" data-type="DB2">DB2 Tables (${counts.DB2})</button>
-          <button type="button" class="zl-filter-pill ${resourcesState.activeType === 'IMS' ? 'active' : ''}" data-type="IMS">IMS Databases (${counts.IMS})</button>
-          <button type="button" class="zl-filter-pill ${resourcesState.activeType === 'CICS' ? 'active' : ''}" data-type="CICS">CICS Files (${counts.CICS})</button>
+          <button type="button" class="zl-filter-pill ${resourcesState.activeType === 'all' ? 'active' : ''}" aria-pressed="${resourcesState.activeType === 'all' ? 'true' : 'false'}" data-type="all">All (${counts.all})</button>
+          <button type="button" class="zl-filter-pill ${resourcesState.activeType === 'VSAM' ? 'active' : ''}" aria-pressed="${resourcesState.activeType === 'VSAM' ? 'true' : 'false'}" data-type="VSAM">Datasets / VSAM (${counts.VSAM})</button>
+          <button type="button" class="zl-filter-pill ${resourcesState.activeType === 'DB2' ? 'active' : ''}" aria-pressed="${resourcesState.activeType === 'DB2' ? 'true' : 'false'}" data-type="DB2">DB2 Tables (${counts.DB2})</button>
+          <button type="button" class="zl-filter-pill ${resourcesState.activeType === 'IMS' ? 'active' : ''}" aria-pressed="${resourcesState.activeType === 'IMS' ? 'true' : 'false'}" data-type="IMS">IMS Databases (${counts.IMS})</button>
+          <button type="button" class="zl-filter-pill ${resourcesState.activeType === 'CICS' ? 'active' : ''}" aria-pressed="${resourcesState.activeType === 'CICS' ? 'true' : 'false'}" data-type="CICS">CICS Files (${counts.CICS})</button>
         </div>
         <div class="zl-table-scroll zl-res-table">
           <div class="zl-table-hdr">
@@ -3463,7 +3860,7 @@ html.zl-side-collapsed .zl-map-arrow {
     function draw() {
       const q = resourcesState.query.trim().toLowerCase();
       let list = items.filter((r) => (resourcesState.activeType === 'all' || r.type === resourcesState.activeType)
-        && (!q || r.name.toLowerCase().includes(q) || r.layout.toLowerCase().includes(q)));
+        && (!q || String(r.name || '').toLowerCase().includes(q) || String(r.layout || '').toLowerCase().includes(q) || String(r.badge || '').toLowerCase().includes(q)));
       if (resourcesState.sortKey) {
         const k = resourcesState.sortKey;
         list = list.slice().sort((a, b) => {
@@ -3532,7 +3929,11 @@ html.zl-side-collapsed .zl-map-arrow {
       b.addEventListener('click', () => {
         resourcesState.activeType = b.dataset.type;
         resourcesState.page = 1;
-        main.querySelectorAll('#zl-res-pills .zl-filter-pill').forEach((x) => x.classList.toggle('active', x === b));
+        main.querySelectorAll('#zl-res-pills .zl-filter-pill').forEach((x) => {
+          const on = x === b;
+          x.classList.toggle('active', on);
+          x.setAttribute('aria-pressed', String(on));
+        });
         draw();
       });
     });
@@ -3588,15 +3989,15 @@ html.zl-side-collapsed .zl-map-arrow {
 
             ${l && rec ? `
               <section class="zl-detail-sec" style="margin-top:18px;">
-                <h2>Layout: ${h(rec.name)} (${rec.length || v?.length || 0} bytes)</h2>
-                ${layouts.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 10px;">${layouts.map((x, i) => `<button type="button" class="zl-filter-pill ${i === layIdx ? 'active' : ''}" data-lidx="${i}">${h((x.source?.path || '').split('/').pop() || 'Layout ' + (i + 1))}</button>`).join('')}</div>` : ''}
-                ${records.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 10px;">${records.map((rc, i) => `<button type="button" class="zl-filter-pill ${i === recIdx ? 'active' : ''}" data-ridx="${i}">${h(rc.name || 'Record ' + (i + 1))}</button>`).join('')}</div>` : ''}
-                ${views.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 10px;">${views.map((vw, i) => `<button type="button" class="zl-filter-pill ${i === viewIdx ? 'active' : ''}" data-vidx="${i}">${h(vw.redefines ? vw.name + ' REDEFINES ' + vw.redefines : 'As declared')}</button>`).join('')}</div>` : ''}
+                <h2>Layout: ${h(rec.name)} (${h(rec.length || v?.length || 0)} bytes)</h2>
+                ${layouts.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 10px;">${layouts.map((x, i) => `<button type="button" class="zl-filter-pill ${i === layIdx ? 'active' : ''}" aria-pressed="${i === layIdx ? 'true' : 'false'}" data-lidx="${i}">${h((x.source?.path || '').split('/').pop() || 'Layout ' + (i + 1))}</button>`).join('')}</div>` : ''}
+                ${records.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 10px;">${records.map((rc, i) => `<button type="button" class="zl-filter-pill ${i === recIdx ? 'active' : ''}" aria-pressed="${i === recIdx ? 'true' : 'false'}" data-ridx="${i}">${h(rc.name || 'Record ' + (i + 1))}</button>`).join('')}</div>` : ''}
+                ${views.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 10px;">${views.map((vw, i) => `<button type="button" class="zl-filter-pill ${i === viewIdx ? 'active' : ''}" aria-pressed="${i === viewIdx ? 'true' : 'false'}" data-vidx="${i}">${h(vw.redefines ? vw.name + ' REDEFINES ' + vw.redefines : 'As declared')}</button>`).join('')}</div>` : ''}
 
                 <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin:12px 0 16px;padding:14px 16px;border-radius:8px;background:var(--frappe-mantle);border:1px solid var(--hair);">
                   <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--frappe-subtext1);">
                     Rows
-                    <input id="zl-resd-rows" type="number" min="1" max="10000" value="${rows}" style="width:90px;padding:6px 8px;border-radius:6px;border:1px solid var(--hair-2);background:var(--frappe-base);color:var(--frappe-text);font-family:var(--mono);font-size:12px;">
+                    <input id="zl-resd-rows" type="number" min="1" max="10000" value="${hk(rows)}" style="width:90px;padding:6px 8px;border-radius:6px;border:1px solid var(--hair-2);background:var(--frappe-base);color:var(--frappe-text);font-family:var(--mono);font-size:12px;">
                   </label>
                   <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--frappe-subtext1);">
                     Seed
@@ -3617,10 +4018,10 @@ html.zl-side-collapsed .zl-map-arrow {
                   ${out && !out.error ? `<button type="button" class="zl-back-btn" id="zl-resd-dl">Download</button>` : ''}
                 </div>
 
-                ${!canGenerate ? `<p style="font-size:12.5px;color:var(--frappe-subtext0);">Live generation requires <code>lu floorplan serve</code>. CLI equivalent: <code>lu testdata --rows ${rows}</code></p>` : ''}
+                ${!canGenerate ? `<p style="font-size:12.5px;color:var(--frappe-subtext0);">Live generation requires <code>lu floorplan serve</code>. CLI equivalent: <code>lu testdata --rows ${h(rows)}</code></p>` : ''}
                 ${out?.error ? `<p style="font-size:13px;color:var(--frappe-red);">${h(out.error)}</p>` : ''}
                 ${out && out.text != null ? `<pre class="zl-code-block">${h(out.text)}</pre>` : ''}
-                ${out && out.base64 ? `<p style="font-size:13px;color:var(--frappe-green);">Generated ${out.rows || rows} EBCDIC records (${out.bytes || '?'} bytes). Click <strong>Download</strong> to save <code>.bin</code>.</p>` : ''}
+                ${out && out.base64 ? `<p style="font-size:13px;color:var(--frappe-green);">Generated ${h(out.rows ?? rows)} EBCDIC records (${h(out.bytes ?? '?')} bytes). Click <strong>Download</strong> to save <code>.bin</code>.</p>` : ''}
               </section>
             ` : ''}
           </div>
@@ -3644,6 +4045,16 @@ html.zl-side-collapsed .zl-map-arrow {
 
         document.getElementById('zl-resd-gen')?.addEventListener('click', async () => {
           syncInputs();
+          let parsedSeed = null;
+          if (seed !== '') {
+            const n = Number(seed);
+            if (!Number.isFinite(n) || !Number.isInteger(n)) {
+              out = { error: 'Seed must be a whole number (or leave blank for auto).' };
+              paint();
+              return;
+            }
+            parsedSeed = n;
+          }
           const ascii = fmt === 'records-ascii';
           const body = {
             dataset: d.name,
@@ -3652,7 +4063,7 @@ html.zl-side-collapsed .zl-map-arrow {
             record: rec.name,
             view: v?.redefines ? v.name : null,
             rows,
-            seed: seed === '' ? null : parseInt(seed, 10),
+            seed: parsedSeed,
             format: ascii ? 'records' : fmt,
             charset: ascii ? 'ascii' : 'ebcdic',
           };
@@ -3661,12 +4072,15 @@ html.zl-side-collapsed .zl-map-arrow {
           busy = true; out = null; paint();
           let nextOut;
           try {
-            const res = await fetch('/api/mockdata', {
+            const resp = await fetch('/api/mockdata', {
               method: 'POST',
               headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token },
               body: JSON.stringify(body),
-            }).then((x) => x.json());
-            nextOut = res && (res.text != null || res.base64) ? res : { error: (res && res.error) || 'Generating failed.' };
+            });
+            const { ok, status, data: res } = await parseJsonResponse(resp);
+            nextOut = ok && res && (res.text != null || res.base64)
+              ? res
+              : { error: (res && res.error) || (!ok ? `Generating failed (HTTP ${status}).` : 'Generating failed.') };
           } catch {
             nextOut = { error: 'Could not reach the map server.' };
           }
@@ -3680,7 +4094,8 @@ html.zl-side-collapsed .zl-map-arrow {
 
         document.getElementById('zl-resd-dl')?.addEventListener('click', () => {
           if (!out) return;
-          const base = `${d.name}.${rec.name || 'records'}`;
+          const rawBase = `${d.name || 'dataset'}.${rec.name || 'records'}`;
+          const base = rawBase.replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '') || 'records';
           let blob, name;
           if (out.base64) {
             const raw = atob(out.base64), bytes = new Uint8Array(raw.length);
@@ -3780,17 +4195,17 @@ html.zl-side-collapsed .zl-map-arrow {
           ${searchBoxHtml('zl-tx-search', 'Search transaction, program, or tag...')}
         </header>
         <div class="zl-filter-bar" id="zl-tx-pills">
-          <button type="button" class="zl-filter-pill active" data-kind="all">All (${items.length})</button>
-          <button type="button" class="zl-filter-pill" data-kind="cics">CICS Transactions (${items.filter((x) => x.kind === 'cics').length})</button>
-          <button type="button" class="zl-filter-pill" data-kind="ims">IMS Entry (${items.filter((x) => x.kind === 'ims').length})</button>
+          <button type="button" class="zl-filter-pill active" aria-pressed="true" data-kind="all">All (${items.length})</button>
+          <button type="button" class="zl-filter-pill" aria-pressed="false" data-kind="cics">CICS Transactions (${items.filter((x) => x.kind === 'cics').length})</button>
+          <button type="button" class="zl-filter-pill" aria-pressed="false" data-kind="ims">IMS Entry (${items.filter((x) => x.kind === 'ims').length})</button>
         </div>
-        <div class="zl-table-scroll">
+        <div class="zl-table-scroll zl-tx-table">
           <div class="zl-table-hdr">
             <button type="button" class="zl-sort-btn zl-col-2" data-sort="code" aria-sort="none"><span>Entry Name</span>${ICONS.sort}</button>
             <button type="button" class="zl-sort-btn zl-col-4" data-sort="desc" aria-sort="none"><span>Description</span>${ICONS.sort}</button>
-            <div class="zl-col-2">Tags</div>
+            <div class="zl-col-2 zl-tx-hdr-hide">Tags</div>
             <button type="button" class="zl-sort-btn zl-col-2 right" data-sort="programs" aria-sort="none"><span>Programs</span>${ICONS.sort}</button>
-            <div class="zl-col-2 zl-right">Action</div>
+            <div class="zl-col-2 zl-right zl-tx-hdr-hide">Action</div>
           </div>
           <div class="zl-table-body" id="zl-tx-body"></div>
         </div>
@@ -3834,19 +4249,19 @@ html.zl-side-collapsed .zl-map-arrow {
         const fInfo = files.find((x) => x.p === r.file);
         const inspectBtn = fInfo
           ? `<button type="button" class="zl-icon-btn" data-tx-inspect="${i}" title="${hk('Inspect ' + (r.prog || r.file))}" aria-label="${hk('Inspect ' + (r.prog || r.file))}">${ICONS.search}</button>`
-          : `<button type="button" class="zl-icon-btn" disabled title="Program details unavailable">${ICONS.search}</button>`;
+          : `<button type="button" class="zl-icon-btn" disabled title="Program details unavailable" aria-label="Program details unavailable">${ICONS.search}</button>`;
         return `
         <div class="zl-row" tabindex="0" role="button" data-flow="${hk(r.flowId)}" data-file="${hk(r.file)}" title="${hk(r.code)} (${hk(r.prog || r.file)}) — Click to ${r.flowId ? 'trace flow' : 'open in map'}">
-          <div class="zl-col-2"><span class="zl-badge zl-badge-trunc" title="${hk(r.code)}">${h(r.code)}</span></div>
-          <div class="zl-col-4">
+          <div class="zl-col-2 zl-tx-code"><span class="zl-badge zl-badge-trunc" title="${hk(r.code)}">${h(r.code)}</span></div>
+          <div class="zl-col-4 zl-tx-desc">
             <div class="zl-cell-title zl-trunc" title="${hk(r.desc)}">${h(r.desc)}</div>
             ${r.prog && r.prog !== r.desc ? `<div class="zl-cell-sub zl-trunc" title="${hk(r.file)}">${h(r.prog)}</div>` : ''}
           </div>
-          <div class="zl-col-2" style="display:flex;gap:4px;flex-wrap:wrap;">
+          <div class="zl-col-2 zl-tx-tags" style="display:flex;gap:4px;flex-wrap:wrap;">
             ${r.tags.map((t) => `<span class="zl-badge ${t === 'DB2' || t === 'BMS' ? 'blue' : t === 'IMS' ? 'green' : t === 'MQ' ? 'peach' : 'muted'}">${h(t)}</span>`).join('') || '<span class="zl-cell-muted">—</span>'}
           </div>
-          <div class="zl-col-2 zl-right zl-mono zl-cell-muted">${r.programs} ${r.programs === 1 ? 'program' : 'programs'}</div>
-          <div class="zl-col-2 zl-right">
+          <div class="zl-col-2 zl-right zl-mono zl-cell-muted zl-tx-progs">${r.programs} ${r.programs === 1 ? 'program' : 'programs'}</div>
+          <div class="zl-col-2 zl-right zl-tx-acts">
             <div class="zl-icon-actions">
               <button type="button" class="zl-icon-btn" data-tx-map="${i}" title="${hk(mapTip)}" aria-label="${hk(mapTip)}">${ICONS.map}</button>
               ${inspectBtn}
@@ -3882,7 +4297,8 @@ html.zl-side-collapsed .zl-map-arrow {
               desc: f.d || '',
               loc: f.loc || 0,
             },
-            renderTransaction
+            renderTransaction,
+            'Back to Transactions'
           );
         });
       });
@@ -3897,7 +4313,11 @@ html.zl-side-collapsed .zl-map-arrow {
       b.addEventListener('click', () => {
         activeKind = b.dataset.kind;
         page = 1;
-        main.querySelectorAll('#zl-tx-pills .zl-filter-pill').forEach((x) => x.classList.toggle('active', x === b));
+        main.querySelectorAll('#zl-tx-pills .zl-filter-pill').forEach((x) => {
+          const on = x === b;
+          x.classList.toggle('active', on);
+          x.setAttribute('aria-pressed', String(on));
+        });
         draw();
       });
     });
@@ -3964,7 +4384,7 @@ html.zl-side-collapsed .zl-map-arrow {
           ${searchBoxHtml('zl-scr-search', 'Search screen, mapset, or program...')}
         </header>
         <div class="zl-filter-bar" id="zl-scr-pills">
-          ${tags.map((t) => `<button type="button" class="zl-filter-pill ${t === 'ALL' ? 'active' : ''}" data-tag="${hk(t)}">${h(t === 'ALL' ? 'All' : t)} (${tagCounts.get(t)})</button>`).join('')}
+          ${tags.map((t) => `<button type="button" class="zl-filter-pill ${t === 'ALL' ? 'active' : ''}" aria-pressed="${t === 'ALL' ? 'true' : 'false'}" data-tag="${hk(t)}">${h(t === 'ALL' ? 'All' : t)} (${tagCounts.get(t)})</button>`).join('')}
         </div>
         <div class="zl-table-scroll">
           <div class="zl-table-hdr">
@@ -4023,7 +4443,7 @@ html.zl-side-collapsed .zl-map-arrow {
         const vsUrl = editorHref(r.file);
         const vsBtn = vsUrl
           ? `<a class="zl-icon-btn" href="${hk(vsUrl)}" data-scr-vs="${i}" title="${hk('Open ' + r.file + ' in VS Code')}" aria-label="${hk('Open ' + r.file + ' in VS Code')}">${ICONS.code}</a>`
-          : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable">${ICONS.code}</button>`;
+          : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable" aria-label="Source path unavailable">${ICONS.code}</button>`;
         return `
         <div class="zl-row" tabindex="0" role="button" data-sidx="${i}" title="${hk(r.name)} (${hk(r.prog || r.file)}) — Click to ${hasScreen ? 'preview screen' : r.journey ? 'follow journey' : r.hasBehind ? 'inspect flow' : 'open in map'}">
           <div class="zl-col-3">
@@ -4086,7 +4506,11 @@ html.zl-side-collapsed .zl-map-arrow {
       b.addEventListener('click', () => {
         activeTag = b.dataset.tag;
         page = 1;
-        main.querySelectorAll('#zl-scr-pills .zl-filter-pill').forEach((x) => x.classList.toggle('active', x === b));
+        main.querySelectorAll('#zl-scr-pills .zl-filter-pill').forEach((x) => {
+          const on = x === b;
+          x.classList.toggle('active', on);
+          x.setAttribute('aria-pressed', String(on));
+        });
         draw();
       });
     });
@@ -4192,15 +4616,17 @@ html.zl-side-collapsed .zl-map-arrow {
           const r = Math.max(1, (f.r || 1) + ol - 1);
           const c = Math.max(1, (f.c || 1) + oc - 1);
           const clr = BMS_COLORS[(f.clr || '').toUpperCase()] || '';
+          const kindCls = 'k-' + String(f.k || 'other').replace(/[^a-zA-Z0-9_-]/g, '');
           const cls = [
             'zl-bms-cell',
-            'k-' + f.k,
+            kindCls,
             f.n ? 'is-named' : '',
             isBrt ? 'is-brt' : '',
             isDrk ? 'is-drk' : '',
             isIc ? 'has-ic' : '',
           ].filter(Boolean).join(' ');
           const tip = `${f.n ? f.n + ' · ' : ''}${f.k} · (${r},${c}) len=${len}${f.occ > 1 ? ' · OCCURS=' + f.occ : ''}${attrs.length ? ' · ' + attrs.join(',') : ''}${f.clr ? ' · ' + f.clr : ''}`;
+          const namedAttrs = f.n ? ` tabindex="0" aria-label="${hk(tip)}"` : '';
           return pieces(f, txt, len, r, c).map((pc) => {
             const style = [
               `left:${pc.c - 1}ch`,
@@ -4208,7 +4634,7 @@ html.zl-side-collapsed .zl-map-arrow {
               `width:${pc.n}ch`,
               clr && f.k !== 'input' ? `color:${clr}` : '',
             ].filter(Boolean).join(';');
-            return `<span class="${cls}" data-fidx="${idx}" style="${style}" title="${hk(tip)}">${h(pc.txt)}</span>`;
+            return `<span class="${hk(cls)}" data-fidx="${idx}" style="${hk(style)}" title="${hk(tip)}"${namedAttrs}>${h(pc.txt)}</span>`;
           });
         }).join('') : '';
 
@@ -4238,7 +4664,7 @@ html.zl-side-collapsed .zl-map-arrow {
 
             ${maps.length > 1 ? `
               <div class="zl-filter-bar" id="zl-bms-map-pills" style="padding-bottom:6px;">
-                ${maps.map((mp, i) => `<button type="button" class="zl-filter-pill ${i === mapIdx ? 'active' : ''}" data-midx="${i}">${h(mp.mapset)}.${h(mp.map)} (${mp.rows}×${mp.cols})</button>`).join('')}
+                ${maps.map((mp, i) => `<button type="button" class="zl-filter-pill ${i === mapIdx ? 'active' : ''}" aria-pressed="${i === mapIdx ? 'true' : 'false'}" data-midx="${i}">${h(mp.mapset)}.${h(mp.map)} (${h(mp.rows)}×${h(mp.cols)})</button>`).join('')}
               </div>
             ` : ''}
 
@@ -4257,7 +4683,7 @@ html.zl-side-collapsed .zl-map-arrow {
                     <div class="zl-bms-grid" id="zl-bms-grid" style="width:${cols}ch;height:${(rows * 1.38).toFixed(2)}em;">${cellsHtml}</div>
                   </div>
                   <div class="zl-bms-statusbar">
-                    <span id="zl-bms-hover">Hover a named field to inspect its COBOL name, position, and attributes. <span class="zl-bms-scroll-hint">Swipe horizontally or tap Fit width.</span></span>
+                    <span id="zl-bms-hover" aria-live="polite">Hover or focus a named field to inspect its COBOL name, position, and attributes. <span class="zl-bms-scroll-hint">Swipe horizontally or tap Fit width.</span></span>
                     <div class="zl-bms-legend">
                       <span class="zl-bms-swatch"><i style="background:rgba(96,165,250,0.45);border-bottom:1px solid #60a5fa"></i>Input</span>
                       <span class="zl-bms-swatch"><i style="background:rgba(203,213,225,0.25);border-bottom:1px dashed #94a3b8"></i>Output</span>
@@ -4380,14 +4806,16 @@ html.zl-side-collapsed .zl-map-arrow {
 
         const hoverEl = document.getElementById('zl-bms-hover');
         if (hoverEl && m) {
+          const showFieldInfo = (cell) => {
+            const f = (m.fields || [])[+cell.dataset.fidx];
+            if (!f) return;
+            const attrs = (f.a || []).length ? ` · ATTRB=(${f.a.join(',')})` : '';
+            const clr = f.clr ? ` · COLOR=${f.clr}` : '';
+            hoverEl.textContent = `${f.n} (${f.k}) · row ${f.r}, col ${f.c}, len ${f.l || 1}${attrs}${clr}`;
+          };
           main.querySelectorAll('.zl-bms-cell.is-named').forEach((cell) => {
-            cell.addEventListener('mouseenter', () => {
-              const f = (m.fields || [])[+cell.dataset.fidx];
-              if (!f) return;
-              const attrs = (f.a || []).length ? ` · ATTRB=(${f.a.join(',')})` : '';
-              const clr = f.clr ? ` · COLOR=${f.clr}` : '';
-              hoverEl.textContent = `${f.n} (${f.k}) · row ${f.r}, col ${f.c}, len ${f.l || 1}${attrs}${clr}`;
-            });
+            cell.addEventListener('mouseenter', () => showFieldInfo(cell));
+            cell.addEventListener('focus', () => showFieldInfo(cell));
           });
         }
       }
@@ -4454,9 +4882,9 @@ html.zl-side-collapsed .zl-map-arrow {
           ${searchBoxHtml('zl-batch-search', 'Search job, tag, or description...')}
         </header>
         <div class="zl-filter-bar" id="zl-batch-pills">
-          <button type="button" class="zl-filter-pill active" data-kind="all">All (${items.length})</button>
-          <button type="button" class="zl-filter-pill" data-kind="job">Jobs (${items.filter((x) => x.kind === 'job').length})</button>
-          <button type="button" class="zl-filter-pill" data-kind="chain">Chains (${items.filter((x) => x.kind === 'chain').length})</button>
+          <button type="button" class="zl-filter-pill active" aria-pressed="true" data-kind="all">All (${items.length})</button>
+          <button type="button" class="zl-filter-pill" aria-pressed="false" data-kind="job">Jobs (${items.filter((x) => x.kind === 'job').length})</button>
+          <button type="button" class="zl-filter-pill" aria-pressed="false" data-kind="chain">Chains (${items.filter((x) => x.kind === 'chain').length})</button>
         </div>
         <div class="zl-table-scroll">
           <div class="zl-table-hdr">
@@ -4510,7 +4938,7 @@ html.zl-side-collapsed .zl-map-arrow {
         const fInfo = r.file ? fileByPath.get(r.file) : null;
         const inspectBtn = fInfo
           ? `<button type="button" class="zl-icon-btn" data-batch-inspect="${i}" title="${hk('Inspect ' + r.job)}" aria-label="${hk('Inspect ' + r.job)}">${ICONS.search}</button>`
-          : `<button type="button" class="zl-icon-btn" disabled title="Job details unavailable">${ICONS.search}</button>`;
+          : `<button type="button" class="zl-icon-btn" disabled title="Job details unavailable" aria-label="Job details unavailable">${ICONS.search}</button>`;
         return `
         <div class="zl-row" tabindex="0" role="button" data-flow="${hk(r.id)}" title="${hk(r.job)} — ${r.steps} steps, ${r.programs} programs">
           <div class="zl-col-2"><span class="zl-badge zl-badge-trunc" title="${hk(r.job)}">${h(r.job)}</span></div>
@@ -4550,7 +4978,8 @@ html.zl-side-collapsed .zl-map-arrow {
               desc: f.d || '',
               loc: f.loc || 0,
             },
-            renderBatch
+            renderBatch,
+            'Back to Batch'
           );
         });
       });
@@ -4565,7 +4994,11 @@ html.zl-side-collapsed .zl-map-arrow {
       b.addEventListener('click', () => {
         activeKind = b.dataset.kind;
         page = 1;
-        main.querySelectorAll('#zl-batch-pills .zl-filter-pill').forEach((x) => x.classList.toggle('active', x === b));
+        main.querySelectorAll('#zl-batch-pills .zl-filter-pill').forEach((x) => {
+          const on = x === b;
+          x.classList.toggle('active', on);
+          x.setAttribute('aria-pressed', String(on));
+        });
         draw();
       });
     });
@@ -5087,6 +5520,7 @@ html.zl-side-collapsed .zl-map-arrow {
   // ---------- View Switching & URL Hash Sync ----------
   const VALID_VIEWS = new Set(['home', 'metrics', 'domains', 'programs', 'resources', 'lineage', 'crud', 'impact', 'transaction', 'screens', 'batch', 'status', 'mock', 'map']);
   let currentView = 'home';
+  let mapFitTimer = null;
 
   function parseViewHash() {
     const m = location.hash.match(/^#view=([a-z]+)$/);
@@ -5095,7 +5529,11 @@ html.zl-side-collapsed .zl-map-arrow {
 
   function setView(view, opts = {}) {
     if (!VALID_VIEWS.has(view)) view = 'home';
+    const prevView = currentView;
     currentView = view;
+    clearTimeout(mapFitTimer);
+    mapFitTimer = null;
+    if (prevView === 'home' && view !== 'home') cancelHomeAsk();
     closeEngineMenu(false);
     // a view's full-screen layer sits over the page: the view being left
     // takes it down (a link, the sidebar, Back or Forward)
@@ -5124,8 +5562,8 @@ html.zl-side-collapsed .zl-map-arrow {
       else mapBtn.removeAttribute('aria-current');
     }
 
-    if (!opts.fromHash) {
-      const hasDeepMapHash = /[#&](s|c|f)=/.test(location.hash);
+    if (!opts.fromHash && !opts.skipPush) {
+      const hasDeepMapHash = /[#&](v|s|c|f)=/.test(location.hash);
       if (!isMap || !hasDeepMapHash) {
         const targetHash = '#view=' + view;
         if (location.hash !== targetHash) {
@@ -5143,7 +5581,14 @@ html.zl-side-collapsed .zl-map-arrow {
         document.getElementById('btn-panel')?.setAttribute('aria-expanded', 'false');
       }
       syncMapA11y();
-      setTimeout(() => { syncMapA11y(); try { SC.fit(); } catch { /* ignore */ } }, 220);
+      if (!opts.skipFit) {
+        mapFitTimer = setTimeout(() => {
+          mapFitTimer = null;
+          if (currentView !== 'map') return;
+          syncMapA11y();
+          try { SC.fit(); } catch { /* ignore */ }
+        }, 220);
+      }
       return;
     }
     if (view === 'home') renderHome();
@@ -5186,9 +5631,9 @@ html.zl-side-collapsed .zl-map-arrow {
     <div class="zl-cmd-box" role="dialog" aria-modal="true" aria-label="Quick search">
       <div class="zl-cmd-in">
         ${ICONS.search}
-        <input id="zl-cmd-input" type="text" placeholder="Jump to domain, program, resource, transaction, screen, or batch…" autocomplete="off" spellcheck="false">
+        <input id="zl-cmd-input" type="text" role="combobox" aria-label="Quick search" aria-autocomplete="list" aria-expanded="false" aria-controls="zl-cmd-results" placeholder="Jump to domain, program, resource, transaction, screen, or batch…" autocomplete="off" spellcheck="false">
       </div>
-      <div class="zl-cmd-results" id="zl-cmd-results"></div>
+      <div class="zl-cmd-results" id="zl-cmd-results" role="listbox" aria-label="Search results"></div>
       <div class="zl-cmd-foot">
         <span>↑↓ navigate · ↵ open · esc close</span>
         <span>Ctrl+K</span>
@@ -5198,44 +5643,64 @@ html.zl-side-collapsed .zl-map-arrow {
   document.body.appendChild(cmdPal);
   const cmdInput = document.getElementById('zl-cmd-input');
   const cmdResults = document.getElementById('zl-cmd-results');
+  let cmdPrevFocus = null;
   var cmdIndexCache = null;
   function getCmdIndex() {
     if (!cmdIndexCache) {
       cmdIndexCache = [
-        ...nodes.filter((n) => n.id?.startsWith('area.')).map((n) => ({ kind: 'Domain', label: n.label || n.id, sub: n.summary || '', run: () => openInMap('n:' + n.id) })),
-        ...files.map((f) => ({ kind: formatLangLabel(f.l || f.kind || 'File'), label: f.name || f.p.split('/').pop(), sub: f.p, run: () => { setView('programs'); renderProgramDetail({ path: f.p, name: f.name || f.p.split('/').pop(), lang: (f.l || f.kind || '').toUpperCase(), desc: f.d || '', loc: f.loc || 0 }, renderPrograms); } })),
-        ...resourceItems().map((it) => ({ kind: it.badge || it.type, label: it.name, sub: it.usage || '', run: () => { setView('resources'); renderResourceDetail(it, renderResources); } })),
-        ...routes.map((r) => ({ kind: 'Transaction', label: r.p, sub: r.d || r.f, run: () => { const fid = 'tran.' + r.p; if (flowById.has(fid)) playInMap(fid); else openInMap('f:' + r.f); } })),
-        ...screens.map((s) => ({ kind: 'Screen', label: s.name || s.url, sub: s.url || s.file, run: () => { if (s.journey && flowById.has(s.journey)) playInMap(s.journey); else openInMap('f:' + s.file); } })),
-        ...getDeduplicatedBatchFlows().map((fl) => ({ kind: 'Batch', label: fl.id.replace(/^(all\.)?(job|chain)\./, ''), sub: fl.title || fl.description || '', run: () => playInMap(fl.id) })),
+        ...nodes.filter((n) => n.id?.startsWith('area.')).map((n) => ({ kind: 'Domain', label: String(n.label || n.id || ''), sub: String(n.summary || ''), run: () => openInMap('n:' + n.id) })),
+        ...files.map((f) => ({ kind: String(formatLangLabel(f.l || f.kind || 'File') || 'File'), label: String(f.name || (f.p || '').split('/').pop() || ''), sub: String(f.p || ''), run: () => { setView('programs'); renderProgramDetail({ path: f.p, name: f.name || f.p.split('/').pop(), lang: (f.l || f.kind || '').toUpperCase(), desc: f.d || '', loc: f.loc || 0 }, renderPrograms); } })),
+        ...resourceItems().map((it) => ({ kind: String(it.badge || it.type || 'Resource'), label: String(it.name || ''), sub: String(it.usage || ''), run: () => { setView('resources'); renderResourceDetail(it, renderResources); } })),
+        ...routes.map((r) => ({ kind: 'Transaction', label: String(r.p || ''), sub: String(r.d || r.f || ''), run: () => { const fid = 'tran.' + r.p; if (flowById.has(fid)) playInMap(fid); else openInMap('f:' + r.f); } })),
+        ...screens.map((s) => ({ kind: 'Screen', label: String(s.name || s.url || ''), sub: String(s.url || s.file || ''), run: () => { if (s.journey && flowById.has(s.journey)) playInMap(s.journey); else openInMap('f:' + s.file); } })),
+        ...getDeduplicatedBatchFlows().map((fl) => ({ kind: 'Batch', label: String((fl.id || '').replace(/^(all\.)?(job|chain)\./, '')), sub: String(fl.title || fl.description || ''), run: () => playInMap(fl.id) })),
       ];
     }
     return cmdIndexCache;
   }
   let cmdMatches = [];
   let cmdActive = 0;
+  function closeCmdPalette(restoreFocus = false) {
+    if (cmdPal.hidden) return;
+    cmdPal.hidden = true;
+    cmdInput.setAttribute('aria-expanded', 'false');
+    cmdInput.removeAttribute('aria-activedescendant');
+    if (restoreFocus && cmdPrevFocus && cmdPrevFocus.isConnected) {
+      try { cmdPrevFocus.focus(); } catch { /* ignore */ }
+    }
+    cmdPrevFocus = null;
+  }
   function renderCmdList() {
     const q = cmdInput.value.trim().toLowerCase();
     // an exact name first, then names that start with the text, then the rest (stable within each)
-    const cmdRank = (x) => { const l = x.label.toLowerCase(); return l === q ? 0 : l.startsWith(q) ? 1 : l.includes(q) ? 2 : 3; };
+    const cmdRank = (x) => { const l = String(x.label || '').toLowerCase(); return l === q ? 0 : l.startsWith(q) ? 1 : l.includes(q) ? 2 : 3; };
     const idx = getCmdIndex();
-    const cmdFound = q ? idx.filter((x) => x.label.toLowerCase().includes(q) || x.sub.toLowerCase().includes(q) || x.kind.toLowerCase().includes(q)) : idx;
+    const cmdFound = q ? idx.filter((x) => String(x.label || '').toLowerCase().includes(q) || String(x.sub || '').toLowerCase().includes(q) || String(x.kind || '').toLowerCase().includes(q)) : idx;
     cmdMatches = (q ? cmdFound.map((x, i) => [cmdRank(x), i, x]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((e) => e[2]) : cmdFound).slice(0, 24);
     if (cmdActive >= cmdMatches.length) cmdActive = 0;
     cmdResults.innerHTML = cmdMatches.map((m, i) => `
-      <button type="button" class="zl-cmd-item ${i === cmdActive ? 'active' : ''}" data-cidx="${i}">
-        <span class="zl-trunc"><strong class="zl-mono">${h(m.label)}</strong> <span style="color:var(--frappe-subtext0);margin-left:6px;">${h(m.sub)}</span></span>
+      <button type="button" id="zl-cmd-opt-${i}" role="option" aria-selected="${i === cmdActive ? 'true' : 'false'}" class="zl-cmd-item ${i === cmdActive ? 'active' : ''}" data-cidx="${i}">
+        <span class="zl-trunc"><strong class="zl-mono">${h(m.label)}</strong> <span class="zl-cmd-sub">${h(m.sub)}</span></span>
         <span class="zl-badge muted">${h(m.kind)}</span>
       </button>
     `).join('') || '<div class="zl-empty" style="padding:24px;">No matching items.</div>';
+    const activeEl = cmdResults.querySelector('.zl-cmd-item.active');
+    if (activeEl) {
+      cmdInput.setAttribute('aria-activedescendant', activeEl.id);
+      activeEl.scrollIntoView({ block: 'nearest' });
+    } else {
+      cmdInput.removeAttribute('aria-activedescendant');
+    }
     cmdResults.querySelectorAll('[data-cidx]').forEach((b) => b.addEventListener('click', () => {
       const item = cmdMatches[+b.dataset.cidx];
-      cmdPal.hidden = true;
+      closeCmdPalette(false);
       if (item) item.run();
     }));
   }
   function openCmdPalette() {
+    cmdPrevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     cmdPal.hidden = false;
+    cmdInput.setAttribute('aria-expanded', 'true');
     cmdInput.value = '';
     cmdActive = 0;
     renderCmdList();
@@ -5247,10 +5712,10 @@ html.zl-side-collapsed .zl-map-arrow {
     if (e.isComposing || e.keyCode === 229) return; // an IME is composing: its Enter confirms text
     if (e.key === 'ArrowDown') { e.preventDefault(); if (cmdMatches.length) { cmdActive = (cmdActive + 1) % cmdMatches.length; renderCmdList(); } }
     else if (e.key === 'ArrowUp') { e.preventDefault(); if (cmdMatches.length) { cmdActive = (cmdActive - 1 + cmdMatches.length) % cmdMatches.length; renderCmdList(); } }
-    else if (e.key === 'Enter' && cmdMatches[cmdActive]) { e.preventDefault(); const it = cmdMatches[cmdActive]; cmdPal.hidden = true; it.run(); }
-    else if (e.key === 'Escape') { e.preventDefault(); cmdPal.hidden = true; }
+    else if (e.key === 'Enter' && cmdMatches[cmdActive]) { e.preventDefault(); const it = cmdMatches[cmdActive]; closeCmdPalette(false); it.run(); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeCmdPalette(true); }
   });
-  cmdPal.addEventListener('click', (e) => { if (e.target === cmdPal) cmdPal.hidden = true; });
+  cmdPal.addEventListener('click', (e) => { if (e.target === cmdPal) closeCmdPalette(true); });
   sidebar.querySelectorAll('.zl-nav-item').forEach((b) => {
     b.addEventListener('click', () => setView(b.dataset.view));
   });
@@ -5265,7 +5730,14 @@ html.zl-side-collapsed .zl-map-arrow {
       try { localStorage.setItem(SIDEBAR_KEY, next ? '1' : '0'); } catch { /* ignore */ }
     }
     requestAnimationFrame(syncNavFade);
-    if (currentView === 'map') setTimeout(() => { try { SC.fit(); } catch { /* ignore */ } }, 220);
+    if (currentView === 'map') {
+      clearTimeout(mapFitTimer);
+      mapFitTimer = setTimeout(() => {
+        mapFitTimer = null;
+        if (currentView !== 'map') return;
+        try { SC.fit(); } catch { /* ignore */ }
+      }, 220);
+    }
   }
   toggleBtn.addEventListener('click', () => {
     const next = !document.documentElement.classList.contains('zl-side-collapsed');
@@ -5285,19 +5757,53 @@ html.zl-side-collapsed .zl-map-arrow {
       closeEngineMenu(true);
       return;
     }
+    // Ctrl/Cmd+K opens/closes the shell's palette from every view, the map included
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (cmdPal.hidden) openCmdPalette();
+      else closeCmdPalette(true);
+      return;
+    }
+    if (!cmdPal.hidden) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        closeCmdPalette(true);
+        return;
+      }
+      if (e.key === 'Tab') {
+        const focusables = [...cmdPal.querySelectorAll('input:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+          .filter((el) => el.offsetParent !== null);
+        if (focusables.length) {
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (e.shiftKey && (document.activeElement === first || !cmdPal.contains(document.activeElement))) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            last.focus();
+            return;
+          }
+          if (!e.shiftKey && (document.activeElement === last || !cmdPal.contains(document.activeElement))) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            first.focus();
+            return;
+          }
+        }
+        return;
+      }
+      if (document.activeElement !== cmdInput && e.key !== 'Enter' && e.key !== ' ') {
+        e.stopImmediatePropagation();
+        e.stopPropagation();
+      }
+      return;
+    }
     // Esc leaves a view's full-screen layer (the lineage diagram) before
     // anything else; the guard below would stop it reaching the view
     if (e.key === 'Escape' && window.ZL_LEAVE_FULL_SCREEN?.()) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      return;
-    }
-    // Ctrl/Cmd+K opens the shell's palette from every view, the map included
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (cmdPal.hidden) openCmdPalette();
-      else cmdPal.hidden = true;
       return;
     }
     if (!document.body.classList.contains('zl-shell-active')) return;
@@ -5338,8 +5844,8 @@ html.zl-side-collapsed .zl-map-arrow {
 
   // Open deep links or #view=... hash; otherwise start on the Stitch Starting Page
   const initialHashView = parseViewHash();
-  const hasMapHash = /[#&](s|c|f)=/.test(location.hash);
+  const hasMapHash = /[#&](v|s|c|f)=/.test(location.hash);
   // the first entry is replaced, not pushed: Back must not reach an entry
   // with no fragment, which reads as the map's root
-  setView(initialHashView || (hasMapHash ? 'map' : 'home'), { fromHash: !!initialHashView || hasMapHash, replace: true });
+  setView(initialHashView || (hasMapHash ? 'map' : 'home'), { fromHash: !!initialHashView || hasMapHash, replace: true, skipFit: hasMapHash });
 })();
