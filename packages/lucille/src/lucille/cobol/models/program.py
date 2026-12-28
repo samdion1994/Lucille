@@ -16,6 +16,7 @@ from .ast_base import ASTNode, SourceLocation, ValidationResult
 from .data_items import (
     CobolDataItem,
 )
+from .data_references import DataReference
 from .schema import AST_SCHEMA_VERSION
 from .sql_statements import ExecSQLStatement
 from .statements import NESTED_BODY_ATTRS, CobolStatement, EntryStatement
@@ -373,6 +374,9 @@ class CobolProgram(ASTNode):
         #: read a missing declaration as an error (lint's ``undefined-name``)
         #: stays quiet when it is non-empty.
         self.omitted_copy_lines: tuple[tuple[int, int], ...] = ()
+        #: Parsed data-name references used by subscript analysis. None means
+        #: this AST was not produced by the parser's indexing pass.
+        self.data_references: list[DataReference] | None = None
 
     @property
     def divisions(self) -> list[CobolDivision]:

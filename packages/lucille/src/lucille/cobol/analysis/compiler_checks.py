@@ -111,6 +111,7 @@ from .._literals import QUOTED_LITERAL_RE
 from .._vocabulary import ZERO_WORDS
 from ..layout.offsets import compute_record_layout
 from ..models.data_items import CobolDataItem, ConditionNameItem
+from ..models.data_references import DataReference
 from ..models.program import CobolProgram, CobolSection
 from ..models.statements.arithmetic import (
     AddStatement,
@@ -1134,9 +1135,15 @@ class CompilerChecks:
     # -- subscript-usage -----------------------------------------------------
 
     def _subscript_usage(self) -> list[BugFinding]:
-
         findings: list[BugFinding] = []
         reported: set[tuple[int, str, str]] = set()
+        indexed = self.ast.data_references
+        references_by_statement: dict[int, list[DataReference]] = {}
+        if indexed is not None:
+            for reference in indexed:
+                references_by_statement.setdefault(id(reference.statement), []).append(
+                    reference
+                )
         for stmt in self.context.statements():
             kind_name = type(stmt).__name__
             if kind_name.startswith("Exec") or isinstance(stmt, SearchStatement):
@@ -1153,21 +1160,82 @@ class CompilerChecks:
                 "UseStatement",
             ):
                 continue
+            references = (
+                references_by_statement.get(id(stmt), [])
+                if indexed is not None
+                else None
+            )
+            for finding in self._statement_subscript_findings(stmt, references):
+                key = (id(stmt), finding.kind, finding.symbol or "")
+                if key not in reported:
+                    reported.add(key)
+                    findings.append(finding)
+        return findings
+
+    def _statement_subscript_findings(
+        self, stmt: Any, references: list[DataReference] | None
+    ) -> Iterator[BugFinding]:
+        if references is None:
             texts = list(_statement_strings(stmt))
             subscripted = {
-                m.group(1).upper()
+                match.group(1).upper()
                 for text in texts
-                for m in re.finditer(
+                for match in re.finditer(
                     rf"({_NAME})(?:{_QUALIFIER_RE.pattern})*\s*\(", text, re.IGNORECASE
                 )
             }
             for text in texts:
-                for finding in self._references(stmt, text, subscripted):
-                    key = (id(stmt), finding.kind, finding.symbol or "")
-                    if key not in reported:
-                        reported.add(key)
-                        findings.append(finding)
-        return findings
+                yield from self._references(stmt, text, subscripted)
+            return
+
+        subscripted = {
+            reference.name
+            for reference in references
+            if reference.has_parenthesized_suffix
+        }
+        for reference in references:
+            yield from self._check_data_reference(reference, subscripted)
+
+    def _check_data_reference(
+        self, reference: DataReference, subscripted: set[str]
+    ) -> Iterator[BugFinding]:
+        if reference.is_qualifier:
+            return
+        candidates = self.context.data.by_name.get(reference.name, [])
+        if len(candidates) != 1:
+            return
+        item = candidates[0]
+        dims = self.context._dimensions(item)
+        if dims is None:
+            return
+        if reference.subscript is None and dims:
+            if reference.name in subscripted or reference.is_unsubscripted_context:
+                return
+            if (
+                reference.reference_modification is None
+                and not reference.has_parenthesized_suffix
+            ):
+                yield _finding(
+                    "subscript-usage",
+                    "SUBSCRIPT_MISSING",
+                    f"{item.name} is an element of a table (OCCURS) and is "
+                    "used here without a subscript",
+                    reference.statement.location,
+                    item.name,
+                )
+            return
+        if reference.subscript is not None:
+            finding = self._check_subscript_finding(
+                item, reference.subscript, dims, reference.statement
+            )
+            if finding is not None:
+                yield finding
+        if reference.reference_modification is not None:
+            finding = self._refmod(
+                item, reference.reference_modification, reference.statement
+            )
+            if finding is not None:
+                yield finding
 
     @staticmethod
     def _extract_subscript_and_refmod(after: str) -> tuple[str | None, str | None]:

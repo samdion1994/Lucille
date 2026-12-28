@@ -312,6 +312,10 @@ OKF_MAP = [
     ),
     ("src/lucille/cobol/models/__init__.py", [".okf/cobol/ast-models.md"]),
     ("src/lucille/cobol/models/ast_base.py", [".okf/cobol/ast-models/program.md"]),
+    (
+        "src/lucille/cobol/models/data_references.py",
+        [".okf/cobol/ast-models/program.md"],
+    ),
     ("src/lucille/cobol/models/program.py", [".okf/cobol/ast-models/program.md"]),
     ("src/lucille/cobol/models/walk.py", [".okf/cobol/ast-models/program.md"]),
     ("src/lucille/cobol/models/schema.py", [".okf/cobol/ast-models/program.md"]),

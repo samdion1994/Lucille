@@ -80,10 +80,10 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any
 
-from .._literals import QUOTED_LITERAL_RE
 from .._vocabulary import FIGURATIVE_CONSTANTS_WITH_ALL
 from ..models.ast_base import SourceLocation
 from ..models.data_items import CobolDataItem, ConditionNameItem
+from ..models.data_references import statement_strings
 from ..models.program import CobolParagraph, CobolProgram, CobolSection
 from ..models.statements.arithmetic import (
     AddStatement,
@@ -91,8 +91,6 @@ from ..models.statements.arithmetic import (
     SubtractStatement,
 )
 from ..models.statements.base import (
-    NESTED_BODY_ATTRS,
-    CobolStatement,
     iter_clause_bodies,
     walk_statements,
 )
@@ -256,6 +254,11 @@ def _nested_lists(stmt: Any) -> Iterator[list[Any]]:
     statement models)."""
     for body in iter_clause_bodies(stmt):
         yield body.statements
+
+
+def _statement_strings(stmt: Any) -> Iterator[str]:
+    """The operand text a statement carries itself, with quoted literals blanked."""
+    yield from statement_strings(stmt, error_logger=logger)
 
 
 def _procedure_statements(node: Any) -> list[Any]:
@@ -901,47 +904,54 @@ class _Context:
     def _subscript_range(self) -> list[BugFinding]:
         findings: list[BugFinding] = []
         seen: set[tuple[int, int, str]] = set()
-        for stmt in self.statements():
-            for text in _statement_strings(stmt):
-                for match in _SUBSCRIPTED_RE.finditer(text):
-                    name, inner = match.group(1).upper(), match.group(2)
-                    if ":" in inner:
-                        continue
-                    candidates = self.data.by_name.get(name, [])
-                    if len(candidates) != 1:
-                        continue
-                    dims = self._dimensions(candidates[0])
-                    if not dims:
-                        continue
-                    parts = [p for p in re.split(r"[\s,]+", inner.strip()) if p]
-                    if len(parts) != len(dims) or not all(
-                        _INTEGER_RE.match(p) for p in parts
-                    ):
-                        continue
-                    for position, (part, bound) in enumerate(
-                        zip(parts, dims, strict=True), 1
-                    ):
-                        value = int(part)
-                        if 1 <= value <= bound:
-                            continue
-                        key = (stmt.location.line, stmt.location.column, name)
-                        if key in seen:
-                            break
-                        seen.add(key)
-                        where = f"subscript {position} " if len(dims) > 1 else ""
-                        findings.append(
-                            BugFinding(
-                                rule="subscript-range",
-                                kind="SUBSCRIPT_OUT_OF_RANGE",
-                                message=(
-                                    f"{candidates[0].name}({inner.strip()}): "
-                                    f"{where}{value} is outside OCCURS 1 to {bound}"
-                                ),
-                                location=stmt.location,
-                                symbol=candidates[0].name,
-                            )
-                        )
-                        break
+        references = self.ast.data_references
+        if references is None:
+            candidates_to_check = (
+                (stmt, match.group(1).upper(), match.group(2))
+                for stmt in self.statements()
+                for text in _statement_strings(stmt)
+                for match in _SUBSCRIPTED_RE.finditer(text)
+            )
+        else:
+            candidates_to_check = (
+                (reference.statement, reference.name, reference.direct_subscript)
+                for reference in references
+                if reference.direct_subscript is not None
+            )
+        for stmt, name, inner in candidates_to_check:
+            if inner is None or ":" in inner:
+                continue
+            items = self.data.by_name.get(name, [])
+            if len(items) != 1:
+                continue
+            dims = self._dimensions(items[0])
+            if not dims:
+                continue
+            parts = [p for p in re.split(r"[\s,]+", inner.strip()) if p]
+            if len(parts) != len(dims) or not all(_INTEGER_RE.match(p) for p in parts):
+                continue
+            for position, (part, bound) in enumerate(zip(parts, dims, strict=True), 1):
+                value = int(part)
+                if 1 <= value <= bound:
+                    continue
+                key = (stmt.location.line, stmt.location.column, name)
+                if key in seen:
+                    break
+                seen.add(key)
+                where = f"subscript {position} " if len(dims) > 1 else ""
+                findings.append(
+                    BugFinding(
+                        rule="subscript-range",
+                        kind="SUBSCRIPT_OUT_OF_RANGE",
+                        message=(
+                            f"{items[0].name}({inner.strip()}): "
+                            f"{where}{value} is outside OCCURS 1 to {bound}"
+                        ),
+                        location=stmt.location,
+                        symbol=items[0].name,
+                    )
+                )
+                break
         return findings
 
     # -- next-sentence -------------------------------------------------------
@@ -1506,43 +1516,6 @@ def _section_of(item: CobolDataItem) -> str | None:
     if node is None or not node.section_name:
         return None
     return str(node.section_name).upper()
-
-
-def _walk_statement_value(value: Any, nested: set[int], depth: int) -> Iterator[str]:
-    if depth > 6:
-        return
-    if isinstance(value, str):
-        yield QUOTED_LITERAL_RE.sub('""', value)
-    elif isinstance(value, dict):
-        for item in value.values():
-            yield from _walk_statement_value(item, nested, depth + 1)
-    elif isinstance(value, (list, tuple)):
-        for item in value:
-            if id(item) not in nested:
-                yield from _walk_statement_value(item, nested, depth + 1)
-    elif isinstance(value, CobolStatement):
-        return
-    elif hasattr(value, "to_dict"):
-        try:
-            serialized = value.to_dict()
-        except Exception:
-            logger.debug("cannot serialize %s", type(value).__name__, exc_info=True)
-            return
-        yield from _walk_statement_value(serialized, nested, depth + 1)
-
-
-def _statement_strings(stmt: Any) -> Iterator[str]:
-    """The operand text a statement carries itself (nested statements are
-    visited on their own), with quoted literals blanked out."""
-    nested = {id(s) for block in _nested_lists(stmt) for s in block}
-    for name, value in vars(stmt).items():
-        if name in ("parent", "children", "location", "_metadata") or name.startswith(
-            "_"
-        ):
-            continue
-        if name in NESTED_BODY_ATTRS:
-            continue
-        yield from _walk_statement_value(value, nested, 0)
 
 
 def _container(stmt: Any) -> tuple[Any, list[Any]] | None:

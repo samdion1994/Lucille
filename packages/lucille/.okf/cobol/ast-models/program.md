@@ -68,6 +68,7 @@ class CobolProgram(ASTNode):             # CobolProgram(program_name, location);
     program_attributes: list[str]        # INITIAL / COMMON / RECURSIVE subset (source order)
     is_recursive: bool
     omitted_copy_lines: tuple[tuple[int, int], ...]  # (first, last) lines of unexpanded COPYs; not serialized
+    data_references: list[DataReference] | None  # parse-built subscript/refmod index; not serialized
 
 class CobolDivision(ASTNode):            # CobolDivision(division_name, location)
     division_name: str
@@ -144,6 +145,13 @@ FD/SD entries have no node class of their own: each level-01 record carries
   in an enclosing unit, or a nested unit's own name; `None` = separately
   compiled) build on it. `to_dict()` emits `enclosing_program` (name or `null`
   for stacked) only on a contained unit whose nesting differs from the tree.
+
+Each parsed unit builds a transient `data_references` list as procedure
+statements are parsed. Its
+`DataReference` records keep the data name, owning statement, direct and
+qualified subscript text, reference-modification text, and qualifier/context
+flags used by lint. The index is not serialized. Hand-built ASTs leave it as
+`None`, which lets subscript analyzers retain their statement-text fallback.
 
 ## Serialization & JSON schema (`models/schema.py`)
 

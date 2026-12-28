@@ -618,6 +618,8 @@ class CobolParser:
                 for unit in program.program_units():
                     unit.serialization_config = self.serialization_config
                     unit.omitted_copy_lines = tuple(self._omitted_copy_lines)
+                    if unit.data_references is None:
+                        unit.data_references = []
                 self._warn_dropped_debug_lines(program)
                 self._warn_data_without_data_division(program)
                 self._apply_dialect_validation(program)

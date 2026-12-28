@@ -1284,6 +1284,14 @@ def get_parse_context(stream: ITokenStream) -> ParseContext | None:
     return context
 
 
+def record_parsed_statement(stream: ITokenStream, statement: Any) -> None:
+    """Record a parsed statement when the active context has an index builder."""
+    context = get_parse_context(stream)
+    recorder = getattr(context, "data_reference_recorder", None) if context else None
+    if callable(recorder):
+        recorder(statement)
+
+
 def report_parse_error(
     context: ParseContext | None,
     message: str,
@@ -1363,7 +1371,9 @@ def try_parse_nested_statement(
             return None
         if exclude_self is not None and parser is exclude_self:
             return None
-        return parser.parse(stream)
+        statement = parser.parse(stream)
+        record_parsed_statement(stream, statement)
+        return statement
     except RecursionError:
         # Nesting too deep to parse (#375): skipping the inner statement
         # with a warning left a ``success=True`` AST missing statements.

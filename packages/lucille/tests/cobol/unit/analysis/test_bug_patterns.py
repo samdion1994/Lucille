@@ -267,6 +267,72 @@ WORKING-STORAGE SECTION.
 
 
 class TestSubscriptRange:
+    def test_parser_indexes_condition_and_compute_references(self):
+        source = _program(
+            TABLES,
+            """\
+            IF WS-ENT(12) = SPACES
+                COMPUTE WS-I = WS-ENT(11)
+            END-IF
+            GOBACK.
+            """,
+        )
+        result = parse(source, recovery=FAIL_FAST)
+        assert result.ast is not None, result.errors
+        references = [
+            reference
+            for reference in result.ast.data_references or []
+            if reference.name == "WS-ENT"
+        ]
+        assert {
+            (
+                type(reference.statement).__name__,
+                reference.direct_subscript.strip()
+                if reference.direct_subscript is not None
+                else None,
+            )
+            for reference in references
+        } >= {("IfStatement", "12"), ("ComputeStatement", "11")}
+        assert "data_references" not in result.ast.to_dict()
+
+    def test_parser_indexes_nested_perform_evaluate_search_and_body_references(self):
+        source = _program(
+            TABLES,
+            """\
+            PERFORM UNTIL WS-I > WS-ENT(12)
+                EVALUATE TRUE
+                    WHEN WS-ENT(11) = 'X'
+                        SEARCH WS-ENT
+                            WHEN WS-ENT(10) = 'Y'
+                                MOVE WS-ENT(9) TO WS-OUT
+                        END-SEARCH
+                END-EVALUATE
+            END-PERFORM
+            GOBACK.
+            """,
+        )
+        result = parse(source, recovery=FAIL_FAST)
+        assert result.ast is not None, result.errors
+        references = [
+            reference
+            for reference in result.ast.data_references or []
+            if reference.name == "WS-ENT"
+        ]
+        assert {
+            (
+                type(reference.statement).__name__,
+                reference.direct_subscript.strip()
+                if reference.direct_subscript is not None
+                else None,
+            )
+            for reference in references
+        } >= {
+            ("PerformStatement", "12"),
+            ("EvaluateStatement", "11"),
+            ("SearchStatement", "10"),
+            ("MoveStatement", "9"),
+        }
+
     def test_literal_past_bound_is_an_error(self):
         found = _findings(
             _program(TABLES, "MOVE 'X' TO WS-ENT(11)\nGOBACK."), "subscript-range"

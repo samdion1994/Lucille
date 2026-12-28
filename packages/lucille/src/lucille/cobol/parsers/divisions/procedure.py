@@ -21,6 +21,7 @@ collaborator modules:
 
 import dataclasses
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from lucille.cobol._errors import ParseError
@@ -28,12 +29,14 @@ from lucille.cobol.frontend.interfaces import ITokenStream, ParseContext
 from lucille.cobol.frontend.registry import StatementParserRegistry
 from lucille.cobol.lexer import TokenType
 from lucille.cobol.models.ast_base import ASTNode, SourceLocation
+from lucille.cobol.models.data_references import DataReferenceIndexBuilder
 from lucille.cobol.models.program import CobolDivision, CobolParagraph, CobolSection
 from lucille.cobol.parsers.statements._utils import (
     STATEMENT_TOKEN_TYPES,
     UNRESERVED_KEYWORD_TYPES,
     mark_top_level_statement,
     peek_past_noise,
+    record_parsed_statement,
     skip_statement_separators,
     skip_whitespace,
 )
@@ -99,6 +102,7 @@ class ProcedureDivisionParser(BaseDivisionParser):
         """
         super().__init__()
         self.host = host
+        self._data_reference_builder: DataReferenceIndexBuilder | None = None
         if ProcedureDivisionParser._SHARED_REGISTRY is None:
             ProcedureDivisionParser._SHARED_REGISTRY = self._create_statement_registry()
         self._statement_registry = ProcedureDivisionParser._SHARED_REGISTRY
@@ -437,6 +441,7 @@ class ProcedureDivisionParser(BaseDivisionParser):
         mark_top_level_statement(token_stream)
         try:
             statement = parser.parse(token_stream)
+            record_parsed_statement(token_stream, statement)
             active[-1]["statements"].append(
                 {
                     "type": "statement",
@@ -492,6 +497,7 @@ class ProcedureDivisionParser(BaseDivisionParser):
         mark_top_level_statement(token_stream)
         try:
             statement = parser.parse(token_stream)
+            record_parsed_statement(token_stream, statement)
             statements.append(
                 {
                     "type": "statement",
@@ -615,9 +621,23 @@ class ProcedureDivisionParser(BaseDivisionParser):
             known_data_names=getattr(self, "_known_data_names", frozenset()),
             condition_names=getattr(self, "_condition_names", frozenset()),
             known_file_names=getattr(self, "_known_file_names", frozenset()),
+            data_reference_recorder=self._data_reference_recorder(),
         )
         token_stream.context = context
         token_stream._context = context  # type: ignore[attr-defined]
+
+    def _data_reference_recorder(self) -> Callable[[Any], None] | None:
+        """Return the active unit's builder, initializing its transient index."""
+        program = getattr(self.host, "current_program", None)
+        if program is None:
+            return None
+        if (
+            self._data_reference_builder is None
+            or self._data_reference_builder.program is not program
+        ):
+            self._data_reference_builder = DataReferenceIndexBuilder(program)
+            program.data_references = self._data_reference_builder.references
+        return self._data_reference_builder.record_statement
 
     # ------------------------------------------------------------------
     # Delegating wrappers.

@@ -1,6 +1,7 @@
 """Abstract base classes and interfaces for COBOL parser components."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Optional
 
 if TYPE_CHECKING:
@@ -159,6 +160,7 @@ class ParseContext:
         known_data_names: frozenset[str] = frozenset(),
         condition_names: frozenset[str] = frozenset(),
         known_file_names: frozenset[str] = frozenset(),
+        data_reference_recorder: Callable[[Any], None] | None = None,
     ):
         """Initialize parsing context.
 
@@ -178,6 +180,8 @@ class ParseContext:
                 ``SELECT`` entries. Like ``known_data_names``, a declared
                 file name is a trailing operand (``SORT ... GIVING`` /
                 ``F1.``), never a paragraph header (GEN-C1).
+            data_reference_recorder: Optional callback for a statement as soon
+                as its parser returns, including nested statement parsers.
         """
         self.host = host
         self.registry = registry
@@ -185,6 +189,7 @@ class ParseContext:
         self.known_data_names = known_data_names
         self.condition_names = condition_names
         self.known_file_names = known_file_names
+        self.data_reference_recorder = data_reference_recorder
 
     @property
     def current_section(self) -> Any | None:

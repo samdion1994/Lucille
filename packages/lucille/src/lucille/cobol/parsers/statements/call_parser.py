@@ -19,6 +19,7 @@ from lucille.cobol.parsers.statements._utils import (
     matches_keyword,
     peek_past_noise,
     previous_meaningful_token,
+    record_parsed_statement,
     skip_statement_separators,
     skip_whitespace,
     token_value_upper,
@@ -445,6 +446,7 @@ class CallStatementParser(IStatementParser):
                 if parser:
                     try:
                         nested_stmt = parser.parse(token_stream)
+                        record_parsed_statement(token_stream, nested_stmt)
                         stmts.append(nested_stmt)
                         # A nested statement that consumed the sentence-
                         # terminating period ends the handler body.

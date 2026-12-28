@@ -184,6 +184,7 @@ CobolParser.parse(source) -> _parse_core()
        └─ ProcedureDivisionParser
             └─ StatementParserRegistry  (first-match dispatch)
                  └─ 72 statement parsers (every COBOL verb)
+                     └─ record each statement's data references as parsed
 ```
 
 `_parse_core` is a thin driver over three stages: `_preprocess_source()` ->
@@ -194,6 +195,10 @@ matches goes to `_handle_unmatched_token()` (`END PROGRAM` -> continue; EOF ->
 clean stop; else the "No recognizable COBOL division" error), and each matched
 division runs through `_parse_division()` (sets the division parser's `host`,
 adds the node, names the unit from `program_id` / `unit_kind`).
+`ProcedureDivisionParser` records references on each parsed statement, including
+nested statements dispatched through the shared parse context. The per-unit
+index is transient and ready for subscript analyzers when parsing completes;
+units without a PROCEDURE DIVISION receive an empty index.
 
 **The `TokenStream` excludes `COMMENT` tokens** (`self.tokens` and the
 `tokens_processed` statistic keep them). A `*>` floating comment can end any
