@@ -547,7 +547,10 @@ class _Context:
         self.ast = program.ast
         self._data: _DataIndex | None = None
         self._statements: list[Any] | None = None
+        self._top_statements: list[Any] | None = None
         self._addresses: set[str] | None = None
+        self._runtime_names: set[str] | None = None
+        self._redefined_names: set[str] | None = None
 
     # -- shared facts --------------------------------------------------------
 
@@ -571,13 +574,14 @@ class _Context:
 
     def top_statements(self) -> list[Any]:
         """Top-level statements of every procedure, in source order."""
-        division = self.ast.procedure_division
-        if division is None:
-            return []
-        out: list[Any] = []
-        for para in all_paragraphs(division):
-            out.extend(para.statements)
-        return out
+        if self._top_statements is None:
+            division = self.ast.procedure_division
+            out: list[Any] = []
+            if division is not None:
+                for para in all_paragraphs(division):
+                    out.extend(para.statements)
+            self._top_statements = out
+        return self._top_statements
 
     def statements(self) -> list[Any]:
         if self._statements is None:
@@ -648,9 +652,12 @@ class _Context:
 
     def _runtime_set_names(self) -> set[str]:
         """Names SPECIAL-NAMES hands the runtime (CRT STATUS, CURSOR, ...)."""
+        if self._runtime_names is not None:
+            return self._runtime_names
         names: set[str] = set()
         env = self.ast.get_division("ENVIRONMENT")
         if env is None:
+            self._runtime_names = names
             return names
 
         def collect(value: Any) -> None:
@@ -666,16 +673,19 @@ class _Context:
         for section in env.sections:
             if isinstance(section, CobolSection):
                 collect(section.get_metadata("special_names"))
+        self._runtime_names = names
         return names
 
     def _overlaid(self, item: CobolDataItem) -> bool:
         """Whether *item*'s storage is shared with another item by REDEFINES."""
-        family = {n.name.upper() for n in [item, *_ancestors(item)]}
-        if any(n.redefines for n in [item, *_ancestors(item)]):
+        chain = [item, *_ancestors(item)]
+        if any(n.redefines for n in chain):
             return True
-        return any(
-            str(other.redefines).upper() in family for other in self.data.redefiners
-        )
+        if self._redefined_names is None:
+            self._redefined_names = {
+                str(other.redefines).upper() for other in self.data.redefiners
+            }
+        return bool({n.name.upper() for n in chain} & self._redefined_names)
 
     def _constant_value(self, text: str) -> tuple[bool, Capacity | None]:
         """``(is constant, capacity of its value)`` for a MOVE sender.

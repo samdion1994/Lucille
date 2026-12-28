@@ -1165,6 +1165,29 @@ class TestO4UsingOnlyLinkage:
         assert finding.severity == "info"
         assert "received in the USING list but never used" in finding.message
 
+    def test_returning_operand_is_not_a_using_parameter(self) -> None:
+        # The RETURNING operand is the value handed back, not a USING
+        # operand: an unused RETURNING item stays a warning, while an
+        # unused USING item is info.
+        source = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. K.
+       DATA DIVISION.
+       LINKAGE SECTION.
+       01  LK-IN PIC X(10).
+       01  LK-OUT PIC X(10).
+       01  LK-SPARE PIC X(10).
+       PROCEDURE DIVISION USING LK-IN RETURNING LK-OUT.
+           MOVE SPACES TO LK-IN
+           GOBACK.
+"""
+        report = LintAnalyzer(["unused-variables"]).analyze(
+            parse(source, recovery=FAIL_FAST).ast
+        )
+        by_symbol = {f.symbol: f for f in report.findings}
+        assert by_symbol["LK-OUT"].severity == "warning"
+        assert by_symbol["LK-SPARE"].severity == "warning"
+
 
 class TestO5EnvelopeIsTrimmed:
     def _result(self) -> dict[str, Any]:

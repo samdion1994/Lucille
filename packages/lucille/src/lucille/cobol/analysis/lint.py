@@ -84,7 +84,6 @@ from .linkage_checker import LinkageChecker
 from .move_type_checker import MoveTypeChecker
 from .pii import PiiAnalyzer
 from .program_flow import ProgramFlowReport
-from .program_signature import ProgramSignatureExtractor
 from .recursion_risk import RecursionRiskAnalyzer
 from .sql_cics_lint import SqlCicsAnalyzer
 from .unused_variables import UnusedVariableAnalyzer
@@ -791,14 +790,41 @@ def add_parse_errors(report: LintReport, errors: list[Any]) -> LintReport:
 
 def _using_parameter_names(ast: CobolProgram | ProgramContext) -> set[str]:
     """Upper-cased names of every PROCEDURE DIVISION / ENTRY ``USING``
-    operand of *ast* (or of a context's unit, sharing its cross-reference)."""
+    operand of *ast* (or of a context's unit).
 
-    signature = ProgramSignatureExtractor().analyze(ast)
-    return {
-        (parameter.name or "").upper()
-        for entry in signature.entry_points
-        for parameter in entry.parameters
+    Read straight from the parser's ``using_parameters`` metadata, mirroring
+    ``ProgramSignatureExtractor._entry_points``' ``RETURNING`` split: the
+    full signature extraction (cross-reference walk, linkage flattening,
+    direction classification) exists to describe a calling interface, not
+    to answer which names a USING list names, and lint runs it once per
+    unit with unused items.
+    """
+
+    if isinstance(ast, ProgramContext):
+        ast = ast.ast
+    names: set[str] = set()
+    division = ast.get_division("PROCEDURE")
+    if division is not None:
+        raw = [str(p) for p in division.get_metadata("using_parameters") or []]
+        raw = [p for p in raw if p.strip()]
+        upper = [p.upper() for p in raw]
+        if "RETURNING" in upper:
+            raw = raw[: upper.index("RETURNING")]
+        names.update(p.upper() for p in raw)
+    inner = {
+        id(node)
+        for contained in ast.contained_programs
+        for node in contained.traverse_depth_first()
     }
+    for stmt in ast.find_all_by_type("EntryStatement"):
+        if id(stmt) in inner:
+            continue
+        names.update(
+            str(p).upper()
+            for p in getattr(stmt, "using_parameters", None) or []
+            if str(p).strip()
+        )
+    return names
 
 
 def apply_source_map(
