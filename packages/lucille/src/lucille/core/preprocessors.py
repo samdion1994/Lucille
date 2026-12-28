@@ -439,6 +439,11 @@ def _disabled() -> bool:
     return os.environ.get(DISABLE_ENV, "").strip() not in ("", "0")
 
 
+def disabled() -> bool:
+    """Whether preprocessors are currently disabled for this process."""
+    return _disabled()
+
+
 @contextmanager
 def suppressed(active: bool = True) -> Iterator[None]:
     """Within the block (when *active*), no preprocessor runs: a command

@@ -42,11 +42,12 @@ Two properties matter more than breadth here:
 from __future__ import annotations
 
 import functools
+import hashlib
 import os
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -70,7 +71,7 @@ from ..lexer import _COMMENT_ENTRY_ANY_RE, _comment_entry_starts
 from ..models.ast_base import SourceLocation
 from ..models.program import CobolProgram
 from ..models.statements.misc import ExitStatement
-from ..preprocess import PreprocessingError, strip_compiler_directives
+from ..preprocess import PreprocessingError, _fs_memo, strip_compiler_directives
 from ..preprocess.copybook_expander import _looks_fixed_format, read_program_source
 from .bug_patterns import BUG_PATTERN_RULES, _Context
 from .code_patterns import CODE_PATTERN_RULES, run_code_pattern
@@ -578,6 +579,12 @@ def parse_suppressions(text: str) -> _FileDirectives:
     return directives
 
 
+def _parse_suppressions_from_text(text: str | None) -> _FileDirectives | None:
+    if text is None or "cobol-lint:" not in text.lower():
+        return None
+    return parse_suppressions(text)
+
+
 def apply_suppressions(
     report: LintReport,
     source_file: str,
@@ -607,11 +614,16 @@ def apply_suppressions(
         key = os.path.normcase(os.path.abspath(path))
         if key not in cache:
             text = read(path)
-            cache[key] = (
-                parse_suppressions(text)
-                if text is not None and "cobol-lint:" in text.lower()
-                else None
-            )
+            if _fs_memo.is_active() and text is not None:
+                digest = hashlib.blake2b(
+                    text.encode("utf-8", "surrogatepass"), digest_size=16
+                ).hexdigest()
+                cache[key] = _fs_memo.memo(
+                    ("lint-suppressions", key, digest),
+                    lambda: _parse_suppressions_from_text(text),
+                )
+            else:
+                cache[key] = _parse_suppressions_from_text(text)
         return cache[key]
 
     kept: list[LintFinding] = []
@@ -884,7 +896,30 @@ def _compute_file_layout(
 ) -> tuple[int, list[bool]] | None:
     """Return ``(fixed_offset, free_format_flags)`` for *path*, or ``None``."""
     main = _same_source_file(path, main_file)
-    text = main_source if main else _read_source_for_offsets(path)
+    if main:
+        return _compute_file_layout_text(path, main_source, parsed_fixed, True)
+    if not _fs_memo.is_active():
+        return _compute_file_layout_text(
+            path, _read_source_for_offsets(path), parsed_fixed, False
+        )
+    text = _read_source_for_offsets(path)
+    if text is None:
+        return None
+    digest = hashlib.blake2b(
+        text.encode("utf-8", "surrogatepass"), digest_size=16
+    ).hexdigest()
+    return _fs_memo.memo(
+        ("lint-layout", path, parsed_fixed, digest),
+        lambda: _compute_file_layout_text(path, text, parsed_fixed, False),
+    )
+
+
+def _compute_file_layout_text(
+    path: str,
+    text: str | None,
+    parsed_fixed: bool,
+    main: bool,
+) -> tuple[int, list[bool]] | None:
     if text is None:
         return None
     file_fixed = (
@@ -1230,6 +1265,41 @@ class _ResolvedPaths(dict[str, str]):
         return found
 
 
+def _line_length_findings_cached(
+    path: str,
+    text: str,
+    is_main: bool,
+    preprocess_fixed: bool | None,
+) -> list[LintFinding]:
+    def compute() -> list[LintFinding]:
+        if is_main:
+            fixed = (
+                bool(preprocess_fixed)
+                if preprocess_fixed is not None
+                else detect_fixed_format(strip_compiler_directives(text))
+            )
+        else:
+            fixed = _looks_fixed_format(text)
+        if not fixed:
+            return []
+        flags = free_format_flags(split_source_lines(text))
+        return line_length_findings(path, text, flags)
+
+    if not _fs_memo.is_active():
+        return compute()
+    digest = hashlib.blake2b(
+        text.encode("utf-8", "surrogatepass"), digest_size=16
+    ).hexdigest()
+    key = (
+        "lint-line-length",
+        path,
+        is_main,
+        bool(preprocess_fixed) if preprocess_fixed is not None else None,
+        digest,
+    )
+    return [replace(finding) for finding in _fs_memo.memo(key, compute)]
+
+
 def add_line_length_findings(
     report: LintReport,
     main_file: str,
@@ -1272,23 +1342,18 @@ def add_line_length_findings(
             text = read_program_source(name)
         except (OSError, PreprocessingError):
             continue
-        if file_key == main_key:
-            fixed = (
-                bool(preprocess_fixed)
-                if preprocess_fixed is not None
-                else detect_fixed_format(strip_compiler_directives(text))
-            )
-        else:
-            fixed = _looks_fixed_format(text)
-        if not fixed:
-            continue
-        flags = free_format_flags(split_source_lines(text))
-        for finding in line_length_findings(name, text, flags):
+        findings = _line_length_findings_cached(
+            name, text, file_key == main_key, preprocess_fixed
+        )
+        for finding in findings:
             assert finding.location is not None and finding.origin_line is not None
             listing_line = listing.get((file_key, finding.origin_line))
             if listing_line is not None:
-                finding.location = SourceLocation(
-                    line=listing_line, column=finding.location.column
+                finding = replace(
+                    finding,
+                    location=SourceLocation(
+                        line=listing_line, column=finding.location.column
+                    ),
                 )
             added.append(finding)
 

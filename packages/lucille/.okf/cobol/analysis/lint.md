@@ -221,6 +221,8 @@ Applied by the `lint` CLI in this order after `apply_source_map`
   in comments (`_directive_in_comment`: col-7 `*`/`/`, `*>` line, inline `*>`
   outside literals, or col-1 `*` in free-format / after `>>SOURCE FORMAT FREE`
   only — never fixed-format col-1 `*`). Files without `cobol-lint:` are skipped.
+  Within a scan/batch `_fs_memo` scope, parsed directives are reused by file
+  path and text digest; `read_text` callbacks still supply the text.
 * `baseline_document(reports, base)` / `load_baseline(doc)` /
   `apply_baseline(report, source_file, baseline, base)`: JSON `{version: 1,
   tool, findings: [{rule, kind, file, anchor, count}]}`.
@@ -241,7 +243,10 @@ copybooks)` runs **after** `apply_source_map` over the program and expanded
 copybooks (`origin` = on-disk file/line/col; `location` = expanded line if
 mapped else on-disk). Format matches the parse (`preprocess_fixed` /
 `_looks_fixed_format`); free-format files and lines after `>>SOURCE FORMAT
-FREE` have no limit. Each file is `Path.resolve()`d once per call.
+FREE` have no limit. Each file is `Path.resolve()`d once per call. Inside a
+scan/batch `_fs_memo` scope, per-file findings are reused by path, main/copy
+role, `preprocess_fixed`, and text digest; callers receive copies because the
+listing line is adjusted per program.
 `line_length_findings(path, text, free_lines)` (implemented via
 `_LineLengthScanner`) emits:
 
@@ -284,7 +289,8 @@ line)` built by `source_column_offsets(main_file, preprocess_fixed)` (using
 `_read_source_for_offsets`, `_same_source_file`, and `_compute_file_layout`)
 using `fixed_format_column_offset()` (7 fixed-in-fixed, 0 free-in-fixed, 6
 fixed-in-free, 0 after `>>SOURCE FORMAT FREE`; files read via
-`read_program_source`). Whenever `origin` is emitted, `"location_basis":
+`read_program_source`). Inside a scan/batch `_fs_memo` scope, each copybook's
+layout is reused by path, format, and text digest. Whenever `origin` is emitted, `"location_basis":
 "expanded"` (`LOCATION_BASIS_EXPANDED`) is added alongside untouched
 `location` (baselines and MCP key on `location`). `stamp_report_origins(dict,
 source_map)` does the same for serialized analyzer reports (`location` ->

@@ -104,6 +104,12 @@ across resolvers:
   for a worker thread's lifetime; called by `batch._warm_parser`,
   `_warm_copybook_worker`, `portfolio._warm_scan_worker`, and
   `facts._set_up_worker`.
+* `memo(key, compute, cache=...)` stores values once per scope; a rejected
+  value is not kept. `drop(key)` removes one entry. `read_program_source`
+  reuses decoded text by path, encoding settings, file stamp, and preprocessor
+  fingerprint, replaying lossy-decode warnings and skipping storage after a
+  preprocessor failure. Lint reuses layout, line-length, and suppression work
+  from the same scope.
 
 Only use when copybook directories are immutable for the duration of the block.
 Pinned by `tests/cobol/unit/test_copybook_lookup_cache.py`.

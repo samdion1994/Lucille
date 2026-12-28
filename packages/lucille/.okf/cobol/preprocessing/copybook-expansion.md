@@ -214,6 +214,10 @@ Pinned by `tests/cobol/regression/test_open_findings_m13_regression.py` and
 * **Caller-supplied resolver**: `expand_copybooks(path_resolver=...)` uses the
   resolver's warm caches and `search_config` limits as-is
   (`tests/cobol/unit/test_path_resolver_gaps.py::TestPD1CallerSuppliedPathResolver`).
+* **Program source reads**: `read_program_source` reuses decoded text inside a
+  scan/batch `_fs_memo` scope, keyed by path, encoding/errors, file stamp, and
+  preprocessor fingerprint. Lossy-decode warnings are replayed on hits, and a
+  preprocessor failure is never cached.
 * **Content validation** (`validate_copybook_content(content, ..., raw_content=None, indicator_position=6)`):
   raises `CopybookSyntaxError` only for binary content (>50% non-blank chars
   matching `_CONTROL_BYTE_RE` NUL/C0 excluding tab/LF/CR/FF); fewer warn

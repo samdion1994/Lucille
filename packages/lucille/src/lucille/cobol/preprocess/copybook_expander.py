@@ -170,7 +170,7 @@ def _cached_read_file(
 def _preprocessor_fingerprint(file_path: str) -> str:
     folder = os.path.dirname(os.path.abspath(file_path))
     return _fs_memo.memo(
-        ("preprocessor-fingerprint", folder),
+        ("preprocessor-fingerprint", folder, _preprocessors.disabled()),
         lambda: _preprocessors.fingerprint(folder),
     )
 
@@ -348,6 +348,23 @@ def convert_to_utf8(
         raise EncodingError(e.path, e.details) from e
 
 
+def _read_program_source_uncached(
+    file_path: str,
+    encoding: str | None,
+    encoding_errors: str,
+) -> tuple[str, tuple[str, ...], bool]:
+    fresh: list[str] = []
+    failed = _preprocessors.failures()
+    text = _source_io.read_source(
+        file_path,
+        encoding=encoding,
+        errors=encoding_errors,
+        warnings=fresh,
+        hint=_PROGRAM_HINT,
+    )
+    return text, tuple(fresh), _preprocessors.failures() == failed
+
+
 def read_program_source(
     file_path: str,
     encoding: str | None = None,
@@ -366,16 +383,37 @@ def read_program_source(
     entry point that reads a main program (the CLI, ``batch``, ``scan``,
     ``codebase-graph``, the MCP server) goes through here, so they cannot
     disagree about a file's text or lines.
+
+    Inside a scan/batch filesystem memo the decoded text is reused for the
+    same file stamp, encoding settings, and preprocessor fingerprint.
     """
     try:
         _check_errors_policy(encoding_errors)
-        return _source_io.read_source(
-            file_path,
-            encoding=encoding,
-            errors=encoding_errors,
-            warnings=warnings,
-            hint=_PROGRAM_HINT,
+        if not _fs_memo.is_active():
+            text, fresh_warnings, _ = _read_program_source_uncached(
+                file_path, encoding, encoding_errors
+            )
+            if warnings is not None and fresh_warnings:
+                warnings.extend(fresh_warnings)
+            return text
+        key = (
+            "program-source",
+            os.path.abspath(file_path),
+            encoding or "auto",
+            encoding_errors,
+            _file_stamp(file_path),
+            _preprocessor_fingerprint(file_path),
         )
+        text, cached_warnings, cacheable = _fs_memo.memo(
+            key,
+            lambda: _read_program_source_uncached(file_path, encoding, encoding_errors),
+            cache=lambda value: value[2],
+        )
+        if not cacheable:
+            _fs_memo.drop(key)
+        if warnings is not None and cached_warnings:
+            warnings.extend(cached_warnings)
+        return text
     except _source_io.SourceDecodeError as e:
         raise EncodingError(e.path, e.details) from e
     except Exception as e:

@@ -28,7 +28,9 @@ from typing import Any, TypeVar, cast
 __all__ = [
     "cached_copybook_lookups",
     "copybook_lookups_paused",
+    "drop",
     "file_names",
+    "is_active",
     "isfile",
     "keep_for_worker",
     "memo",
@@ -110,16 +112,36 @@ def file_names(directory: str) -> tuple[str, ...] | None:
     return names
 
 
-def memo(key: Hashable, compute: Callable[[], T]) -> T:
+def is_active() -> bool:
+    """Whether the current context has an active filesystem memo."""
+    return _active.get() is not None
+
+
+def memo(
+    key: Hashable,
+    compute: Callable[[], T],
+    *,
+    cache: Callable[[T], bool] | None = None,
+) -> T:
     """``compute()``, once per block for *key*. The value is shared: callers
-    must not change it."""
+    must not change it. When *cache* is given, only values it accepts are
+    kept; rejected values are computed again on the next call."""
     facts = _active.get()
     if facts is None:
         return compute()
     if key not in facts.values:
-        facts.values[key] = compute()
-    value: T = facts.values[key]
-    return value
+        fresh = compute()
+        if cache is None or cache(fresh):
+            facts.values[key] = fresh
+        return fresh
+    return cast(T, facts.values[key])
+
+
+def drop(key: Hashable) -> None:
+    """Remove one memo entry so the next call computes it again."""
+    facts = _active.get()
+    if facts is not None:
+        facts.values.pop(key, None)
 
 
 def memo_expansion(
