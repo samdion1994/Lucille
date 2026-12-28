@@ -118,6 +118,10 @@ class DynamicCallAnalyzer:
         # Item name -> the names sharing its storage (``_overlapping_names``),
         # for the reaching-MOVE check at each dynamic site.
         self._overlapping: dict[str, set[str]] = {}
+        # id(root) -> the node list ``_walk`` built for it: the same unit is
+        # walked by several passes, and the MOVE fixpoint used to re-walk it
+        # on every round.
+        self._walk_cache: dict[int, list[ASTNode]] = {}
 
     def _is_other_unit(self, node: ASTNode) -> bool:
         return isinstance(node, CobolProgram) and node is not self._unit
@@ -146,6 +150,7 @@ class DynamicCallAnalyzer:
         self._dynamic_calls = []
         self._conditions = {}
         self._group_slices = {}
+        self._walk_cache = {}
         self._unit = ast
         # In a contained unit (analysed on its own or as part of its
         # container), a CALL variable it does not declare itself is a
@@ -181,10 +186,15 @@ class DynamicCallAnalyzer:
         # not execution order (a MOVE in a paragraph PERFORMed earlier may
         # sit later in the source), so it runs to a fixpoint: every MOVE
         # then copies its source's complete value set. The sets only grow,
-        # so an unchanged size means nothing changed.
+        # so an unchanged size means nothing changed. The node list and the
+        # MOVE/SET statements in it are built once and reused on every round.
+        nodes = self._walk(ast)
+        move_nodes = [
+            node for node in nodes if isinstance(node, (MoveStatement, SetStatement))
+        ]
         while True:
             before = self._tracked_size()
-            self._track_move_statements(ast)
+            self._track_move_nodes(move_nodes)
             if self._tracked_size() == before:
                 break
 
@@ -678,6 +688,15 @@ class DynamicCallAnalyzer:
             for child in node.children:
                 self._track_move_statements(child)
 
+    def _track_move_nodes(self, nodes: list[ASTNode]) -> None:
+        """Track the MOVE/SET statements of one already-walked unit."""
+        for node in nodes:
+            if isinstance(node, MoveStatement):
+                self._track_move_statement(node)
+            elif isinstance(node, SetStatement):
+                self._track_condition_set(node)
+                self._track_pointer_set(node)
+
     @staticmethod
     def _condition_sets(stmt: SetStatement) -> list[tuple[str, bool]]:
         """``(target, to_true)`` for every ``SET ... TO TRUE | FALSE``
@@ -1108,10 +1127,13 @@ class DynamicCallAnalyzer:
         self._mark_overlapping_move_writes(nodes, call_vars, overlapping)
         self._mark_condition_set_writes(nodes, call_vars, overlapping)
 
-    @staticmethod
-    def _walk(root: ASTNode) -> list[ASTNode]:
+    def _walk(self, root: ASTNode) -> list[ASTNode]:
         """Every node under *root* (the same ``children`` walk the other
-        passes make)."""
+        passes make), cached per root for the life of this analysis."""
+        key = id(root)
+        cached = self._walk_cache.get(key)
+        if cached is not None:
+            return cached
         found: list[ASTNode] = []
         stack = [root]
         while stack:
@@ -1121,6 +1143,7 @@ class DynamicCallAnalyzer:
                 continue
             found.append(node)
             stack.extend(reversed(list(getattr(node, "children", None) or [])))
+        self._walk_cache[key] = found
         return found
 
     @staticmethod
