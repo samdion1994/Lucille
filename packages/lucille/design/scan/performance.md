@@ -1,0 +1,69 @@
+# `lu scan` performance: stage breakdown
+
+Stage-by-stage cost of a full `lu scan` of `packages/lucille/examples`
+(5,855 files, 126,204 connections), measured with
+`tools/scan_bench.py` (instrumented stage timings via `_STAGES` in
+`tools/scan_bench.py`) at `--jobs 1 --repeat 1 --warmup 0 --scenarios full`
+(`store_results=False`, so stage 8 is not included). Sub-buckets marked
+`*` come from a Tachyon (`python -m profiling.sampling`) profile of a
+real scan, taken before the copybook-expansion fix, so they do not sum
+exactly to the bench medians and overlap their parents.
+
+**Rule: update this table (and the history below) whenever a scan
+optimization lands** — re-benchmark against the parent commit with the
+same `--work` folder and record the medians, not a single run.
+
+## Current baseline: `8cbfae28`
+
+| # | Step | Time | Multiprocessable? | Disk I/O | DB I/O |
+|---|---|---|---|---|---|
+| 0 | `scan_repository` wrapper — lock file, resolve paths, `ensure_dir` | ~1s (in residual) | No — single scan of a DB at a time | Lock file, `.lucille/` creation | No |
+| 1 | `discover()` — walk tree, classify by suffix, sniff extensionless files | ~3.8s | No (sequential walk; small anyway) | Yes — directory walk + reads extensionless files to sniff them | No |
+| 2 | `_prepare()` — read + SHA-256 every file, JCL PROC/kind indexing, preprocessor fingerprints, copybook/ASM-macro library fingerprints | ~10.3s | No — single loop; parallelizable in principle | Yes — **reads every source file once** (then extract reads them again) | No |
+| 3 | `_add_configured_procs()` + `_load_wrappers()` (config stage) | ~0.1–1s (in residual) | No | Yes — config files only | No |
+| 4 | `load_previous()` / `load_copy_members()` | ~0 in full scan | No | No | **Reads** — incremental only; skipped when `incremental=False` |
+| 5 | `_scan_all()` → `_extract()` — per file: read, hash, decode, dispatch | **132.7s** | **Yes — already parallel** via isolated worker processes (`_worth_workers`: ≥64 files, or ≥256 KiB total, or `timeout_seconds` set; default jobs = CPU count, max 16). Bench used `jobs=1`, so this is the serial cost | Yes — reads every file again + copybook/macro members on demand | No |
+| 5a | ↳ COBOL: `_parse` (copybook expansion + parse) * | ~37.4s* | Via 5 | Yes — copybook reads | No |
+| 5b | ↳ COBOL: `expand_copybooks` * | ~18.6s* | Via 5 | Yes — member reads, mostly first-touch per distinct member | No |
+| 5c | ↳ COBOL: `cobol_lint` (all analyzers on shared `ProgramContext`) * | ~24.8s* | Via 5 | No (text already in memory) | No |
+| 5d | ↳ JCL: `_extract_jcl` * | ~8.8s* | Via 5 | No (text already in memory) | No |
+| 5e | ↳ `dump_extract` per file (main process, after workers) | in 5 | No | No | No |
+| 6 | `_resolve_all()` — name resolution, external copybook/PROC marks, `asm.link_copy_blocks`, `datasets.resolve_datasets` (~0.06s) | ~0.1s | No — global cross-file graph, in-memory | Negligible (config reads) | No |
+| 7 | `write_database()` — temp SQLite (`journal MEMORY`, `synchronous OFF`), then `fsync` + atomic `os.replace` | **48.0s** | No — one connection, sequential phases | Yes — temp DB file, final `fsync` | **Writes** (to temp file, not the target) |
+| 7a | ↳ `_insert_files` | ~0.5s | No | No | Writes |
+| 7b | ↳ `_insert_connections` | ~0.9s | No | No | Writes |
+| 7c | ↳ `_insert_rules` | not separately reported (small) | No | No | Writes |
+| 7d | ↳ `flows.write_flows` — load graph, find/walk entry points, insert | ~16.9s | No (single `con`) | No | Reads + writes |
+| 7e | ↳ `metrics.write_metrics` — metrics + lint/unused-code rows | ~8.0s | No | No | Reads + writes |
+| 7f | ↳ `results.carry` + `create_deferred_indexes` | residual (~2–3s) | No | No | **Reads old DB**, writes indexes |
+| 7g | ↳ `relations.write_relations` (1st pass, in `_add_relations`) * | ~18.4s* | No (single `con`) | No | Reads + writes |
+| 8 | `results.fill()` — subprocess `cobol analyze reach` + `change-scope` (concurrently), then `copybook-impact`, then `write_tables` + `write_relations` (2nd pass) | **not in bench** (`store_results=False`) | Partially — command-level subprocess parallelism; each command has its own workers | Yes — subprocesses re-read sources | **Reads + writes** |
+| — | Uninstrumented gaps (preprocessors probe, config re-checks, timing/summary) | ~8s residual (wall 202.6 − stages ≈ 194.9) | — | — | — |
+
+Wall: **202.6s** (median of two runs; connections 126,204, files 5,855).
+
+## Key takeaways
+
+- **Extract is ~65% of wall** and the only stage already built for
+  parallelism — with `jobs > 1` on a multicore box it should shrink
+  roughly linearly until copybook-read contention bites.
+- **The write phase (48s) is fully serial and single-connection**, but
+  its cost is mostly CPU (JSON parse/serialize, graph walks in
+  `write_flows`/`write_relations`), not I/O — the temp-DB trick already
+  removed per-transaction syncs. `write_relations` alone (~18.4s) is
+  the biggest single write sub-step, and it runs **twice** per scan
+  whenever `store_results=True` (second pass in `write_tables`).
+- **Disk I/O is duplicated by design**: `_prepare` hashes every file,
+  then `_extract` reads every file again. The first read keeps only the
+  JCL text, so the second read is unavoidable without holding the whole
+  corpus in memory.
+- `load_previous`/`load_copy_members` only matter for incremental
+  scans, where `_reuse` can shrink stage 5 dramatically.
+
+## History
+
+| Commit | Change | Benchmark (median wall / extract) |
+|---|---|---|
+| `72495086` | COBOL lint source post-processing caching | 223.4s / — (first measured baseline) |
+| `7d5a1326` | Lint `_using_parameter_names` direct metadata read + `_Context` caches | 213.9s / 143.2s — within noise vs `72495086` (2-run medians 212.5s vs 210.5s; 3rd run 213.9s) |
+| `8cbfae28` | `split_source_lines` LF fast path + `_is_program_source` memoization | **202.6s / 132.7s** (−3.7% wall, −5.6% extract vs `7d5a1326`) |
