@@ -346,6 +346,7 @@ class ExpansionContext:
     current_depth: int = 0
     content_cache: OrderedDict[str, str] = field(default_factory=OrderedDict)
     content_origins: dict[str, list[tuple[str, int]]] = field(default_factory=dict)
+    content_dependencies: dict[str, tuple[str, ...]] = field(default_factory=dict)
     total_bytes: int = 0
     defined_symbols: dict[str, str] = field(default_factory=dict)
     #: Word as a member spells it -> the words ``COPY ... REPLACING`` turned
@@ -397,12 +398,12 @@ class ExpansionContext:
         key: str,
         value: str,
         origins: list[tuple[str, int]] | None = None,
+        dependencies: tuple[str, ...] | None = None,
     ) -> None:
         """Put item in cache with LRU eviction if full. O(1).
 
-        ``origins`` (one ``(file, original line)`` per line of *value*) rides
-        along under the same key so a later cache hit can splice the same
-        source map a miss would have produced.
+        ``origins`` and transitive ``dependencies`` ride beside the content so
+        a cache hit can reproduce its source map and expansion metadata.
         """
         if key in self.content_cache:
             self.content_cache.move_to_end(key)
@@ -411,9 +412,18 @@ class ExpansionContext:
             if len(self.content_cache) >= self.max_cache_size:
                 evicted, _ = self.content_cache.popitem(last=False)
                 self.content_origins.pop(evicted, None)
+                self.content_dependencies.pop(evicted, None)
             self.content_cache[key] = value
         if origins is not None:
             self.content_origins[key] = list(origins)
+        if dependencies is not None:
+            self.content_dependencies[key] = dependencies
+        else:
+            self.content_dependencies.pop(key, None)
+
+    def cache_get_dependencies(self, key: str) -> tuple[str, ...] | None:
+        """The transitive members represented by a cached expansion."""
+        return self.content_dependencies.get(key)
 
     def cache_get_origins(self, key: str) -> list[tuple[str, int]] | None:
         """Per-line origins stored beside a cached content entry, if any."""

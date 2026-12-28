@@ -105,6 +105,125 @@ class TestCachedRead:
         assert get_file_cache_stats()["hits"] == 1
 
 
+class TestExpandedMemberCache:
+    def test_reuses_nested_expansion_and_replays_metadata(self, tmp_path, monkeypatch):
+        from lucille.cobol.api import cached_copybook_lookups
+        from lucille.cobol.preprocess import copybook_expander, expand_copybooks
+
+        copybook_dir = tmp_path / "copybooks"
+        copybook_dir.mkdir()
+        (copybook_dir / "OUTER.cpy").write_text("       COPY INNER.\n")
+        (copybook_dir / "INNER.cpy").write_text("       01 OLD-NAME PIC X.\n")
+        source = (
+            "       IDENTIFICATION DIVISION.\n"
+            "       PROGRAM-ID. CACHE-TEST.\n"
+            "       DATA DIVISION.\n"
+            "       WORKING-STORAGE SECTION.\n"
+            "       COPY OUTER REPLACING ==OLD-NAME== BY ==NEW-NAME==.\n"
+        )
+        reads = 0
+        original_read_member = copybook_expander._read_member
+
+        def count_reads(*args, **kwargs):
+            nonlocal reads
+            reads += 1
+            return original_read_member(*args, **kwargs)
+
+        monkeypatch.setattr(copybook_expander, "_read_member", count_reads)
+        with cached_copybook_lookups():
+            first = expand_copybooks(
+                source, [str(copybook_dir)], preserve_source_locations=True
+            )
+            second = expand_copybooks(
+                source, [str(copybook_dir)], preserve_source_locations=True
+            )
+
+        assert reads == 2
+        assert second.expanded_source == first.expanded_source
+        assert len(second.included_copybooks) == 2
+        assert second.max_depth_reached == first.max_depth_reached == 2
+        assert (
+            second.replaced_names == first.replaced_names == {"OLD-NAME": ["NEW-NAME"]}
+        )
+        assert any(
+            path == str(copybook_dir / "INNER.cpy")
+            for path, _line in second.source_location_map.values()
+        )
+
+    def test_replaced_names_replay_when_sibling_already_used_same_mapping(
+        self, tmp_path
+    ):
+        from lucille.cobol.api import cached_copybook_lookups
+        from lucille.cobol.preprocess import expand_copybooks
+
+        copybook_dir = tmp_path / "copybooks"
+        copybook_dir.mkdir()
+        declaration = "       01 OLD-NAME PIC X.\n"
+        (copybook_dir / "FIRST.cpy").write_text(declaration)
+        (copybook_dir / "SECOND.cpy").write_text(declaration)
+        replacing = " REPLACING ==OLD-NAME== BY ==NEW-NAME==.\n"
+        first_source = (
+            "       COPY SECOND" + replacing + "       COPY FIRST" + replacing
+        )
+        second_source = "       COPY SECOND" + replacing
+        with cached_copybook_lookups():
+            expand_copybooks(first_source, [str(copybook_dir)])
+            result = expand_copybooks(second_source, [str(copybook_dir)])
+
+        assert result.replaced_names == {"OLD-NAME": ["NEW-NAME"]}
+
+    def test_validation_warnings_are_replayed_on_cache_hit(self, tmp_path):
+        from lucille.cobol.api import cached_copybook_lookups
+        from lucille.cobol.preprocess import expand_copybooks
+
+        copybook_dir = tmp_path / "copybooks"
+        copybook_dir.mkdir()
+        (copybook_dir / "EMPTY.cpy").write_text("      * only a comment\n")
+        with cached_copybook_lookups():
+            first = expand_copybooks("       COPY EMPTY.\n", [str(copybook_dir)])
+            second = expand_copybooks("       COPY EMPTY.\n", [str(copybook_dir)])
+
+        assert first.statistics.warnings == second.statistics.warnings
+        assert any(
+            "contains only comments" in warning
+            for warning in second.statistics.warnings
+        )
+
+    def test_cache_hit_still_enforces_expansion_size_limit(self, tmp_path):
+        from lucille.cobol.api import cached_copybook_lookups
+        from lucille.cobol.preprocess import (
+            TotalExpansionSizeExceededError,
+            expand_copybooks,
+        )
+
+        copybook_dir = tmp_path / "copybooks"
+        copybook_dir.mkdir()
+        (copybook_dir / "MEMBER.cpy").write_text("       01 MEMBER-FIELD PIC X.\n")
+        source = "       COPY MEMBER.\n"
+        with cached_copybook_lookups():
+            expand_copybooks(source, [str(copybook_dir)])
+            with pytest.raises(TotalExpansionSizeExceededError):
+                expand_copybooks(source, [str(copybook_dir)], max_total_size=1)
+
+    def test_nested_file_edit_invalidates_shared_expansion(self, tmp_path):
+        from lucille.cobol.api import cached_copybook_lookups
+        from lucille.cobol.preprocess import expand_copybooks
+
+        copybook_dir = tmp_path / "copybooks"
+        copybook_dir.mkdir()
+        (copybook_dir / "OUTER.cpy").write_text("       COPY INNER.\n")
+        inner = copybook_dir / "INNER.cpy"
+        inner.write_text("       01 OLD-FIELD PIC X.\n")
+        source = "       COPY OUTER.\n"
+        with cached_copybook_lookups():
+            first = expand_copybooks(source, [str(copybook_dir)])
+            inner.write_text("       01 UPDATED-FIELD PIC X.\n")
+            second = expand_copybooks(source, [str(copybook_dir)])
+
+        assert "OLD-FIELD" in first.expanded_source
+        assert "UPDATED-FIELD" in second.expanded_source
+
+
 class TestSetFileCacheSize:
     def test_rejects_non_positive(self):
         with pytest.raises(ValueError):

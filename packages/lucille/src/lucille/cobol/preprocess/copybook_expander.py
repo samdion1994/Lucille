@@ -41,6 +41,7 @@ from .._source_text.source_format import (
     detect_fixed_format,
     detect_member_fixed_format,
 )
+from . import _fs_memo
 from .copy_statement_parser import (
     CopyStatementLexer,
     _open_literal_quote,
@@ -133,7 +134,7 @@ def _cached_read_file(
     # hook (or a --no-config run, which turns them off) reads it again.
     stamp = (
         _file_stamp(file_path),
-        _preprocessors.fingerprint(os.path.dirname(os.path.abspath(file_path))),
+        _preprocessor_fingerprint(file_path),
     )
     cache_key = f"{file_path}::{encoding_override or 'auto'}::{encoding_errors}"
     with _FILE_CONTENT_CACHE_LOCK:
@@ -164,6 +165,14 @@ def _cached_read_file(
 
     _store_cached_file(cache_key, content, fresh_warnings, stamp)
     return content
+
+
+def _preprocessor_fingerprint(file_path: str) -> str:
+    folder = os.path.dirname(os.path.abspath(file_path))
+    return _fs_memo.memo(
+        ("preprocessor-fingerprint", folder),
+        lambda: _preprocessors.fingerprint(folder),
+    )
 
 
 def _file_stamp(file_path: str) -> tuple[int, int] | None:
@@ -1297,6 +1306,7 @@ class _ExpandOptions:
     validate_levels: bool
     process_conditionals: bool
     stats: ExpansionStatistics | None
+    member_paths: list[str]
 
     def recurse(
         self, source_code: str, source_file: str, **kwargs: Any
@@ -1312,6 +1322,7 @@ class _ExpandOptions:
             self.validate_levels,
             self.process_conditionals,
             self.stats,
+            member_paths=self.member_paths,
             **kwargs,
         )
 
@@ -1332,6 +1343,7 @@ def _expand_source_recursive(
     define_log: list[tuple[int, dict[str, str]]] | None = None,
     initial_origins: list[LineOrigin] | None = None,
     inherited_replacing: tuple[list[ReplacingClause], ...] = (),
+    member_paths: list[str] | None = None,
 ) -> tuple[str, int, bool, list[LineOrigin]]:
     """
     Recursively expand COPY statements in source code.
@@ -1412,6 +1424,8 @@ def _expand_source_recursive(
             source_origins,
         )
 
+    if member_paths is None:
+        member_paths = []
     opts = _ExpandOptions(
         path_resolver,
         context,
@@ -1421,6 +1435,7 @@ def _expand_source_recursive(
         validate_levels,
         process_conditionals,
         stats,
+        member_paths,
     )
     context.stack_push(source_file)
     max_depth = context.current_depth
@@ -1440,6 +1455,10 @@ def _expand_source_recursive(
         copybook_path = _resolve_or_skip(path_resolver, statement, context, stats)
         if copybook_path is None:
             continue
+        member_paths.append(copybook_path)
+        member_path_start = len(member_paths) - 1
+        if context.stack_contains(copybook_path):
+            raise CircularReferenceError(context.expansion_stack + [copybook_path])
         member_symbols = _member_symbols(
             opts, define_log, expanded_source, origins, statement
         )
@@ -1449,8 +1468,9 @@ def _expand_source_recursive(
         _warn_nested_replacing(opts, statement, inherited_replacing, source_file)
         member = _cached_member(opts, cache_key, copybook_path)
         if member is None:
-            member = _expand_member(
+            member = _shared_member(
                 opts,
+                cache_key,
                 statement,
                 copybook_path,
                 expanded_source,
@@ -1460,7 +1480,12 @@ def _expand_source_recursive(
                 source_file,
             )
             # Cache the fully expanded result using LRU-aware method
-            context.cache_put(cache_key, member[0], member[2])
+            context.cache_put(
+                cache_key,
+                member[0],
+                member[2],
+                tuple(member_paths[member_path_start:]),
+            )
         expanded_copybook, nested_depth, copybook_origins = member
         max_depth = max(max_depth, nested_depth)
         expanded_source, origins = _splice_member(
@@ -1487,6 +1512,191 @@ def _expand_source_recursive(
 
 #: One expanded member: its text, the nesting depth reached, its line origins.
 _ExpandedMember = tuple[str, int, list[LineOrigin]]
+
+
+@dataclass(frozen=True)
+class _SharedMember:
+    member: _ExpandedMember
+    depth_delta: int
+    byte_cost: int
+    warnings: tuple[str, ...]
+    conditional_warnings: tuple[str, ...]
+    included_copybooks: tuple[str, ...]
+    replaced_names: tuple[tuple[str, tuple[str, ...]], ...]
+    dependency_stamps: tuple[tuple[str, tuple[int, int] | None], ...]
+
+    @property
+    def size_bytes(self) -> int:
+        text, _, origins = self.member
+        return (
+            len(text.encode("utf-8"))
+            + len(origins) * 32
+            + sum(len(path.encode("utf-8")) for path, _ in self.dependency_stamps)
+        )
+
+
+def _shared_member(
+    opts: _ExpandOptions,
+    cache_key: str,
+    statement: Any,
+    copybook_path: str,
+    expanded_source: str,
+    member_symbols: dict[str, str] | None,
+    free_form: bool,
+    inherited_replacing: tuple[list[ReplacingClause], ...],
+    source_file: str,
+) -> _ExpandedMember:
+    """Expand a member, reusing a bounded scan-scoped result when possible."""
+    if opts.validate_levels:
+        return _expand_member(
+            opts,
+            statement,
+            copybook_path,
+            expanded_source,
+            member_symbols,
+            free_form,
+            inherited_replacing,
+            source_file,
+        )
+
+    config = opts.path_resolver.search_config
+    context = opts.context
+    nearest = os.environ.get("LUCILLE_COPYBOOK_ORDER", "")
+    root_directory = (
+        os.path.dirname(os.path.abspath(context.expansion_stack[0]))
+        if nearest == "nearest" and context.expansion_stack
+        else None
+    )
+    key = (
+        cache_key,
+        bool(statement.sql_include),
+        free_form,
+        context.source_format,
+        context.debug_lines,
+        context.skip_missing,
+        opts.process_conditionals,
+        opts.validate_content,
+        config.max_file_size,
+        config.encoding,
+        config.encoding_errors,
+        tuple(map(os.path.abspath, config.directories)),
+        tuple(config.extensions),
+        config.case_sensitive,
+        config.case_fallback,
+        nearest,
+        root_directory,
+        _file_stamp(copybook_path),
+        _preprocessor_fingerprint(copybook_path),
+    )
+    entry = _fs_memo.memo_expansion(
+        ("expanded-member", key),
+        lambda: _compute_shared_member(
+            opts,
+            statement,
+            copybook_path,
+            expanded_source,
+            member_symbols,
+            free_form,
+            inherited_replacing,
+            source_file,
+        ),
+        size=lambda result: result.size_bytes,
+        valid=_shared_member_is_current,
+    )
+    if context.stack_contains(copybook_path):
+        raise CircularReferenceError(context.expansion_stack + [copybook_path])
+    depth = context.current_depth + entry.depth_delta
+    max_nesting = config.max_nesting_depth
+    if depth > max_nesting:
+        raise NestingDepthError(depth, max_nesting)
+    _replay_shared_member(opts, entry)
+    return entry.member[0], depth, list(entry.member[2])
+
+
+def _compute_shared_member(
+    opts: _ExpandOptions,
+    statement: Any,
+    copybook_path: str,
+    expanded_source: str,
+    member_symbols: dict[str, str] | None,
+    free_form: bool,
+    inherited_replacing: tuple[list[ReplacingClause], ...],
+    source_file: str,
+) -> _SharedMember:
+    context = opts.context
+    stats = opts.stats
+    starting_depth = context.current_depth
+    starting_bytes = context.total_bytes
+    warning_count = len(stats.warnings) if stats else 0
+    conditional_count = len(context.conditional_warnings)
+    member_path_count = len(opts.member_paths)
+    included_count = len(opts.included_copybooks)
+    replaced_before = context.replaced_names
+    context.replaced_names = {}
+    try:
+        member = _expand_member(
+            opts,
+            statement,
+            copybook_path,
+            expanded_source,
+            member_symbols,
+            free_form,
+            inherited_replacing,
+            source_file,
+        )
+        replacements = tuple(
+            (word, tuple(sorted(values)))
+            for word, values in sorted(context.replaced_names.items())
+        )
+    finally:
+        context.replaced_names = replaced_before
+    warnings = tuple(stats.warnings[warning_count:]) if stats else ()
+    conditional_warnings = tuple(context.conditional_warnings[conditional_count:])
+    included = tuple(
+        dict.fromkeys((copybook_path, *opts.member_paths[member_path_count:]))
+    )
+    result = _SharedMember(
+        member=(member[0], member[1] - starting_depth, member[2]),
+        depth_delta=member[1] - starting_depth,
+        byte_cost=context.total_bytes - starting_bytes,
+        warnings=warnings,
+        conditional_warnings=conditional_warnings,
+        included_copybooks=included,
+        replaced_names=replacements,
+        dependency_stamps=tuple((path, _file_stamp(path)) for path in included),
+    )
+
+    if stats:
+        del stats.warnings[warning_count:]
+    del context.conditional_warnings[conditional_count:]
+    del opts.member_paths[member_path_count:]
+    del opts.included_copybooks[included_count:]
+    context.total_bytes = starting_bytes
+    if stats:
+        stats.total_bytes_processed = starting_bytes
+    return result
+
+
+def _shared_member_is_current(entry: _SharedMember) -> bool:
+    return all(_file_stamp(path) == stamp for path, stamp in entry.dependency_stamps)
+
+
+def _replay_shared_member(opts: _ExpandOptions, entry: _SharedMember) -> None:
+    context = opts.context
+    context.total_bytes += entry.byte_cost
+    limit = opts.path_resolver.search_config.max_total_size
+    if context.total_bytes > limit:
+        raise TotalExpansionSizeExceededError(context.total_bytes, limit)
+    if opts.stats:
+        opts.stats.total_bytes_processed = context.total_bytes
+        opts.stats.warnings.extend(entry.warnings)
+    context.conditional_warnings.extend(entry.conditional_warnings)
+    for path in entry.included_copybooks:
+        if path not in opts.included_copybooks:
+            opts.included_copybooks.append(path)
+    opts.member_paths.extend(entry.included_copybooks)
+    for word, replacements in entry.replaced_names:
+        context.replaced_names.setdefault(word, set()).update(replacements)
 
 
 def _check_can_enter(
@@ -1683,6 +1893,9 @@ def _cached_member(
         return None
     copybook_origins = opts.context.cache_get_origins(cache_key) or _identity_origins(
         copybook_path, expanded_copybook
+    )
+    opts.member_paths.extend(
+        opts.context.cache_get_dependencies(cache_key) or (copybook_path,)
     )
     # A cache hit still inserts real content into the expansion
     # (diamond dependency: same member COPYd multiple times) -- it

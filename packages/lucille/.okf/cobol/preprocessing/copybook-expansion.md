@@ -30,11 +30,20 @@ Covers `src/lucille/cobol/preprocess/copybook_expander.py`,
 
 ```python
 from lucille.cobol import (
-    expand_copybooks, parse_cobol_with_expansion,
-    clear_file_cache, set_file_cache_size, get_file_cache_stats,
-    CopybookExpansion, CopybookSearchPath, CopyStatement, ExpansionStatistics,
+    expand_copybooks,
+    parse_cobol_with_expansion,
+    clear_file_cache,
+    set_file_cache_size,
+    get_file_cache_stats,
+    CopybookExpansion,
+    CopybookSearchPath,
+    CopyStatement,
+    ExpansionStatistics,
 )
-from lucille.cobol.preprocess.copy_statement_parser import CopyStatementLexer, extract_copy_statements
+from lucille.cobol.preprocess.copy_statement_parser import (
+    CopyStatementLexer,
+    extract_copy_statements,
+)
 from lucille.cobol.preprocess.copybook_expander import detect_encoding
 from lucille.cobol.parser import warn_dropped_debug_lines
 ```
@@ -190,12 +199,18 @@ Pinned by `tests/cobol/regression/test_open_findings_m13_regression.py` and
   (`TotalExpansionSizeExceededError`) on both cache misses (raw member + any
   positive `REPLACING` growth) and `context.content_cache` hits (keyed by path
   + `REPLACING` clauses + active conditional symbols).
-* **File LRU cache & thread safety**: `_cached_read_file` / `_store_cached_file`
+* **File and expanded-member caches**: `_cached_read_file` / `_store_cached_file`
   key entries on the file stamp and preprocessors' fingerprint, never cache
   reads during a failed hook, and guard `_FILE_CONTENT_CACHE`,
   `_FILE_CONTENT_CACHE_MAX`, and hit/miss/eviction counters with
-  `_FILE_CONTENT_CACHE_LOCK` (keeping disk I/O outside the lock and re-checking
-  key presence before eviction).
+  `_FILE_CONTENT_CACHE_LOCK`. Inside `cached_copybook_lookups()` / a worker's
+  kept lookup scope, `_shared_member` also reuses fully expanded members across
+  programs. Its key includes replacements, symbols, format and validation
+  settings, resolver configuration, and the member stamp; transitive member
+  stamps invalidate changed results. Warnings, replacement names, source origins,
+  included paths, nesting depth, and byte-budget charges are replayed on hits.
+  The scan-scoped LRU is bounded to 512 entries / 32 MiB; without an active
+  lookup scope, this cross-program cache is bypassed.
 * **Caller-supplied resolver**: `expand_copybooks(path_resolver=...)` uses the
   resolver's warm caches and `search_config` limits as-is
   (`tests/cobol/unit/test_path_resolver_gaps.py::TestPD1CallerSuppliedPathResolver`).
@@ -263,9 +278,10 @@ tracked through every line-moving step:
 | COPY splice | `origins[:start] + copybook_origins + origins[end+1:]`; `tail_has_text` line credited to parent |
 | `_fit_fixed_format_width` wrap | Pieces inherit origin; merged continuation pieces map via `_wrapped_origins` |
 
-`ExpansionContext.content_origins` caches origins alongside content
-(`cache_put`/`cache_get_origins`, evicted together); `_fit_origins` clamps
-defensively. `analysis.lint.apply_source_map` stamps `origin_file`/`origin_line`.
+`ExpansionContext.content_origins` and `content_dependencies` cache source origins
+and transitive COPY paths alongside content (`cache_put`/`cache_get_origins` /
+`cache_get_dependencies`, evicted together); `_fit_origins` clamps defensively.
+`analysis.lint.apply_source_map` stamps `origin_file`/`origin_line`.
 
 `preserve_comments=True` (`expand --keep-comments`) runs `_restore_comment_lines`
 after substitution: replaces only lines that are blank in the expansion AND

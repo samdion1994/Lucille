@@ -19,10 +19,11 @@ answering another request, still reads the disk.
 from __future__ import annotations
 
 import os
+from collections import OrderedDict
 from collections.abc import Callable, Hashable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 __all__ = [
     "cached_copybook_lookups",
@@ -41,6 +42,8 @@ class _Facts:
         self.isfile: dict[str, bool] = {}
         self.names: dict[str, tuple[str, ...] | None] = {}
         self.values: dict[Hashable, Any] = {}
+        self.expansions: OrderedDict[Hashable, tuple[Any, int]] = OrderedDict()
+        self.expansion_bytes = 0
 
 
 _active: ContextVar[_Facts | None] = ContextVar("copybook_lookups", default=None)
@@ -116,6 +119,48 @@ def memo(key: Hashable, compute: Callable[[], T]) -> T:
     if key not in facts.values:
         facts.values[key] = compute()
     value: T = facts.values[key]
+    return value
+
+
+def memo_expansion(
+    key: Hashable,
+    compute: Callable[[], T],
+    *,
+    size: Callable[[T], int],
+    valid: Callable[[T], bool],
+    max_entries: int = 512,
+    max_bytes: int = 32 * 1024 * 1024,
+) -> T:
+    """Cache a reusable expansion result within the active filesystem scope.
+
+    Expansion values are larger than ordinary filesystem facts, so this LRU
+    has both entry and estimated-byte limits. Invalidated entries are replaced.
+    """
+    facts = _active.get()
+    if facts is None:
+        return compute()
+
+    cached = facts.expansions.get(key)
+    if cached is not None:
+        value, value_size = cached
+        typed_value = cast(T, value)
+        if valid(typed_value):
+            facts.expansions.move_to_end(key)
+            return typed_value
+        facts.expansions.pop(key)
+        facts.expansion_bytes -= value_size
+
+    value = compute()
+    value_size = size(value)
+    if value_size <= max_bytes:
+        while facts.expansions and (
+            len(facts.expansions) >= max_entries
+            or facts.expansion_bytes + value_size > max_bytes
+        ):
+            _, (_, evicted_size) = facts.expansions.popitem(last=False)
+            facts.expansion_bytes -= evicted_size
+        facts.expansions[key] = (value, value_size)
+        facts.expansion_bytes += value_size
     return value
 
 
