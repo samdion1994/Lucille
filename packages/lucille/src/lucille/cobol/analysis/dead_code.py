@@ -219,6 +219,16 @@ class DeadCodeAnalyzer:
         self._paragraph_nodes: dict[str, CobolParagraph] = {}
         # ``_terminates`` per procedure: asked again on every worklist round.
         self._terminates_cache: dict[str, bool] = {}
+        # ``_exited_section`` per procedure: asked again on every fall-through
+        # pass, and it walks the paragraph's statements each time.
+        self._exited_section_cache: dict[str, str | None] = {}
+        # ``_is_terminator`` per statement id: the same statements are asked
+        # about on every worklist round and fall-through pass.
+        self._terminator_cache: dict[int, bool] = {}
+        # Procedure key -> source position, built once per analysis for the
+        # fall-through passes (``_collect_exit_section_ref`` looks up the
+        # successor of a section's last paragraph).
+        self._position: dict[str, int] = {}
         # Procedures control can arrive at and then *keep running from*, so
         # that reaching the end of one falls into the next in source order.
         # A strict subset of ``_referenced_names``: see the class docstring
@@ -285,6 +295,9 @@ class DeadCodeAnalyzer:
         self._sections_entered_by_jump = set()
         self._paragraph_nodes = {}
         self._terminates_cache = {}
+        self._exited_section_cache = {}
+        self._terminator_cache = {}
+        self._position = {}
         self._fallthrough_sources = set()
         self._fall_through_edges = set()
         self._thru_ranges = []
@@ -766,6 +779,7 @@ class DeadCodeAnalyzer:
         # Which jumps leave their range does not change from pass to pass:
         # settle it once, by source position (issue #734).
         position = {key: i for i, key in enumerate(self._ordered_procedures)}
+        self._position = position
         spans = self._performed_spans(position)
         pending: list[tuple[str, str]] = []
         for end, source in self._range_end_jumps:
@@ -928,9 +942,8 @@ class DeadCodeAnalyzer:
             return
         paras = self._section_paragraphs.get(section)
         last = paras[-1] if paras else section
-        try:
-            pos = self._ordered_procedures.index(last)
-        except ValueError:
+        pos = self._position.get(last)
+        if pos is None:
             return
         if pos + 1 < len(self._ordered_procedures):
             successor = self._ordered_procedures[pos + 1]
@@ -981,19 +994,22 @@ class DeadCodeAnalyzer:
         fires instead) or when *name* is not in a section, where the
         compiler rejects ``EXIT SECTION`` and nothing is assumed of it.
         """
+        if name in self._exited_section_cache:
+            return self._exited_section_cache[name]
         para = self._paragraph_nodes.get(name)
         section = self._index.section_of(name)
-        if para is None or section is None:
-            return None
-        for stmt in para.statements:
-            if self._is_terminator(stmt):
-                return None
-            if isinstance(stmt, ExitStatement) and stmt.exit_type == "SECTION":
-                return section
-        return None
+        result: str | None = None
+        if para is not None and section is not None:
+            for stmt in para.statements:
+                if self._is_terminator(stmt):
+                    break
+                if isinstance(stmt, ExitStatement) and stmt.exit_type == "SECTION":
+                    result = section
+                    break
+        self._exited_section_cache[name] = result
+        return result
 
-    @staticmethod
-    def _is_terminator(stmt: Any) -> bool:
+    def _is_terminator(self, stmt: Any) -> bool:
         """Check whether *stmt* unconditionally transfers control away when
         reached: STOP RUN (not STOP 'literal', which merely halts pending
         operator action), GOBACK, EXIT PROGRAM, a non-DEPENDING GO TO --
@@ -1002,11 +1018,20 @@ class DeadCodeAnalyzer:
         RETURN / XCTL / ABEND (see ``_cics``) -- or an exhaustive branch
         whose every arm reaches one (``_procedures.branch_terminates``).
         """
-        if branch_terminates(stmt, DeadCodeAnalyzer._is_terminator):
+        key = id(stmt)
+        cached = self._terminator_cache.get(key)
+        if cached is not None:
+            return cached
+        result = self._is_terminator_uncached(stmt)
+        self._terminator_cache[key] = result
+        return result
+
+    def _is_terminator_uncached(self, stmt: Any) -> bool:
+        if branch_terminates(stmt, self._is_terminator):
             return True
         if cics_terminator_kind(stmt) is not None:
             return True
-        if abend_call_terminates(stmt, DeadCodeAnalyzer._is_terminator):
+        if abend_call_terminates(stmt, self._is_terminator):
             return True
         if isinstance(stmt, GobackStatement):
             return True
