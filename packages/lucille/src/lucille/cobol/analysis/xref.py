@@ -30,6 +30,7 @@ be mistaken for a complete one.
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -495,16 +496,22 @@ def _partition_operand(text: str) -> tuple[set[str], set[str], bool]:
     return base | refmod, subscripts, exact
 
 
-def _split_operand(text: str) -> tuple[set[str], set[str], set[str], bool]:
+@functools.lru_cache(maxsize=8192)
+def _split_operand(
+    text: str,
+) -> tuple[frozenset[str], frozenset[str], frozenset[str], bool]:
     """Like ``_partition_operand``, keeping reference-modifier names apart.
 
     Returns (base names, reference-modification names, subscript names,
     exact). The offset and length of ``WS-X (WS-OFF:WS-LEN)`` are *read* to
     locate the substring whatever the operand's own role is, so a caller
     recording a receiving operand must not stamp them ``write``.
+
+    Cached by operand text: the same operand strings recur across statements
+    and programs, and the split runs several regexes per call.
     """
     if not text:
-        return set(), set(), set(), True
+        return frozenset(), frozenset(), frozenset(), True
     # A literal's text is no operand: `MOVE "TEST(S) FAILED" TO X` read S as a
     # subscript (NIST CCVS85, every program), since the parentheses were
     # split off before the literal was dropped.
@@ -513,7 +520,7 @@ def _split_operand(text: str) -> tuple[set[str], set[str], set[str], bool]:
     text = strip_translator_arguments(text)
 
     if _FUNCTION_RE.search(text):
-        return _extract_identifiers(text), set(), set(), False
+        return frozenset(_extract_identifiers(text)), frozenset(), frozenset(), False
 
     subscripts: set[str] = set()
     refmod: set[str] = set()
@@ -532,14 +539,20 @@ def _split_operand(text: str) -> tuple[set[str], set[str], set[str], bool]:
 
     base = _extract_identifiers(remaining)
     refmod -= subscripts
-    return base - subscripts, refmod, subscripts, True
+    return (
+        frozenset(base - subscripts),
+        frozenset(refmod),
+        frozenset(subscripts),
+        True,
+    )
 
 
 #: ``OF`` / ``IN`` as a qualifier connective, not part of a hyphenated name.
 _QUALIFIER_CONNECTIVE_RE = re.compile(r"(?<![\w-])(?:OF|IN)(?![\w-])", re.IGNORECASE)
 
 
-def _qualifier_names(text: str) -> set[str]:
+@functools.lru_cache(maxsize=8192)
+def _qualifier_names(text: str) -> frozenset[str]:
     """Names that only qualify the operand: ``WS-GRP`` in ``WS-A OF WS-GRP``.
 
     Subscript and reference-modifier groups are removed first, so a
@@ -553,9 +566,10 @@ def _qualifier_names(text: str) -> set[str]:
         remaining = f"{remaining[: match.start()]} {remaining[match.end() :]}"
     connective = _QUALIFIER_CONNECTIVE_RE.search(remaining)
     if connective is None:
-        return set()
-    return _extract_identifiers(remaining[connective.end() :]) - _extract_identifiers(
-        remaining[: connective.start()]
+        return frozenset()
+    return frozenset(
+        _extract_identifiers(remaining[connective.end() :])
+        - _extract_identifiers(remaining[: connective.start()])
     )
 
 
