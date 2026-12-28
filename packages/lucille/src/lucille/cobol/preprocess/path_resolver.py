@@ -433,15 +433,26 @@ def _excluded_keys(exclude: Collection[str]) -> set[str]:
     return {_path_key(p) for p in exclude if p and not p.startswith("<")}
 
 
-def _is_program_source(path: str) -> bool:
-    """Whether *path* holds a program: an ``IDENTIFICATION DIVISION`` header
-    in its first lines (a copybook holds data or procedure text)."""
+@functools.lru_cache(maxsize=4096)
+def _program_head_cached(path: str, mtime_ns: int, size: int) -> bool:
     try:
         with open(path, "rb") as handle:
             head = handle.read(PROGRAM_HEAD_BYTES)
     except OSError:
         return False
     return head_starts_program(head)
+
+
+def _is_program_source(path: str) -> bool:
+    """Whether *path* holds a program: an ``IDENTIFICATION DIVISION`` header
+    in its first lines (a copybook holds data or procedure text). Memoized
+    on the file stamp, as ``is_program_source`` below: a search that keeps
+    meeting the same ``.cbl`` candidate must not re-read its head."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    return _program_head_cached(path, st.st_mtime_ns, st.st_size)
 
 
 _PROGRAM_ID_RE = re.compile(r"\bPROGRAM-ID\b", re.IGNORECASE)

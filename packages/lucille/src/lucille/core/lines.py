@@ -30,7 +30,12 @@ def split_source_lines(text: str, keepends: bool = False) -> list[str]:
         return []
     if keepends:
         return _LINE_WITH_END_RE.findall(text)
-    parts = _LINE_BREAK_RE.split(text)
+    if "\r" not in text:
+        # The common case (decoded sources are LF-normalized): the C
+        # splitter, not the regex engine, over the whole text.
+        parts = text.split("\n")
+    else:
+        parts = _LINE_BREAK_RE.split(text)
     if parts[-1] == "":
         parts.pop()
     return parts
