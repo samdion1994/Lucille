@@ -70,3 +70,5 @@ lu metrics --db ./.lucille/lucille-connections.db
 ```
 
 - **Coverage floor**: 90% branch coverage for `lucille.scan` (`tools/coverage_floors.py`).
+- **Profiling**: use Python 3.15's Tachyon statistical profiler (`python -m profiling.sampling run --pstats --sort cumtime -l 40 -m lucille scan ...`), not `cProfile`. `tools/scan_bench.py --profile` still writes cProfile files for compatibility, but prefer Tachyon for new profiling work.
+- **Scan performance**: `packages/lucille/design/scan/performance.md` holds the stage-by-stage breakdown (times, multiprocessability, disk/DB I/O) and the optimization history. Update it whenever a scan optimization lands, after re-benchmarking against the parent commit with `tools/scan_bench.py` (same `--work` folder, medians not single runs).

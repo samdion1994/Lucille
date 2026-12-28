@@ -128,6 +128,11 @@ python tools/silent_except_ratchet.py --update
 lint-imports --no-cache                    # import contracts in .importlinter
 python tools/okf_check.py [--write]        # OKF claims, imports, symbols, paths, links, generated spans
 python tools/okf_staleness_check.py        # verify changed source files have matching OKF updates
+
+# Profiling (Python 3.15+; use Tachyon, not cProfile)
+python -m profiling.sampling run --pstats --sort cumtime -l 40 -m lucille ...
+python -m profiling.sampling run --flamegraph -o profile.html script.py
+python -m profiling.sampling replay profile.bin --pstats
 ```
 
 ## Rules
@@ -142,5 +147,6 @@ python tools/okf_staleness_check.py        # verify changed source files have ma
 - **CLI contract**: `tests/cli/golden_commands.tsv` pins every command path routed by `lucille.cli` (`tests/cli/test_command_golden.py`). Edit it only when adding a command, and add a real execution case in `tests/cli/test_e2e_commands.py`. Renamed commands must keep a deprecated alias (`add_deprecated_alias`) until the next major release, which turns it into a hidden usage error (`add_removed_alias`). Superseded commands go in `lucille.cli.RETIRED` (and `lucille.cobol.cli.verbs.RETIRED` for COBOL): still runnable, hidden from help, warning on stderr (`tests/cli/test_retired_commands.py`).
 - **AI plugins & skills**: shipped skills live only in `ai/skills/`. Keep the Claude Code plugins (`.claude-plugin/marketplace.json`, hooks in `ai/plugins/<name>/hooks/`) and the GitHub Copilot plugin (`.github/plugin/marketplace.json`, `.github/plugin/plugin.json`) in step: identical skills and MCP server invoked via `uvx` from the plugin's own `packages/lucille` (never an unpinned git URL). Checked by `tests/cobol/contracts/test_claude_plugin.py` and `tests/cobol/contracts/test_copilot_plugin.py`.
 - **Zero core runtime dependencies**: `dependencies = []` in `packages/lucille/pyproject.toml`. Optional extras are `mcp`, `profiling`, and `postgres`.
+- **Profiling**: use Python 3.15's Tachyon statistical profiler (`python -m profiling.sampling`), not `cProfile`. The workspace venv is on Python 3.15.3. `cProfile` inflates wall time and distorts call counts; Tachyon samples stacks at low overhead. `tools/scan_bench.py --profile` still writes cProfile files for compatibility, but prefer running the scan under `python -m profiling.sampling run` for new profiling work.
 - **Line splitting**: always split source text with `lucille.core.lines.split_source_lines()`, never `str.splitlines()` (which splits on `\f` / `U+2028` and shifts line numbers).
 - **License & commits**: AGPL-3.0-or-later (`LICENSE`). Published to PyPI via Trusted Publishing (`.github/workflows/release-please.yml`). Use Conventional Commits so `release-please` tracks versions and `CHANGELOG.md`.
