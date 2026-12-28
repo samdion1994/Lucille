@@ -76,9 +76,25 @@ def _tree_rows(
     *first_id* (ids given here, so the rows go in one ``executemany``)."""
     rows: list[tuple[object, ...]] = []
     stack: list[tuple[Node, int | None, int]] = [(tree.root, None, 0)]
+    # Most nodes share one of a handful of detail dicts (empty for files and
+    # programs, a few JCL/CICS keys for leaves): serialize each once.
+    details: dict[tuple[tuple[str, object], ...], str] = {}
     while stack:
         node, parent, depth = stack.pop()
         node_id = first_id + len(rows)
+        detail = node.detail
+        if detail:
+            try:
+                key = tuple(sorted(detail.items()))
+                text = details.get(key)
+            except TypeError:  # an unhashable value: serialize it as it is
+                text = json.dumps(detail, sort_keys=True)
+            else:
+                if text is None:
+                    text = json.dumps(detail, sort_keys=True)
+                    details[key] = text
+        else:
+            text = "{}"
         rows.append(
             (
                 node_id,
@@ -92,7 +108,7 @@ def _tree_rows(
                 node.resolution,
                 int(node.seen),
                 None if depth == 0 else category(node),
-                json.dumps(node.detail, sort_keys=True),
+                text,
             )
         )
         # Reversed onto the stack, so the rows come out in depth-first order.

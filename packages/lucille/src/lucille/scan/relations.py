@@ -458,6 +458,43 @@ class _FieldPairs:
         return found
 
 
+class _FieldEvidence:
+    """Per-step field-evidence check: the program set and field pairs are
+    resolved once, not for every input/output pair."""
+
+    def __init__(self, ctx: _Context, prog_ids: Iterable[int]) -> None:
+        self._lazy: _FieldPairs | None = None
+        self._prog_ids: tuple[int, ...] = ()
+        self._pairs: set[tuple[str, str]] = set()
+        self._src_keys: set[str] = set()
+        self._dst_keys: set[str] = set()
+        if isinstance(ctx.field_pairs, _FieldPairs):
+            self._lazy = ctx.field_pairs
+            self._prog_ids = tuple(prog_ids)
+        else:
+            for pid in prog_ids:
+                found = ctx.field_pairs.get(pid)
+                if found:
+                    self._pairs.update(found)
+
+    def check(self, src: _StoreRef, dst: _StoreRef) -> bool:
+        if self._lazy is not None:
+            self._src_keys.update(k for k in (src.fd, src.name) if k)
+            self._dst_keys.update(k for k in (dst.fd, dst.name) if k)
+            return False
+        for sk in (src.fd, src.name):
+            if not sk:
+                continue
+            for dk in (dst.fd, dst.name):
+                if dk and (sk, dk) in self._pairs:
+                    return True
+        return False
+
+    def finish(self) -> None:
+        if self._lazy is not None and (self._src_keys or self._dst_keys):
+            self._lazy.collect(self._prog_ids, self._src_keys, self._dst_keys)
+
+
 def _load_field_flow_pairs(
     con: DbConnection,
 ) -> dict[int, set[tuple[str, str]]] | _FieldPairs:
@@ -1186,15 +1223,25 @@ def _aix_relations(
     return out
 
 
-def _is_cobol_sort_pair(
-    ctx: _Context, prog_ids: Iterable[int], src: _StoreRef, dst: _StoreRef
+def _sort_pairs_for(
+    ctx: _Context, prog_ids: Iterable[int]
+) -> list[tuple[set[str], set[str]]]:
+    """The COBOL ``SORT`` using/giving pairs of *prog_ids*, gathered once
+    per step instead of once per input/output pair."""
+    pairs: list[tuple[set[str], set[str]]] = []
+    for pid in prog_ids:
+        pairs.extend(ctx.cobol_sorts.get(pid, ()))
+    return pairs
+
+
+def _is_sort_pair(
+    pairs: list[tuple[set[str], set[str]]], src: _StoreRef, dst: _StoreRef
 ) -> bool:
     if not src.fd or not dst.fd:
         return False
-    for pid in prog_ids:
-        for using, giving in ctx.cobol_sorts.get(pid, ()):
-            if src.fd in using and dst.fd in giving:
-                return True
+    for using, giving in pairs:
+        if src.fd in using and dst.fd in giving:
+            return True
     return False
 
 
@@ -1360,14 +1407,18 @@ def _emit_step_relations(
         return []
     relations: list[DataRelation] = []
     has_app = bool(step.app_prog_ids)
+    sort_pairs = _sort_pairs_for(ctx, reachable) if has_app else []
+    evidence = _FieldEvidence(ctx, reachable) if has_app else None
     for src in ins:
         for dst in outs:
             if not _feeds(src, dst):
                 continue
             if len(relations) >= MAX_STEP_EDGES:
+                if evidence is not None:
+                    evidence.finish()
                 return relations
-            is_sort = has_app and _is_cobol_sort_pair(ctx, reachable, src, dst)
-            field_ev = has_app and ctx.has_field_evidence(reachable, src, dst)
+            is_sort = has_app and _is_sort_pair(sort_pairs, src, dst)
+            field_ev = evidence.check(src, dst) if evidence is not None else False
             via = (
                 VIA_COBOL_SORT
                 if is_sort
@@ -1395,6 +1446,8 @@ def _emit_step_relations(
             )
             for pid in reachable:
                 emitted_batch.add((src.name, src.kind, dst.name, dst.kind, pid))
+    if evidence is not None:
+        evidence.finish()
     return relations
 
 

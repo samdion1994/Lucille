@@ -153,6 +153,20 @@ class CallTree:
         }
 
 
+_CATEGORY_PLURAL = {
+    "program": "programs",
+    "copybook": "copybooks",
+    "proc": "procs",
+    "exec": "execs",
+    "dataset": "datasets",
+    "table": "tables",
+    "view": "tables",
+    "file": "files",
+    "cics_file": "cics_files",
+    "ims_segment": "ims_segments",
+}
+
+
 def category(node: Node) -> str:
     """The ``summary()`` group of a node below the root."""
     if node.resolution == UNRESOLVED and node.kind in _CODE_KINDS:
@@ -165,19 +179,7 @@ def category(node: Node) -> str:
         node.detail.get("ddname") or node.detail.get("dd_name") or ""
     ).upper() in ("STEPLIB", "JOBLIB"):
         return "load_libraries"
-    plural = {
-        "program": "programs",
-        "copybook": "copybooks",
-        "proc": "procs",
-        "exec": "execs",
-        "dataset": "datasets",
-        "table": "tables",
-        "view": "tables",
-        "file": "files",
-        "cics_file": "cics_files",
-        "ims_segment": "ims_segments",
-    }
-    return plural.get(node.kind, node.kind)
+    return _CATEGORY_PLURAL.get(node.kind, node.kind)
 
 
 class _Walk:

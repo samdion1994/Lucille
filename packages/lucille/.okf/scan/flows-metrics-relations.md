@@ -10,7 +10,7 @@ timestamp: 2026-12-19T00:00:00Z
 
 ## Entry points and call trees (`entry_points.py`, `call_tree.py`, `flows.py`, `map_cli.py`)
 
-`flows.write_flows(con)` computes and stores `entry_points`, `flow_nodes`, and view `entry_point_members` inside a savepoint during `lu scan`. `lu entry-points` and `lu call-tree` (`map_cli.py`) auto-scan a missing default DB (`store_results=True`, removing it if fill fails) or refresh a stale default DB (`_up_to_date` checks lucille version, `extract_version`, file mtimes, `mock_results.auxiliary_stamps` including `lucille.toml`, `.cut` suites, mock artifacts, JCL control-card members, and configured external `proc_path`/`copybook_path` libraries, `results_failed`, `relations_failed`, and copied-checkout root); a named `--db` is read as-is inside `read_snapshot` (existing directories refused with exit 2). `entry_points._json` coerces corrupt non-dict `traits_json`/`detail_json` to `{}`.
+`flows.write_flows(con)` computes and stores `entry_points`, `flow_nodes`, and view `entry_point_members` inside a savepoint during `lu scan`. `flows._tree_rows` serializes each distinct node `detail` once per tree (most nodes share one of a handful of dicts, and empty details are written as `{}` without calling `json.dumps`), and `call_tree.category` uses a module-level plural map. `lu entry-points` and `lu call-tree` (`map_cli.py`) auto-scan a missing default DB (`store_results=True`, removing it if fill fails) or refresh a stale default DB (`_up_to_date` checks lucille version, `extract_version`, file mtimes, `mock_results.auxiliary_stamps` including `lucille.toml`, `.cut` suites, mock artifacts, JCL control-card members, and configured external `proc_path`/`copybook_path` libraries, `results_failed`, `relations_failed`, and copied-checkout root); a named `--db` is read as-is inside `read_snapshot` (existing directories refused with exit 2). `entry_points._json` coerces corrupt non-dict `traits_json`/`detail_json` to `{}`.
 
 | Kind (`entry_points.KINDS`) | Source | Rule |
 |---|---|---|
@@ -44,6 +44,7 @@ Schema 12 stores directed store-to-store edges in `data_relations(source_name, s
 * Disambiguates shared IMS segment names via explicit DBD, program PSBs (`_build_program_segment_dbds`), or `SEGMENT@<program path>` (`_Context.owner_of`, always with `/` for root files); `segment_stores` exposes the same naming.
 * `query_lineage` / `lineage_from_relations` perform case-insensitive multi-hop upstream/downstream BFS (exact case wins) and flag cycles strictly on strongly connected components (`_components`), not reconverging DAGs.
 * Derived during `store.write_database` (after carried flows) and atomically refreshed inside `results.write_tables` once new `field_flows` are written (rolling back flows if relation derivation fails).
+* `_emit_step_relations` gathers a step's COBOL `SORT` pairs once (`_sort_pairs_for`) and checks field evidence through `_FieldEvidence`, which resolves the step's program set and field pairs once instead of rebuilding them for every input/output pair.
 
 ## Cohesive key-linked testdata (`src/lucille/scan/testdata/`)
 
