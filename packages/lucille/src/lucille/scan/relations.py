@@ -442,6 +442,12 @@ class _FieldPairs:
         self._programs.update(prog_ids)
         self._candidates.update((src, dst) for src in src_keys for dst in dst_keys)
 
+    def collect_pairs(
+        self, prog_ids: Iterable[int], pairs: Iterable[tuple[str, str]]
+    ) -> None:
+        self._programs.update(prog_ids)
+        self._candidates.update(pairs)
+
     def resolve(self) -> dict[int, set[tuple[str, str]]]:
         found: dict[int, set[tuple[str, str]]] = defaultdict(set)
         if not self._candidates or not self._programs:
@@ -466,8 +472,7 @@ class _FieldEvidence:
         self._lazy: _FieldPairs | None = None
         self._prog_ids: tuple[int, ...] = ()
         self._pairs: set[tuple[str, str]] = set()
-        self._src_keys: set[str] = set()
-        self._dst_keys: set[str] = set()
+        self._candidates: set[tuple[str, str]] = set()
         if isinstance(ctx.field_pairs, _FieldPairs):
             self._lazy = ctx.field_pairs
             self._prog_ids = tuple(prog_ids)
@@ -479,8 +484,12 @@ class _FieldEvidence:
 
     def check(self, src: _StoreRef, dst: _StoreRef) -> bool:
         if self._lazy is not None:
-            self._src_keys.update(k for k in (src.fd, src.name) if k)
-            self._dst_keys.update(k for k in (dst.fd, dst.name) if k)
+            for sk in (src.fd, src.name):
+                if not sk:
+                    continue
+                for dk in (dst.fd, dst.name):
+                    if dk:
+                        self._candidates.add((sk, dk))
             return False
         for sk in (src.fd, src.name):
             if not sk:
@@ -491,8 +500,8 @@ class _FieldEvidence:
         return False
 
     def finish(self) -> None:
-        if self._lazy is not None and (self._src_keys or self._dst_keys):
-            self._lazy.collect(self._prog_ids, self._src_keys, self._dst_keys)
+        if self._lazy is not None and self._candidates:
+            self._lazy.collect_pairs(self._prog_ids, self._candidates)
 
 
 def _load_field_flow_pairs(
