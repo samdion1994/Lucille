@@ -552,6 +552,7 @@ def _sequential_procedures(
                 in_range,
             )
         dirty_ranges.clear()
+        dirty_sources |= reachable - prev_reachable
         if (len(reachable), len(free), len(in_range), len(jump_targets)) == before:
             break
 
