@@ -356,6 +356,41 @@ def _initial_free_procedures(
     return free
 
 
+def _ranges_by_name(
+    edges: list[FlowEdge],
+    position: dict[str, int],
+    section_ends: dict[str, str],
+    ordered_procedures: list[str],
+) -> dict[str, list[tuple[int, int]]]:
+    """Every performed range, keyed by the procedures it spans.
+
+    A name that becomes free or a jump target later re-walks the ranges
+    holding it (``_walk_performed_range`` reads both sets).
+    """
+    by_name: dict[str, list[tuple[int, int]]] = {}
+    for edge in edges:
+        if edge.edge_type not in PERFORM_EDGE_TYPES or edge.target not in position:
+            continue
+        start = position[edge.target]
+        raw_end = edge.thru_target or edge.target
+        last = position.get(section_ends.get(raw_end, raw_end))
+        if last is None or last < start:
+            continue
+        for idx in range(start, last + 1):
+            by_name.setdefault(ordered_procedures[idx], []).append((start, last))
+    return by_name
+
+
+def _mark_ranges(
+    dirty: set[tuple[int, int]],
+    ranges_by_name: dict[str, list[tuple[int, int]]],
+    names: set[str],
+) -> None:
+    """Add to *dirty* every range holding one of *names*."""
+    for name in names:
+        dirty.update(ranges_by_name.get(name, ()))
+
+
 def _expand_reachable_edges(
     by_source: dict[str, list[FlowEdge]],
     ordered_procedures: list[str],
@@ -373,9 +408,15 @@ def _expand_reachable_edges(
     jump_targets: set[str],
     reachable: set[str],
     in_range: set[str],
+    sources: list[str],
+    ranges_to_walk: set[tuple[int, int]],
 ) -> None:
-    """Propagate PERFORM and GOTO-family edges from all currently reachable nodes."""
-    for src in list(reachable):
+    """Propagate PERFORM and GOTO-family edges from *sources*.
+
+    Performed ranges are collected in *ranges_to_walk* rather than walked
+    here, so the caller can walk each range once per round.
+    """
+    for src in sources:
         for edge in by_source.get(src, ()):
             if edge.edge_type in PERFORM_EDGE_TYPES:
                 start = position[edge.target]
@@ -383,19 +424,7 @@ def _expand_reachable_edges(
                 last = position.get(section_ends.get(raw_end, raw_end))
                 reachable.add(edge.target)
                 if last is not None and last >= start:
-                    _walk_performed_range(
-                        start,
-                        last,
-                        ordered_procedures,
-                        terminating_paragraphs,
-                        declarative_ends,
-                        exit_section_procedures,
-                        section_ends,
-                        free,
-                        jump_targets,
-                        reachable,
-                        in_range,
-                    )
+                    ranges_to_walk.add((start, last))
             elif edge.edge_type in GOTO_EDGE_TYPES:
                 reachable.add(edge.target)
                 jump_targets.add(edge.target)
@@ -459,8 +488,13 @@ def _sequential_procedures(
     reachable: set[str] = set(free)
     jump_targets: set[str] = set()
     in_range: set[str] = set()
+    ranges_by_name = _ranges_by_name(edges, position, section_ends, ordered_procedures)
+    dirty_sources: set[str] = set(reachable)
+    dirty_ranges: set[tuple[int, int]] = set()
     while True:
         before = (len(reachable), len(free), len(in_range), len(jump_targets))
+        prev_free = set(free)
+        prev_reachable = set(reachable)
         _propagate_free_forward(
             ordered_procedures,
             terminating_paragraphs,
@@ -473,24 +507,51 @@ def _sequential_procedures(
             free,
             reachable,
         )
-        _expand_reachable_edges(
-            by_source,
-            ordered_procedures,
-            terminating_paragraphs,
-            declarative_ends,
-            exit_section_procedures,
-            section_ends,
-            sections_entered,
-            position,
-            range_ends,
-            range_starts,
-            section_exits,
-            spans,
-            free,
-            jump_targets,
-            reachable,
-            in_range,
-        )
+        new_free = free - prev_free
+        new_reachable = reachable - prev_reachable
+        dirty_sources |= new_free | new_reachable
+        _mark_ranges(dirty_ranges, ranges_by_name, new_free)
+        if dirty_sources:
+            prev_jump = set(jump_targets)
+            _expand_reachable_edges(
+                by_source,
+                ordered_procedures,
+                terminating_paragraphs,
+                declarative_ends,
+                exit_section_procedures,
+                section_ends,
+                sections_entered,
+                position,
+                range_ends,
+                range_starts,
+                section_exits,
+                spans,
+                free,
+                jump_targets,
+                reachable,
+                in_range,
+                list(dirty_sources),
+                dirty_ranges,
+            )
+            dirty_sources = reachable - prev_reachable
+            new_jump = jump_targets - prev_jump
+            dirty_sources |= new_jump
+            _mark_ranges(dirty_ranges, ranges_by_name, new_jump)
+        for start, last in dirty_ranges:
+            _walk_performed_range(
+                start,
+                last,
+                ordered_procedures,
+                terminating_paragraphs,
+                declarative_ends,
+                exit_section_procedures,
+                section_ends,
+                free,
+                jump_targets,
+                reachable,
+                in_range,
+            )
+        dirty_ranges.clear()
         if (len(reachable), len(free), len(in_range), len(jump_targets)) == before:
             break
 
