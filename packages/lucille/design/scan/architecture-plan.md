@@ -6,21 +6,30 @@ commit with the same `--work` folder, update `performance.md` and the
 relevant `.okf/scan/` page, add equality tests where a serial path is
 replaced. Non-goals: fork/shared-memory graph sharing, language changes.
 
-## Phase 0 — Instrumentation first (no behavior change)
+## Phase 0 — Instrumentation first (done, `d1b44b9e`)
 
-Split the two black boxes that hide the targets:
+Split the two black boxes that hid the targets:
 
 - `results.write_tables`: time `_insert_table_rows` vs the second
-  `relations.write_relations` separately (today only the total is visible).
-- `fill`: log per-command facts compute/cache-hit counts from the
-  subprocess stderr already collected (today they are replayed at DEBUG
-  only).
-- One Tachyon profile of extraction at `--jobs 16` to split read vs
-  copybook-lookup vs parse time per worker.
+  `relations.write_relations` separately (`timed(log, ...)` calls).
+  **Measured:** inserting 8.44s, deriving 16.51s — vs 16.19s for the
+  first pass. The second pass costs the same as the first.
+- `fill`: log a per-command facts summary in `_Fill.wait` parsed from
+  the subprocess stderr already collected (`computed facts of %d
+  file(s) in %.1fs`; no cache-hit counter exists in `FactsStore`).
+  **Measured:** `change-scope` computed facts for 1000 files in
+  35.0s of its 46.12s total; `reach` computed none (reads stored
+  `file_results`). Facts are computed once, inside `change-scope` —
+  so Workstream 2 pre-computes them *concurrently with `reach`*, not
+  sequentially before both.
+- Tachyon profiles of extraction at `--jobs 16` and `--jobs 1`.
+  **Measured:** 16-worker summed work is 1.67–2.06× serial summed
+  work (251.8s unprofiled / 309.43s profiled vs 150.27s serial);
+  serial hotspots are `ntpath.realpath` (~11.3s), `_read_regular`
+  (~9s, copybook member reads) and `_skip_to_candidate` (5.0s).
 
-Record all three in [performance.md](performance.md). If Phase 0 shows
-the second relations pass is small, Workstream 1 is descoped before any
-code moves.
+All three baselines are recorded in [performance.md](performance.md).
+The second relations pass is not small, so Workstream 1 stands.
 
 ## Workstream 1 — Derive relations once per scan
 
@@ -44,27 +53,30 @@ detail) on the examples corpus and the relations-review fixtures;
 benchmark `--jobs 16` write phase. Expected: up to ~14s saved on fresh
 scans, zero on incremental ones where the first pass is already cheap.
 
-## Workstream 2 — Compute facts once before the analyses race on a cold cache
+## Workstream 2 — Pre-compute facts concurrently with `reach`
 
-**Problem:** `fill` launches `reach` and `change-scope` concurrently,
-and both go through `FactsStore` with the same `--cache-dir`. On a cold
-cache they compute the same ~958 programs' facts simultaneously, then
-`write_tables` reads the result. On warm caches this is already fine
-(that is why the carried-DB run looked fast).
+**Problem (corrected by Phase 0):** only `change-scope` computes facts
+(`reach` reads stored `file_results` and logged no facts computation).
+On a cold cache, facts for ~1,000 programs take 35.0s of
+`change-scope`'s 46.12s, and that time is serial with everything else
+in the first wave — even though `reach` runs concurrently and does not
+need facts.
 
-**Design:** Add a facts pre-computation step to `fill` before launching
-the first wave: one `FactsStore` pass over all COBOL programs with the
-same root/config/cache dir the commands will use, using the same worker
-pool shape. Then launch `reach`/`change-scope`/`copybook-impact`
-unchanged — they should hit a warm cache. Preserve stamp-based
-invalidation exactly (facts are keyed by file stamps + config/version; a
-precomputed-but-stale fact must still be recomputed by the command).
+**Design:** Add a facts pre-computation step to `fill` that runs
+*concurrently with `reach`*: one `FactsStore` pass over all COBOL
+programs with the same root/config/cache dir the commands will use,
+using the same worker pool shape. `change-scope` then starts on a warm
+cache and should drop from ~46s to its non-facts work alone. Preserve
+stamp-based invalidation exactly (facts are keyed by file stamps +
+config/version; a precomputed-but-stale fact must still be recomputed
+by the command). Watch the shared facts-cache SQLite write contention
+between the pre-compute and `change-scope` when both touch it.
 
-**Validation:** cold-cache scan shows one facts-compute phase instead of
-two overlapping ones; results tables identical to current output;
-`change-scope` exit-1 semantics untouched. Expected: up to ~29s of
-duplicated compute removed from the critical path on fresh scans; ~0 on
-incremental ones.
+**Validation:** cold-cache scan shows facts computed once, overlapping
+`reach`; `change-scope` total time falls by roughly the facts time;
+results tables identical to current output; `change-scope` exit-1
+semantics untouched. Expected: up to ~35s off the first wave on fresh
+scans; ~0 on incremental ones where facts are already cached.
 
 ## Workstream 3 — Stop extraction reading files twice and re-probing copybook dirs per worker
 

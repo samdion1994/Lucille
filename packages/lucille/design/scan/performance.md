@@ -70,4 +70,34 @@ Wall: **202.6s** (median of two runs; connections 126,204, files 5,855).
 | `9b11550e` | Defer `data_relations`/`flow_nodes` indexes until after the bulk insert (`flows.py`, `relations.py`) | 190.6s / 132.7s median wall (−3.8% vs `6f3a2aed`); **write 47.8s → 39.3s (−17.7%)**, `write.flows` 16.8s → 15.2s |
 | `cb9c5ce5` | Derive relations once, patch field-evidence matches in place instead of re-deriving (`relations.py`) | 199.2s / 136.2s median wall vs `9b11550e` 196.8s / 134.5s (+1.3%, within noise); write 40.2s vs 40.5s (−0.9%). No measurable delta on this corpus: `resolve()` finds no corroborating field flows, so the double-derive never triggers here — the win is for corpora where field flows actually match |
 | `8f66ca11` | Load `connections` once into a parsed snapshot for all metrics row builders (`metrics.py`, `summaries.py`) | 192.0s / 128.8s median wall vs `cb9c5ce5` 196.4s / 133.4s (−2.3%, extract noise); **write.metrics 7.9s vs 7.7s (neutral)** — the re-scans were not the cost; `closure()`/`_blast_datasets`/`_field_rows` dominate. Snapshot also removes repeated `json.loads` and 8 table scans per write |
-| (pending) | Walk call trees in isolated worker processes, serializing `flow_nodes` rows in the worker (`flows.py`) | 85.9s / 27.1s median wall at `--jobs 16` vs `8f66ca11` 90.0s / 27.2s; **write.flows 13.4s vs 15.3s (−13%)**, write 36.9s vs 41.0s. Workers capped at 8 (warmup stampede at 16); a first version returning whole `CallTree`s was 2–3× slower and used +550 MB RSS, so workers return relative rows and the parent only offsets ids and inserts |
+| `d1b44b9e` | Phase 0 instrumentation: `write_tables` sub-timings + per-command facts summary in `fill` (no behavior change) | — (see Phase 0 baselines below) |
+| `f091c245` | Walk call trees in isolated worker processes, serializing `flow_nodes` rows in the worker (`flows.py`) | 85.9s / 27.1s median wall at `--jobs 16` vs `8f66ca11` 90.0s / 27.2s; **write.flows 13.4s vs 15.3s (−13%)**, write 36.9s vs 41.0s. Workers capped at 8 (warmup stampede at 16); a first version returning whole `CallTree`s was 2–3× slower and used +550 MB RSS, so workers return relative rows and the parent only offsets ids and inserts |
+
+## Phase 0 baselines (`d1b44b9e`, full `lu scan -v --jobs 16` with results)
+
+One unprofiled run into a throwaway DB, plus Tachyon
+(`python -m profiling.sampling`, wall mode) runs at `--jobs 16`
+(`--subprocesses`) and `--jobs 1`. The second relations pass costs the
+same as the first, and facts are computed once, inside `change-scope`:
+
+| Measurement | Value |
+|---|---|
+| `results: inserting table rows` | 8.44s |
+| `results: deriving relations` (second pass) | **16.51s** (first pass: 16.19s) |
+| `writing the tables` total | 25.07s |
+| `change-scope` facts | **1000 files in 35.0s** of its 46.12s total |
+| `reach` facts | none logged (reads stored `file_results`) |
+| Extraction, `--jobs 1` summed work | 150.27s (158.38s wall) |
+| Extraction, `--jobs 16` summed work | 251.80s unprofiled (31.57s wall) to 309.43s profiled (37.46s wall) — **1.67–2.06× more work than serial** (per-worker cache thrashing) |
+| Serial extraction profile hotspots (CPU samples, waits excluded) | `ntpath.realpath` ~11.3s, `preprocessors._read_regular` ~9s cumulative (copybook member reads), `CopyStatementLexer._skip_to_candidate` 5.0s, `Path.stat` 2.5s |
+
+Notes: the `--subprocesses` profile's 30s in `lock.py:_acquire` is a
+profiling artifact (unprofiled runs acquire instantly); its merged
+pstats are dominated by parent `Condition.wait` samples, so the serial
+run was profiled separately for worker hotspots. Tachyon samples are
+wall-mode: `threading.Condition.wait` (66% of serial samples) is
+waiting, not CPU. These baselines drive
+[architecture-plan.md](architecture-plan.md) workstreams 1–3:
+relations are derived twice at full cost; facts should be pre-computed
+concurrently with `reach`, not duplicated; extraction's duplicate work
+is path resolution and per-worker member reads, not raw file reading.
