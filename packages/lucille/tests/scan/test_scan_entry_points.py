@@ -643,6 +643,37 @@ def test_parallel_tree_walking_stores_the_same_rows_as_serial(
         assert con.execute("SELECT count(*) FROM entry_points").fetchone()[0] >= 20
 
 
+def test_parallel_metrics_store_the_same_rows_as_serial(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    (root / "src").mkdir(parents=True)
+    (root / "jcl").mkdir()
+    for i in range(20):
+        (root / "src" / f"P{i:02d}.cbl").write_text(
+            _cobol(f"P{i:02d}", f"           CALL 'P{(i + 1) % 20:02d}'.")
+        )
+        (root / "jcl" / f"J{i:02d}.jcl").write_text(
+            f"//J{i:02d}     JOB (ACCT),'T',CLASS=A\n"
+            f"//STEP1    EXEC PGM=P{i:02d}\n"
+            f"//IN       DD  DSN=PROD.P{i:02d}.IN,DISP=SHR\n"
+        )
+    serial = tmp_path / "serial.db"
+    parallel = tmp_path / "parallel.db"
+    runner.scan_repository(root, serial, jobs=1)
+    runner.scan_repository(root, parallel, jobs=2)
+    for table in ("file_metrics", "unused_code"):
+        with closing(sqlite3.connect(serial)) as con:
+            serial_rows = con.execute(
+                f"SELECT * FROM {table} ORDER BY rowid"
+            ).fetchall()
+        with closing(sqlite3.connect(parallel)) as con:
+            parallel_rows = con.execute(
+                f"SELECT * FROM {table} ORDER BY rowid"
+            ).fetchall()
+        assert parallel_rows == serial_rows, table
+    with closing(sqlite3.connect(parallel)) as con:
+        assert con.execute("SELECT count(*) FROM file_metrics").fetchone()[0] >= 20
+
+
 def test_an_older_database_warns(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

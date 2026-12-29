@@ -651,7 +651,7 @@ def _fill(
     root = Path(run.repo_root) if run.repo_root else None
     with timed(logger, "  metrics"):
         stored, metrics_error = metrics.write_metrics(
-            con, files, root, reached=error is None
+            con, files, root, reached=error is None, jobs=jobs
         )
     if commit:
         con.commit()

@@ -395,13 +395,17 @@ def test_a_pli_include_comment_cut_by_the_sniff_stays_a_comment(
     assert _pl1_kind(path, "pl1", "copybook") == ("pl1", "copybook")
 
 
-def test_reachability_walks_same_name_copies_in_one_recursive_term() -> None:
+def test_reachability_walks_the_same_name_edges() -> None:
     import inspect
 
     from lucille.scan import reachability
 
+    # the SQLite walk is a BFS over temp._lu_edges (built by _walked_edges,
+    # which joins same-name copies both ways), not a recursive CTE
     source = inspect.getsource(reachability.reached_file_ids)
-    assert source.count("UNION SELECT") == 2  # seed + one recursive term
+    assert "_walked_edges(con)" in source
+    assert "temp._lu_edges" in source
+    assert "WITH RECURSIVE" not in source
 
 
 def _scanned_checkout(tmp_path: Path) -> Path:

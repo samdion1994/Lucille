@@ -55,7 +55,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -441,11 +441,28 @@ def entry_points_reaching(con: DbConnection) -> dict[int, set[int]]:
     transaction. The root of a flow counts; ``{}`` without stored flows."""
     if not has_table(con, "flow_nodes"):
         return {}
+    return _reaching_for(con, None)
+
+
+def _reaching_for(
+    con: DbConnection, entry_ids: Sequence[int] | None
+) -> dict[int, set[int]]:
+    """``entry_points_reaching`` restricted to *entry_ids* (all entry
+    points when None): the flow rows of one shard of entries, read with
+    the same walk, so a worker's answer merges into the serial one."""
     try:
-        rows = con.execute(
-            "SELECT id, entry_point_id, parent_id, file_id, detail_json"
-            " FROM flow_nodes ORDER BY id"
-        ).fetchall()
+        if entry_ids is None:
+            rows = con.execute(
+                "SELECT id, entry_point_id, parent_id, file_id, detail_json"
+                " FROM flow_nodes ORDER BY id"
+            ).fetchall()
+        else:
+            marks = ", ".join("?" for _ in entry_ids)
+            rows = con.execute(
+                "SELECT id, entry_point_id, parent_id, file_id, detail_json"
+                f" FROM flow_nodes WHERE entry_point_id IN ({marks}) ORDER BY id",
+                entry_ids,
+            ).fetchall()
     except DB_ERRORS:  # the flows were not stored (``flows.write_flows``)
         return {}
     # The stored flow is a tree whose repeats are childless "seen" nodes, so
@@ -483,8 +500,123 @@ def _reached(starts: set[int], edges: Mapping[int, set[int]]) -> set[int]:
     return seen
 
 
-def _entry_points_reaching(con: DbConnection) -> dict[int, int]:
+#: More reaching workers than this stampede the read-only graph load in
+#: their warm-ups (the flows tree workers' lesson: 8 jobs beat 12 and 16).
+_MAX_REACHING_WORKERS = 8
+
+_reaching_con: Any = None
+
+
+def _warm_reaching(db_path: str) -> None:
+    """A reaching worker's warm-up: its own read-only connection to the
+    database being written (files and flows are committed before the
+    metrics savepoint, so it sees them)."""
+    import sqlite3
+
+    global _reaching_con
+    _reaching_con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+
+
+def _reaching_in_worker(entry_ids: tuple[int, ...]) -> dict[int, set[int]]:
+    assert _reaching_con is not None
+    return _reaching_for(_reaching_con, list(entry_ids))
+
+
+def _entry_points_reaching(
+    con: DbConnection, jobs: int | None = None
+) -> dict[int, int]:
+    if jobs and jobs > 1:
+        reaching = _reaching_parallel(con, jobs)
+        if reaching is not None:
+            return {f: len(found) for f, found in reaching.items()}
     return {f: len(found) for f, found in entry_points_reaching(con).items()}
+
+
+def _reaching_parallel(con: DbConnection, jobs: int) -> dict[int, set[int]] | None:
+    """``entry_points_reaching`` with the entry points split across
+    isolated workers, one contiguous shard each, merged by union. None
+    when no worker process could start: the caller derives serially."""
+    from lucille.core.isolated import iter_isolated
+
+    db_path = _sqlite_db_path(con)
+    if not db_path:  # not SQLite, or in memory
+        return None
+    if not has_table(con, "flow_nodes"):
+        return {}
+    shards = _entry_id_shards(con, jobs)
+    if shards is None:
+        return None
+    workers = len(shards)
+    reaching: dict[int, set[int]] = defaultdict(set)
+    failed: list[int] = []
+    finished = None
+    try:
+        finished = iter_isolated(
+            _reaching_in_worker,
+            [(shard,) for shard in shards],
+            workers=workers,
+            failure=lambda i, reason: _reaching_failure(i, reason, failed),
+            warmup=_warm_reaching,
+            warmup_args=(db_path,),
+        )
+        for _index, result in finished:
+            if result is None:  # a dead worker's shard: retried below
+                continue
+            for file_id, found in result.items():
+                reaching[file_id] |= found
+    except (OSError, RuntimeError):
+        return None
+    finally:
+        if finished is not None:
+            finished.close()
+    for index in failed:  # a dead worker's shard, derived here
+        for file_id, found in _reaching_for(con, list(shards[index])).items():
+            reaching[file_id] |= found
+    return dict(reaching)
+
+
+def _sqlite_db_path(con: DbConnection) -> str:
+    """The file *con* reads and writes, or ``""`` when it is not a file
+    database (PostgreSQL, in memory)."""
+    try:
+        row = con.execute(
+            "SELECT file FROM pragma_database_list WHERE name = 'main'"
+        ).fetchone()
+    except DB_ERRORS:  # not SQLite
+        return ""
+    return row[0] if row else ""
+
+
+def _entry_id_shards(con: DbConnection, jobs: int) -> list[tuple[int, ...]] | None:
+    """The distinct flow entry ids split into at most *jobs* contiguous
+    shards (None when fewer than two workers are worth starting)."""
+    try:
+        entry_ids = [
+            int(row[0])
+            for row in con.execute(
+                "SELECT DISTINCT entry_point_id FROM flow_nodes ORDER BY 1"
+            ).fetchall()
+        ]
+    except DB_ERRORS:
+        return None
+    workers = min(jobs, _MAX_REACHING_WORKERS, len(entry_ids))
+    if workers < 2:
+        return None
+    shards: list[tuple[int, ...]] = []
+    step = -(-len(entry_ids) // workers)  # ceil division
+    for start in range(0, len(entry_ids), step):
+        shards.append(tuple(entry_ids[start : start + step]))
+    return shards
+
+
+def _reaching_failure(index: int, reason: str, failed: list[int]) -> None:
+    import logging
+
+    logging.getLogger(__name__).debug(
+        "reaching worker failed on shard %d: %s", index, reason
+    )
+    failed.append(index)
+    return None
 
 
 def _file_rows(
@@ -492,8 +624,9 @@ def _file_rows(
     graph: Graph,
     measures: dict[int, dict[str, Any]],
     touches: list[tuple[Any, ...]] | None = None,
+    jobs: int | None = None,
 ) -> list[tuple[Any, ...]]:
-    entry_points = _entry_points_reaching(con)
+    entry_points = _entry_points_reaching(con, jobs)
     datasets = _blast_datasets(graph, _job_writes(touches or []))
     rows = []
     for file_id in sorted(graph.files):
@@ -928,6 +1061,7 @@ def _store(
     files: list[ScannedFile],
     repo_root: Path | None,
     reached: bool = True,
+    jobs: int | None = None,
 ) -> dict[str, int]:
     connections = _load_connections(con)
     graph = load_graph(con, connections)
@@ -936,7 +1070,7 @@ def _store(
     measures = {ids[f.path]: f.measures for f in files if f.path in ids}
     touches = _touch_rows(connections, paths)
     tables: dict[str, list[tuple[Any, ...]]] = {
-        "file_metrics": _file_rows(con, graph, measures, touches),
+        "file_metrics": _file_rows(con, graph, measures, touches, jobs),
         "program_code": _code_rows(measures),
         "field_metrics": _field_rows(graph, measures),
         "dataset_touches": touches,
@@ -964,6 +1098,7 @@ def write_metrics(
     repo_root: Path | None,
     *,
     reached: bool = True,
+    jobs: int | None = None,
 ) -> tuple[dict[str, int], str | None]:
     """Work out and store the metrics of the files, connections and flows
     already in *con*, with the lint findings and unused code
@@ -975,7 +1110,7 @@ def write_metrics(
         con.execute("SAVEPOINT metrics")
         try:
             exec_script(con, findings.SCHEMA + SCHEMA)
-            counts = _store(con, files, repo_root, reached)
+            counts = _store(con, files, repo_root, reached, jobs)
         except Exception as exc:  # the files, connections and flows are kept
             if con.in_transaction:
                 con.execute("ROLLBACK TO SAVEPOINT metrics")
@@ -989,7 +1124,7 @@ def write_metrics(
         return {}, f"{type(exc).__name__}: {exc}"[:500]
     con.execute("SAVEPOINT metrics")
     try:
-        counts = _store(con, files, repo_root, reached)
+        counts = _store(con, files, repo_root, reached, jobs)
     except Exception as exc:  # the files, connections and flows are kept
         if con.in_transaction:
             con.execute("ROLLBACK TO SAVEPOINT metrics")
