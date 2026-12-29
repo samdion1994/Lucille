@@ -151,6 +151,17 @@ metrics and relations; benchmark write phase at `--jobs 16`. Expected:
 several seconds off metrics+relations; the least certain payoff, which
 is why it is last.
 
+**Done (`8ecf2576`), partly.** Metrics: `_entry_points_reaching` shards
+`flow_nodes` by entry id across up to 8 read-only workers (3.95s →
+2.64s isolated, identical counts; equality test added). `reached_file_ids`
+needed no parallelism — a BFS over the loaded `temp._lu_edges` beats its
+recursive CTE 3.54s → 0.13s serially. Relations batch parallelization
+was implemented, tested equal, then reverted: returning 1,001,375
+`DataRelation` dataclasses across the process boundary cost 29.69s vs
+8.26s serial (warmup pickle + result transfer dominate a derivation
+that is linear in jobs×steps). Derivation must stay in-process; only
+row-tuple producers (flows, reaching) parallelize profitably.
+
 ## Suggested order and expected total
 
 1 → 2 → 3 → 4, each committed and benchmarked before the next starts.

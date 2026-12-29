@@ -147,6 +147,27 @@ removes the listing work for corpora with many origin directories; it
 does not move extraction on `examples`. See Workstream 3 in
 [architecture-plan.md](architecture-plan.md).
 
+## Phase 3 baselines (Workstream 4, metrics, `8ecf2576`)
+
+One unprofiled `scan_bench.py examples --jobs 16` each, current tree
+vs parent (`9b58351c`) in a worktree, same `--work` folder:
+
+| Stage | WS4 `8ecf2576` | parent `9b58351c` |
+|---|---|---|
+| wall | 91.18s | 90.06s |
+| write | 41.20s | 40.29s |
+| write.metrics | **7.44s** | 8.75s |
+| write.flows | 16.39s | 14.43s |
+
+Isolated measurements (real scan DB): `entry_points_reaching`
+3.95s → 2.64s sharded across 8 workers (identical result);
+`reached_file_ids` 3.54s → 0.13s replacing the recursive CTE with a
+BFS over the loaded `temp._lu_edges` (identical reached set).
+Relations batch parallelization was tried and reverted: returning
+1,001,375 `DataRelation` dataclasses across the process boundary
+cost 29.69s vs 8.26s serial. See Workstream 4 in
+[architecture-plan.md](architecture-plan.md).
+
 ## Early `copybook-impact` experiment (rejected)
 
 Starting `copybook-impact` at once with `reach` and `change-scope`
