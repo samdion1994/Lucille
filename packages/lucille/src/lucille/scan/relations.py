@@ -1468,22 +1468,21 @@ def _emit_step_relations(
             detail = _edge_detail(src, dst, field_evidence=field_ev)
             if step.failure_only:
                 detail["on_failure"] = True
-            relations.append(
-                DataRelation(
-                    source_name=src.name,
-                    source_kind=src.kind,
-                    target_name=dst.name,
-                    target_kind=dst.kind,
-                    program=step.program,
-                    program_file_id=step.program_file_id,
-                    job=job_name,
-                    job_file_id=job_file_id,
-                    step=step.name,
-                    via=via,
-                    confidence=conf,
-                    detail=detail,
-                )
+            rel = DataRelation(
+                source_name=src.name,
+                source_kind=src.kind,
+                target_name=dst.name,
+                target_kind=dst.kind,
+                program=step.program,
+                program_file_id=step.program_file_id,
+                job=job_name,
+                job_file_id=job_file_id,
+                step=step.name,
+                via=via,
+                confidence=conf,
+                detail=detail,
             )
+            relations.append(rel)
             for pid in reachable:
                 emitted_batch.add((src.name, src.kind, dst.name, dst.kind, pid))
     if evidence is not None:
@@ -1583,10 +1582,19 @@ def _forward_temp_origins(
 
 def _derive_batch_relations(
     ctx: _Context,
-) -> tuple[list[DataRelation], set[tuple[str, str, str, str, int]], set[int]]:
+) -> tuple[
+    list[DataRelation],
+    set[tuple[str, str, str, str, int]],
+    set[int],
+    dict[tuple[int, str], set[int]],
+]:
     relations: list[DataRelation] = []
     emitted_batch: set[tuple[str, str, str, str, int]] = set()
     batch_progs: set[int] = set()
+    # Each application step's reachable program set, for the field-flow
+    # evidence patch in ``derive_relations`` (utility-only steps check
+    # no evidence, so they are not recorded).
+    step_scopes: dict[tuple[int, str], set[int]] = {}
     for (job_file_id, job_name), steps in _collect_job_steps(ctx).items():
         jcl_path = ctx.files[job_file_id].path
         temp_origins: _TempOrigins = {}
@@ -1595,6 +1603,8 @@ def _derive_batch_relations(
             if step.program in _SKIP_UTILITIES and not step.app_prog_ids:
                 continue
             io = _gather_step_io(ctx, jcl_path, job_name, step)
+            if step.app_prog_ids:
+                step_scopes[(job_file_id, step.name)] = io.reachable
             batch_progs.update(io.reachable)
             expanded_ins = _expand_temp_ins(temp_origins, io, step.branch)
             _forward_temp_origins(temp_origins, io.temp_outs, expanded_ins, step)
@@ -1603,7 +1613,7 @@ def _derive_batch_relations(
                     ctx, job_file_id, job_name, step, expanded_ins, io, emitted_batch
                 )
             )
-    return relations, emitted_batch, batch_progs
+    return relations, emitted_batch, batch_progs, step_scopes
 
 
 def _emit_program_relations(
@@ -1636,22 +1646,21 @@ def _emit_program_relations(
             ):
                 continue
             field_ev = ctx.has_field_evidence(scope, src, dst)
-            out.append(
-                DataRelation(
-                    source_name=src.name,
-                    source_kind=src.kind,
-                    target_name=dst.name,
-                    target_kind=dst.kind,
-                    program=info.name.upper(),
-                    program_file_id=info.id,
-                    job="",
-                    job_file_id=None,
-                    step="",
-                    via=VIA_PROGRAM,
-                    confidence=0.9 if field_ev else 0.85,
-                    detail=_edge_detail(src, dst, field_evidence=field_ev, extra=extra),
-                )
+            rel = DataRelation(
+                source_name=src.name,
+                source_kind=src.kind,
+                target_name=dst.name,
+                target_kind=dst.kind,
+                program=info.name.upper(),
+                program_file_id=info.id,
+                job="",
+                job_file_id=None,
+                step="",
+                via=VIA_PROGRAM,
+                confidence=0.9 if field_ev else 0.85,
+                detail=_edge_detail(src, dst, field_evidence=field_ev, extra=extra),
             )
+            out.append(rel)
     return out
 
 
@@ -1778,19 +1787,82 @@ def derive_relations(
 ) -> list[DataRelation]:
     """Derive all dataflow relations from an in-memory scan snapshot."""
     ctx = _Context(files, conns, field_pairs or {})
+    raw, step_scopes, batch_progs = _derive_relations(ctx)
     if isinstance(ctx.field_pairs, _FieldPairs):
-        without_evidence = _derive_relations(ctx)
-        ctx.field_pairs = ctx.field_pairs.resolve()
-        if not ctx.field_pairs:
-            return without_evidence
-    return _derive_relations(ctx)
+        resolved = ctx.field_pairs.resolve()
+        if resolved:
+            raw = _apply_field_evidence(ctx, raw, resolved, step_scopes, batch_progs)
+    return _dedupe_relations(raw)
 
 
-def _derive_relations(ctx: _Context) -> list[DataRelation]:
-    batch_rels, emitted_batch, batch_progs = _derive_batch_relations(ctx)
+def _apply_field_evidence(
+    ctx: _Context,
+    raw: list[DataRelation],
+    resolved: dict[int, set[tuple[str, str]]],
+    step_scopes: dict[tuple[int, str], set[int]],
+    batch_progs: set[int],
+) -> list[DataRelation]:
+    """Corroborate the relations checked during derivation with the
+    resolved field flows: evidence raises confidence to 0.9 and marks
+    the detail, as a second derivation with the pairs resolved would.
+    ``DataRelation`` is frozen, so corroborated relations are replaced.
+    The program scope of a relation is recovered from what derivation
+    recorded: a step's reachable set, or a program's root scope."""
+    by_pair: dict[tuple[str, str], set[int]] = {}
+    for pid, pairs in resolved.items():
+        for pair in pairs:
+            by_pair.setdefault(pair, set()).add(pid)
+    called_progs = {tgt for targets in ctx.calls.values() for tgt in targets}
+    program_scopes: dict[int, set[int]] = {}
+
+    def program_scope(fid: int) -> set[int]:
+        if fid not in program_scopes:
+            info = ctx.files[fid]
+            is_root = bool(
+                ctx.transactions.get(fid)
+                or info.traits.get("cics")
+                or info.traits.get("ims")
+                or (fid not in called_progs and fid not in batch_progs)
+            )
+            program_scopes[fid] = ctx.callees_of([fid]) if is_root else {fid}
+        return program_scopes[fid]
+
+    def corroborated(rel: DataRelation) -> bool:
+        if rel.via in (VIA_COBOL_SORT, VIA_BATCH_PROGRAM):
+            scope = step_scopes.get((rel.job_file_id or -1, rel.step))
+        elif rel.via == VIA_PROGRAM and rel.program_file_id is not None:
+            scope = program_scope(rel.program_file_id)
+        else:
+            return False
+        if not scope:
+            return False
+        src_keys = {k for k in (rel.detail.get("source_fd"), rel.source_name) if k}
+        dst_keys = {k for k in (rel.detail.get("target_fd"), rel.target_name) if k}
+        return any(
+            scope & by_pair.get((sk, dk), frozenset())
+            for sk in src_keys
+            for dk in dst_keys
+        )
+
+    return [
+        replace(
+            rel,
+            confidence=max(rel.confidence, 0.9),
+            detail={**rel.detail, "field_evidence": True},
+        )
+        if corroborated(rel)
+        else rel
+        for rel in raw
+    ]
+
+
+def _derive_relations(
+    ctx: _Context,
+) -> tuple[list[DataRelation], dict[tuple[int, str], set[int]], set[int]]:
+    batch_rels, emitted_batch, batch_progs, step_scopes = _derive_batch_relations(ctx)
     prog_rels = _derive_program_relations(ctx, emitted_batch, batch_progs)
     ddl_rels = _derive_ddl_relations(ctx)
-    return _dedupe_relations([*batch_rels, *prog_rels, *ddl_rels])
+    return [*batch_rels, *prog_rels, *ddl_rels], step_scopes, batch_progs
 
 
 def write_relations(con: DbConnection) -> tuple[int, str | None]:

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import unittest.mock
 from contextlib import closing
 from pathlib import Path
 
@@ -465,4 +466,42 @@ def test_lazy_field_evidence_matches_eager_for_called_programs() -> None:
             files, conns, relations._load_field_flow_pairs(con)
         )
     assert actual == expected
+    assert any(r.detail.get("field_evidence") for r in actual)
+
+
+def test_lazy_field_evidence_derives_once() -> None:
+    # Corroboration patches the single derivation instead of deriving
+    # again with the resolved pairs.
+    files = {
+        1: relations.RelationFile(1, "P.cbl", "cobol", "program", "P"),
+        2: relations.RelationFile(2, "Q.cbl", "cobol", "program", "Q"),
+    }
+    conns = [
+        relations.RelationConn(
+            1, "P", "program", "calls", "Q", "program", 2, "internal", 1
+        ),
+        relations.RelationConn(
+            1, "P", "program", "reads_table", "T_IN", "table", None, "external", 2
+        ),
+        relations.RelationConn(
+            2, "Q", "program", "writes_table", "T_OUT", "table", None, "external", 3
+        ),
+    ]
+    with closing(sqlite3.connect(":memory:")) as con:
+        con.execute(
+            "CREATE TABLE field_flows (file_id INTEGER, source TEXT, target TEXT)"
+        )
+        con.execute("INSERT INTO field_flows VALUES (2, 't_in', 't_out')")
+        original = relations._derive_relations
+        calls: list[int] = []
+
+        def counting(ctx):  # type: ignore[no-untyped-def]
+            calls.append(1)
+            return original(ctx)
+
+        with unittest.mock.patch.object(relations, "_derive_relations", counting):
+            actual = relations.derive_relations(
+                files, conns, relations._load_field_flow_pairs(con)
+            )
+    assert len(calls) == 1
     assert any(r.detail.get("field_evidence") for r in actual)

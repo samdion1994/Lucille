@@ -41,8 +41,10 @@ the processed-text cache, shared with the floorplan batch model.
 
 When deriving data relations, field-flow evidence is collected only for
 store-name pairs the relations can use. The field-flow table is streamed once
-and irrelevant pairs are discarded rather than kept in memory; if evidence is
-found, relations are derived again with it.
+and irrelevant pairs are discarded rather than kept in memory. Relations are
+derived only once: candidate scopes are captured during derivation and the
+relations that match resolved evidence are patched afterwards
+(confidence 0.85 → 0.9, `detail["field_evidence"]`).
 
 ```text
 lu scan [<repo>] [--db FILE|URL] [--incremental] [--jobs N] [--suffix-only] [--no-results]
