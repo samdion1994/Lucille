@@ -168,6 +168,29 @@ Relations batch parallelization was tried and reverted: returning
 cost 29.69s vs 8.26s serial. See Workstream 4 in
 [architecture-plan.md](architecture-plan.md).
 
+## Tier 1 investigations (2026-12-29, all measured neutral)
+
+- **Benchmark**: `scan_bench` gained a `full-results` scenario
+  (`store_results=True`, `results.fill` + `results.write_tables` stages,
+  `f9a53fb8`), so the fill phase is now measurable.
+- **`_prepare` threading**: read/hash on 8 threads, sequential
+  fingerprint/JCL phases preserved. `prepare` 9.55s vs 9.76s at
+  `--jobs 1` — the sequential JCL decoding phase dominates, not
+  read/hash. Reverted.
+- **Shared copybook-expansion cache**: serial Tachyon profile shows
+  `expand_copybooks` 16.85s cumulative of 182s, of which actual member
+  expansion compute (`_compute_shared_member`/`_expand_member`) is
+  ~8s (the per-worker LRU already serves hits). A cross-process pickle
+  store would save <1s wall at 16 jobs. Not built.
+- **Facts during extraction**: not attempted. Fact derivation is
+  ~250 lines of workspace-coupled code (`UnitFacts`, `ScopeRow`,
+  `_flow`/`_calls`, navigation, `jcl_common`) producing
+  workspace-only types, and `scan` may not import `workspace`.
+  Doing it means moving the derivation down into `cobol`/`scan` with a
+  schema-version bump — a design pass of its own, not an incremental
+  step. The cheaper alternative (store expanded text) still leaves
+  `change-scope` re-parsing and re-deriving everything.
+
 ## Early `copybook-impact` experiment (rejected)
 
 Starting `copybook-impact` at once with `reach` and `change-scope`
