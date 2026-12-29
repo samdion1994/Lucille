@@ -115,6 +115,20 @@ filesystem work, which is why 16 workers only achieve 7.9×.
 identical to serial `_extract_here`; benchmark `--jobs 16` extraction
 wall and summed-work efficiency (target: 7.9× → 12×+).
 
+**Done (design 1 only, measured neutral).** The parent lists each
+copybook folder once (`_list_copybook_manifest`) into
+`_Inputs.copybook_manifest`; `_init_worker` / `_extract_here` seed the
+memo with `_fs_memo.seed_names`, and `PathResolver._index_directories`
+builds from `_fs_memo.file_names` instead of its own `scandir`, so a
+worker never lists a folder the parent listed. Fallback is unchanged:
+unlisted folders are listed on first use, memoized as before. On the
+examples corpus at `--jobs 16` summed extraction work was 261.69s vs
+260.13s for the parent — no gain: the index build was already memoized
+per directory tuple and this corpus has few distinct ones, so the
+remaining summed-work excess is parse/realpath, not listings. Design 2
+(byte handoff) was not pursued for the same reason: the double read is
+not what dominates.
+
 ## Workstream 4 — Parallelize the CPU-heavy write subphases, keep single-connection inserts
 
 **Problem:** `write_database` is one connection, sequential phases.

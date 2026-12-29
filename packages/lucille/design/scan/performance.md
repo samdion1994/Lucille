@@ -129,6 +129,24 @@ removed duplicate derivation; no row, confidence, or `field_evidence`
 changed. The `results:` footer counts are the same on both runs
 (107,463 data items, 193,635 field flows).
 
+## Phase 2 baselines (Workstream 3, copybook manifest)
+
+One unprofiled `lu scan -v --jobs 16 --no-results` each, current tree
+vs parent (`500555ee`) in a worktree, same `examples` tree:
+
+| Measurement | manifest | parent `500555ee` |
+|---|---|---|
+| `extracting (rebuild)` | 32.95s | 32.85s |
+| extraction summed work | 261.69s | 260.13s |
+| `finding files` | 8.95s | (not captured) |
+| `reading files` | 23.41s | (not captured) |
+
+Neutral: the per-worker directory index was already memoized per
+directory tuple and this corpus has few distinct ones. The manifest
+removes the listing work for corpora with many origin directories; it
+does not move extraction on `examples`. See Workstream 3 in
+[architecture-plan.md](architecture-plan.md).
+
 ## Early `copybook-impact` experiment (rejected)
 
 Starting `copybook-impact` at once with `reach` and `change-scope`
