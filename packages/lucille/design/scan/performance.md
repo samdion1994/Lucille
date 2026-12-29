@@ -128,3 +128,22 @@ The relations tables are byte-identical, so the saving is purely the
 removed duplicate derivation; no row, confidence, or `field_evidence`
 changed. The `results:` footer counts are the same on both runs
 (107,463 data items, 193,635 field flows).
+
+## Early `copybook-impact` experiment (rejected)
+
+Starting `copybook-impact` at once with `reach` and `change-scope`
+instead of after `change-scope` ends, one full `--jobs 16` storing
+scan each on the examples corpus, cold facts caches:
+
+| First wave | Sequenced (current) | All at once |
+|---|---|---|
+| `reach` | 46.92s | 54.69s |
+| `change-scope` | 46.90s | 54.69s |
+| `copybook-impact` | 7.65s | **136.92s** |
+| `storing each program's analysis results` | 78.11s | **161.18s** |
+| data items / field flows | 107,463 / 193,635 | 107,342 / 193,421 |
+
+`copybook-impact` snapshots stored graph parts once at start and
+parses only the missing ones itself: started early, it found no parts
+kept yet and parsed the whole corpus while contending with the other
+two pools. The sequenced order in `results.fill` stays.

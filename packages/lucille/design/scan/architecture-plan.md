@@ -79,13 +79,13 @@ be in-process either: `scan` may not import `workspace`) and shared
 facts-cache SQLite write contention. `FactsStore.warm()` exists for
 long-lived servers; it does not apply to `fill`'s subprocesses.
 
-**Real first-wave lever (not yet pursued):** `change-scope` streams
-call-graph parts as workers finish, and `copybook-impact` only parses
-the programs whose part it could not keep — so `copybook-impact` could
-in principle start before `change-scope` exits and overlap its
-parsing with `change-scope`'s tail, at the cost of parsing programs
-whose parts are not yet kept. Bounded by `copybook-impact`'s ~8.8s;
-needs a measurement of how fast parts are kept.
+**Early `copybook-impact` start (tried, rejected):** starting all
+three commands at once was measured on the examples corpus:
+`copybook-impact` snapshotted the store before any parts were kept and
+parsed the whole corpus itself — 136.92s vs 7.65s sequenced — while
+contending with the other two pools (`reach`/`change-scope` 54.69s vs
+46.90s), and the stored results differed slightly. The sequenced
+order in `results.fill` stays.
 
 ## Workstream 3 — Stop extraction reading files twice and re-probing copybook dirs per worker
 
