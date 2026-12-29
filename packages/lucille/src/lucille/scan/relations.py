@@ -1867,14 +1867,26 @@ def _derive_relations(
 
 def write_relations(con: DbConnection) -> tuple[int, str | None]:
     """Derive and store ``data_relations`` from the ``files``, ``connections``
-    and ``field_flows`` already in *con*, replacing any rows stored before
-    (a second call after the field flows are filled corroborates more
-    edges). The outcome is recorded in the last ``scans`` row
+    and ``field_flows`` already in *con*, replacing any rows stored before.
+    The outcome is recorded in the last ``scans`` row
     (:func:`relations_failed`), so a refresh retries a failed write.
     Returns ``(row_count, error)``."""
     count, error = _write_relations(con)
     _record_outcome(con, error)
     return count, error
+
+
+#: What a scan records in ``scans.detail_json`` while its stored results
+#: are still to be filled: the relations are derived only with the field
+#: flows, so a scan stopped before its fill must not look complete.
+RELATIONS_PENDING = "relations not yet derived: the stored results fill is still to run"
+
+
+def mark_relations_pending(con: DbConnection) -> None:
+    """Record that ``data_relations`` has not been derived yet for the
+    last scan, so a reader brings the database up to date instead of
+    trusting it. A successful :func:`write_relations` clears it."""
+    _record_outcome(con, RELATIONS_PENDING)
 
 
 #: The key of ``scans.detail_json`` that holds why no relation was stored.

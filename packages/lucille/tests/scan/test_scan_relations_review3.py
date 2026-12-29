@@ -215,3 +215,54 @@ def test_a_late_fill_leaves_a_later_scans_database_alone(
     }
     with closing(sqlite3.connect(db)) as con:
         assert con.execute("SELECT count(*) FROM field_flows").fetchone()[0] == 0
+
+
+def test_a_storing_scan_derives_the_relations_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With results stored, the database is written without relations and
+    the fill derives them with the field flows: one derivation, not two."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "P1.cbl").write_text(PROG, encoding="utf-8")
+    (repo / "J1.jcl").write_text(JOB, encoding="utf-8")
+    db = tmp_path / "scan.db"
+    calls: list[object] = []
+    real = relations.write_relations
+
+    def counting(con: object) -> tuple[int, str | None]:
+        calls.append(con)
+        return real(con)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(relations, "write_relations", counting)
+    summary = scan_repository(repo, db, jobs=1, store_results=True)
+    assert summary.results["error"] is None and summary.relations_error is None
+    assert len(calls) == 1
+    with closing(sqlite3.connect(db)) as con:
+        rows = con.execute("SELECT count(*) FROM data_relations").fetchone()[0]
+        detail = con.execute(
+            "SELECT detail_json FROM scans ORDER BY id DESC LIMIT 1"
+        ).fetchone()[0]
+    assert rows >= 1 and summary.data_relations == rows
+    assert not relations.relations_failed(detail)
+
+
+def test_write_tables_derives_on_request_even_without_new_flows(
+    scanned: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, db = scanned
+    _fake_results(monkeypatch, repo, db)
+    results.write_tables(db, repo, run_id=_run_id(db))  # the flow goes in
+    calls: list[object] = []
+    real = relations.write_relations
+
+    def counting(con: object) -> tuple[int, str | None]:
+        calls.append(con)
+        return real(con)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(relations, "write_relations", counting)
+    # No program is left to add: by default the relations stay as they are.
+    assert "data_relations" not in results.write_tables(db, repo)
+    assert calls == []
+    counts = results.write_tables(db, repo, derive_relations=True)
+    assert len(calls) == 1 and counts["data_relations"] >= 1

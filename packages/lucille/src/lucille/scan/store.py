@@ -377,6 +377,7 @@ def write_database(
     copy_members: dict[str, list[str]] | None = None,
     members_tag: str = "",
     jobs: int | None = None,
+    store_results: bool = False,
 ) -> dict[str, Any]:
     """Write a fresh database at *db_path* (replacing any old one only once
     the new one is complete). *history* is the earlier scans' rows,
@@ -386,12 +387,19 @@ def write_database(
     could be (None when they were), and the same for the metrics
     (``lucille.scan.metrics``): ``metrics``, the rows stored per table, and
     ``metrics_error``, and the dataflow relations (``lucille.scan.relations``):
-    ``data_relations``, the rows stored, and ``relations_error``."""
+    ``data_relations``, the rows stored, and ``relations_error``. With
+    *store_results*, the relations are not derived here: ``results.fill``
+    derives them once, with the field flows it stores, so the database is
+    marked pending until then (and the returned counts hold neither key)."""
     tagged = {f"{members_tag}:{k}": v for k, v in (copy_members or {}).items()}
     if is_postgres_url(db_path):
         check_postgres_target(str(db_path))
-        return _write_postgres(str(db_path), run, files, history or [], tagged, jobs)
-    return _write_sqlite(Path(db_path), run, files, history or [], tagged, jobs)
+        return _write_postgres(
+            str(db_path), run, files, history or [], tagged, jobs, store_results
+        )
+    return _write_sqlite(
+        Path(db_path), run, files, history or [], tagged, jobs, store_results
+    )
 
 
 def _write_sqlite(
@@ -401,6 +409,7 @@ def _write_sqlite(
     history: list[tuple[Any, ...]],
     copy_members: dict[str, list[str]],
     jobs: int | None = None,
+    store_results: bool = False,
 ) -> dict[str, Any]:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     # A unique name per scan: two scans of the same database never share it.
@@ -422,7 +431,11 @@ def _write_sqlite(
                 results.carry(con, db_path)
             with timed(logger, "  creating deferred indexes"):
                 results.create_deferred_indexes(con)
-            _add_relations(con, counts)
+            if store_results:
+                # Derived once, with the field flows, by results.fill.
+                relations.mark_relations_pending(con)
+            else:
+                _add_relations(con, counts)
             con.commit()
         finally:
             con.close()
@@ -541,6 +554,7 @@ def _write_postgres(
     history: list[tuple[Any, ...]],
     copy_members: dict[str, list[str]],
     jobs: int | None = None,
+    store_results: bool = False,
 ) -> dict[str, Any]:
     """Atomically replace Lucille's scan tables on PostgreSQL.
 
@@ -563,7 +577,11 @@ def _write_postgres(
             if has_table(con, "files", schema=target_schema):
                 results.carry_postgres(con, target_schema)
             results.create_deferred_indexes(con)
-            _add_relations(con, counts)
+            if store_results:
+                # Derived once, with the field flows, by results.fill.
+                relations.mark_relations_pending(con)
+            else:
+                _add_relations(con, counts)
             _swap_staging_to_target(con, stage_schema, target_schema)
         else:
             prefix = f"_lu_prev_{uuid.uuid4().hex[:8]}_"
@@ -575,7 +593,11 @@ def _write_postgres(
             if had_prev:
                 results.carry_postgres(con, "pg_temp", table_prefix=prefix)
             results.create_deferred_indexes(con)
-            _add_relations(con, counts)
+            if store_results:
+                # Derived once, with the field flows, by results.fill.
+                relations.mark_relations_pending(con)
+            else:
+                _add_relations(con, counts)
         con.commit()
     except BaseException:
         try:

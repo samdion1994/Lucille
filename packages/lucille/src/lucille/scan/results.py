@@ -632,13 +632,20 @@ def _results_order_col(con: DbConnection) -> str:
 
 
 def write_tables(
-    db: Path | str, root: Path, run_id: str | None = None
+    db: Path | str,
+    root: Path,
+    run_id: str | None = None,
+    *,
+    derive_relations: bool = False,
 ) -> dict[str, Any]:
     """Fill ``data_items`` and ``field_flows`` for the COBOL programs that
     have a current stored result and no rows yet; the rows each table then
-    holds. New field flows corroborate dataflow edges, so the relations are
-    derived again in the same transaction (``data_relations``,
+    holds. New field flows corroborate dataflow edges, so the relations
+    are derived in the same transaction (``data_relations``,
     ``relations_error``): a reader never sees the flows without them. With
+    *derive_relations*, the relations are derived even when no new field
+    flows were added, as when a scan that stores its results wrote the
+    database without them and this is their one derivation. With
     *run_id*, a database whose last scan is another run's (a later scan
     replaced the file) is left alone: ``{"superseded": True}``."""
     con = scan_db.connect(db, timeout=30.0)
@@ -666,7 +673,7 @@ def write_tables(
             table: con.execute(f"SELECT count(*) FROM {table}").fetchone()[0]  # noqa: S608
             for table in ("data_items", "field_flows")
         }
-        if added:
+        if added or derive_relations:
             with timed(log, "  results: deriving relations"):
                 rel_count, rel_error = relations.write_relations(con)
             counts["data_relations"] = rel_count
@@ -1278,6 +1285,23 @@ def _kill_group(process: subprocess.Popen[bytes]) -> None:
 _STOP_GRACE = 5.0
 
 
+def _no_programs(db: Path | str, root: Path, run_id: str | None) -> dict[str, Any]:
+    """Store nothing but the relations, for a scan with no COBOL program:
+    the database was written without them, as results are stored."""
+    try:
+        counts: dict[str, Any] = dict(
+            write_tables(db, root, run_id=run_id, derive_relations=True)
+        )
+    except (sqlite3.Error, DatabaseError, ValueError) as exc:
+        error = f"results not stored: {exc}"
+        _mark_incomplete(db, run_id, error)
+        return {"data_items": 0, "field_flows": 0, "error": error}
+    if counts.pop("superseded", False):
+        return {"error": _SUPERSEDED}
+    _mark_complete(db, run_id)
+    return {**counts, "error": None}
+
+
 def fill(
     root: Path,
     db: Path | str,
@@ -1294,9 +1318,7 @@ def fill(
     whole step for :data:`FILL_TIMEOUT`). Returns the rows per table and
     ``error``, why a command could not run (None when all did)."""
     if not _has_cobol_programs(db):
-        # Nothing to store: the commands would only report "no COBOL program".
-        _mark_complete(db, run_id)
-        return {"data_items": 0, "field_flows": 0, "error": None}
+        return _no_programs(db, root, run_id)
     copybooks = _copybook_args(db, root)
     first, then = _commands(db, copybooks)
     # The folders found are passed in path order: each program takes the
@@ -1345,7 +1367,9 @@ def fill(
     error = run.error
     try:
         with timed(log, "  results: writing the tables"):
-            counts: dict[str, Any] = dict(write_tables(db, root, run_id=run_id))
+            counts: dict[str, Any] = dict(
+                write_tables(db, root, run_id=run_id, derive_relations=True)
+            )
     except (sqlite3.Error, DatabaseError, ValueError) as exc:
         counts = {}
         error = error or f"results not stored: {exc}"
