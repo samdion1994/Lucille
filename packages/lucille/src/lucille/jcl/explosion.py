@@ -236,6 +236,13 @@ def _clone_dd_statement(dd: DDStatement) -> DDStatement:
     new_dd.coded_dataset_name = dd.coded_dataset_name
     if getattr(dd, "_template_dd", False):  # a bundled template's DD
         setattr(new_dd, "_template_dd", True)  # noqa: B010 -- no such field
+    for attr in ("_active_set_symbols", "_proc_set_symbols"):
+        val = getattr(dd, attr, None)
+        if val is not None:
+            setattr(new_dd, attr, dict(val))  # noqa: B010
+    dd_exported = getattr(dd, "_active_exported_symbols", None)
+    if dd_exported is not None:
+        setattr(new_dd, "_active_exported_symbols", dd_exported)  # noqa: B010
     return new_dd
 
 
@@ -695,6 +702,12 @@ def expand_proc_invocation(
                     proc_step,
                     active_set_symbols=active_set_symbols,
                 )
+                _attach_proc_dd_symbols(
+                    new_step,
+                    scope,
+                    expansion_scope,
+                    active_set_symbols,
+                )
 
                 # Generate qualified step name
                 if new_step.name:
@@ -1028,6 +1041,28 @@ def _active_proc_step_symbols(
         **_symbolic_param_texts(expansion_scope.proc_params),
         **_symbolic_param_texts(expansion_scope.exec_overrides),
     }
+
+
+def _attach_proc_dd_symbols(
+    step: Step,
+    caller_scope: SymbolScope,
+    expansion_scope: SymbolScope,
+    active_set_symbols: dict[str, str] | None,
+) -> None:
+    """Attach DD-position active symbols for PROC in-stream DDs."""
+    caller_sets = (
+        caller_scope.set_symbols if active_set_symbols is None else active_set_symbols
+    )
+    proc_params = _symbolic_param_texts(expansion_scope.proc_params)
+    exec_overrides = _symbolic_param_texts(expansion_scope.exec_overrides)
+    for dd in step.dd_statements:
+        dd_proc_sets: dict[str, str] | None = getattr(dd, "_proc_set_symbols", None)
+        if dd_proc_sets is not None:
+            setattr(  # noqa: B010
+                dd,
+                "_active_set_symbols",
+                {**caller_sets, **dd_proc_sets, **proc_params, **exec_overrides},
+            )
 
 
 _WHOLE_SYMBOL_RE = re.compile(r"&([A-Z@#$][A-Z0-9@#$]*)\.?", re.IGNORECASE)

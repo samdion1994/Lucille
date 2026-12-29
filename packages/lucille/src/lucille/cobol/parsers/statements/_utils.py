@@ -2212,7 +2212,9 @@ def collect_exec_sql_text(
             _skip_sql_block_comment(stream)
             continue
 
-        if token.value or (sql and token.type == TokenType.STRING_LITERAL):
+        if token.value or (
+            (sql or quoted_text is not None) and token.type == TokenType.STRING_LITERAL
+        ):
             _append_exec_sql_token(
                 sql_parts, quoted_parts, token, prev_token, prev_was_colon, sql
             )

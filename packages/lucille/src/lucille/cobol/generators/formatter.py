@@ -38,12 +38,12 @@ _FIXED_MAX_LINE_LENGTH = 72
 _MIN_LINE_LENGTH = 20
 
 # Tokenizes a COBOL expression/operand string while keeping quoted literals
-# (including typed literals like X'FF', N'AB', Z'Hi') and scientific-notation
-# numbers (e.g. 1.5E+2, 1E-3) intact.
+# (including typed literals like X'FF', NX'0041', N'AB', Z'Hi') and
+# scientific-notation numbers (e.g. 1.5E+2, 1E-3) intact.
 _EXPR_TOKEN_RE = re.compile(
     r"""
-    [A-Za-z]'(?:''|[^'])*'
-    |[A-Za-z]"(?:""|[^"])*"
+    (?:[Nn][Xx]|[Uu][Xx]|[Bb][Xx]|[Nn][Cc]|[A-Za-z])'(?:''|[^'])*'
+    |(?:[Nn][Xx]|[Uu][Xx]|[Bb][Xx]|[Nn][Cc]|[A-Za-z])"(?:""|[^"])*"
     |'(?:''|[^'])*'
     |"(?:""|[^"])*"
     |(?:\d+\.\d*|\.\d+)[Ee][+-]?\d+
@@ -156,18 +156,47 @@ class FormatOptions:
             )
 
 
+_TYPED_QUOTED_RE = re.compile(
+    r"^(?:NX|UX|BX|NC|[XNGZUBH])?(?:'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\")$",
+    re.IGNORECASE,
+)
+
+
 def _is_quoted(text: str) -> bool:
-    """Return True if *text* is a single- or double-quoted COBOL literal."""
-    if len(text) < 2:
-        return False
-    if text[0] in ("'", '"') and text[-1] == text[0]:
-        return True
-    return (
-        len(text) >= 3
-        and text[0].isalpha()
-        and text[1] in ("'", '"')
-        and text[-1] == text[1]
-    )
+    """Return True if *text* is a single- or double-quoted (or typed) COBOL literal."""
+    return len(text) >= 2 and _TYPED_QUOTED_RE.match(text) is not None
+
+
+def _parse_splittable_literal(token: str) -> tuple[str, str, str, str] | None:
+    """Split *token* into ``(lead, quote, inner, trailing)`` if it holds one literal.
+
+    Handles plain literals (``'abc'``, ``'abc'.``), typed literals
+    (``X'0102...'``, ``NX'...'``, ``Z'...'``, ``N'...'``), and parenthesized
+    literals (``('abc')``, ``(X'0102...').``).
+    """
+    start = -1
+    for idx, ch in enumerate(token):
+        if ch in ("'", '"'):
+            start = idx
+            break
+    if start < 0:
+        return None
+    quote = token[start]
+    i = start + 1
+    n = len(token)
+    while i < n:
+        if token[i] == quote:
+            if i + 1 < n and token[i + 1] == quote:
+                i += 2
+                continue
+            lead = token[:start]
+            inner = token[start + 1 : i]
+            trailing = token[i + 1 :]
+            if "'" in trailing or '"' in trailing:
+                return None
+            return lead, quote, inner, trailing
+        i += 1
+    return None
 
 
 def _split_wrap_tokens(text: str) -> list[str]:
@@ -217,17 +246,18 @@ def _split_fixed_literal(
     split_col = _FIXED_MAX_LINE_LENGTH
     if len(prefix) + len(token) <= split_col:
         return [f"{prefix}{token}"]
-    quote = token[0]
-    trailing = ""
-    core = token
-    if core.endswith(".") and len(core) > 2 and core[-2] == quote:
-        core = core[:-1]
-        trailing = "."
+    parsed = _parse_splittable_literal(token)
+    if parsed is None:
+        return [f"{prefix}{token}"]
+    lead, quote, inner, trailing = parsed
+    core = f"{lead}{quote}{inner}{quote}"
     if trailing and len(prefix) + len(core) <= split_col:
         return [f"{prefix}{core}", f"{' ' * cont_col}{trailing}"]
-    inner = core[1:-1]
-    avail = max(1, split_col - len(prefix) - 1)
-    lines: list[str] = [f"{prefix}{quote}{inner[:avail]}"]
+    open_text = f"{prefix}{lead}{quote}"
+    if len(open_text) >= split_col:
+        open_text = f"{' ' * _FIXED_AREA_B_COL}{lead}{quote}"
+    avail = max(1, split_col - len(open_text))
+    lines: list[str] = [f"{open_text}{inner[:avail]}"]
     cont_pad = " " * max(0, cont_col - 7)
     cont_prefix = f"      -{cont_pad}{quote}"
     pos = avail
@@ -291,7 +321,7 @@ class FormatWriter:
     def level_col(self, depth: int) -> int:
         """0-based starting column for nested Area B items at *depth* (0-based)."""
         base = self.area_b_col + depth * self.options.indent
-        max_start = max(self.area_b_col, self.options.line_length - 20)
+        max_start = max(self.area_b_col, self.options.line_length - 32)
         return min(base, max_start)
 
     def kw(self, text: str) -> str:
@@ -352,7 +382,7 @@ class FormatWriter:
             return self._format_number(token)
         if token.upper() in _EXPR_KEYWORDS:
             return self.kw(token)
-        if token[0].isalpha():
+        if token[0].isalnum() and any(ch.isalpha() for ch in token):
             return self.ident(token)
         return token
 
@@ -429,20 +459,16 @@ class FormatWriter:
                 )
                 cur_col = cont_col
             else:
+                if cur_col + len(tok) > max_len and cur_col > self.area_b_col:
+                    cur_col = max(self.area_b_col, max_len - len(tok))
                 cur = tok
         if cur:
             self._lines.append(f"{' ' * cur_col}{cur}")
 
     def _can_split_literal(self, token: str) -> bool:
-        if self.options.style != "fixed":
-            return False
         return (
-            len(token) >= 2
-            and token[0] in ("'", '"')
-            and (
-                token[-1] == token[0]
-                or (token.endswith(".") and len(token) >= 3 and token[-2] == token[0])
-            )
+            self.options.style == "fixed"
+            and _parse_splittable_literal(token) is not None
         )
 
     def render(self) -> str:

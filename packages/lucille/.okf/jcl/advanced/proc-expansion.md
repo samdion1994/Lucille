@@ -193,3 +193,6 @@ CodeRabbit round 2 on PR 154 (2026-12-13): a SET symbol keeps a template DD a te
 
 2026-12-23 (Wave 2): `_clone_step_for_explosion` and `expand_procedure_step` preserve and propagate each caller step's positional `_active_exported_symbols` snapshot onto plain and expanded PROC steps so `substitute_instream_symbols(..., at_each_step=True)` honors positional/replacing `EXPORT SYMLIST=` lists across `explode_job`.
 
+2026-12-29 (Wave 3): `_IncludeExpander._record_too_deep_includes` records `// SET` symbols (respecting in-stream `PROC ... PEND` scope) before resolving `// INCLUDE MEMBER=&M` at `depth >= max_depth` so `too_deep` records the expanded member name. `_clone_dd_statement` preserves DD-level `_active_set_symbols`, `_active_exported_symbols`, and `_proc_set_symbols`, and `_attach_proc_dd_symbols` attaches DD-position active symbols for PROC in-stream DDs during `expand_proc_invocation`.
+
+

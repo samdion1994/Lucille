@@ -286,12 +286,15 @@ class ConfigurationSectionParser:
         special_names: dict[str, Any],
         computers: dict[str, dict[str, Any]],
         repository: dict[str, Any] | None,
+        operand_kinds: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         result: dict[str, Any] = {"type": "configuration"}
         if config_location is not None:
             result["location"] = config_location
         if special_names:
             result["special_names"] = special_names
+        if operand_kinds:
+            result["special_names_operand_kinds"] = operand_kinds
         if "SOURCE-COMPUTER" in computers:
             result["source_computer"] = computers["SOURCE-COMPUTER"]
         if "OBJECT-COMPUTER" in computers:
@@ -333,6 +336,7 @@ class ConfigurationSectionParser:
         self._consume_optional_period(token_stream)
 
         special_names: dict[str, Any] = {}
+        operand_kinds: dict[str, Any] = {}
         computers: dict[str, dict[str, Any]] = {}
         repository: dict[str, Any] | None = None
 
@@ -348,9 +352,11 @@ class ConfigurationSectionParser:
                 token_stream.consume()
                 # consume optional period after paragraph header
                 self._consume_optional_period(token_stream)
-                special_names = self._parse_special_names_paragraph(
-                    token_stream, body_stop, stop_divs
+                reader = _SpecialNamesReader(
+                    token_stream, body_stop, stop_divs, self._parse_symbolic_characters
                 )
+                special_names = reader.read()
+                operand_kinds = reader.operand_kinds()
             elif v in ("SOURCE-COMPUTER", "OBJECT-COMPUTER"):
                 token_stream.consume()
                 self._consume_optional_period(token_stream)
@@ -370,7 +376,7 @@ class ConfigurationSectionParser:
                 token_stream.consume()
 
         return self._build_configuration_result(
-            config_location, special_names, computers, repository
+            config_location, special_names, computers, repository, operand_kinds
         )
 
     def _parse_special_names_paragraph(
@@ -521,6 +527,8 @@ class _SpecialNamesReader:
         self.decimal_point_is_comma = False
         self.class_definitions: list[dict[str, Any]] = []
         self.alphabet_definitions: list[dict[str, Any]] = []
+        self.class_operand_kinds: list[list[str]] = []
+        self.alphabet_operand_kinds: list[list[str]] = []
         self.symbolic_characters: list[dict[str, Any]] = []
         self.mnemonic_definitions: list[dict[str, Any]] = []
 
@@ -593,12 +601,24 @@ class _SpecialNamesReader:
         return v == "." or v in _SPECIAL_NAMES_CLAUSES or self.mnemonic_start()
 
     def collect_operands(self) -> list[str]:
+        values, _kinds = self.collect_operands_with_kinds()
+        return values
+
+    def collect_operands_with_kinds(self) -> tuple[list[str], list[str]]:
         values: list[str] = []
+        kinds: list[str] = []
         while True:
             self.skip_noise()
             if self.ts.is_empty() or self.at_clause_start():
-                return values
-            values.append(self.ts.consume().value)
+                return values, kinds
+            tok = self.ts.consume()
+            values.append(tok.value)
+            if tok.type == TokenType.STRING_LITERAL:
+                kinds.append("string")
+            elif tok.type in (TokenType.NUMERIC_LITERAL, TokenType.LEVEL_NUMBER):
+                kinds.append("numeric")
+            else:
+                kinds.append("keyword")
 
     def _skip_word(self, word: str) -> None:
         """Consume *word* when it is next (past layout)."""
@@ -703,11 +723,13 @@ class _SpecialNamesReader:
             self.skip_noise()
         if self.word() == "IS":
             ts.consume()
-        values = self.collect_operands()
+        values, kinds = self.collect_operands_with_kinds()
         if v == "CLASS":
             self.class_definitions.append({"name": clause_name, "ranges": values})
+            self.class_operand_kinds.append(kinds)
         else:
             self.alphabet_definitions.append({"name": clause_name, "values": values})
+            self.alphabet_operand_kinds.append(kinds)
 
     def _symbolic(self, _v: str) -> None:
         self.ts.consume()
@@ -816,6 +838,14 @@ class _SpecialNamesReader:
         if self.mnemonic_definitions:
             result["mnemonic_definitions"] = self.mnemonic_definitions
         return result
+
+    def operand_kinds(self) -> dict[str, list[list[str]]]:
+        kinds: dict[str, list[list[str]]] = {}
+        if self.class_operand_kinds:
+            kinds["class"] = self.class_operand_kinds
+        if self.alphabet_operand_kinds:
+            kinds["alphabet"] = self.alphabet_operand_kinds
+        return kinds
 
 
 # The SPECIAL-NAMES clauses ``_SpecialNamesReader._clause`` reads by their

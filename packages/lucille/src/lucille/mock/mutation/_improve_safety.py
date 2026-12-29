@@ -197,7 +197,9 @@ _FORBIDDEN_IDENT_WORDS: frozenset[str] = frozenset(
 
 # -- Strict COBOL identifier, literal, and expression patterns ----------------
 
-_IDENT = r"[A-Za-z][A-Za-z0-9-]*"
+# COBOL data-names may begin with digits (e.g. ``100-AMOUNT``) so long as they
+# contain at least one letter; pure digit tokens remain numeric literals.
+_IDENT = r"(?:[A-Za-z][A-Za-z0-9-]*|[0-9][0-9-]*[A-Za-z][A-Za-z0-9-]*)"
 _PARA_WORD = r"[A-Za-z0-9][A-Za-z0-9-]*"
 
 _QUALIFIED_IDENT_RE = re.compile(
@@ -209,7 +211,7 @@ _QUALIFIED_PARA_RE = re.compile(
     rf"^{_PARA_WORD}(?:\s+(?:OF|IN)\s+{_PARA_WORD})*$",
     re.IGNORECASE,
 )
-_SUB_ATOM = rf"(?:\d+|{_IDENT})"
+_SUB_ATOM = rf"(?:{_IDENT}|\d+)"
 _SUB_EXPR = rf"{_SUB_ATOM}(?:\s*[+-]\s*\d+)?"
 _SUB_REFMOD_RE = re.compile(
     rf"^\s*{_SUB_EXPR}\s*:\s*(?:{_SUB_EXPR})?\s*$",
@@ -219,13 +221,15 @@ _SUB_LIST_RE = re.compile(
     rf"^\s*{_SUB_EXPR}(?:\s*(?:,\s*|\s+){_SUB_EXPR})*\s*$",
     re.IGNORECASE,
 )
-_WORD_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9-]*")
+_WORD_TOKEN_RE = re.compile(_IDENT)
 
 _QUOTED_LITERAL_RE = re.compile(
     r'^(?:(?:N?X|N|Z|G|H|B))?(?:"(?:[^"]|"")*"|\'(?:[^\']|\'\')*\')$',
     re.IGNORECASE,
 )
-_NUMERIC_LITERAL_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[Ee][+-]?\d+)?$")
+# Accept both period and comma decimal separators (for ``DECIMAL-POINT IS COMMA``).
+_UNSIGNED_NUM_PAT = r"(?:\d+(?:[.,]\d+)?|[.,]\d+)(?:[Ee][+-]?\d+)?"
+_NUMERIC_LITERAL_RE = re.compile(rf"^[+-]?{_UNSIGNED_NUM_PAT}$")
 _FIGURATIVE_VALUES: frozenset[str] = frozenset(
     {
         "ZERO",
@@ -273,7 +277,7 @@ _STRAY_PERIOD_RE = re.compile(r"(?<!\d)\.(?!\d)|(?<=\d)\.(?!\d)")
 _SIMPLE_ZERO_ARG_STMTS: frozenset[str] = frozenset(
     {"CONTINUE", "ELSE", "END-IF", "END-EVALUATE"}
 )
-_MOVE_STMT_RE = re.compile(r"^MOVE\s+(?P<val>.+?)\s+TO\s+(?P<targets>.+)$", re.I)
+_MOVE_PREFIX_RE = re.compile(r"^MOVE\s+(?P<body>.+)$", re.IGNORECASE)
 _SET_STMT_RE = re.compile(
     r"^SET\s+(?P<targets>.+?)\s+TO\s+(?:TRUE|FALSE)$", re.IGNORECASE
 )
@@ -306,7 +310,6 @@ _COMPUTE_STMT_RE = re.compile(
 _IF_STMT_RE = re.compile(r"^IF\s+(?P<cond>.+?)(?:\s+THEN)?$", re.IGNORECASE)
 _EVAL_STMT_RE = re.compile(r"^EVALUATE\s+(?P<subj>.+)$", re.IGNORECASE)
 _WHEN_STMT_RE = re.compile(r"^WHEN\s+(?P<branch>.+)$", re.IGNORECASE)
-_THRU_SPLIT_RE = re.compile(r"\b(?:THRU|THROUGH)\b", re.IGNORECASE)
 
 _TARGET_ITEM_RE = re.compile(
     rf"{_IDENT}(?:\s+(?:OF|IN)\s+{_IDENT})*(?:\s*\([^()]*\))?",
@@ -314,14 +317,15 @@ _TARGET_ITEM_RE = re.compile(
 )
 _VALUE_LIST_TOKEN_RE = re.compile(
     r'(?:(?:N?X|N|Z|G|H|B))?(?:"(?:[^"]|"")*"|\'(?:[^\']|\'\')*\')'
-    r"|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[Ee][+-]?\d+)?"
+    rf"|[+-]?{_UNSIGNED_NUM_PAT}(?![A-Za-z0-9-]|[.,]\d)"
     rf"|{_IDENT}(?:\s+(?:OF|IN)\s+{_IDENT})*(?:\s*\([^()]*\))?"
+    r"|,"
     r"|\S+",
     re.IGNORECASE,
 )
 _ARITH_TOKEN_RE = re.compile(
     r"\*\*|[+\-*/()]"
-    r"|(?:\d+(?:\.\d+)?|\.\d+)(?:[Ee][+-]?\d+)?"
+    rf"|{_UNSIGNED_NUM_PAT}(?![A-Za-z0-9-]|[.,]\d)"
     rf"|{_IDENT}(?:\s+(?:OF|IN)\s+{_IDENT})*(?:\s*\([^()]*\))?"
     r"|\S+",
     re.IGNORECASE,
@@ -355,7 +359,7 @@ _COND_ATOM_RE = re.compile(
     r"|(?P<CONJ>AND|OR)(?![A-Za-z0-9-])"
     r"|(?P<NOT>NOT)(?![A-Za-z0-9-])"
     r"|(?P<LP>\()|(?P<RP>\))"
-    r"|(?P<NUM>[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[Ee][+-]?\d+)?)(?![A-Za-z0-9-])"
+    rf"|(?P<NUM>[+-]?{_UNSIGNED_NUM_PAT})(?![A-Za-z0-9-]|[.,]\d)"
     rf"|(?P<LEN>LENGTH\s+OF\s+{_IDENT}(?:\s+(?:OF|IN)\s+{_IDENT})*(?:\s*\([^()]*\))?)"
     rf"|(?P<IDENT>{_IDENT}(?:\s+(?:OF|IN)\s+{_IDENT})*(?:\s*\([^()]*\))?)"
     r"|(?P<BAD>\S+)",
@@ -677,7 +681,7 @@ def _check_target_list(
 
 def _check_value_list(text: str, where: str) -> str | None:
     """Verify *text* consists solely of 1+ safe single COBOL values."""
-    tokens = _VALUE_LIST_TOKEN_RE.findall(text.replace(",", " "))
+    tokens = [t for t in _VALUE_LIST_TOKEN_RE.findall(text) if t != ","]
     if not tokens:
         return f"missing operand in {where}"
     idx = 0
@@ -883,7 +887,9 @@ def _check_when_branch(branch: str, where: str) -> str | None:
     for part in _split_outside_quotes(branch, r"(?<![A-Za-z0-9-])ALSO(?![A-Za-z0-9-])"):
         if part.upper() == "ANY" or is_safe_single_value(part):
             continue
-        thru_parts = _THRU_SPLIT_RE.split(part)
+        thru_parts = _split_outside_quotes(
+            part, r"(?<![A-Za-z0-9-])(?:THRU|THROUGH)(?![A-Za-z0-9-])"
+        )
         if len(thru_parts) == 2 and all(is_safe_single_value(p) for p in thru_parts):
             continue
         if _check_safe_condition(part, where) is not None:
@@ -892,10 +898,13 @@ def _check_when_branch(branch: str, where: str) -> str | None:
 
 
 def _check_move_stmt(code: str, where: str) -> str | None:
-    m = _MOVE_STMT_RE.fullmatch(code)
-    if m is None or not is_safe_single_value(m.group("val")):
+    m = _MOVE_PREFIX_RE.fullmatch(code)
+    if m is None:
         return f"disallowed MOVE statement {code!r} in {where}"
-    return _check_target_list(m.group("targets"), where)
+    parts = _split_outside_quotes(m.group("body"), r"\s+TO\s+")
+    if len(parts) != 2 or not is_safe_single_value(parts[0]):
+        return f"disallowed MOVE statement {code!r} in {where}"
+    return _check_target_list(parts[1], where)
 
 
 def _check_set_stmt(code: str, where: str) -> str | None:

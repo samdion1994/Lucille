@@ -393,18 +393,7 @@ class _IncludeExpander:
             return [(line, LineOrigin(None, i + 1)) for i, line in enumerate(lines)]
         data_indices = self._excluded_indices(content)
         if depth >= self.max_depth:
-            for index, line in enumerate(lines):
-                if index in data_indices:
-                    continue
-                member = _extract_include_member(line.rstrip("\r\n"), lines, index + 1)
-                if member is not None:
-                    self.too_deep.add(
-                        _substitute_member_symbols(
-                            member, self.symbols, self.locked_symbols
-                        )
-                        if "&" in member
-                        else member
-                    )
+            self._record_too_deep_includes(lines, data_indices)
             return [(line, LineOrigin(None, i + 1)) for i, line in enumerate(lines)]
 
         result: list[_Entry] = []
@@ -425,6 +414,35 @@ class _IncludeExpander:
         if saved_symbols is not None:
             self.symbols = saved_symbols
         return result
+
+    def _record_too_deep_includes(
+        self, lines: list[str], data_indices: set[int]
+    ) -> None:
+        """Record SET symbols and resolve any INCLUDE member names at max_depth."""
+        saved_symbols: dict[str, str] | None = None
+        for index, line in enumerate(lines):
+            if index in data_indices:
+                continue
+            saved_symbols = self._track_proc_scope(line, saved_symbols)
+            statement_line = line.rstrip("\r\n")
+            _record_set_symbols(
+                statement_line,
+                self.symbols,
+                lines,
+                index + 1,
+                locked_symbols=self.locked_symbols,
+            )
+            member = _extract_include_member(statement_line, lines, index + 1)
+            if member is not None:
+                self.too_deep.add(
+                    _substitute_member_symbols(
+                        member, self.symbols, self.locked_symbols
+                    )
+                    if "&" in member
+                    else member
+                )
+        if saved_symbols is not None:
+            self.symbols = saved_symbols
 
     def _track_proc_scope(
         self, line: str, saved_symbols: dict[str, str] | None

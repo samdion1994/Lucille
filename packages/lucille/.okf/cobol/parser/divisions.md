@@ -177,7 +177,11 @@ the big ones delegate to collaborator modules (`environment_*.py`, `data_*.py`,
 - Other metadata: `symbolic_characters` (`[{name, ordinal, alphabet}]`, IS/ARE
   optional), `currency_signs` (`[{sign, picture_symbol}]`, every clause;
   `currency_sign` keeps last-wins), `CLASS` / `ALPHABET ... FOR
-  ALPHANUMERIC|NATIONAL`. Separator `,` / `;` are in `_NOISE_TYPES` and skipped.
+  ALPHANUMERIC|NATIONAL` (with parallel token kinds in CONFIGURATION section
+  metadata `special_names_operand_kinds` via `_SpecialNamesReader.operand_kinds()`
+  so formatters distinguish integer ordinals from quoted digit literals without
+  changing the `special_names` dict shape). Separator `,` / `;` are in
+  `_NOISE_TYPES` and skipped.
   `DECIMAL-POINT IS COMMA` is honoured with no warning ([../lexer.md](../lexer.md)).
 - Tests: `tests/cobol/regression/test_special_names_clause_boundaries.py`,
   `tests/cobol/unit/test_special_names.py`,

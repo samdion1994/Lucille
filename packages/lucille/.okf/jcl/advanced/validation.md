@@ -233,3 +233,6 @@ CodeRabbit on PR 140, third review (2026-12-09): `lint_job(..., skip_procedures=
 2026-12-10 (bug hunt 1210): unqualified DD overrides coded under an `EXEC procname` step (`//IN DD DISP=OLD`, empty `//STEPLIB DD` concatenation placeholders) inherit their data source from the called PROC and do not fail `validate_dd_statement`'s missing-data-source check (`require_source=not step.is_procedure`). `_BackwardRefChecker.resolves` walks all ancestor PROC scopes for multi-level nested PROCs. `lint.suppress._data_indices` excludes `jes3_data_indices` so directives inside `//*DATASET ... //*ENDDATASET` data blocks are ignored. `DCBParameter.validate()` normalises `RECFM`/`DSORG` case and `SPACEParameter.validate()` accepts `ABSTR`.
 
 CodeRabbit on PR 154 (2026-12-13): validators and lint read template DDs too (`model._dataset_dds(step, templates=True)`): a template's temporary that the job reads is still created, so no false "never created" finding.
+
+2026-12-29 (Wave 3): `_semantic_checks._check_unwrapped_cond` reports an ERROR when `COND=` on an `EXEC` or `JOB` statement is immediately followed by unwrapped trailing positional operands (e.g. `COND=(4,LT),(8,EQ,S1)` or `COND=(4,LT),EVEN` missing outer parentheses).
+

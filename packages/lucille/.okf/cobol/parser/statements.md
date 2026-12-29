@@ -195,7 +195,7 @@ stop at a boundary *without consuming it*:
 | `collect_clause_stmts` / `parse_invalid_key_clauses` / `parse_size_error_clauses` | Registry-dispatched handler bodies (`parse_size_error_clauses` delegates to `_consume_on_size_error` / `_consume_not_on_size_error`; see below). |
 | `try_parse_nested_statement` | Parses one nested statement; unrecorded exceptions (`_already_recorded` unset) warn and skip, except `RecursionError`, which re-raises so the outer loop records an **error** (`success=False`, #375). |
 | `get_parse_context` / `report_parse_error` | Record-and-continue non-fatal error reporting. |
-| `collect_exec_sql_text(stream, sql=...)` | EXEC block text ([statements-io.md](statements-io.md)) via `_append_exec_sql_token`: skips `TokenType.COMMENT` tokens, preserves original quote delimiters (`Token.quote`) when `sql=True` (#597), preserves space before `:host` (`_spaced_colon`: `INTO :WS-A` vs `A:B`), and ignores `END-EXEC` inside SQL `--` / block comments (`_skip_sql_line_comment`, `_skip_sql_block_comment`) when a later `END-EXEC` closes the block. |
+| `collect_exec_sql_text(stream, sql=...)` | EXEC block text ([statements-io.md](statements-io.md)) via `_append_exec_sql_token`: skips `TokenType.COMMENT` tokens, preserves original quote delimiters (`Token.quote`) when `sql=True` (#597) or `quoted_text` is passed (including empty `STRING_LITERAL`s), preserves space before `:host` (`_spaced_colon`: `INTO :WS-A` vs `A:B`), and ignores `END-EXEC` inside SQL `--` / block comments (`_skip_sql_line_comment`, `_skip_sql_block_comment`) when a later `END-EXEC` closes the block. |
 
 **Folded references reach analyzers.** Operands retain qualifiers/subscripts
 (`"WS-NUM OF GRP-1"`, `"WS-TAB ( 3 )"`). Analyzers keying items by bare name must

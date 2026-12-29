@@ -382,6 +382,28 @@ def _add_encoding_arg(p: argparse.ArgumentParser) -> None:
 # -- Output -------------------------------------------------------------------
 
 
+def _attach_caveat_envelopes(data: Any) -> Any:
+    """Attach ``caveat_envelope`` to JSON report dicts (single or multi-file)."""
+    from ..analysis.caveats import (
+        CAVEAT_ENVELOPE_KEY,
+        CAVEATS_KEY,
+        with_caveat_envelope,
+    )
+
+    if isinstance(data, list):
+        return [_attach_caveat_envelopes(item) for item in data]
+    if not isinstance(data, dict):
+        return data
+    updated = dict(data)
+    if CAVEATS_KEY in updated and CAVEAT_ENVELOPE_KEY not in updated:
+        updated = with_caveat_envelope(updated)
+    for key in ("files", "results", "programs"):
+        val = updated.get(key)
+        if isinstance(val, list):
+            updated[key] = [_attach_caveat_envelopes(item) for item in val]
+    return updated
+
+
 def _json_out(data: Any, compact: bool, output_path: str | None = None) -> None:
     """Print *data* as JSON -- or, under ``--format text`` on a command with
     no text renderer of its own, as text in the shared layout
@@ -395,15 +417,8 @@ def _json_out(data: Any, compact: bool, output_path: str | None = None) -> None:
 
         _text_out(render_report_text(command, data), output_path)
         return
-    if CAVEAT_ENVELOPE.get() and isinstance(data, dict):
-        from ..analysis.caveats import (
-            CAVEAT_ENVELOPE_KEY,
-            CAVEATS_KEY,
-            with_caveat_envelope,
-        )
-
-        if CAVEATS_KEY in data and CAVEAT_ENVELOPE_KEY not in data:
-            data = with_caveat_envelope(dict(data))
+    if CAVEAT_ENVELOPE.get():
+        data = _attach_caveat_envelopes(data)
     # core's emit() would create missing parent directories and let an
     # OSError escape; here an unwritable -o stays a clean usage error.
     text = render(data, Format.JSON, indent=0 if compact else 2)

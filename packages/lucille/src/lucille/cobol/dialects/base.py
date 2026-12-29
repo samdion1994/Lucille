@@ -141,15 +141,41 @@ def iter_data_division_sql(unit: CobolProgram) -> list[ExecSQLStatement]:
     return found
 
 
+_NON_EXPR_DICT_KEYS: frozenset[str] = frozenset(
+    {
+        "location",
+        "metadata",
+        "called_program",
+        "stop_type",
+        "program_names",
+        "entry_name",
+        "assign_to",
+        "cics_text",
+        "ims_text",
+        "sql_text",
+    }
+)
+_SKIP_OPERANDS_STMT_TYPES: frozenset[str] = frozenset(
+    {"CALL", "CANCEL", "ENTRY", "STOP", "EXEC CICS", "EXEC IMS", "EXEC SQL"}
+)
+_SKIP_EXEC_NODE_TYPES: frozenset[str] = frozenset({"EXEC_CICS", "EXEC_IMS", "EXEC_SQL"})
+
+
 def _statement_expression_texts(node: Any, *, top: bool = True) -> list[str]:
     """Extract non-literal expression strings from a serialized statement dict."""
     if isinstance(node, dict):
-        if not top and node.get("node_type") == "Statement":
+        if (not top and node.get("node_type") == "Statement") or (
+            node.get("node_type") in _SKIP_EXEC_NODE_TYPES
+        ):
             return []
+        if node.get("type") == "Literal" and node.get("quoted"):
+            return []
+        skip_operands = top and node.get("statement_type") in _SKIP_OPERANDS_STMT_TYPES
         return [
             text
             for key, value in node.items()
-            if key not in ("location", "metadata")
+            if key not in _NON_EXPR_DICT_KEYS
+            and not (skip_operands and key == "operands")
             for text in _statement_expression_texts(value, top=False)
         ]
     if isinstance(node, list):

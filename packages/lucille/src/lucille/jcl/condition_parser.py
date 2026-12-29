@@ -517,9 +517,10 @@ class _Parser:
         # Three-level form: PROCSTEP.INNERSTEP.RC  (qualified step reference
         # produced after PROC explosion; "PROCSTEP.INNERSTEP" is used as the
         # step-name key in step_results).
-        token = self._consume()
-        step_name, attr = _split_step_ref(token)
+        return self._parse_atom(self._consume())
 
+    def _parse_atom(self, token: str) -> ConditionNode:
+        step_name, attr = _split_step_ref(token)
         if attr == "ABEND":
             return self._boolean_test(AbendCondition(step_name=step_name))
         if attr == "RUN":
@@ -532,6 +533,8 @@ class _Parser:
             return self._boolean_test(BooleanLiteral(value=(attr == "TRUE")))
         if _RE_DIGITS.match(attr) and step_name is None:
             return self._value_first_comparison(attr)
+        if _RE_ABEND_CODE.match(attr) and step_name is None:
+            return self._value_first_abend_code(attr)
         raise ValueError(f"Unrecognised condition atom: {token!r}")
 
     def _rc_comparison(self, step_name: str | None) -> ConditionNode:
@@ -582,6 +585,30 @@ class _Parser:
             step_name=ref_step or None,
             operator=_MIRRORED_OP[op],
             value=int(value),
+        )
+
+    def _value_first_abend_code(self, code: str) -> ConditionNode:
+        """Parse ``op [STEP.]ABENDCC`` after a leading abend code (e.g. ``S0C7 = S1.ABENDCC``)."""
+        op_tok = self._peek()
+        op = _OP_MAP.get(op_tok.upper()) if op_tok else None
+        if op is None:
+            raise ValueError(f"Expected an operator after {code}, got {op_tok!r}")
+        self._consume()
+        next_tok = self._peek()
+        if next_tok is None:
+            raise ValueError(f"Expected ABENDCC after {code} {op_tok}, got None")
+        ref_step, ref_attr = _split_step_ref(next_tok)
+        if ref_attr != "ABENDCC":
+            raise ValueError(
+                f"Expected ABENDCC after {code} {op_tok}, got {next_tok!r}"
+            )
+        self._consume()
+        mirrored = _MIRRORED_OP[op]
+        return AbendCodeCondition(
+            step_name=ref_step,
+            code=code,
+            negated=mirrored == "NE",
+            operator=mirrored,
         )
 
     def _abend_code(self, step_name: str | None) -> ConditionNode:

@@ -741,6 +741,98 @@ def _visible(entry: os.DirEntry[str]) -> bool:
     return not entry.name.startswith(".")
 
 
+def _configured_sqlite_db(root: Path) -> Path | None:
+    """The SQLite database path from ``[scan] db`` (or ``LUCILLE_DB_URL``),
+    or ``None`` when unconfigured or pointing to PostgreSQL."""
+    from lucille.core.db import configured_db, is_postgres_url
+
+    configured = configured_db(root)
+    if configured is None or is_postgres_url(configured):
+        return None
+    return Path(configured).expanduser()
+
+
+def _config_path_entries(raw: object) -> list[str]:
+    if isinstance(raw, str):
+        return [raw] if raw.strip() else []
+    if isinstance(raw, list):
+        return [v for v in raw if isinstance(v, str) and v.strip()]
+    return []
+
+
+def _cobol_config_paths(cfg: Any) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    cobol = cfg.table("cobol") or {}
+    raw_project = cobol.get("project")
+    project: dict[str, Any] = raw_project if isinstance(raw_project, dict) else {}
+    raw_lint = cobol.get("lint")
+    lint: dict[str, Any] = raw_lint if isinstance(raw_lint, dict) else {}
+    for table, prefix in ((project, "[cobol.project]"), (cobol, "[cobol]")):
+        for key in ("copybook_path", "callee_path", "proc_path"):
+            for entry in _config_path_entries(table.get(key)):
+                found.append((f"{prefix} {key}", entry))
+    for entry in _config_path_entries(lint.get("baseline")):
+        found.append(("[cobol.lint] baseline", entry))
+    prep = cfg.table("preprocess") or {}
+    for entry in _config_path_entries(prep.get("modules")):
+        found.append(("[preprocess] modules", entry))
+    return found
+
+
+def _mock_config_paths(cfg: Any) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    mock = cfg.table("mock") or {}
+    for key in ("copybook_path", "test_root", "source_root"):
+        for entry in _config_path_entries(mock.get(key)):
+            found.append((f"[mock] {key}", entry))
+    aliases = mock.get("copybook_aliases")
+    if isinstance(aliases, dict):
+        for name, entry in aliases.items():
+            if isinstance(entry, str) and entry.strip():
+                found.append((f"[mock.copybook_aliases] {name}", entry))
+    profiles = mock.get("profiles")
+    if isinstance(profiles, dict):
+        for name, prof in profiles.items():
+            if isinstance(prof, dict):
+                for entry in _config_path_entries(prof.get("cut")):
+                    found.append((f"[mock.profiles.{name}] cut", entry))
+    return found
+
+
+def _resolve_config_entry(raw: str, base: Path) -> Path:
+    expanded = Path(os.path.expandvars(os.path.expanduser(raw.strip())))
+    return expanded if expanded.is_absolute() else base / expanded
+
+
+def _check_config_paths(root: Path) -> None:
+    """Refuse when ``lucille.toml`` / ``pyproject.toml`` or ``[scan] db``
+    points to paths outside *root*."""
+    from lucille.core.config import ConfigError, find_config, read_config
+
+    db_path = _configured_sqlite_db(root)
+    if db_path is not None and not _resolves_under(db_path, root):
+        raise ToolError(
+            f"[scan] db ({db_path}) leads outside the workspace root; "
+            "name a db under the root"
+        )
+    found = find_config(root)
+    if found is None:
+        return
+    try:
+        cfg = read_config(found)
+    except ConfigError:
+        logger.debug("config not read from %s", found, exc_info=True)
+        return
+    base = found.parent
+    for label, entry in (*_cobol_config_paths(cfg), *_mock_config_paths(cfg)):
+        candidate = _resolve_config_entry(entry, base)
+        if not _resolves_under(candidate, root):
+            raise ToolError(
+                f"{found.name} {label} ({entry!r}) leads outside the workspace "
+                "root; name paths under the root"
+            )
+
+
 class CommandTools(MaintenanceTools):
     """``run_command``, ``run_write_command`` and the scan database tools
     (``entry_points``, ``call_tree``, ``metrics``)."""
@@ -777,6 +869,7 @@ class CommandTools(MaintenanceTools):
                 "it) leads outside the "
                 "workspace root; remove the link"
             )
+        _check_config_paths(root)
         for arg in args:
             if arg.startswith("--"):
                 values = [arg.partition("=")[2]]
@@ -946,29 +1039,44 @@ class CommandTools(MaintenanceTools):
             )
         return parsed
 
-    def _foreign_default_db(self, response: Response) -> list[str]:
-        """``--db`` naming the default database when it was scanned from a
-        folder outside the root: named, the CLI reads it as it is instead of
-        bringing it up to date from that folder, which this server must not
-        read. Empty when the database is missing or was scanned from here."""
+    def _resolve_default_sqlite_db(self, configured: str | None) -> tuple[Path, str]:
+        """Resolve the default SQLite scan database path and workspace-relative
+        name, refusing any path or link outside ``self.workspace.root``."""
         from lucille.core import workdir
-        from lucille.core.db import configured_db, is_postgres_url
 
-        configured = configured_db(self.workspace.root)
-        if configured is not None and is_postgres_url(configured):
-            return self._foreign_postgres_db(configured, response)
+        root = self.workspace.root
+        if configured is not None:
+            path = Path(configured).expanduser()
+            if not _resolves_under(path, root):
+                raise ToolError(
+                    f"[scan] db ({configured}) leads outside the workspace root; "
+                    "name a db under the root"
+                )
+            name = path.resolve().relative_to(root.resolve()).as_posix()
+            return path, name
         # an older version's database at the root is named where it is:
         # this lookup moves nothing
-        path = workdir.default_db(self.workspace.root, migrate=False)
-        name = path.relative_to(self.workspace.root).as_posix()
-        if _outside(name, self.workspace.root) or not _resolves_under(
-            path, self.workspace.root
-        ):
+        path = workdir.default_db(root, migrate=False)
+        name = path.relative_to(root).as_posix()
+        if _outside(name, root) or not _resolves_under(path, root):
             # A link out of the root: the CLI would read and refresh its target.
             raise ToolError(
                 f"{name} leads outside the workspace root; remove the "
                 "link or name a db under the root"
             )
+        return path, name
+
+    def _foreign_default_db(self, response: Response) -> list[str]:
+        """``--db`` naming the default database when it was scanned from a
+        folder outside the root: named, the CLI reads it as it is instead of
+        bringing it up to date from that folder, which this server must not
+        read. Empty when the database is missing or was scanned from here."""
+        from lucille.core.db import configured_db, is_postgres_url
+
+        configured = configured_db(self.workspace.root)
+        if configured is not None and is_postgres_url(configured):
+            return self._foreign_postgres_db(configured, response)
+        path, name = self._resolve_default_sqlite_db(configured)
         if not path.is_file():
             return []
         try:

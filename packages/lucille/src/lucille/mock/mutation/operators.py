@@ -195,9 +195,10 @@ _MOVE_INT = re.compile(
 # An integer directly following a relational symbol in a condition line --
 # the loop/branch boundary itself. The integer must end on a COBOL word
 # boundary: `\b` treats `-` as one, so `= 100-LIMIT` (a data name) would
-# otherwise mutate into `= 101-LIMIT`, and `.` followed by digits would
-# otherwise mutate the integer part of a decimal literal (`> 0.05` -> `> 1.05`).
-_REL_INT = re.compile(r"([><]=?|=)\s*(\d+)(?![A-Za-z0-9-]|\.\d)")
+# otherwise mutate into `= 101-LIMIT`, and `.` or `,` (under
+# DECIMAL-POINT IS COMMA) followed by digits would otherwise mutate the
+# integer part of a decimal literal (`> 0.05` -> `> 1.05`, `> 0,05` -> `> 1,05`).
+_REL_INT = re.compile(r"([><]=?|=)\s*(\d+)(?![A-Za-z0-9-]|[.,]\d)")
 
 _SPACE_RUN = re.compile(r"  +")
 

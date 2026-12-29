@@ -51,3 +51,17 @@ def test_sidebar_brand_says_beta() -> None:
     assert ">Beta</span>" in html
     # hidden with the name when the sidebar is collapsed
     assert "html.zl-side-collapsed .zl-beta," in html
+
+
+def test_render_page_does_not_reexpand_placeholders_from_project_name_or_server() -> (
+    None
+):
+    import re
+
+    payload = "/*__FLOORPLAN_DATA__*/null __LUCILLE_LOGO__"
+    graph = {**GRAPH, "project": {"name": payload}}
+    rendered = page.render_page(graph, server={"mode": "live", "note": payload})
+    title_match = re.search(r"<title>(.*?)</title>", rendered, re.DOTALL)
+    assert title_match is not None
+    assert title_match.group(1) == f"{payload} map"
+    assert f'"note":{page.script_json(payload)}' in rendered

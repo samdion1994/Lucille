@@ -119,8 +119,9 @@ _FILE_OP_WORDS: frozenset[str] = frozenset(
     {"OPEN", "CLOSE", "READ", "START", "DELETE", "RETURN", "SORT", "MERGE", "UNLOCK"}
 )
 _OPEN_MODE_WORDS: frozenset[str] = frozenset({"INPUT", "OUTPUT", "I-O", "EXTEND"})
+_OPEN_CLAUSE_WORDS: frozenset[str] = frozenset({"REVERSED", "WITH", "NO", "REWIND"})
 _FILE_CLOSE_CLAUSE_WORDS: frozenset[str] = frozenset(
-    {"REEL", "UNIT", "FOR", "REMOVAL", "WITH", "NO", "REWIND", "LOCK"}
+    {"REEL", "UNIT", "FOR", "REMOVAL", "WITH", "NO", "REWIND", "LOCK", "REVERSED"}
 )
 _NON_SORT_STMT_VERBS: frozenset[str] = frozenset(
     {
@@ -759,7 +760,13 @@ def _is_procedure_thru(tagged: list[_TaggedToken], thru_idx: int) -> bool:
     ) or _is_procedure_reference(tagged, before, KIND_SECTION)
 
 
-def _is_procedure_reference(tagged: list[_TaggedToken], idx: int, kind: str) -> bool:
+def _is_procedure_reference(
+    tagged: list[_TaggedToken],
+    idx: int,
+    kind: str,
+    *,
+    include_debugging: bool = True,
+) -> bool:
     if tagged[idx].division != "PROCEDURE":
         return False
     if tagged[idx].in_exec:
@@ -777,6 +784,16 @@ def _is_procedure_reference(tagged: list[_TaggedToken], idx: int, kind: str) -> 
         return False
     if prev_up in _PROC_PREFIX_WORDS:
         return True
+    if _matches_procedure_context(tagged, idx, kind, prev_up):
+        return True
+    if include_debugging and _in_use_for_debugging_list(tagged, idx):
+        return True
+    return _in_goto_target_list(tagged, idx)
+
+
+def _matches_procedure_context(
+    tagged: list[_TaggedToken], idx: int, kind: str, prev_up: str
+) -> bool:
     if prev_up in ("THRU", "THROUGH"):
         return _is_procedure_thru(tagged, idx - 1)
     if prev_up == "TO":
@@ -785,7 +802,7 @@ def _is_procedure_reference(tagged: list[_TaggedToken], idx: int, kind: str) -> 
         return _preceded_by_sort_procedure(tagged, idx - 1)
     if kind == KIND_SECTION and prev_up in ("OF", "IN"):
         return _is_qualified_procedure_target(tagged, idx - 1)
-    return _in_goto_target_list(tagged, idx)
+    return False
 
 
 def _preceded_by_goto_or_proceed(tagged: list[_TaggedToken], to_idx: int) -> bool:
@@ -810,10 +827,26 @@ def _is_qualified_procedure_target(tagged: list[_TaggedToken], of_idx: int) -> b
     return _is_procedure_reference(tagged, of_idx - 1, KIND_PARAGRAPH)
 
 
+_GOTO_LIST_STOP_WORDS: frozenset[str] = (
+    frozenset({"DEPENDING", "ON", "TO", "GO", "GOTO", "PROCEED"}) | _NON_SORT_STMT_VERBS
+)
+
+
+def _is_goto_list_step(tok: Token) -> bool:
+    if tok.type in (TokenType.COMMA, TokenType.SEMICOLON):
+        return True
+    word = tok.value.upper()
+    if word in ("OF", "IN"):
+        return True
+    return tok.type == TokenType.IDENTIFIER and word not in _GOTO_LIST_STOP_WORDS
+
+
 def _in_goto_target_list(tagged: list[_TaggedToken], idx: int) -> bool:
-    """True when *idx* is a later paragraph in ``GO TO P1 P2 ... DEPENDING``."""
+    """True when *idx* is a later paragraph in ``GO TO P1[, P2] [OF SEC] ...``."""
+    if idx <= 0 or tagged[idx - 1].token.value.upper() in ("OF", "IN"):
+        return False
     probe = idx - 1
-    while probe >= 0 and tagged[probe].token.type == TokenType.IDENTIFIER:
+    while probe >= 0 and _is_goto_list_step(tagged[probe].token):
         probe -= 1
     if probe < 0:
         return False
@@ -821,6 +854,34 @@ def _in_goto_target_list(tagged: list[_TaggedToken], idx: int) -> bool:
     if head in ("GO", "GOTO"):
         return True
     return head == "TO" and _preceded_by_goto_or_proceed(tagged, probe)
+
+
+_DEBUGGING_LIST_WORDS: frozenset[str] = frozenset({"OF", "IN", "ALL", "REFERENCES"})
+
+
+def _in_use_for_debugging_list(tagged: list[_TaggedToken], idx: int) -> bool:
+    """True when *idx* is a procedure target in ``USE FOR DEBUGGING ON ...``."""
+    if idx <= 0:
+        return False
+    prev_up = tagged[idx - 1].token.value.upper()
+    if prev_up in ("OF", "IN"):
+        return False
+    probe = idx - 1
+    while probe >= 0 and tagged[probe].division == "PROCEDURE":
+        tok = tagged[probe].token
+        word = tok.value.upper()
+        if word == "ON":
+            return probe >= 1 and tagged[probe - 1].token.value.upper() == "DEBUGGING"
+        if tok.type in (TokenType.COMMA, TokenType.SEMICOLON) or (
+            word in _DEBUGGING_LIST_WORDS
+        ):
+            probe -= 1
+            continue
+        if tok.type == TokenType.IDENTIFIER and word not in _NON_SORT_STMT_VERBS:
+            probe -= 1
+            continue
+        return False
+    return False
 
 
 def _is_file_definition(tagged: list[_TaggedToken], idx: int) -> bool:
@@ -921,6 +982,15 @@ def _is_file_reference(tagged: list[_TaggedToken], idx: int) -> bool:
     return _in_open_or_close_file_list(tagged, idx)
 
 
+def _is_open_head_step(tok: Token) -> bool:
+    if tok.type in (TokenType.COMMA, TokenType.SEMICOLON):
+        return True
+    word = tok.value.upper()
+    if word in _OPEN_MODE_WORDS or word in _OPEN_CLAUSE_WORDS:
+        return True
+    return tok.type == TokenType.IDENTIFIER and word not in _NON_SORT_STMT_VERBS
+
+
 def _in_file_statement_head(tagged: list[_TaggedToken], idx: int) -> bool:
     if tagged[idx].division != "PROCEDURE":
         return False
@@ -929,14 +999,23 @@ def _in_file_statement_head(tagged: list[_TaggedToken], idx: int) -> bool:
         return True
     probe = idx - 1
     while probe >= 0 and tagged[probe].division == "PROCEDURE":
-        word = tagged[probe].token.value.upper()
-        if word == "OPEN":
+        tok = tagged[probe].token
+        if tok.value.upper() == "OPEN":
             return True
-        if word in _OPEN_MODE_WORDS or tagged[probe].token.type == TokenType.IDENTIFIER:
+        if _is_open_head_step(tok):
             probe -= 1
             continue
         return False
     return False
+
+
+def _is_open_close_list_step(tok: Token) -> bool:
+    if tok.type in (TokenType.COMMA, TokenType.SEMICOLON):
+        return True
+    word = tok.value.upper()
+    if word in _OPEN_MODE_WORDS or word in _FILE_CLOSE_CLAUSE_WORDS:
+        return True
+    return tok.type == TokenType.IDENTIFIER and word not in _NON_SORT_STMT_VERBS
 
 
 def _in_open_or_close_file_list(tagged: list[_TaggedToken], idx: int) -> bool:
@@ -945,14 +1024,9 @@ def _in_open_or_close_file_list(tagged: list[_TaggedToken], idx: int) -> bool:
     probe = idx - 1
     while probe >= 0 and tagged[probe].division == "PROCEDURE":
         tok = tagged[probe].token
-        word = tok.value.upper()
-        if word in ("OPEN", "CLOSE", "UNLOCK"):
+        if tok.value.upper() in ("OPEN", "CLOSE", "UNLOCK"):
             return True
-        if (
-            tok.type == TokenType.IDENTIFIER
-            or word in _OPEN_MODE_WORDS
-            or word in _FILE_CLOSE_CLAUSE_WORDS
-        ):
+        if _is_open_close_list_step(tok):
             probe -= 1
             continue
         return False
@@ -1094,7 +1168,9 @@ def _classify_token(
         tagged, idx, KIND_SECTION
     ):
         return None
-    if _is_procedure_reference(tagged, idx, KIND_PARAGRAPH):
+    if _is_procedure_reference(
+        tagged, idx, KIND_PARAGRAPH, include_debugging=False
+    ) or _is_procedure_reference(tagged, idx, KIND_SECTION, include_debugging=False):
         return None
     if _is_file_definition(tagged, idx) or _is_file_reference(tagged, idx):
         return None
@@ -1365,8 +1441,8 @@ def _format_flags(
         if fixed_format is not None
         else detect_fixed_format(strip_compiler_directives(source))
     )
-    free_flags = free_format_flags(lines) if is_fixed else [True] * len(lines)
-    fixed_lines = [is_fixed and not free_flags[i] for i in range(len(lines))]
+    free_flags = free_format_flags(lines, initial_free=not is_fixed)
+    fixed_lines = [not flag for flag in free_flags]
     return is_fixed, fixed_lines
 
 

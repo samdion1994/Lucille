@@ -74,7 +74,11 @@ Covers `src/lucille/cobol/cli/commands/source.py`,
   `lucille.core.atomic_write`). Refuses formatting (exit 2) when `result.ast is
   None or result.errors` to prevent partial-AST truncation, and rejects
   conflicting mode flag combinations (`--in-place` with `-o`/`--check`/`--diff`,
-  `--diff` with `-o`). Under `--in-place`, inspects raw file bytes to preserve
+  `--diff` with `-o`). For `-o/--output`, `_resolve_output_encoding` resolves
+  `--encoding auto` to the detected file codec before calling
+  `lucille.core.atomic_write.write_text`, and write/encode failures (`OSError`,
+  `LookupError`, `UnicodeEncodeError`, e.g. `-o <dir>`) exit 2 cleanly via
+  `_fail()`. Under `--in-place`, inspects raw file bytes to preserve
   the original encoding (UTF-8, UTF-8/UTF-16 BOM, cp1252, latin-1, EBCDIC) and
   line endings (`\r\n`, `\r`, `\n`, EBCDIC NL), always refuses if `lucille.toml`
   source preprocessors transformed the buffer, and refuses (exit 2, naming what

@@ -126,8 +126,10 @@ All entry points reach `lucille.cobol.cli.parse.main`: the console script
   `reset_format()` in a `try ... finally` block so neither ContextVar leaks
   across in-process invocations or exits.
 * **`--caveat-envelope`**: opt-in flag (`CAVEAT_ENVELOPE` ContextVar in
-  `_format.py`, read by `_emit_report`, `_with_parse_caveats`, `_json_out`, and
-  `chunks --format jsonl`) that attaches a structured `"caveat_envelope"`
+  `_format.py`, read by `_emit_report`, `_with_parse_caveats`, `_json_out` via
+  `_attach_caveat_envelopes` for both single-file dicts and multi-file list /
+  `files`/`results`/`programs` payloads such as multi-file `lint` and `parse`,
+  and `chunks --format jsonl`) that attaches a structured `"caveat_envelope"`
   object via `with_caveat_envelope()` alongside unchanged `"caveats": list[str]`
   in JSON/JSONL output (100% backwards-compatible when omitted; skipped for
   generic text).

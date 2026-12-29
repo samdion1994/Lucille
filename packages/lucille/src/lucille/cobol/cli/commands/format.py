@@ -409,7 +409,19 @@ def _write_in_place(path: str, formatted: str, info: _RawFileInfo) -> None:
         data = info.bom_prefix + text.encode(info.encoding)
     except (LookupError, UnicodeEncodeError) as exc:
         _fail(f"Cannot encode formatted output for {path} as {info.encoding}: {exc}")
-    atomic_write.write_bytes(path, data)
+    try:
+        atomic_write.write_bytes(path, data)
+    except OSError as exc:
+        _fail(f"Cannot write {path}: {exc}")
+
+
+def _resolve_output_encoding(file_path: str, explicit_encoding: str | None) -> str:
+    if not explicit_encoding:
+        return "utf-8"
+    if explicit_encoding.lower() == "auto":
+        detected = detect_file_encoding(Path(file_path))
+        return "utf-8" if detected == "ascii" else detected
+    return explicit_encoding
 
 
 def _handle_in_place(args: argparse.Namespace, formatted: str, result: Any) -> None:
@@ -454,7 +466,6 @@ def _cmd_format(args: argparse.Namespace) -> None:
         _fail(f"Parse failed for {args.file}\n" + "\n".join(error_lines))
 
     formatted = format_program(result.ast, options)
-    encoding = getattr(args, "encoding", None) or "utf-8"
 
     if args.diff or args.check:
         original = _read_source(args.file, encoding=getattr(args, "encoding", None))
@@ -471,7 +482,13 @@ def _cmd_format(args: argparse.Namespace) -> None:
         return
 
     if args.output:
-        atomic_write.write_text(args.output, formatted, encoding=encoding, newline="\n")
+        encoding = _resolve_output_encoding(args.file, getattr(args, "encoding", None))
+        try:
+            atomic_write.write_text(
+                args.output, formatted, encoding=encoding, newline="\n"
+            )
+        except (OSError, LookupError, UnicodeEncodeError) as exc:
+            _fail(f"Cannot write output file {args.output}: {exc}")
         return
 
     sys.stdout.write(formatted)

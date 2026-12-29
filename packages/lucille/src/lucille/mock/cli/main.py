@@ -148,11 +148,7 @@ def run_command_line(
 
     config_file = getattr(args, "config", None)
     if config_file is not None and not Path(config_file).is_file():
-        from lucille.core.cli_flags import usage_error
-
-        return usage_error(
-            f"{prog} {args.command}", f"--config: no such file: {config_file}"
-        )
+        return _missing_config_error(args, prog, str(config_file))
     # Resolved here: child processes (`affected`'s suite runs) start in
     # another working directory, where a relative path names nothing (#73).
     disabled = bool(getattr(args, "no_config", False))
@@ -181,6 +177,26 @@ def run_command_line(
 #: config (test_root, staged aliases, the journal's folder): a malformed
 #: file is an error for them too, not a silent fall back to defaults.
 _READS_CONFIG = frozenset({"suites", "clean", "journal"})
+
+
+def _missing_config_error(args: argparse.Namespace, prog: str, config_file: str) -> int:
+    """Report a missing ``--config`` file in JSON (when ``--json``) or usage text."""
+    message = f"--config: no such file: {config_file}"
+    if getattr(args, "json", False):
+        from lucille.core.output import emit
+
+        if _wants_json_output(args):
+            from lucille.mock.cli.json_output import config_error_document
+
+            emit(config_error_document(args.command, message, exit_code=USAGE))
+        elif args.func is _cmd_collect:
+            emit({"version": 1, "error": message})
+        else:
+            emit({"ok": False, "error": message, "code": "config_error"})
+        return USAGE
+    from lucille.core.cli_flags import usage_error
+
+    return usage_error(f"{prog} {args.command}", message)
 
 
 def _emit_config_error(args: argparse.Namespace, message: str) -> None:

@@ -179,26 +179,33 @@ JCL tools import `lucille.jcl` at call time and read JCL through
     `runner`, `cache clear`); `PREFER` maps CLI commands to typed tools.
     `tests/workspace/agent/test_run_command.py` checks `COMMANDS` + `NOT_SERVED`
     + `lucille.cli.RETIRED` against `tests/cli/golden_commands.tsv`.
-  * **Path, glob & list-file containment:** refuses unknown first words, `--`
-    before the subcommand, any path outside root (`_outside()`: absolute, `~`,
-    `..`, symlink escaping root even for missing targets, or newline in name),
-    and `.lucille` / `_GENERATED` (`lucille-connections.db`, `floorplan`,
-    `docs`, `testdata`) resolving outside root (`_check_args()`). `ask` without
-    `--root` gets `--root .`. `_check_indirect_paths()` validates `--files-from`
-    (including argparse abbreviations; capped at `_LIST_FILE_MAX` bytes),
-    directory arguments (following in-root dir symlinks, skipping hidden
-    entries), and `--glob` patterns part-by-part (`_walk_tree` scandir stack,
-    `_glob_match` matching fnmatch / case-folded superset, rejecting patterns
-    with two `**` parts, enforcing `_GLOB_WALK` folder cap and shared
-    `_GLOB_SECONDS` deadline; known limit: child re-expands the glob).
+  * **Path, config, glob & list-file containment:** refuses unknown first words,
+    `--` before the subcommand, any path outside root (`_outside()`: absolute,
+    `~`, `..`, symlink escaping root even for missing targets, or newline in
+    name), `.lucille` / `_GENERATED` (`lucille-connections.db`, `floorplan`,
+    `docs`, `testdata`) resolving outside root, and any `lucille.toml` /
+    `pyproject.toml` search path (`[cobol.project]`/`[cobol]` `copybook_path`,
+    `callee_path`, `proc_path`, `[cobol.lint] baseline`, `[preprocess] modules`,
+    `[mock]` `copybook_path`/`test_root`/`source_root`/`copybook_aliases`/
+    `profiles.*.cut`) or configured SQLite `[scan] db` resolving outside root
+    (`_check_config_paths()` in `_check_args()`). `ask` without `--root` gets
+    `--root .`. `_check_indirect_paths()` validates `--files-from` (including
+    argparse abbreviations; capped at `_LIST_FILE_MAX` bytes), directory
+    arguments (following in-root dir symlinks, skipping hidden entries), and
+    `--glob` patterns part-by-part (`_walk_tree` scandir stack, `_glob_match`
+    matching fnmatch / case-folded superset, rejecting patterns with two `**`
+    parts, enforcing `_GLOB_WALK` folder cap and shared `_GLOB_SECONDS`
+    deadline; known limit: child re-expands the glob).
   * **Scan DB tools:** `entry_points`, `call_tree`, and `metrics`
     (`_UPDATES_SCAN_DB`: `readOnlyHint=False`, `destructiveHint=False`,
     `idempotentHint=True`) run `lu entry-points|call-tree|metrics --format json`
     (`_scan_json()`, `_check_names()` rejects leading `-`). Accepts SQLite
     files under root or PostgreSQL URLs (`LUCILLE_DB_URL` / `[scan] db`);
-    `_foreign_default_db()` refuses symlink-escaped default DBs and passes
-    `--db` read-as-is with a caveat when the DB's last `scans.repo_root`
-    (including via `_foreign_postgres_db`) is outside the workspace.
+    `_foreign_default_db()` validates configured SQLite `[scan] db` and default
+    DBs stay under root (`_resolve_default_sqlite_db()`), refusing symlink or
+    config escapes outside `workspace.root`, and passes `--db` read-as-is with
+    a caveat when the DB's last `scans.repo_root` (including via
+    `_foreign_postgres_db`) is outside the workspace.
 
 ## See also
 

@@ -317,8 +317,8 @@ def _build_layout(source: str, fixed_format: bool | None) -> _SourceLayout:
         if fixed_format is not None
         else detect_fixed_format(strip_compiler_directives(source))
     )
-    free_flags = free_format_flags(lines) if is_fixed else [True] * len(lines)
-    fixed_lines = [is_fixed and not free_flags[i] for i in range(len(lines))]
+    free_flags = free_format_flags(lines, initial_free=not is_fixed)
+    fixed_lines = [not flag for flag in free_flags]
     tokens = [
         tok
         for tok in _lex_source_lines(lines, fixed_lines)
@@ -550,7 +550,10 @@ def _match_token_pair(
         for idx, (first, second) in enumerate(
             zip(line_tokens, line_tokens[1:], strict=False)
         )
-        if first.value.upper() == first_word and second.value.upper() == second_word
+        if first.type != TokenType.STRING_LITERAL
+        and second.type != TokenType.STRING_LITERAL
+        and first.value.upper() == first_word
+        and second.value.upper() == second_word
     ]
     if not matches:
         return (
@@ -617,7 +620,9 @@ def _find_matching_end_evaluate(
         (
             i
             for i, tok in enumerate(layout.tokens)
-            if tok.location.line == eval_line and tok.value.upper() == "EVALUATE"
+            if tok.location.line == eval_line
+            and tok.type != TokenType.STRING_LITERAL
+            and tok.value.upper() == "EVALUATE"
         ),
         None,
     )
@@ -627,6 +632,8 @@ def _find_matching_end_evaluate(
     depth = 0
     first_when_col: int | None = None
     for tok in layout.tokens[start_idx:]:
+        if tok.type == TokenType.STRING_LITERAL:
+            continue
         upper = tok.value.upper()
         if upper == "EVALUATE":
             depth += 1

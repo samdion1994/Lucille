@@ -613,3 +613,23 @@ def test_recursive_apply_inside_hook_does_not_deadlock(tmp_path: Path) -> None:
         {"pp.py": code, "A.jcl": "A\n", "B.jcl": "@x@\n"},
     )
     assert read_source(root / "A.jcl") == "A\nOK\n"
+
+
+def test_apply_memo_invalidates_when_module_path_changes_same_stamp(
+    tmp_path: Path,
+) -> None:
+    a = tmp_path / "a.py"
+    b = tmp_path / "b.py"
+    a.write_text("def preprocess(t, p): return 'AAA'\n", encoding="utf-8")
+    b.write_text("def preprocess(t, p): return 'BBB'\n", encoding="utf-8")
+    st = a.stat()
+    os.utime(b, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+    cfg = tmp_path / "lucille.toml"
+    cfg.write_text('[preprocess]\nmodules = ["a.py"]\n', encoding="utf-8")
+    assert preprocessors.apply(tmp_path / "X.cbl", "in") == "AAA"
+
+    cfg.write_text('[preprocess]\nmodules = ["b.py"]\n', encoding="utf-8")
+    cst = cfg.stat()
+    os.utime(cfg, ns=(cst.st_atime_ns, cst.st_mtime_ns + 10**9))
+    assert preprocessors.apply(tmp_path / "X.cbl", "in") == "BBB"

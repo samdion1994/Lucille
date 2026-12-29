@@ -178,6 +178,7 @@ def _run_score(args: argparse.Namespace, prog: str) -> int:
     except (
         OSError,
         ValueError,
+        TypeError,
         KeyError,
         json.JSONDecodeError,
         UnicodeDecodeError,

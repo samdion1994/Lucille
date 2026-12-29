@@ -57,3 +57,18 @@ def test_unknown_kind_raises_and_empty_envelope_is_complete() -> None:
     assert empty.complete is True
     assert empty.count == 0
     assert empty.to_dict() == {"complete": True, "count": 0, "items": []}
+
+
+def test_build_caveat_envelope_drops_none_and_empty_mappings() -> None:
+    env = build_caveat_envelope(
+        [
+            None,
+            {},
+            {"kind": "partial-parse", "detail": ""},
+            {"kind": "partial-parse", "detail": "   "},
+            {"detail": None},
+        ]
+    )
+    assert env.complete is True
+    assert env.count == 0
+    assert env.items == ()

@@ -302,6 +302,10 @@ class PerformStatementParser(IStatementParser):
         """Parse the inline forms (VARYING, [WITH TEST] UNTIL, ``n TIMES``)
         that start at *first*. True when one was parsed and *stmt* is
         complete; False leaves the stream at a possible procedure name."""
+        # Check for inline PERFORM FOREVER ... END-PERFORM (COBOL 2002 / GnuCOBOL / MF)
+        if self._try_parse_inline_forever(token_stream, stmt, first):
+            return True
+
         # Check for VARYING clause (inline PERFORM VARYING)
         if first.type == TokenType.VARYING:
             self._parse_varying_clause(token_stream, stmt)
@@ -330,6 +334,38 @@ class PerformStatementParser(IStatementParser):
                 return True
             skip_whitespace(token_stream)
         return False
+
+    def _try_parse_inline_forever(
+        self, token_stream: ITokenStream, stmt: PerformStatement, first: Token
+    ) -> bool:
+        """Parse inline ``PERFORM FOREVER <statements> END-PERFORM``."""
+        if (
+            first.type != TokenType.IDENTIFIER
+            or not first.value
+            or first.value.upper() != "FOREVER"
+        ):
+            return False
+        nxt, _ = peek_past_noise(token_stream, 1)
+        if nxt is None or nxt.type in (TokenType.PERIOD, TokenType.EOF):
+            return False
+        nxt_up = (nxt.value or "").upper()
+        if nxt_up in (
+            "THRU",
+            "THROUGH",
+            "OF",
+            "IN",
+            "TIMES",
+            "TIME",
+            "UNTIL",
+            "VARYING",
+            "WITH",
+            "TEST",
+        ):
+            return False
+        token_stream.consume()  # FOREVER
+        stmt.perform_type = "FOREVER"
+        self._parse_inline_statements(token_stream, stmt)
+        return True
 
     def _parse_test_phrase(
         self, token_stream: ITokenStream, stmt: PerformStatement, token: Token
@@ -576,7 +612,11 @@ class PerformStatementParser(IStatementParser):
         self, token_stream: ITokenStream, stmt: PerformStatement, token: Token
     ) -> None:
         """``PERFORM P count TIMES`` with an identifier (or numeric
-        IDENTIFIER) count, or a stray trailing identifier."""
+        IDENTIFIER) count, ``PERFORM P FOREVER``, or a stray trailing identifier."""
+        if token.value and token.value.upper() == "FOREVER":
+            token_stream.consume()
+            stmt.perform_type = "FOREVER"
+            return
         lookahead = _peek_past_optional_subscript(token_stream, 1)
         if _is_times_word(lookahead):
             times_value = token.value
