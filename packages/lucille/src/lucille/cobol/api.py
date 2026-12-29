@@ -214,7 +214,11 @@ if TYPE_CHECKING:
         preprocess_conditional_compilation,
         strip_compiler_directives,
     )
-    from .preprocess._fs_memo import cached_copybook_lookups, copybook_lookups_paused
+    from .preprocess._fs_memo import (
+        cached_copybook_lookups,
+        copybook_lookups_paused,
+        seed_names,
+    )
     from .preprocess._fs_memo import keep_for_worker as keep_copybook_lookups
     from .preprocess._system_copybooks import (
         SYSTEM_COPYBOOK_DIR,
@@ -315,6 +319,7 @@ _LAZY: dict[str, str] = {
     "cached_copybook_lookups": ".preprocess._fs_memo",
     "copybook_lookups_paused": ".preprocess._fs_memo",
     "keep_copybook_lookups": ".preprocess._fs_memo:keep_for_worker",
+    "seed_names": ".preprocess._fs_memo",
     "expand_copybooks": ".preprocess",
     "normalize_fixed_format": ".preprocess",
     "strip_compiler_directives": ".preprocess",
@@ -480,6 +485,7 @@ __all__ = [
     "cached_copybook_lookups",
     "copybook_lookups_paused",
     "keep_copybook_lookups",
+    "seed_names",
     # Whether a program's nearest namesake shadows the farther ones (``lu scan``)
     "shadows_namesakes",
     # One fixed-format line's columns (sequence, indicator, code areas)

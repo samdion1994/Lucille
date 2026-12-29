@@ -189,6 +189,7 @@ API = [
     "repro_commands",
     "resolve_dd_bindings",
     "reusing_cache_connections",
+    "seed_names",
     "sequence_area",
     "set_mask_key",
     "set_site_abend_programs",

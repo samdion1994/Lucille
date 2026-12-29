@@ -154,6 +154,43 @@ def test_the_scan_progress_callback_runs_outside_the_block(tmp_path: Path) -> No
     assert during and all(facts is None for facts in during)
 
 
+def test_seeded_listings_answer_without_listing_the_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A caller that listed the folders itself (``lu scan``'s parent)
+    seeds the memo: resolving then lists nothing, and finds the same
+    members as a lookup that lists for itself."""
+    dirs = _folders(tmp_path, 4)
+    program = str(tmp_path / "PROG.cbl")
+    plain = PathResolver(CopybookSearchPath(directories=dirs)).resolve(
+        "REC2", exclude=[program]
+    )
+    manifest = {
+        d: tuple(sorted(p.name for p in Path(d).iterdir() if p.is_file())) for d in dirs
+    }
+    listed = 0
+    real_scandir = os.scandir
+
+    def counting(*args, **kwargs):  # type: ignore[no-untyped-def]
+        nonlocal listed
+        listed += 1
+        return real_scandir(*args, **kwargs)
+
+    monkeypatch.setattr(os, "scandir", counting)
+    with cached_copybook_lookups():
+        _fs_memo.seed_names(manifest)
+        assert _fs_memo.file_names(dirs[0]) == manifest[dirs[0]]
+        resolver = PathResolver(CopybookSearchPath(directories=dirs))
+        assert resolver.resolve("REC2", exclude=[program]) == plain
+    assert listed == 0, "a seeded lookup listed a folder"
+
+
+def test_seed_names_is_a_no_op_outside_a_block() -> None:
+    _fs_memo.seed_names({"nowhere": ("MEM.cpy",)})
+    assert _fs_memo._active.get() is None
+    assert _fs_memo.file_names("nowhere") is None
+
+
 def test_a_parser_worker_lists_the_copybook_folders_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

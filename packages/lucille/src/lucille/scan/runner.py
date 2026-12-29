@@ -101,6 +101,10 @@ class _Inputs:
     #: Every directory holding a scanned copybook; each program searches
     #: them nearest first (``lucille.scan.nearest``).
     copybook_dirs: list[str] = field(default_factory=list)
+    #: Directory -> its file names, listed once here (``_list_copybook_
+    #: manifest``) and seeded into each worker's copybook-lookup memo, so
+    #: no worker lists a copybook folder again.
+    copybook_manifest: dict[str, tuple[str, ...]] = field(default_factory=dict)
     jcl_kind: dict[str, str] = field(default_factory=dict)
     #: PROC name (and member name) -> {path: member text}: a name several
     #: PROC members answer to expands to the one nearest the job.
@@ -849,16 +853,35 @@ def default_jobs() -> int:
     return max(1, min(os.cpu_count() or 1, 16))
 
 
+def _list_copybook_manifest(inputs: _Inputs) -> None:
+    """List each copybook folder once, into ``inputs.copybook_manifest``:
+    every program's directory index is built from these listings instead
+    of listing the folders again, per worker and per directory order."""
+    if inputs.copybook_manifest:
+        return
+    for directory in dict.fromkeys(
+        [*inputs.copybook_dirs, *inputs.external_copybook_dirs]
+    ):
+        try:
+            with os.scandir(directory) as entries:
+                inputs.copybook_manifest[directory] = tuple(
+                    sorted(e.name for e in entries if e.is_file())
+                )
+        except OSError:
+            continue  # unlistable here: workers list it themselves
+
+
 def _init_worker(inputs: _Inputs) -> None:
     """A worker's warm-up: keep the scan-wide inputs for every file it gets,
     so they cross the process boundary once per worker, not once per file.
     Its copybook lookups are kept from file to file: every program probes
     the same folders, which do not change during the scan."""
-    from lucille.cobol.api import cached_copybook_lookups
+    from lucille.cobol.api import cached_copybook_lookups, seed_names
 
     global _worker_inputs
     _worker_inputs = inputs
     _worker_lookups.enter_context(cached_copybook_lookups())
+    seed_names(inputs.copybook_manifest)
 
 
 def _scan_in_worker(source: Source) -> ScannedFile:
@@ -911,6 +934,7 @@ def _extract(
     the end. When no worker process can start, the files not yet extracted
     are extracted here. *tick* is called once per file extracted, in the
     order they finish."""
+    _list_copybook_manifest(ctx.inputs)
     if not _worth_workers(sources, ctx, jobs):
         return _extract_here(sources, ctx, tick)
     timing.flush()
@@ -997,11 +1021,16 @@ def _extract_left(
 def _extract_here(
     sources: list[Source], ctx: _Context, tick: Callable[[], None]
 ) -> list[ScannedFile]:
-    from lucille.cobol.api import cached_copybook_lookups, copybook_lookups_paused
+    from lucille.cobol.api import (
+        cached_copybook_lookups,
+        copybook_lookups_paused,
+        seed_names,
+    )
 
     out = []
     tracing = logger.isEnabledFor(TRACE)
     with cached_copybook_lookups():  # as a worker keeps them (_init_worker)
+        seed_names(ctx.inputs.copybook_manifest)
         for source in sources:
             if tracing:
                 logger.log(TRACE, "extracting %s (%s)", source.rel, source.language)

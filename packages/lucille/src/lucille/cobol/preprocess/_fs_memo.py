@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import os
 from collections import OrderedDict
-from collections.abc import Callable, Hashable, Iterator
+from collections.abc import Callable, Hashable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, TypeVar, cast
@@ -34,6 +34,7 @@ __all__ = [
     "isfile",
     "keep_for_worker",
     "memo",
+    "seed_names",
 ]
 
 T = TypeVar("T")
@@ -115,6 +116,20 @@ def file_names(directory: str) -> tuple[str, ...] | None:
 def is_active() -> bool:
     """Whether the current context has an active filesystem memo."""
     return _active.get() is not None
+
+
+def seed_names(mapping: Mapping[str, tuple[str, ...]]) -> None:
+    """Take the active memo's folder listings from *mapping* (directory ->
+    its file names), so :func:`file_names` answers without listing the
+    disk. For a caller that listed the folders once itself -- ``lu scan``
+    lists each copybook folder once in the parent and ships the listings
+    to its workers -- so no worker lists them again. A no-op when no memo
+    is active; callers seed before any lookup, so nothing is overwritten."""
+    facts = _active.get()
+    if facts is None:
+        return
+    for directory, names in mapping.items():
+        facts.names.setdefault(directory, names)
 
 
 def memo(

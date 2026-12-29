@@ -862,29 +862,22 @@ class PathResolver:
     def _index_directories(self) -> dict[str, list[str]]:
         index: dict[str, list[str]] = {}
         for search_dir in self.search_config.directories:
-            if not os.path.isdir(search_dir):
+            # file_names lists once per memo block (and takes a seeded
+            # listing when the caller listed the folders itself), where a
+            # scandir here listed again for every directory order.
+            names = _fs_memo.file_names(search_dir)
+            if names is None:
                 continue
-            try:
-                entries = os.scandir(search_dir)
-            except OSError:
-                continue
-            with entries:
-                for entry in entries:
-                    if not _entry_is_file(entry):
-                        continue
-                    abs_path = os.path.abspath(entry.path)
-                    # Every directory's file, in configured-directory order:
-                    # when the first one is excluded, the next directory's
-                    # same-named file is the hit, as in Tier 3's
-                    # ``find_copybook_file`` (#86).
-                    key = (
-                        entry.name
-                        if self.search_config.case_sensitive
-                        else entry.name.upper()
-                    )
-                    paths = index.setdefault(key, [])
-                    if abs_path not in paths:
-                        paths.append(abs_path)
+            for name in names:
+                abs_path = os.path.abspath(os.path.join(search_dir, name))
+                # Every directory's file, in configured-directory order:
+                # when the first one is excluded, the next directory's
+                # same-named file is the hit, as in Tier 3's
+                # ``find_copybook_file`` (#86).
+                key = name if self.search_config.case_sensitive else name.upper()
+                paths = index.setdefault(key, [])
+                if abs_path not in paths:
+                    paths.append(abs_path)
         return index
 
     def _directory_rank(self, path: str) -> int:
