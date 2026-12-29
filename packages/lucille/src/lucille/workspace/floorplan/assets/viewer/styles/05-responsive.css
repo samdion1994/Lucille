@@ -1,0 +1,81 @@
+/* Safari/WebKit: HTML inside <foreignObject> that gets its own render layer (position, overflow clip,
+   transform, opacity, animation) is painted at the page origin, ignoring the SVG transform. Keep cards layer-free there. */
+html.wk .node foreignObject { overflow: hidden; }
+html.wk .card, html.wk .card * { position: static !important; transform: none !important; animation: none !important; transition: none !important; will-change: auto !important; }
+html.wk .card { overflow: visible; }
+html.wk svg.dim .node:not(.hl) .card > * { opacity: 1; }
+html.wk svg.dim .node:not(.hl) foreignObject { opacity: .28; }
+/* ---------- phones and tablets: windows under 1000 px and touch screens under 1280 px (a mouse at 1000 px and wider is untouched) ---------- */
+@media (max-width: 999px), (max-width: 1279px) and (pointer: coarse) {
+  #btn-up, .brand { flex: none; }
+  header .btn:focus-visible, #zoom button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+  /* one flowing row that wraps to a second row, so nothing runs off the edge; buttons keep their icons and lose their words */
+  header { display: flex; flex-wrap: wrap; align-items: center; height: auto; min-height: 56px; padding: 6px 12px; gap: 0 8px; }
+  .hl { flex: 1 1 240px; }
+  .hc { flex: 2 3 min(460px, 24vw); max-width: 460px; min-width: 44px; justify-content: stretch; }
+  #search-btn { width: 100%; min-width: 44px; }
+  #search-btn .st { overflow: hidden; text-overflow: ellipsis; }
+  .hr { flex: 0 0 auto; flex-wrap: wrap; }
+  .brand #proj-name { display: none; }
+  header .rel { position: static; } /* Flows and Filters open under the bar, inside the screen, wherever the bar wrapped */
+  #flowmenu, #legend { position: fixed; top: calc(var(--hh, 56px) + 4px); left: 8px; right: auto; width: min(320px, calc(100% - 16px)); max-height: 60vh; overflow: auto; }
+  .hr .btn { position: relative; padding: 0; justify-content: center; }
+  .hr .btn .bl { display: none; }
+  .hr .btn .badge { position: absolute; }
+}
+@media (max-width: 999px), (pointer: coarse) {
+  /* every control in the bar, and the zoom buttons, are at least 44 px */
+  header .btn, #search-btn { height: 44px; min-width: 44px; }
+  header .btn.icon { width: 44px; }
+  #ask-mode button { height: 44px; }
+  #crumbs button { min-height: 44px; }
+  #zoom button { width: 44px; height: 44px; }
+}
+@media (max-width: 999px), (max-width: 1279px) and (pointer: coarse) {
+  header .hr .btn { width: 44px; }
+  header .hr .btn .badge { top: 4px; right: 2px; }
+  /* the zoom buttons move to the top of the map, left of the details panel, so the ask bar can't cover them */
+  #zoom { left: auto; right: calc(var(--pw) + 16px); bottom: auto; top: calc(var(--hh, 56px) + 8px); flex-direction: column; border-radius: 26px; }
+  #context { max-width: min(520px, calc(100% - var(--pw) - 104px)); } /* stops short of the zoom buttons */
+}
+@media (max-width: 700px) {
+  :root { --gutter: 20px; }
+  body, body.no-panel { --pw: 0px; }
+  header { padding: 6px 8px; gap: 0 4px; }
+  .hl { flex-basis: 120px; }
+  .hr { flex: 1 1 100%; justify-content: space-between; }
+  .brand { padding-right: 0; }
+  .hc { flex: 0 0 44px; }
+  #search-btn { padding: 0; justify-content: center; gap: 0; }
+  #search-btn .st, #search-btn .kbd { display: none; }
+  #crumbs button { padding: 6px 8px; max-width: 160px; }
+  #crumbs button:not(.cur), #crumbs .sep { display: none; } /* only where you are; the Up arrow goes back */
+  #context { left: 16px; right: 16px; max-width: none; }
+  #context h1 { font-size: 20px; }
+  /* the description folds to one line with a More / Less toggle, so it doesn't fill the screen */
+  #context.folded .cd { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
+  #context.folded .cx { display: none; }
+  #context .ctx-more:not([hidden]) { display: inline-flex; align-items: center; min-height: 44px; margin: -8px 0 -12px -10px; padding: 0 10px; border: 0; border-radius: 999px; background: none; color: var(--text); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; pointer-events: auto; }
+  #context .ctx-more:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+  /* the warning about connecting an AI tool shows only while someone is using the ask bar */
+  #ask:not(.asking) #ask-warn { display: none; }
+  /* the details panel becomes a sheet at the bottom: closed until a box is tapped */
+  #panel { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; max-height: min(56vh, 480px); }
+  body.no-panel #panel { transform: translateY(24px) scale(.98); visibility: hidden; transition: transform .45s var(--ease), opacity .3s var(--ease), visibility 0s linear .45s; } /* closed: out of the tab order and the screen reader's reach */
+  #panel-resize { display: none; }
+  body:not(.no-panel) #ask { display: none; }
+  #ask { left: 50%; bottom: 8px; width: calc(100% - 16px); min-width: 0; }
+  #ask-input { min-width: 0; }
+  #ask-form { padding-left: 14px; }
+  #flowbar { left: 50%; width: calc(100% - 16px); }
+  #toast { left: 50%; max-width: calc(100% - 16px); }
+  #loading { left: 50%; }
+  header #zoom { position: static; flex: none; flex-direction: row; padding: 0; gap: 0; border-radius: 22px; } /* moved into the top row, left of the search icon */
+  /* menus open as full-width cards under the bar */
+  #flowmenu, #legend { position: fixed; top: calc(var(--hh, 56px) + 4px); left: 8px; right: 8px; width: auto; max-height: 60vh; overflow: auto; }
+  body #tour, body #cloud-card { left: 8px; right: 8px; width: auto; }
+}
+@media (prefers-reduced-motion: reduce) and (max-width: 999px), (prefers-reduced-motion: reduce) and (pointer: coarse) {
+  #panel, body.no-panel #panel, #viewport.anim, #ask, #flowbar, #zoom button { transition: none; }
+  #panel > *, #ask-warn { animation: none; }
+}

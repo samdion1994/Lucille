@@ -1,0 +1,337 @@
+:root {
+  --zl-side-w: 240px;
+}
+html.zl-side-collapsed {
+  --zl-side-w: 68px;
+}
+:root:not([data-theme="light"]),
+:root[data-theme="dark"] {
+  --bg: #303446;
+  --bg-rgb: 48, 52, 70;
+  --ink: 198, 208, 245;
+  --grid: #3b3f54;
+  --surface: #292c3c;
+  --surface-hover: #363a4f;
+  --raise: #414559;
+  --raise-2: #51576d;
+  --elev: rgba(41, 44, 60, .92);
+  --dir-bg: rgba(41, 44, 60, .75);
+  --well: rgba(35, 38, 52, .45);
+  --hair: rgba(198, 208, 245, .10);
+  --hair-2: rgba(198, 208, 245, .18);
+  --text: #c6d0f5;
+  --text-2: #b5bfe2;
+  --text-3: #a5adce;
+  --text-4: #737994;
+  --accent: #babbf1;
+  --accent-hover: #d8d8ff;
+  --on: #babbf1;
+  --on-hover: #d8d8ff;
+  --on-text: #232634;
+  --ok: #a6d189;
+  --ok-bg: rgba(166, 209, 137, .14);
+  --ok-text: #a6d189;
+  --warn-bg: rgba(239, 159, 118, .14);
+  --warn-text: #ef9f76;
+  --warn-sheet: #36323c;
+  --err-text: #e78284;
+  --scrim: rgba(35, 38, 52, .55);
+  --scrim-2: rgba(35, 38, 52, .75);
+  --sev-high: #e78284;
+  --sev-medium: #ef9f76;
+  --sev-low: #a5adce;
+  --menu-solid: rgba(41, 44, 60, .96);
+  --palette-bg: rgba(35, 38, 52, .97);
+  --modal-bg: rgba(35, 38, 52, .97);
+  --n-entry: #a6d189;
+  --n-core: #8caaee;
+  --n-library: #ca9ee6;
+  --n-data: #ef9f76;
+  --n-external: #e5c890;
+  --n-config: #81c8be;
+  --n-test: #949cbb;
+  --n-dir: #737994;
+  --k-call: #8caaee;
+  --k-import: #ca9ee6;
+  --k-data: #ef9f76;
+  --k-route: #a6d189;
+  --k-event: #e5c890;
+  --k-config: #81c8be;
+}
+:root {
+  --frappe-base: var(--bg);
+  --frappe-mantle: var(--surface);
+  --frappe-crust: #232634;
+  --frappe-surface0: var(--raise);
+  --frappe-surface1: var(--raise-2);
+  --frappe-text: var(--text);
+  --frappe-subtext1: var(--text-2);
+  --frappe-subtext0: var(--text-3);
+  --frappe-lavender: #babbf1;
+  --frappe-blue: #8caaee;
+  --frappe-green: #a6d189;
+  --frappe-red: #e78284;
+  --frappe-peach: #ef9f76;
+  --frappe-yellow: #e5c890;
+  --frappe-mauve: #ca9ee6;
+  --frappe-teal: #81c8be;
+}
+:root[data-theme="light"] {
+  --frappe-crust: #dce0e8;
+  --frappe-lavender: #585a8a;
+  --frappe-blue: #244582;
+  --frappe-green: #2e6f46;
+  --frappe-red: #b91c1c;
+  --frappe-peach: #b45309;
+  --frappe-yellow: #a16207;
+}
+
+/* Shift floorplan canvas & header right of the sidebar */
+body.zl-has-sidebar > header,
+body.zl-has-sidebar #stage {
+  left: var(--zl-side-w) !important;
+  transition: left 200ms ease;
+}
+
+/* Hide duplicate brand in map header */
+body.zl-has-sidebar > header .brand {
+  display: none !important;
+}
+
+/* Fix tour card clipping under sidebar & hide on Stitch views */
+body.zl-has-sidebar #tour {
+  left: calc(var(--zl-side-w) + 16px) !important;
+  transition: left 200ms ease;
+}
+body.zl-has-sidebar:not(.exported) #tour {
+  bottom: 164px !important;
+}
+@media (max-width: 700px) {
+  body.zl-has-sidebar #tour {
+    left: calc(var(--zl-side-w) + 8px) !important;
+    right: 8px !important;
+    width: auto !important;
+    bottom: 84px !important;
+  }
+}
+body.zl-shell-active #tour {
+  display: none !important;
+}
+
+/* Overlay z-index & toast centering with sidebar */
+#zl-tip-layer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: var(--zl-side-w);
+  pointer-events: none;
+  z-index: 52;
+  transition: left 200ms ease;
+}
+body.zl-shell-active #zl-tip-layer { display: none !important; }
+#tooltip { z-index: 52 !important; }
+#ctxmenu { z-index: 55 !important; }
+#palette { z-index: 60 !important; }
+#modal { z-index: 65 !important; }
+#toast { z-index: 70 !important; }
+body.zl-has-sidebar #toast {
+  left: calc(var(--zl-side-w) + (100% - var(--zl-side-w) - var(--pw, 0px)) / 2) !important;
+}
+
+/* Keep #legend checkboxes keyboard-focusable (sr-only instead of display: none) */
+#legend label {
+  position: relative;
+}
+#legend input {
+  display: block !important;
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+  opacity: 0 !important;
+}
+#legend label:has(input:focus-visible) {
+  outline: 2px solid var(--frappe-lavender);
+  outline-offset: -2px;
+  background: rgba(var(--ink), .09);
+}
+
+/* Flowbar text wrapping and compact controls container */
+body.zl-has-sidebar #flowbar[hidden] {
+  display: none !important;
+}
+body.zl-has-sidebar #flowbar .ft {
+  overflow-wrap: anywhere;
+}
+body.zl-has-sidebar #flowbar .zl-flow-ctrls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+/* Desktop Full Map: dock #zoom top-right of canvas so #ask never covers -, fit, + */
+@media (min-width: 701px) {
+  body.zl-has-sidebar #stage > #zoom {
+    left: auto !important;
+    right: calc(var(--pw, 0px) + 16px) !important;
+    bottom: auto !important;
+    top: calc(var(--hh, 64px) + 12px) !important;
+    flex-direction: column;
+    border-radius: 26px;
+    z-index: 5;
+  }
+  body.zl-has-sidebar #context {
+    max-width: min(520px, calc(100% - var(--pw, 0px) - 104px));
+  }
+  /* De-duplicate description when right #panel is open showing the same item */
+  body.zl-has-sidebar:not(.no-panel) #context .cd,
+  body.zl-has-sidebar:not(.no-panel) #context .cx,
+  body.zl-has-sidebar:not(.no-panel) #context .ctx-more {
+    display: none !important;
+  }
+  body.zl-has-sidebar #flowbar {
+    width: min(640px, calc(100% - var(--pw, 0px) - 136px));
+  }
+  body.zl-has-sidebar #ask {
+    width: min(720px, calc(100% - var(--pw, 0px) - 48px)) !important;
+    min-width: 0 !important;
+  }
+}
+/* Cap Full Map dropdown menu heights so they never clip past viewport bottom */
+body.zl-has-sidebar #flowmenu {
+  max-height: min(68vh, 540px);
+  overflow-y: auto;
+  padding-bottom: 10px;
+}
+/* Keep Full Map Ask bar single-row without wrapping submit button onto row 2 */
+body.zl-has-sidebar #ask-form {
+  flex-wrap: nowrap !important;
+  min-width: 0;
+}
+body.zl-has-sidebar #ask-input {
+  min-width: 0 !important;
+  flex: 1 1 auto;
+}
+@media (max-width: 960px) {
+  body.zl-has-sidebar #ask {
+    width: calc(100% - var(--pw, 0px) - 24px) !important;
+    min-width: 0 !important;
+  }
+}
+@media (max-width: 700px) {
+  body.zl-has-sidebar #panel {
+    left: calc(var(--zl-side-w) + 8px) !important;
+    right: 8px !important;
+  }
+  body.zl-has-sidebar #flowmenu,
+  body.zl-has-sidebar #legend {
+    left: calc(var(--zl-side-w) + 8px) !important;
+    right: 8px !important;
+  }
+  body.zl-has-sidebar > header {
+    padding: 6px 8px !important;
+    gap: 2px 4px !important;
+  }
+  body.zl-has-sidebar > header .hr {
+    justify-content: flex-end !important;
+    gap: 4px !important;
+  }
+  body.zl-has-sidebar #ask-form {
+    padding-left: 10px !important;
+    gap: 6px !important;
+  }
+  body.zl-has-sidebar #ask-input {
+    font-size: 13px !important;
+    text-overflow: ellipsis;
+  }
+  body.zl-has-sidebar #ask-engine {
+    padding: 3px 7px;
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+}
+@media (max-width: 640px) {
+  body.zl-has-sidebar #flowbar:not([hidden]) {
+    left: 50% !important;
+    top: calc(var(--hh, 56px) + 6px) !important;
+    width: calc(100% - 16px) !important;
+    max-width: calc(100% - 16px) !important;
+    padding: 10px 12px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 8px !important;
+    box-sizing: border-box;
+  }
+  body.zl-has-sidebar #flowbar .ft {
+    flex: 0 1 auto !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-height: min(24vh, 132px);
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    font-size: 12.5px;
+    line-height: 1.4;
+    padding-right: 2px;
+  }
+  body.zl-has-sidebar #flowbar .dots {
+    flex-wrap: wrap;
+    margin-top: 6px;
+  }
+  body.zl-has-sidebar #flowbar .dots i {
+    width: 12px;
+  }
+  body.zl-has-sidebar #flowbar .zl-flow-ctrls {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--hair);
+  }
+  body.zl-has-sidebar #flowbar .zl-flow-ctrls button.btn.icon,
+  body.zl-has-sidebar #flowbar > button.btn.icon {
+    width: 32px;
+    height: 32px;
+    flex: 0 0 auto;
+  }
+}
+
+/* WCAG AA (>=4.5:1) contrast overrides for Full Map chrome on dark Frappé */
+:root:not([data-theme="light"]) #crumbs .sep { color: var(--text-3); }
+:root:not([data-theme="light"]) .kbd {
+  color: var(--text-2);
+  background: rgba(35, 38, 52, 0.52);
+}
+:root:not([data-theme="light"]) .sec h3 .c,
+:root:not([data-theme="light"]) #panel .c,
+:root:not([data-theme="light"]) #panel .gd,
+:root:not([data-theme="light"]) #panel .more,
+:root:not([data-theme="light"]) .sec .more { color: var(--text-3); }
+:root:not([data-theme="light"]) .card .meta,
+:root:not([data-theme="light"]) #stage .meta { color: var(--text-2); }
+:root:not([data-theme="light"]) #palette .rk,
+:root:not([data-theme="light"]) .res .rk,
+:root:not([data-theme="light"]) #palette .hint,
+:root:not([data-theme="light"]) #palette .hint span,
+:root:not([data-theme="light"]) #palette .pfoot,
+:root:not([data-theme="light"]) #palette .pfoot span { color: var(--text-2); }
+:root:not([data-theme="light"]) #legend label.off { color: var(--text-3); }
+:root:not([data-theme="light"]) #search-btn,
+:root:not([data-theme="light"]) #search-btn .st { color: var(--text-2); }
+:root:not([data-theme="light"]) .zl-rules li .b.val,
+:root:not([data-theme="light"]) .b.val { color: #b4c9fa; }
+
+/* Single theme only + hide redundant header buttons (keep #filters-btn & panel toggle) */
+#theme-toggle,
+header .hr #hdr-ext {
+  display: none !important;
+}

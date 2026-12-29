@@ -5,12 +5,8 @@ the diagram opens full screen."""
 from __future__ import annotations
 
 import json
-import shutil
-import subprocess
 from pathlib import Path
 from typing import Any
-
-import pytest
 
 from lucille.workspace.floorplan import page
 
@@ -43,23 +39,20 @@ globalThis.document = { createElement: () => makeEl('new'), head: { appendChild(
 
 
 def _run(graph: dict[str, Any], focus: str, script: str) -> Any:
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("no node here")
-    source = (UI / "97-lineage.js").read_text("utf-8")
-    shell = (UI / "95-stitch-shell.js").read_text("utf-8")
-    pager = ""
-    for name in ("pageOf", "pagerHtml"):
-        start = shell.index(f"  function {name}(")
-        pager += shell[start : shell.index("\n  }\n", start) + 4]
+    from tests.workspace.floorplan._ui_helpers import (
+        load_ui_bundle,
+        load_ui_files,
+        run_node_json,
+    )
+
     program = (
         DOM + f"const fp = {{ graph: {json.dumps(graph)}, h: (s) => String(s), "
         "hk: (s) => String(s), exists: () => true };\n"
         "globalThis.window = { Floorplan: new Proxy(fp, "
         "{ get: (t, k) => (k in t ? t[k] : () => {}) }) };\n"
-        "const h = (s) => String(s); const hk = (s) => String(s);\n"
-        + pager
-        + source
+        + load_ui_files("95-shell", ["00-context.js"])
+        + "\nconst { pageOf, pagerHtml } = window.ZL_SHELL;\n"
+        + load_ui_bundle("97-lineage", include_shared=False)
         + """
 const main = makeEl('main');
 const api = { pageOf, pagerHtml, bindPager() {}, openInMap() {} };
@@ -69,11 +62,7 @@ const body = () => main.querySelector('#zl-lin-body').innerHTML;
 """.replace("FOCUS", json.dumps(focus))
         + script
     )
-    done = subprocess.run(
-        [node, "-"], input=program, capture_output=True, text=True, check=False
-    )
-    assert done.returncode == 0, done.stderr[-2000:]
-    return json.loads(done.stdout)
+    return run_node_json(program)
 
 
 def test_each_job_step_between_stores_is_a_box_with_its_program_and_job() -> None:
@@ -172,7 +161,9 @@ process.stdout.write(JSON.stringify(shots));
 def test_the_shell_key_guard_hands_esc_to_full_screen_first() -> None:
     """CodeRabbit on PR 196: the shell's capture-phase guard stops Esc before
     a view's own listener, so the guard asks the view first."""
-    shell = (UI / "95-stitch-shell.js").read_text("utf-8")
+    from tests.workspace.floorplan._ui_helpers import load_ui_text
+
+    shell = load_ui_text("95-shell/90-router.js")
     guard = shell.index("window.addEventListener('keydown', (e) => {")
     ask = shell.index("window.ZL_LEAVE_FULL_SCREEN?.()", guard)
     assert ask < shell.index("const isMapHotkey", guard)
@@ -269,7 +260,9 @@ process.stdout.write(JSON.stringify([now !== scroll, now.scrollLeft, now.scrollT
 def test_leaving_the_view_takes_the_full_screen_layer_down() -> None:
     """CodeRabbit on PR 196: the shell's setView (a link, the sidebar, Back)
     must not leave the layer over the next view."""
-    shell = (UI / "95-stitch-shell.js").read_text("utf-8")
+    from tests.workspace.floorplan._ui_helpers import load_ui_text
+
+    shell = load_ui_text("95-shell/90-router.js")
     start = shell.index("  function setView(view, opts = {}) {")
     assert "window.ZL_DROP_FULL_SCREEN?.(view);" in shell[start : start + 600]
     graph = {

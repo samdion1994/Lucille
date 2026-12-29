@@ -175,6 +175,8 @@ def _node(script: str) -> Any:
 def _lineage_js(
     stores: list[dict[str, Any]], edges: list[dict[str, Any]], body: str
 ) -> Any:
+    from tests.workspace.floorplan._ui_helpers import load_ui_bundle
+
     graph = {"lineage": {"stores": stores, "edges": edges}}
     stub = (
         "globalThis.location = { hash: '' };\n"
@@ -183,17 +185,10 @@ def _lineage_js(
         "const fp = { graph: " + json.dumps(graph) + ", h: (s) => s, hk: (s) => s };\n"
         "globalThis.window = { Floorplan: fp };\n"
     )
-    source = (UI / "97-lineage.js").read_text("utf-8")
-    start = source.index("  function components(edgeList)")
-    end = source.index("  function computeLineage(")
-    # the traversal, run on its own beside the store list it reads
     script = (
         stub
-        + source
-        + "\nconst stores = "
-        + json.dumps(stores)
-        + ";\n"
-        + source[start:end]
+        + load_ui_bundle("97-lineage")
+        + "\nconst { components, bfsDirection } = window.ZL_LINEAGE;\n"
         + body
     )
     return _node(script)
@@ -249,13 +244,17 @@ def test_the_browser_keeps_store_identity_when_names_collide() -> None:
 
 
 def test_the_picker_commits_a_store_only_on_a_pick_enter_or_change() -> None:
-    source = (UI / "97-lineage.js").read_text("utf-8")
-    handler = source[source.index("input.addEventListener('input'") :]
-    handler = handler[: handler.index("});") + 3]
-    assert "insertReplacementText" in handler
-    assert "findStoreIndexByName" not in handler
-    assert "input.addEventListener('keydown'" in source
-    assert '<option value="all"' in source
-    shell = (UI / "95-stitch-shell.js").read_text("utf-8")
-    assert shell.count("ZL_OPEN_LINEAGE?.(") == 2
-    assert shell.count("lineageKind(") == 3
+    from tests.workspace.floorplan._ui_helpers import load_ui_text
+
+    shared = load_ui_text("00-shared/01-utils.js")
+    view = load_ui_text("97-lineage/40-view.js")
+    for src in (shared, view):
+        handler = src[src.index("input.addEventListener('input'") :]
+        handler = handler[: handler.index("});") + 3]
+        assert "insertReplacementText" in handler
+        assert "findStoreIndexByName" not in handler
+        assert "input.addEventListener('keydown'" in src
+    assert '<option value="all"' in view
+    resources = load_ui_text("95-shell/33-view-resources.js")
+    assert resources.count("ZL_OPEN_LINEAGE?.(") == 2
+    assert resources.count("lineageKind(") == 3

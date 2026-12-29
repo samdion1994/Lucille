@@ -7,7 +7,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-from lucille.workspace.floorplan import page
 from lucille.workspace.floorplan.cli import main
 from lucille.workspace.floorplan.crud import build_crud, crud_of
 from lucille.workspace.floorplan.impact import impact_of
@@ -289,16 +288,14 @@ def test_query_runs_impact_and_crud(tmp_path: Path, capsys: Any) -> None:
 
 
 def test_the_page_has_the_crud_and_impact_views() -> None:
-    source = (Path(page.__file__).parent / "ui" / "96-crud-impact.js").read_text(
-        "utf-8"
-    )
+    from tests.workspace.floorplan._ui_helpers import load_ui_bundle
+
+    source = load_ui_bundle("96-crud-impact")
     assert (
         "window.ZL_EXTRA_VIEWS = Object.assign("
         "window.ZL_EXTRA_VIEWS || {}, { crud: renderCrud, impact: renderImpact })"
     ) in source
-    shell = (Path(page.__file__).parent / "ui" / "95-stitch-shell.js").read_text(
-        "utf-8"
-    )
+    shell = load_ui_bundle("95-shell", include_shared=False)
     assert 'data-view="crud"' in shell and 'data-view="impact"' in shell
     assert "window.ZL_EXTRA_VIEWS?.[view]" in shell
 
@@ -691,9 +688,9 @@ def test_crud_of_tolerates_old_graph_without_disp_key() -> None:
 
 
 def test_the_page_renders_job_disp_chips() -> None:
-    source = (Path(page.__file__).parent / "ui" / "96-crud-impact.js").read_text(
-        "utf-8"
-    )
+    from tests.workspace.floorplan._ui_helpers import load_ui_bundle
+
+    source = load_ui_bundle("96-crud-impact")
     assert "function dispChips(" in source
     assert "crud.disp || []" in source
     assert "Jobs: the DISP their DDs code (hover for the steps)" in source
@@ -1100,10 +1097,11 @@ def test_crud_ui_renders_swappable_axes_horizontal_headers_and_risks() -> None:
         "routes": [],
     }
     graph["crud"] = build_crud(graph, _scan())
-    source = (Path(page.__file__).parent / "ui" / "96-crud-impact.js").read_text(
-        "utf-8"
-    )
+    from tests.workspace.floorplan._ui_helpers import load_ui_bundle, load_ui_css
+
+    source = load_ui_bundle("96-crud-impact")
     # Horizontal headers: no vertical-rl writing mode in the stylesheet
+    assert "writing-mode: vertical-rl" not in load_ui_css("96-crud-impact")
     assert "writing-mode: vertical-rl" not in source
     script = (
         "globalThis.location = { hash: '' };\n"
@@ -1468,9 +1466,9 @@ def _render_crud_ui(graph: dict[str, Any], query: str = "") -> str | None:
     node = shutil.which("node")
     if node is None:
         return None
-    source = (Path(page.__file__).parent / "ui" / "96-crud-impact.js").read_text(
-        "utf-8"
-    )
+    from tests.workspace.floorplan._ui_helpers import load_ui_bundle
+
+    source = load_ui_bundle("96-crud-impact")
     script = (
         "globalThis.location = { hash: '' };\n"
         "globalThis.document = { createElement: () => ({}), head: { appendChild() {} } };\n"
@@ -1684,9 +1682,9 @@ def test_crud_impact_ui_round3_fixes() -> None:
     node = shutil.which("node")
     if node is None:
         return
-    source = (Path(page.__file__).parent / "ui" / "96-crud-impact.js").read_text(
-        "utf-8"
-    )
+    from tests.workspace.floorplan._ui_helpers import load_ui_bundle
+
+    source = load_ui_bundle("96-crud-impact")
     assert 'spellcheck="false"' in source
     assert "MAX_PICKER_OPTIONS = 100" in source
     assert "window.addEventListener('blur', up)" in source
@@ -1794,9 +1792,9 @@ def test_crud_impact_show_on_map_stops_flow_and_guards_empty_panel() -> None:
     node = shutil.which("node")
     if node is None:
         return
-    source = (Path(page.__file__).parent / "ui" / "96-crud-impact.js").read_text(
-        "utf-8"
-    )
+    from tests.workspace.floorplan._ui_helpers import load_ui_bundle
+
+    source = load_ui_bundle("96-crud-impact")
     script = (
         """
 const assert = require('assert');

@@ -5,36 +5,21 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
-import subprocess
-from pathlib import Path
 from typing import Any
 
-import pytest
+from tests.workspace.floorplan._ui_helpers import (
+    load_ui_bundle,
+    load_ui_files,
+    run_node_json,
+)
 
-from lucille.workspace.floorplan import page
-
-UI = Path(page.__file__).parent / "ui"
-
-
-def _node() -> str:
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("no node here")
-    return node
-
-
-def _shell_function(name: str) -> str:
-    shell = (UI / "95-stitch-shell.js").read_text("utf-8")
-    start = shell.index(f"  function {name}(")
-    return shell[start : shell.index("\n  }\n", start) + 4]
-
-
-# the shell's own pager helpers, with h/hk as the shell has them
-PAGER = (
-    "const h = (s) => String(s); const hk = (s) => String(s);\n"
-    + _shell_function("pageOf")
-    + _shell_function("pagerHtml")
+# the shell's own pager helpers from 95-shell/00-context.js
+PAGER_BOOT = (
+    "globalThis.location = globalThis.location || { hash: '' };\n"
+    "globalThis.window = globalThis.window || { Floorplan: { graph: {}, "
+    "h: (s) => String(s), hk: (s) => String(s), exists: () => true } };\n"
+    + load_ui_files("95-shell", ["00-context.js"])
+    + "\nconst { pageOf, pagerHtml } = window.ZL_SHELL;\n"
 )
 
 FAKE_DOM = """
@@ -50,11 +35,7 @@ const api = { pageOf, pagerHtml, bindPager: (root, id, fn) => { pagers[id] = fn;
 
 
 def _run(script: str) -> Any:
-    done = subprocess.run(
-        [_node(), "-"], input=script, capture_output=True, text=True, check=False
-    )
-    assert done.returncode == 0, done.stderr[-2000:]
-    return json.loads(done.stdout)
+    return run_node_json(script)
 
 
 def _page_globals(graph: dict[str, Any]) -> str:
@@ -71,7 +52,7 @@ def _page_globals(graph: dict[str, Any]) -> str:
 
 def test_page_of_clamps_and_slices() -> None:
     out = _run(
-        PAGER + "process.stdout.write(JSON.stringify(["
+        PAGER_BOOT + "process.stdout.write(JSON.stringify(["
         "pageOf(250, 3, 100), pageOf(250, 9, 100), pageOf(0, 1, 100), "
         "pageOf(10, -2, 100)]));"
     )
@@ -85,7 +66,7 @@ def test_page_of_clamps_and_slices() -> None:
 
 def test_pager_shows_where_you_are_and_nothing_for_one_page() -> None:
     out = _run(
-        PAGER + "process.stdout.write(JSON.stringify(["
+        PAGER_BOOT + "process.stdout.write(JSON.stringify(["
         "pagerHtml('p', pageOf(250, 3, 100), 250, 'rows'), "
         "pagerHtml('p', pageOf(40, 1, 100), 40, 'rows')]));"
     )
@@ -133,10 +114,10 @@ def _crud_graph(jobs: int, stores: int) -> dict[str, Any]:
 
 def _crud_pages(graph: dict[str, Any], moves: list[list[Any]]) -> Any:
     """The matrix after each move: [pager id, page] or ['axis', 'dataset']."""
-    source = (UI / "96-crud-impact.js").read_text("utf-8")
+    source = load_ui_bundle("96-crud-impact", include_shared=False)
     script = (
         _page_globals(graph)
-        + PAGER
+        + PAGER_BOOT
         + source
         + FAKE_DOM
         + """
@@ -221,10 +202,10 @@ def _lineage_graph(fan: int) -> dict[str, Any]:
 
 
 def _lineage(graph: dict[str, Any], focus: str | None, moves: list[list[Any]]) -> Any:
-    source = (UI / "97-lineage.js").read_text("utf-8")
+    source = load_ui_bundle("97-lineage", include_shared=False)
     script = (
         _page_globals(graph)
-        + PAGER
+        + PAGER_BOOT
         + source
         + FAKE_DOM
         + """
@@ -277,10 +258,10 @@ def test_a_delayed_search_is_dropped_once_its_box_is_gone() -> None:
         "true, hidden: false, handlers: {}, addEventListener(ev, fn) "
         "{ this.handlers[ev] = fn; }, focus() {} });\n"
         "globalThis.document = { getElementById: box };\n"
-        + _shell_function("bindSearchBox")
+        + PAGER_BOOT
         + """
 const seen = [];
-bindSearchBox('q', (v) => seen.push(v), 20);
+window.ZL_SHELL.bindSearchBox('q', (v) => seen.push(v), 20);
 const input = boxes.q;
 input.value = 'AB'; input.handlers.input();
 input.value = 'ABC'; input.handlers.input();

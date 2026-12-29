@@ -4,9 +4,7 @@
 from __future__ import annotations
 
 import json
-import shutil
 import sqlite3
-import subprocess
 from contextlib import closing
 from pathlib import Path
 
@@ -15,7 +13,6 @@ import pytest
 from lucille.scan.api import scan_repository
 from lucille.workspace.docs import book as book_module
 from lucille.workspace.docs import pages as pages_module
-from lucille.workspace.floorplan import page
 from lucille.workspace.floorplan.cli import main
 from lucille.workspace.floorplan.query import GraphQuery
 
@@ -100,18 +97,19 @@ def test_floorplan_query_runs_in_the_current_folder(
 
 
 def test_the_impact_view_takes_a_typed_name_and_hides_its_button() -> None:
-    source = (Path(page.__file__).parent / "ui" / "96-crud-impact.js").read_text(
-        "utf-8"
-    )
+    from tests.workspace.floorplan._ui_helpers import load_ui_bundle, load_ui_css
+
+    source = load_ui_bundle("96-crud-impact")
+    css = load_ui_css("96-crud-impact")
     # a bare or lower-case name finds "CVACT01Y (copybook)"
     assert "function pickOption(options, typed)" in source
     assert "pickOption(options, input.value)" in source
     # a bare name two options share picks neither (run in node below)
     assert "hits.length === 1 ? hits[0] : null" in source
     # [hidden] wins over the button class's display
-    assert ".zl-impact-pick [hidden] { display:none !important; }" in source
+    assert ".zl-impact-pick [hidden] { display:none !important; }" in css
     # the picker fits a narrow box
-    assert "min-width: min(320px, 100%)" in source
+    assert "min-width: min(320px, 100%)" in css
     # CRUD headers grow until two columns differ
     assert "const heads = headers(shown);" in source
 
@@ -120,25 +118,23 @@ def test_the_impact_view_takes_a_typed_name_and_hides_its_button() -> None:
 
 
 def _pick(options: list[dict[str, str]], typed: str) -> str | None:
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("no node here")
-    source = (Path(page.__file__).parent / "ui" / "96-crud-impact.js").read_text(
-        "utf-8"
+    from tests.workspace.floorplan._ui_helpers import load_ui_bundle, run_node_json
+
+    stub = (
+        "globalThis.location = { hash: '' };\n"
+        "globalThis.document = { createElement: () => ({}), head: { appendChild() {} } };\n"
+        "const fp = { graph: { files: [], links: [], routes: [] }, "
+        "h: (s) => String(s), hk: (s) => String(s), exists: () => true };\n"
+        "globalThis.window = { Floorplan: new Proxy(fp, "
+        "{ get: (t, k) => (k in t ? t[k] : () => {}) }) };\n"
     )
-    start = source.index("  function pickOption(options, typed)")
-    # pickOption falls back on routeOption (a bare transaction id)
-    end = source.index("\n  }\n", source.index("  function routeOption(")) + 4
     script = (
-        "const G = {}; const files = new Map();\n"
-        + source[start:end]
-        + f"\nconst hit = pickOption({json.dumps(options)}, {json.dumps(typed)});"
+        stub
+        + load_ui_bundle("96-crud-impact")
+        + f"\nconst hit = window.ZL_CRUD.pickOption({json.dumps(options)}, {json.dumps(typed)});"
         + "\nprocess.stdout.write(JSON.stringify(hit ? hit.target : null));"
     )
-    done = subprocess.run(
-        [node, "-e", script], capture_output=True, text=True, check=True
-    )
-    return json.loads(done.stdout)
+    return run_node_json(script)
 
 
 def test_the_impact_picker_refuses_names_and_cases_two_options_share() -> None:

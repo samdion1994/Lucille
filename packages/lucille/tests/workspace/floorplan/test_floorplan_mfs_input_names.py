@@ -4,42 +4,27 @@
 from __future__ import annotations
 
 import json
-import shutil
-import subprocess
-from pathlib import Path
 
-import pytest
-
-from lucille.workspace.floorplan import page
-
-UI = Path(page.__file__).parent / "ui"
-
-
-def _node() -> str:
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("no node here")
-    return node
-
-
-def _preview_function(name: str) -> str:
-    shell = (UI / "95-stitch-shell.js").read_text("utf-8")
-    start = shell.index(f"      function {name}(")
-    return shell[start : shell.index("\n      }\n", start) + 8]
+from tests.workspace.floorplan._ui_helpers import (
+    load_ui_files,
+    load_ui_text,
+    run_node_json,
+)
 
 
 def _texts(fields: list[dict[str, object]]) -> list[str]:
+    stub = (
+        "globalThis.location = { hash: '' };\n"
+        "globalThis.window = { Floorplan: { graph: {}, h: (s) => String(s), "
+        "hk: (s) => String(s) } };\n"
+    )
     script = (
-        _preview_function("fieldName")
-        + _preview_function("fieldText")
-        + f"const fs = {json.dumps(fields)};\n"
-        + "console.log(JSON.stringify(fs.map((f) => fieldText(f))));\n"
+        stub
+        + load_ui_files("95-shell", ["00-context.js", "35b-screen-3270.js"])
+        + f"\nconst fs = {json.dumps(fields)};\n"
+        + "console.log(JSON.stringify(fs.map((f) => window.ZL_SHELL.screen3270.fieldText(f))));\n"
     )
-    done = subprocess.run(
-        [_node(), "-"], input=script, capture_output=True, text=True, check=False
-    )
-    assert done.returncode == 0, done.stderr[-2000:]
-    texts: list[str] = json.loads(done.stdout)
+    texts: list[str] = run_node_json(script)
     return texts
 
 
@@ -69,6 +54,6 @@ def test_an_unnamed_dark_input_stays_masked() -> None:
 
 
 def test_the_preview_passes_no_map_kind() -> None:
-    shell = (UI / "95-stitch-shell.js").read_text("utf-8")
+    shell = load_ui_text("95-shell/35b-screen-3270.js")
     assert "fieldText(f)" in shell
     assert "fieldText(f, " not in shell

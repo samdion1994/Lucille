@@ -1008,7 +1008,8 @@ def test_rendered_page_includes_status_refresh_ui_and_csp(repo: Path) -> None:
     out = repo / ".lucille" / "floorplan"
     graph = json.loads((out / "graph.json").read_text("utf-8"))
     rendered = page.render_page(graph, {"token": "tok123", "cli": False})
-    assert "ui/97-status-refresh.js" in rendered
+    assert "ui/97-status-refresh/10-store.js" in rendered
+    assert "ui/97-status-refresh/20-view.js" in rendered
     assert 'data-view="status"' in rendered
     assert "Status &amp; Options" in rendered
     assert "Refresh Now" in rendered
@@ -2035,12 +2036,12 @@ def test_status_refresh_ui_round3_recovery_busy_and_open_ids() -> None:
     import shutil
     import subprocess
 
+    from tests.workspace.floorplan._ui_helpers import load_ui_bundle
+
     node = shutil.which("node")
     if node is None:
         return
-    source = (Path(page.__file__).parent / "ui" / "97-status-refresh.js").read_text(
-        "utf-8"
-    )
+    source = load_ui_bundle("97-status-refresh")
     script = (
         """
 const assert = require('assert');
