@@ -1819,6 +1819,7 @@ def _scan_repository(
             history,
             copy_members=ctx.copybooks.used_members() if ctx.copybooks else None,
             members_tag=_members_tag(),
+            jobs=workers,
         )
     report(WRITE, 1, 1)
     display_db: Path | str = redact_db_url(db) if isinstance(db, str) else db

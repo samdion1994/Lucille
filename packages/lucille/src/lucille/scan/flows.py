@@ -24,7 +24,9 @@ database needs neither lucille nor a second pass:
 from __future__ import annotations
 
 import json
+import logging
 from collections import Counter
+from typing import Any
 
 from lucille.core.db import (
     DB_ERRORS,
@@ -33,8 +35,11 @@ from lucille.core.db import (
     insert_returning_id,
     is_postgres,
 )
+from lucille.core.isolated import iter_isolated
 from lucille.scan.call_tree import CallTree, Node, build_tree, category
 from lucille.scan.entry_points import find_entry_points, load_graph
+
+logger = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE entry_points (
@@ -140,16 +145,28 @@ def _tree_rows(
     return rows
 
 
-def write_flows(con: DbConnection) -> tuple[Counter[str], str | None]:
+#: Below this many entry points the worker processes do not pay for
+#: themselves: spawn time and one ``ScanGraph`` per worker against a few
+#: shallow trees.
+_PARALLEL_MIN = 16
+#: More workers than this stampede the graph load in their warm-ups
+#: (measured: 4 and 8 jobs beat 16 on the examples corpus).
+_PARALLEL_MAX = 8
+
+
+def write_flows(
+    con: DbConnection, jobs: int | None = None
+) -> tuple[Counter[str], str | None]:
     """Find, walk and store every entry point of the files and connections
     already in *con*: the number stored of each kind, and why none could be
     (None when they were). A failure stores no flow and costs nothing else
-    of the scan."""
+    of the scan. *jobs* walks the trees in that many isolated worker
+    processes (``None``: serial, as before)."""
     if is_postgres(con):
         con.execute("SAVEPOINT flows")
         try:
             exec_script(con, SCHEMA_FIRST)
-            counts = _store(con)
+            counts = _store(con, jobs)
             create_deferred_indexes(con)
         except Exception as exc:  # the files and connections are kept
             _undo(con)
@@ -162,7 +179,7 @@ def write_flows(con: DbConnection) -> tuple[Counter[str], str | None]:
         return Counter(), f"{type(exc).__name__}: {exc}"[:500]
     con.execute("SAVEPOINT flows")
     try:
-        counts = _store(con)
+        counts = _store(con, jobs)
         create_deferred_indexes(con)
     except Exception as exc:  # the files and connections are kept
         _undo(con)
@@ -185,24 +202,33 @@ def _undo(con: DbConnection) -> None:
         con.rollback()
 
 
-def _store(con: DbConnection) -> Counter[str]:
+def _insert_entry_point(con: DbConnection, entry: Any) -> int:
+    return insert_returning_id(
+        con,
+        "INSERT INTO entry_points (kind, name, file_id, programs_json,"
+        " detail_json) VALUES (?, ?, ?, ?, ?)",
+        (
+            entry.kind,
+            entry.name,
+            entry.file_id,
+            json.dumps(entry.programs),
+            json.dumps(entry.detail, sort_keys=True),
+        ),
+    )
+
+
+def _store(con: DbConnection, jobs: int | None = None) -> Counter[str]:
     graph = load_graph(con)
+    entries = find_entry_points(graph)
+    if jobs and jobs > 1 and len(entries) >= _PARALLEL_MIN:
+        all_rows = _build_trees_parallel(con, graph, entries, jobs)
+    else:
+        all_rows = [_tree_rows(0, build_tree(graph, entry), 0) for entry in entries]
     counts: Counter[str] = Counter()
     next_id = 1
-    for entry in find_entry_points(graph):
-        entry_id = insert_returning_id(
-            con,
-            "INSERT INTO entry_points (kind, name, file_id, programs_json,"
-            " detail_json) VALUES (?, ?, ?, ?, ?)",
-            (
-                entry.kind,
-                entry.name,
-                entry.file_id,
-                json.dumps(entry.programs),
-                json.dumps(entry.detail, sort_keys=True),
-            ),
-        )
-        rows = _tree_rows(entry_id, build_tree(graph, entry), next_id)
+    for entry, rows in zip(entries, all_rows, strict=True):
+        entry_id = _insert_entry_point(con, entry)
+        rows = _offset_rows(rows, entry_id, next_id)
         con.executemany(
             "INSERT INTO flow_nodes (id, entry_point_id, parent_id, depth, name,"
             " kind, via, file_id, resolution, seen, category, detail_json)"
@@ -212,3 +238,108 @@ def _store(con: DbConnection) -> Counter[str]:
         next_id += len(rows)
         counts[entry.kind] += 1
     return counts
+
+
+class _ParallelTrees:
+    """A worker's ``ScanGraph``, loaded once in its warm-up: the trees are
+    pure reads over it, so it is sent once per worker, not once per entry."""
+
+    def __init__(self, graph: Any) -> None:
+        self.graph = graph
+
+
+def _warm_trees(db_path: str) -> None:
+    """A tree worker's warm-up: load the ``ScanGraph`` from the database
+    being written, read-only, so each worker reads it once and walks its
+    entry points from memory. The files and connections are committed
+    before the flows' savepoint (``executescript`` commits), so a second
+    connection sees them."""
+    import sqlite3
+    from contextlib import closing
+
+    global _trees
+    with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as con:
+        _trees = _ParallelTrees(load_graph(con))
+
+
+_trees: _ParallelTrees | None = None
+
+
+def _build_tree_in_worker(entry: Any) -> list[tuple[object, ...]]:
+    """A tree's ``flow_nodes`` rows with ``entry_id`` 0 and ids numbered
+    from 0 (the parent, which inserts in entry order, offsets them):
+    serializing the rows in the worker keeps the parent from unpickling
+    2.7M nested nodes."""
+    assert _trees is not None
+    return _tree_rows(0, build_tree(_trees.graph, entry), 0)
+
+
+def _offset_rows(
+    rows: list[tuple[object, ...]], entry_id: int, first_id: int
+) -> list[tuple[object, ...]]:
+    """Give a worker's relative ``flow_nodes`` rows their entry id and
+    global ids (the row layout is ``(id, entry_id, parent_id, ...)``)."""
+    return [
+        (
+            first_id + row[0],  # type: ignore[operator]
+            entry_id,
+            first_id + row[2] if row[2] is not None else None,  # type: ignore[operator]
+            *row[3:],
+        )
+        for row in rows
+    ]
+
+
+def _build_trees_parallel(
+    con: DbConnection, graph: Any, entries: list[Any], jobs: int
+) -> list[list[tuple[object, ...]]]:
+    """``build_tree`` of each *entry*, in up to *jobs* isolated worker
+    processes, returned in entry order. A worker that dies or raises
+    costs that tree alone: the walk is retried here, so a bad entry point
+    still fails the store (the savepoint rolls it back) instead of being
+    silently dropped. Workers load the graph themselves from ``con``'s
+    file in their warm-up (sending it to each worker would pickle the
+    whole graph once per worker, in the parent)."""
+    try:
+        row = con.execute(
+            "SELECT file FROM pragma_database_list WHERE name = 'main'"
+        ).fetchone()
+    except DB_ERRORS:  # not SQLite
+        return [_tree_rows(0, build_tree(graph, entry), 0) for entry in entries]
+    db_path = row[0] if row else ""
+    if not db_path:  # in memory
+        return [_tree_rows(0, build_tree(graph, entry), 0) for entry in entries]
+    rows_by_entry: list[list[tuple[object, ...]] | None] = [None] * len(entries)
+    failed: list[int] = []
+    finished = None
+    try:
+        finished = iter_isolated(
+            _build_tree_in_worker,
+            [(entry,) for entry in entries],
+            workers=max(1, min(jobs, _PARALLEL_MAX)),
+            failure=lambda i, reason: _tree_failure(i, reason, failed),
+            warmup=_warm_trees,
+            warmup_args=(db_path,),
+        )
+        for index, rows in finished:
+            rows_by_entry[index] = rows
+    except (OSError, RuntimeError):
+        # No usable worker process (none could start, or they kept dying
+        # while starting up): walk here. The trees are pure reads, so
+        # redoing the ones already walked costs only their time.
+        logger.debug("tree workers unavailable; walking here", exc_info=True)
+        return [_tree_rows(0, build_tree(graph, entry), 0) for entry in entries]
+    finally:
+        if finished is not None:
+            finished.close()
+    for index in failed:
+        rows_by_entry[index] = _tree_rows(0, build_tree(graph, entries[index]), 0)
+    return [rows for rows in rows_by_entry if rows is not None]
+
+
+def _tree_failure(
+    index: int, reason: str, failed: list[int]
+) -> list[tuple[object, ...]] | None:
+    logger.debug("tree worker failed on entry %d: %s", index, reason)
+    failed.append(index)
+    return None

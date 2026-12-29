@@ -376,6 +376,7 @@ def write_database(
     *,
     copy_members: dict[str, list[str]] | None = None,
     members_tag: str = "",
+    jobs: int | None = None,
 ) -> dict[str, Any]:
     """Write a fresh database at *db_path* (replacing any old one only once
     the new one is complete). *history* is the earlier scans' rows,
@@ -389,8 +390,8 @@ def write_database(
     tagged = {f"{members_tag}:{k}": v for k, v in (copy_members or {}).items()}
     if is_postgres_url(db_path):
         check_postgres_target(str(db_path))
-        return _write_postgres(str(db_path), run, files, history or [], tagged)
-    return _write_sqlite(Path(db_path), run, files, history or [], tagged)
+        return _write_postgres(str(db_path), run, files, history or [], tagged, jobs)
+    return _write_sqlite(Path(db_path), run, files, history or [], tagged, jobs)
 
 
 def _write_sqlite(
@@ -399,6 +400,7 @@ def _write_sqlite(
     files: list[ScannedFile],
     history: list[tuple[Any, ...]],
     copy_members: dict[str, list[str]],
+    jobs: int | None = None,
 ) -> dict[str, Any]:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     # A unique name per scan: two scans of the same database never share it.
@@ -415,7 +417,7 @@ def _write_sqlite(
             # new one needs no journal on disk and no sync per transaction.
             con.execute("PRAGMA journal_mode = MEMORY")
             con.execute("PRAGMA synchronous = OFF")
-            counts = _fill(con, run, files, history, copy_members)
+            counts = _fill(con, run, files, history, copy_members, jobs=jobs)
             with timed(logger, "  carrying stored results"):
                 results.carry(con, db_path)
             with timed(logger, "  creating deferred indexes"):
@@ -538,6 +540,7 @@ def _write_postgres(
     files: list[ScannedFile],
     history: list[tuple[Any, ...]],
     copy_members: dict[str, list[str]],
+    jobs: int | None = None,
 ) -> dict[str, Any]:
     """Atomically replace Lucille's scan tables on PostgreSQL.
 
@@ -554,7 +557,9 @@ def _write_postgres(
         stage_schema = f"_lucille_stage_{uuid.uuid4().hex[:12]}"
         if _try_create_stage_schema(con, stage_schema):
             con.execute(f"SET LOCAL search_path TO {quote_ident(stage_schema)}")
-            counts = _fill(con, run, files, history, copy_members, commit=False)
+            counts = _fill(
+                con, run, files, history, copy_members, commit=False, jobs=jobs
+            )
             if has_table(con, "files", schema=target_schema):
                 results.carry_postgres(con, target_schema)
             results.create_deferred_indexes(con)
@@ -564,7 +569,9 @@ def _write_postgres(
             prefix = f"_lu_prev_{uuid.uuid4().hex[:8]}_"
             had_prev = _snapshot_prev_tables(con, target_schema, prefix)
             _drop_lucille_objects(con, target_schema)
-            counts = _fill(con, run, files, history, copy_members, commit=False)
+            counts = _fill(
+                con, run, files, history, copy_members, commit=False, jobs=jobs
+            )
             if had_prev:
                 results.carry_postgres(con, "pg_temp", table_prefix=prefix)
             results.create_deferred_indexes(con)
@@ -598,6 +605,7 @@ def _fill(
     copy_members: dict[str, list[str]],
     *,
     commit: bool = True,
+    jobs: int | None = None,
 ) -> dict[str, Any]:
     exec_script(con, SCHEMA)
     # the results tables' big indexes come once their rows are carried over
@@ -617,7 +625,7 @@ def _fill(
             sorted((sha, json.dumps(names)) for sha, names in copy_members.items()),
         )
     with timed(logger, "  entry points and flows"):
-        counts, error = flows.write_flows(con)
+        counts, error = flows.write_flows(con, jobs=jobs)
     root = Path(run.repo_root) if run.repo_root else None
     with timed(logger, "  metrics"):
         stored, metrics_error = metrics.write_metrics(
