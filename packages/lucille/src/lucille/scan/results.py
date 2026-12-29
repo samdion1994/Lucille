@@ -660,13 +660,15 @@ def write_tables(
             "SELECT id, path FROM files WHERE language = 'cobol'"
         ).fetchall()
         todo = [(file_id, rel) for file_id, rel in programs if file_id not in done]
-        added = _insert_table_rows_indexed(con, todo, root)
+        with timed(log, "  results: inserting table rows"):
+            added = _insert_table_rows_indexed(con, todo, root)
         counts: dict[str, Any] = {
             table: con.execute(f"SELECT count(*) FROM {table}").fetchone()[0]  # noqa: S608
             for table in ("data_items", "field_flows")
         }
         if added:
-            rel_count, rel_error = relations.write_relations(con)
+            with timed(log, "  results: deriving relations"):
+                rel_count, rel_error = relations.write_relations(con)
             counts["data_relations"] = rel_count
             counts["relations_error"] = rel_error
         con.commit()
@@ -899,6 +901,22 @@ def _tail(handle: IO[bytes], size: int = 2000) -> str:
         return ""
     lines = [line for line in text.splitlines() if line.strip()]
     return lines[-1].strip() if lines else ""
+
+
+#: ``lucille.workspace.agent.facts``'s end-of-compute line, as replayed
+#: from a fill command's stderr.
+_FACTS_COMPUTED = re.compile(r"computed facts of (\d+) file\(s\) in ([\d.]+)s")
+
+
+def _facts_summary(logged: list[str]) -> tuple[int, float] | None:
+    """(files, seconds) of the last facts computation in *logged*, or None
+    when the command computed no facts (all read from the cache)."""
+    summary = None
+    for line in logged:
+        match = _FACTS_COMPUTED.search(line)
+        if match:
+            summary = (int(match.group(1)), float(match.group(2)))
+    return summary
 
 
 _ERR_FILE_PREFIX = "lucille-fill-stderr-"
@@ -1153,6 +1171,15 @@ class _Fill:
         label = _label(command)
         for line in logged:
             log.debug("  results: %s | %s", label, line)
+        facts = _facts_summary(logged)
+        if facts is not None:
+            files, seconds = facts
+            log.info(
+                "  results: %s: facts computed for %d file(s) in %.1fs",
+                label,
+                files,
+                seconds,
+            )
         # the commands run side by side and are waited for in turn: a time
         # is when it was seen done, at most that long
         log.info(

@@ -161,3 +161,17 @@ def test_the_fill_gives_its_commands_the_scan_deadline(
     assert seen[0] is not None and seen[0][ITEM_TIMEOUT_ENV] == "600"
     assert seen[1] is not None and ITEM_TIMEOUT_ENV not in seen[1]
     assert ITEM_TIMEOUT_ENV not in os.environ
+
+
+def test_facts_summary_takes_the_last_computation() -> None:
+    logged = [
+        "INFO lucille.workspace.agent.facts: facts computed: 50/958 files (3.9s)",
+        "INFO lucille.workspace.agent.facts: computed facts of 958 file(s) in 29.3s",
+        "INFO lucille.workspace.agent.facts: computed facts of 12 file(s) in 1.1s",
+    ]
+    assert results._facts_summary(logged) == (12, 1.1)
+
+
+def test_facts_summary_is_none_when_all_facts_came_from_cache() -> None:
+    assert results._facts_summary(["INFO something else"]) is None
+    assert results._facts_summary([]) is None
