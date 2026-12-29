@@ -102,3 +102,29 @@ waiting, not CPU. These baselines drive
 relations are derived twice at full cost; facts should be pre-computed
 concurrently with `reach`, not duplicated; extraction's duplicate work
 is path resolution and per-worker member reads, not raw file reading.
+
+## Phase 1 baselines (Workstream 1, `ec254134`)
+
+One unprofiled full `lu scan -v --jobs 16` storing results into a
+throwaway DB, current commit vs parent (`0a801b6e`) in a worktree,
+same `examples` tree and separate DBs so both facts caches start cold.
+Relations are derived once now, in `results: deriving relations`; the
+`data relations` row is the first pass that no longer runs. Single runs,
+so only the relations/write rows are signal; the rest is context:
+
+| Measurement | `ec254134` | parent `0a801b6e` |
+|---|---|---|
+| `writing the database` | **22.99s** | 35.50s (−35%) |
+| `data relations` (first pass) | — (skipped) | 13.80s |
+| `results: deriving relations` | 14.34s | 15.44s |
+| `results: inserting table rows` | 8.09s | 7.94s |
+| `writing the tables` total | 22.45s | 23.61s |
+| `storing each program's analysis results` | 83.81s | 74.97s |
+| `extracting (rebuild)` | 33.56s | 33.26s |
+| `reading files` | 10.65s | 23.70s (noise: unchanged code) |
+| `data_relations` rows | 1,001,375 (digest `dc4d03c4d9556a38`, 0 `field_evidence`) | identical |
+
+The relations tables are byte-identical, so the saving is purely the
+removed duplicate derivation; no row, confidence, or `field_evidence`
+changed. The `results:` footer counts are the same on both runs
+(107,463 data items, 193,635 field flows).
