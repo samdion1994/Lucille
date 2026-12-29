@@ -1,0 +1,65 @@
+:root {
+  --sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+  --bg: #0f0f0f; --bg-rgb: 15, 15, 15; --grid: #1f1f1f;
+  --ink: 255, 255, 255; /* the colour the page tints with: white on dark, black on light */
+  --surface: #191919; --surface-hover: #1e1e1e; --raise: #232323; --raise-2: #2b2b2b;
+  --elev: rgba(26, 26, 26, .86); --hair: rgba(var(--ink), .06); --hair-2: rgba(var(--ink), .1);
+  --text: #ececec; --text-2: #b4b4b4; --text-3: #8b8b8b; --text-4: #5c5c5c;
+  --recent: #4ade80; --on-recent-text: #0b1f12;
+  --on: #ececec; --on-hover: #fff; --on-text: #0f0f0f; /* solid buttons, badges and dots */
+  --on-sev-text: #0f0f0f; /* text on a red or amber chip */
+  --ok: #6fd7a8; --sev-high: #f28b8b; --sev-medium: #f0c36b; --sev-low: #8b8b8b;
+  --warn-bg: rgba(240, 195, 107, .08); --warn-text: #f3d79b; --warn-sheet: rgba(46, 38, 18, .9);
+  --ok-bg: rgba(111, 215, 168, .08); --ok-text: #a9e5c9; --err-text: #f6a5a5;
+  --dir-bg: rgba(25, 25, 25, .7); --menu-solid: rgba(26, 26, 26, .94); --well: rgba(0, 0, 0, .3);
+  --palette-bg: rgba(30, 30, 30, .96); --modal-bg: rgba(30, 30, 30, .97);
+  --scrim: rgba(0, 0, 0, .45); --scrim-2: rgba(0, 0, 0, .5);
+  --shadow-lift: 0 18px 40px -20px rgba(0, 0, 0, 1);
+  --shadow-deep: 0 24px 64px -24px rgba(0, 0, 0, .9);
+  --ring: rgba(var(--ink), .88); --focus: rgba(var(--ink), .16);
+  --r-card: 20px; --r-panel: 24px; --r-ctl: 12px;
+  --ease: cubic-bezier(.16, 1, .3, 1); --ease-io: cubic-bezier(.65, 0, .35, 1);
+  --shadow-card: 0 1px 0 rgba(var(--ink), .035) inset, 0 12px 32px -20px rgba(0, 0, 0, .95);
+  --shadow-float: 0 0 0 1px rgba(var(--ink), .05), 0 24px 64px -24px rgba(0, 0, 0, .9);
+  --k-import: #6e6e6e; --k-http: #7aa7ff; --k-call: #b49cff; --k-rpc: #8f9bff; --k-event: #f19ac7; --k-queue: #f0c36b; --k-data: #63d2b8; --k-config: #6b7280; --k-contains: #4a4a4a;
+  --n-ui: #7cc4ff; --n-tx: #fb923c; --n-service: #b49cff; --n-worker: #f0c36b; --n-library: #6fd7a8; --n-feature: #8fb4ff; --n-data: #63d2b8; --n-config: #a3a3a3;
+  --n-test: #f19ac7; --n-script: #f5a66b; --n-infra: #f28b8b; --n-external: #e3a6f0; --n-misc: #8b8b8b; --n-dir: #a3a3a3; --n-file: #a3a3a3;
+  --n-module: #a3a3a3; --n-symbol: #c7b8ff; --n-route: #7aa7ff; --n-connector: #8b8b8b;
+  --n-cobol: #60a5fa; --n-pl1: #c084fc; --n-asm: #fb7185; --n-rexx: #f59e0b; --n-jcl: #f0c36b; --n-proc: #eab308;
+  --n-copybook: #6fd7a8; --n-bms: #38bdf8; --n-csd: #fb923c; --n-sql: #2dd4bf; --n-ims: #34d399; --n-psb: #4ade80; --n-code: #818cf8;
+  --m-GET: #6fd7a8; --m-POST: #7aa7ff; --m-PUT: #f0c36b; --m-PATCH: #c7a3ff; --m-DELETE: #f28b8b; --m-CALL: #6fcfd9; --m-ANY: #a3a3a3;
+  --panel-w: 360px; --pw: calc(var(--panel-w) + 32px); --gutter: 28px;
+  color-scheme: dark;
+}
+/* ---------- light theme: same variables, new values. Chosen by the Theme button (see ui/05-theme.js) ---------- */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f3f1; --bg-rgb: 243, 243, 241; --grid: #d2d2ce; --ink: 0, 0, 0;
+  --surface: #ffffff; --surface-hover: #fbfbfa; --raise: #ebebe8; --raise-2: #e0e0dc;
+  --elev: rgba(255, 255, 255, .92); --hair: rgba(0, 0, 0, .09); --hair-2: rgba(0, 0, 0, .15);
+  --text: #161616; --text-2: #3f3f3f; --text-3: #595959; --text-4: #666666;
+  --recent: #157a3a; --on-recent-text: #fff;
+  --on: #161616; --on-hover: #000; --on-text: #fff; --on-sev-text: #fff;
+  --ok: #1a8a5b; --sev-high: #c94a4a; --sev-medium: #946000; --sev-low: #666666;
+  --warn-bg: rgba(217, 160, 40, .16); --warn-text: #6b4500; --warn-sheet: rgba(255, 244, 214, .97);
+  --ok-bg: rgba(26, 138, 91, .12); --ok-text: #14603f; --err-text: #b42323;
+  --dir-bg: rgba(255, 255, 255, .7); --menu-solid: rgba(255, 255, 255, .96); --well: rgba(0, 0, 0, .06);
+  --palette-bg: rgba(255, 255, 255, .98); --modal-bg: rgba(255, 255, 255, .98);
+  --scrim: rgba(20, 20, 20, .32); --scrim-2: rgba(20, 20, 20, .38);
+  --ring: rgba(0, 0, 0, .85); --focus: rgba(0, 0, 0, .14);
+  --shadow-card: 0 0 0 1px rgba(0, 0, 0, .1), 0 1px 2px rgba(0, 0, 0, .06), 0 12px 28px -18px rgba(0, 0, 0, .3);
+  --shadow-float: 0 0 0 1px rgba(0, 0, 0, .1), 0 20px 48px -22px rgba(0, 0, 0, .4);
+  --shadow-lift: 0 16px 32px -18px rgba(0, 0, 0, .4);
+  --shadow-deep: 0 20px 48px -22px rgba(0, 0, 0, .4);
+  --k-import: #50555c; --k-http: #1f5fd6; --k-call: #6a45d6; --k-rpc: #4450cf; --k-event: #c43a85; --k-queue: #a8710c; --k-data: #0b7f6b; --k-config: #4f5661; --k-contains: #8d8d8d;
+  --n-ui: #1f7ac4; --n-tx: #c2410c; --n-service: #7a5ad8; --n-worker: #a8710c; --n-library: #1a8a5b; --n-feature: #3b6fd1; --n-data: #0f8a76; --n-config: #666666;
+  --n-test: #c43c86; --n-script: #c06a1d; --n-infra: #c94a4a; --n-external: #a24dbb; --n-misc: #666666; --n-dir: #666666; --n-file: #666666;
+  --n-module: #666666; --n-symbol: #6a55c4; --n-route: #2f6fe0; --n-connector: #666666;
+  --n-cobol: #2563eb; --n-pl1: #7e22ce; --n-asm: #be123c; --n-rexx: #b45309; --n-jcl: #a8710c; --n-proc: #a16207;
+  --n-copybook: #1a8a5b; --n-bms: #0284c7; --n-csd: #c2410c; --n-sql: #0d9488; --n-ims: #059669; --n-psb: #16a34a; --n-code: #4f46e5;
+  --m-GET: #1a8a5b; --m-POST: #2f6fe0; --m-PUT: #a8710c; --m-PATCH: #7a4fd0; --m-DELETE: #c94a4a; --m-CALL: #0d7f8c; --m-ANY: #666666;
+}
+:root[data-theme="light"] .mark { filter: invert(1); } /* the logo image is white, so it is inverted to black */
+:root[data-theme="light"] #search::placeholder { color: var(--text-3); } /* the browser's default grey is too faint on white */
+html.theme-switching *, html.theme-switching *::before, html.theme-switching *::after { transition: none !important; } /* a change of theme is instant, never animated */

@@ -197,7 +197,8 @@ def test_lineage_fallback_on_synthetic_scan_without_stored_relations() -> None:
 def test_rendered_page_includes_lineage_ui_and_nav(tmp_path: Path) -> None:
     _, graph = _build_map(tmp_path)
     html = page.render_page(graph)
-    assert "ui/97-lineage.js" in html
+    assert "ui/97-lineage/10-graph.js" in html
+    assert "ui/97-lineage/40-view.js" in html
     assert 'data-view="lineage"' in html
     assert "ZL_OPEN_LINEAGE" in html
     assert "APP.MASTER.VSAM.KSDS" in html
@@ -300,11 +301,12 @@ def test_lineage_ui_round3_cycle_escape_and_overlay_focus() -> None:
     import shutil
     import subprocess
 
+    from tests.workspace.floorplan._ui_helpers import load_ui_bundle
+
     node = shutil.which("node")
     if node is None:
         return
-    ui_dir = Path(page.__file__).parent / "ui"
-    source = (ui_dir / "97-lineage.js").read_text("utf-8")
+    source = load_ui_bundle("97-lineage")
     script = (
         """
 const assert = require('assert');

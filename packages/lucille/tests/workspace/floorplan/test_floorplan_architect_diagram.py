@@ -467,8 +467,12 @@ def test_an_indexed_file_definition_tags_its_dataset_ksds() -> None:
 
 def test_the_page_loads_the_diagram_after_the_board() -> None:
     scripts = page._ui_scripts()
-    assert "ui/16-architect-diagram.js" in scripts
-    assert scripts.index("ui/15-architect.js") < scripts.index(
-        "ui/16-architect-diagram.js"
-    )
+    for part in (
+        "ui/16-architect-diagram/00-styles.js",
+        "ui/16-architect-diagram/10-layout.js",
+        "ui/16-architect-diagram/20-svg-export.js",
+        "ui/16-architect-diagram/30-controller.js",
+    ):
+        assert part in scripts
+        assert scripts.index("ui/15-architect.js") < scripts.index(part)
     assert "window.ZL_ARCH_DIAGRAM" in scripts and "new window.ELK()" in scripts

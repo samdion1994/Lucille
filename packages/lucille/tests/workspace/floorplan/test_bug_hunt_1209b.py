@@ -170,6 +170,8 @@ def _node(script: str) -> Any:
 def test_the_impact_view_matches_impact_py_on_procs_and_maps(
     built: tuple[Path, dict[str, Any]],
 ) -> None:
+    from tests.workspace.floorplan._ui_helpers import load_ui_bundle
+
     graph = built[1]
     stub = (
         "globalThis.location = { hash: '' };\n"
@@ -184,7 +186,7 @@ def test_the_impact_view_matches_impact_py_on_procs_and_maps(
     targets = ["f:proc/P1.prc", "f:jcl/J1.jcl", "f:bms/SCRNSET.bms"]
     script = (
         stub
-        + (UI / "96-crud-impact.js").read_text("utf-8")
+        + load_ui_bundle("96-crud-impact")
         + f"\nconst r = {json.dumps(targets)}.map((t) => window.ZL_IMPACT(t));"
         + "\nprocess.stdout.write(JSON.stringify(r));"
     )
@@ -193,14 +195,18 @@ def test_the_impact_view_matches_impact_py_on_procs_and_maps(
 
 
 def _preview_pieces(field: dict[str, Any], r: int, c: int) -> Any:
-    source = (UI / "95-stitch-shell.js").read_text("utf-8")
-    start = source.index("        function pieces(f, txt, len, r0, c0)")
-    end = source.index("\n        }\n", start) + 11
+    from tests.workspace.floorplan._ui_helpers import load_ui_files
+
+    stub = (
+        "globalThis.location = { hash: '' };\n"
+        "globalThis.window = { Floorplan: { graph: {}, h: (s) => String(s), "
+        "hk: (s) => String(s) } };\n"
+    )
     script = (
-        "const rows = 24, cols = 80;\n"
-        + source[start:end]
+        stub
+        + load_ui_files("95-shell", ["00-context.js", "35b-screen-3270.js"])
         + f"\nconst f = {json.dumps(field)};"
-        + f"\nprocess.stdout.write(JSON.stringify(pieces(f, 'AB', f.l, {r}, {c})));"
+        + f"\nprocess.stdout.write(JSON.stringify(window.ZL_SHELL.screen3270.pieces(f, 'AB', f.l, {r}, {c}, 24, 80)));"
     )
     return _node(script)
 
@@ -221,7 +227,9 @@ def test_the_3270_preview_repeats_occurs_fields_and_wraps_long_ones() -> None:
 
 def test_the_3270_preview_grid_reaches_a_map_placed_with_line() -> None:
     # 4: a 10-row map at LINE=13 drew its fields below a 10-row grid.
-    source = (UI / "95-stitch-shell.js").read_text("utf-8")
+    from tests.workspace.floorplan._ui_helpers import load_ui_text
+
+    source = load_ui_text("95-shell/35b-screen-3270.js")
     assert "Math.max(24, ol - 1 + (m ? (m.rows || 24) : 24))" in source
 
 

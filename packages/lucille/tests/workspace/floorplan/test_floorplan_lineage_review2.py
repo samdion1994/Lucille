@@ -9,7 +9,7 @@ from typing import Any
 from lucille.scan.api import STORE_DATASET, STORE_IMS_SEGMENT
 from lucille.workspace.floorplan.lineage import _find_store_index, build_lineage
 from lucille.workspace.floorplan.scan_data import ScanData, ScanDataRelation
-from tests.workspace.floorplan.test_floorplan_lineage_review import UI, _lineage_js
+from tests.workspace.floorplan.test_floorplan_lineage_review import _lineage_js
 
 
 def _built() -> dict[str, Any]:
@@ -67,7 +67,9 @@ def test_the_browser_picks_the_bare_segment_before_a_qualified_one() -> None:
 
 
 def test_resources_open_an_ims_segment_by_its_database() -> None:
-    shell = (UI / "95-stitch-shell.js").read_text("utf-8")
+    from tests.workspace.floorplan._ui_helpers import load_ui_text
+
+    shell = load_ui_text("95-shell/33-view-resources.js")
     assert shell.count("ZL_OPEN_LINEAGE?.(lineageName(") == 2
     fn = shell[shell.index("function lineageName(item)") :]
     fn = fn[: fn.index("\n  }\n")]

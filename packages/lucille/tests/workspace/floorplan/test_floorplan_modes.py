@@ -640,9 +640,9 @@ def test_a_handoff_stays_apart_from_a_direct_link() -> None:
 
 def test_the_shared_data_card_counts_a_member_once() -> None:
     """A program that reads and writes a store is one online user, not two."""
-    shell = (Path(page.__file__).parent / "ui" / "95-stitch-shell.js").read_text(
-        "utf-8"
-    )
+    from tests.workspace.floorplan._ui_helpers import load_ui_text
+
+    shell = load_ui_text("95-shell/37-view-metrics.js")
     assert "new Set([...(d.readers?.online || []), ...(d.writers?.online || [])])" in (
         shell
     )

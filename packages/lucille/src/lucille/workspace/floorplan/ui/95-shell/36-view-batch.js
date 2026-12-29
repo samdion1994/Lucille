@@ -1,0 +1,215 @@
+// lucille: Stitch shell Batch view (JCL job flows and scheduled chains).
+(() => {
+  'use strict';
+
+  const S = window.ZL_SHELL;
+  if (!S) return;
+  const {
+    h,
+    hk,
+    PAGE_SIZE,
+    ICONS,
+    files,
+    searchBoxHtml,
+    bindSearchBox,
+    updateSortHeaders,
+    bindRowActivation,
+  } = S;
+
+  // ---------- View: Batch ----------
+  function renderBatch() {
+    const main = S.main;
+    if (!main) return;
+
+    const fileByPath = new Map(files.map((f) => [f.p, f]));
+    const batchFlows = S.getDeduplicatedBatchFlows();
+    const items = batchFlows.map((f) => {
+      const steps = f.steps || [];
+      const jclRef = f.about ? 'f:' + f.about : (steps[0]?.ref || '');
+      const jclFile = jclRef.startsWith('f:') ? fileByPath.get(jclRef.slice(2)) : null;
+
+      // Unique programs executed in this flow (non-JCL files in steps)
+      const progRefs = new Set();
+      for (const s of steps) {
+        if (!s.ref || !s.ref.startsWith('f:')) continue;
+        const p = s.ref.slice(2);
+        const info = fileByPath.get(p);
+        const isJcl = info ? (info.kind === 'job' || (info.l || '').toUpperCase() === 'JCL') : /\.(jcl|proc)$/i.test(p);
+        if (!isJcl) progRefs.add(p);
+      }
+
+      // Derive subsystem/resource tags (DB2, IMS, MQ, CICS, DATA) from flow data & links
+      const tagSet = new Set();
+      const checkNode = (id) => {
+        if (!id) return;
+        if (id.includes('ext.db2.')) tagSet.add('DB2');
+        else if (id.includes('ext.ims.')) tagSet.add('IMS');
+        else if (id.includes('ext.mq.')) tagSet.add('MQ');
+        else if (id.includes('ext.cics.')) tagSet.add('CICS');
+        else if (id.includes('ext.datasets.')) tagSet.add('DATA');
+      };
+      for (const d of f.data || []) checkNode(d);
+      const sources = new Set([jclRef, ...[...progRefs].map((p) => 'f:' + p)]);
+      for (const src of sources) if (src) for (const l of S.linksFrom(src)) checkNode(l.b);
+
+      const tags = [...tagSet];
+      const desc = (jclFile && jclFile.d) || f.title || f.description || '';
+      return {
+        id: f.id,
+        job: f.id.replace(/^(all\.)?(job|chain)\./, ''),
+        desc,
+        tags,
+        steps: steps.length,
+        programs: progRefs.size,
+        kind: f.id.startsWith('chain.') ? 'chain' : 'job',
+        file: jclFile?.p || '',
+      };
+    });
+    let activeKind = 'all', query = '', page = 1, sortKey = null, sortDir = 'asc';
+
+    main.innerHTML = `
+      <div class="zl-page">
+        <header class="zl-page-hdr">
+          <div>
+            <h1>Batch</h1>
+            <p>JCL job flows and scheduled chains</p>
+          </div>
+          ${searchBoxHtml('zl-batch-search', 'Search job, tag, or description...')}
+        </header>
+        <div class="zl-filter-bar" id="zl-batch-pills">
+          <button type="button" class="zl-filter-pill active" aria-pressed="true" data-kind="all">All (${items.length})</button>
+          <button type="button" class="zl-filter-pill" aria-pressed="false" data-kind="job">Jobs (${items.filter((x) => x.kind === 'job').length})</button>
+          <button type="button" class="zl-filter-pill" aria-pressed="false" data-kind="chain">Chains (${items.filter((x) => x.kind === 'chain').length})</button>
+        </div>
+        <div class="zl-table-scroll">
+          <div class="zl-table-hdr">
+            <button type="button" class="zl-sort-btn zl-col-2" data-sort="job" aria-sort="none"><span>Entry Name</span>${ICONS.sort}</button>
+            <button type="button" class="zl-sort-btn zl-col-4" data-sort="desc" aria-sort="none"><span>Description</span>${ICONS.sort}</button>
+            <div class="zl-col-2">Tags</div>
+            <button type="button" class="zl-sort-btn zl-col-2 right" data-sort="programs" aria-sort="none"><span>Steps · Progs</span>${ICONS.sort}</button>
+            <div class="zl-col-2 zl-right">Action</div>
+          </div>
+          <div class="zl-table-body" id="zl-batch-body"></div>
+        </div>
+        <div class="zl-empty" id="zl-batch-empty" hidden>No batch flows match your current filter.</div>
+        <div class="zl-pager">
+          <span id="zl-batch-count"></span>
+          <div class="zl-pager-btns" id="zl-batch-pager-btns">
+            <button type="button" id="zl-batch-prev">← Prev</button>
+            <span id="zl-batch-page"></span>
+            <button type="button" id="zl-batch-next">Next →</button>
+          </div>
+        </div>
+      </div>
+    `;
+    const body = document.getElementById('zl-batch-body');
+    const empty = document.getElementById('zl-batch-empty');
+    const countEl = document.getElementById('zl-batch-count');
+    const pageEl = document.getElementById('zl-batch-page');
+    const pagerBtns = document.getElementById('zl-batch-pager-btns');
+    const prevBtn = document.getElementById('zl-batch-prev');
+    const nextBtn = document.getElementById('zl-batch-next');
+
+    function draw() {
+      const q = query.trim().toLowerCase();
+      let list = items.filter((r) => (activeKind === 'all' || r.kind === activeKind)
+        && (!q || r.job.toLowerCase().includes(q) || r.desc.toLowerCase().includes(q) || r.tags.some((t) => t.toLowerCase().includes(q))));
+      if (sortKey) {
+        list = list.slice().sort((a, b) => {
+          const cmp = sortKey === 'programs'
+            ? (a.programs - b.programs) || (a.steps - b.steps)
+            : String(a[sortKey]).localeCompare(String(b[sortKey]));
+          return sortDir === 'asc' ? cmp : -cmp;
+        });
+      }
+      updateSortHeaders(main, sortKey, sortDir);
+      const total = list.length;
+      const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+      if (page > pages) page = pages;
+      const start = (page - 1) * PAGE_SIZE;
+      const slice = list.slice(start, start + PAGE_SIZE);
+      empty.hidden = total > 0;
+      body.innerHTML = slice.map((r, i) => {
+        const fInfo = r.file ? fileByPath.get(r.file) : null;
+        const inspectBtn = fInfo
+          ? `<button type="button" class="zl-icon-btn" data-batch-inspect="${i}" title="${hk('Inspect ' + r.job)}" aria-label="${hk('Inspect ' + r.job)}">${ICONS.search}</button>`
+          : `<button type="button" class="zl-icon-btn" disabled title="Job details unavailable" aria-label="Job details unavailable">${ICONS.search}</button>`;
+        return `
+        <div class="zl-row" tabindex="0" role="button" data-flow="${hk(r.id)}" title="${hk(r.job)} — ${r.steps} steps, ${r.programs} programs">
+          <div class="zl-col-2"><span class="zl-badge zl-badge-trunc" title="${hk(r.job)}">${h(r.job)}</span></div>
+          <div class="zl-col-4 zl-cell-title zl-trunc" title="${hk(r.desc)}">${h(r.desc)}</div>
+          <div class="zl-col-2" style="display:flex;gap:4px;flex-wrap:wrap;">
+            ${r.tags.map((t) => `<span class="zl-badge ${t === 'DB2' ? 'blue' : t === 'IMS' ? 'green' : t === 'MQ' ? 'peach' : 'muted'}">${h(t)}</span>`).join('') || '<span class="zl-cell-muted">—</span>'}
+          </div>
+          <div class="zl-col-2 zl-right zl-mono zl-cell-muted">${r.steps} ${r.steps === 1 ? 'step' : 'steps'} · ${r.programs} ${r.programs === 1 ? 'prog' : 'progs'}</div>
+          <div class="zl-col-2 zl-right">
+            <div class="zl-icon-actions">
+              <button type="button" class="zl-icon-btn" data-batch-map="${i}" title="Trace flow in map" aria-label="Trace flow in map">${ICONS.map}</button>
+              ${inspectBtn}
+            </div>
+          </div>
+        </div>
+      `;
+      }).join('');
+      bindRowActivation(body, '.zl-row', (el) => S.playInMap(el.dataset.flow));
+      body.querySelectorAll('[data-batch-map]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const r = slice[+btn.dataset.batchMap];
+          if (r) S.playInMap(r.id);
+        });
+      });
+      body.querySelectorAll('[data-batch-inspect]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const r = slice[+btn.dataset.batchInspect];
+          const f = r && r.file ? fileByPath.get(r.file) : null;
+          if (!f) return;
+          S.renderProgramDetail?.(
+            {
+              path: f.p,
+              name: f.name || f.p.split('/').pop(),
+              lang: (f.l || f.kind || '').toUpperCase(),
+              desc: f.d || '',
+              loc: f.loc || 0,
+            },
+            renderBatch,
+            'Back to Batch'
+          );
+        });
+      });
+      countEl.textContent = total ? `Showing ${start + 1}–${Math.min(start + PAGE_SIZE, total)} of ${total} flows` : '0 flows';
+      pageEl.textContent = `Page ${page} of ${pages}`;
+      pagerBtns.hidden = pages <= 1;
+      prevBtn.disabled = page <= 1;
+      nextBtn.disabled = page >= pages;
+    }
+    bindSearchBox('zl-batch-search', (val) => { query = val; page = 1; draw(); });
+    main.querySelectorAll('#zl-batch-pills .zl-filter-pill').forEach((b) => {
+      b.addEventListener('click', () => {
+        activeKind = b.dataset.kind;
+        page = 1;
+        main.querySelectorAll('#zl-batch-pills .zl-filter-pill').forEach((x) => {
+          const on = x === b;
+          x.classList.toggle('active', on);
+          x.setAttribute('aria-pressed', String(on));
+        });
+        draw();
+      });
+    });
+    main.querySelectorAll('.zl-sort-btn').forEach((b) => {
+      b.addEventListener('click', () => {
+        const k = b.dataset.sort;
+        sortDir = sortKey === k && sortDir === 'asc' ? 'desc' : 'asc';
+        sortKey = k;
+        page = 1;
+        draw();
+      });
+    });
+    prevBtn.addEventListener('click', () => { if (page > 1) { page--; draw(); } });
+    nextBtn.addEventListener('click', () => { page++; draw(); });
+    draw();
+  }
+
+  S.registerView('batch', renderBatch);
+})();

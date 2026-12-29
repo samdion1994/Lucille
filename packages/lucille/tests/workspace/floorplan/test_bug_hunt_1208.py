@@ -10,7 +10,6 @@ from typing import Any
 import pytest
 
 from lucille.scan.api import scan_repository
-from lucille.workspace.floorplan import page
 from lucille.workspace.floorplan.cli import main
 from lucille.workspace.floorplan.describe import header_comments
 from lucille.workspace.floorplan.impact import impact_of
@@ -181,9 +180,9 @@ def test_build_keeps_storing_results_in_the_checkouts_database(
 
 
 def test_the_shell_has_no_coming_soon_entry_and_screens_skip_mq() -> None:
-    source = (Path(page.__file__).parent / "ui" / "95-stitch-shell.js").read_text(
-        "utf-8"
-    )
+    from tests.workspace.floorplan._ui_helpers import load_ui_bundle
+
+    source = load_ui_bundle("95-shell", include_shared=False)
     # 13: no "Mock Tests: Coming soon" in the sidebar
     assert 'data-view="mock" title="Mock Tests (Coming soon)"' not in source
     # 13: an MQ message program has no screen
@@ -391,7 +390,9 @@ def _node(script: str) -> Any:
 
 
 def _impact_js() -> str:
-    return (Path(page.__file__).parent / "ui" / "96-crud-impact.js").read_text("utf-8")
+    from tests.workspace.floorplan._ui_helpers import load_ui_bundle
+
+    return load_ui_bundle("96-crud-impact")
 
 
 def _runner_graph() -> dict[str, Any]:
@@ -456,20 +457,25 @@ def test_the_impact_view_walks_a_job_as_impact_py_does() -> None:
 
 def test_the_impact_view_takes_a_bare_transaction_id(built: dict[str, Any]) -> None:
     # Typing CAUP said "No single item is named CAUP".
-    source = _impact_js()
-    start = source.index("  function pickOption(options, typed)")
-    end = source.index("\n  }\n", source.index("  function routeOption(")) + 4
     options = [
         {"label": "PGMA (program)", "name": "PGMA", "target": "f:cbl/PGMA.cbl"},
         {"label": "PGMB (program)", "name": "PGMB", "target": "f:cbl/PGMB.cbl"},
     ]
+    stub = (
+        "globalThis.location = { hash: '' };\n"
+        "globalThis.document = { createElement: () => ({}), head: { appendChild() {} } };\n"
+        "const fp = { graph: "
+        + json.dumps(built)
+        + ", h: (s) => String(s), hk: (s) => String(s), exists: () => true };\n"
+        "globalThis.window = { Floorplan: new Proxy(fp, "
+        "{ get: (t, k) => (k in t ? t[k] : () => {}) }) };\n"
+    )
     script = (
-        f"const G = {json.dumps(built)};\n"
-        "const files = new Map(G.files.map((f) => [f.p, f]));\n"
-        + source[start:end]
+        stub
+        + _impact_js()
         + f"\nconst o = {json.dumps(options)};"
         + "\nprocess.stdout.write(JSON.stringify(["
-        + "'trna', 'TRAN TRNB', 'NOPE'].map((t) => (pickOption(o, t) || {}).target"
+        + "'trna', 'TRAN TRNB', 'NOPE'].map((t) => (window.ZL_CRUD.pickOption(o, t) || {}).target"
         + " || null)));"
     )
     assert _node(script) == ["f:cbl/PGMA.cbl", "f:cbl/PGMB.cbl", None]

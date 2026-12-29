@@ -171,8 +171,9 @@ def test_a_dismissed_issue_comes_back_past_the_listed_locations() -> None:
 def test_the_shell_counts_findings_and_says_health_was_left_out() -> None:
     # 5 and 2: Metrics counted files (capped at 40) and said "Clean" when
     # the export left Health out; 8: search put an exact name below.
-    ui = Path(serve.__file__).parent / "ui" / "95-stitch-shell.js"
-    text = ui.read_text("utf-8")
+    from tests.workspace.floorplan._ui_helpers import load_ui_bundle
+
+    text = load_ui_bundle("95-shell", include_shared=False)
     assert "findingsOf" in text and "SC.healthDismissed" in text
     assert "left out of this copy of the map" in text
     assert "cmdRank" in text

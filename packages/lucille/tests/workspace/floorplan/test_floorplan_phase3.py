@@ -287,34 +287,43 @@ def test_viewer_wording_is_swapped() -> None:
 
 
 def test_stitch_shell_round3_fixes() -> None:
-    shell = (page.LUCILLE_UI / "95-stitch-shell.js").read_text("utf-8")
+    from tests.workspace.floorplan._ui_helpers import load_ui_text
+
+    theme_css = load_ui_text("95-shell/styles/10-theme-map.css")
+    ctx = load_ui_text("95-shell/00-context.js")
+    chrome = load_ui_text("95-shell/20-chrome.js")
+    home = load_ui_text("95-shell/30-view-home.js")
+    programs = load_ui_text("95-shell/32-view-programs.js")
+    router = load_ui_text("95-shell/90-router.js")
 
     # P0-1: mobile #flowbar flex override must not defeat [hidden]
     assert (
         "body.zl-has-sidebar #flowbar[hidden] {\n  display: none !important;\n}"
-        in shell
+        in theme_css
     )
-    assert "body.zl-has-sidebar #flowbar:not([hidden]) {" in shell
-    assert "@media (max-width: 640px) {\n  body.zl-has-sidebar #flowbar {" not in shell
+    assert "body.zl-has-sidebar #flowbar:not([hidden]) {" in theme_css
+    assert (
+        "@media (max-width: 640px) {\n  body.zl-has-sidebar #flowbar {" not in theme_css
+    )
 
     # P0-2: playInMap refits out of hidden-stage scale; openInMap only skips fit
     # when revealing a leaf or changing containers
-    assert "function playInMap(flowId) {" in shell
-    play_block = shell.split("function playInMap(flowId) {", 1)[1].split(
+    assert "function playInMap(flowId) {" in ctx
+    play_block = ctx.split("function playInMap(flowId) {", 1)[1].split(
         "function showScreenBehind", 1
     )[0]
     assert "skipFit" not in play_block
-    assert "setView('map', hasFlow ? { skipPush: true } : {});" in play_block
+    assert "shell.setView?.('map', hasFlow ? { skipPush: true } : {});" in play_block
 
-    open_block = shell.split("function openInMap(id) {", 1)[1].split(
-        "function editorHref", 1
+    open_block = ctx.split("function openInMap(id) {", 1)[1].split(
+        "function playInMap", 1
     )[0]
     assert "SC.state && SC.state.container !== id" in open_block
     assert "skipFit: willReveal || changingContainer" in open_block
 
     # P1-1: command palette keydown cannot bubble to viewer.html window handler
     assert (
-        "cmdPal.addEventListener('keydown', (e) => { e.stopPropagation(); });" in shell
+        "cmdPal.addEventListener('keydown', (e) => { e.stopPropagation(); });" in chrome
     )
 
     # P1-2: capture-phase guard lets Escape reach #modal's close handler on Stitch views
@@ -322,14 +331,14 @@ def test_stitch_shell_round3_fixes() -> None:
         "if (document.getElementById('modal')?.classList.contains('open')) return;"
     )
     shell_guard = "if (!document.body.classList.contains('zl-shell-active')) return;"
-    assert modal_guard in shell
-    assert shell.index(modal_guard) < shell.index(shell_guard)
+    assert modal_guard in router
+    assert router.index(modal_guard) < router.index(shell_guard)
 
     # Round 3: formatRule tuple unpacking + cancelHomeAsk SSE abort on view switch
-    assert "const formatRule = (r) => {" in shell
-    assert "const origin = r[3];" in shell
-    assert "const para = r[4] ? String(r[4]) : '';" in shell
-    assert "const member = r[5] ? String(r[5]) : '';" in shell
-    assert "function cancelHomeAsk() {" in shell
-    assert "fetch('/api/cancel'" in shell
-    assert "if (prevView === 'home' && view !== 'home') cancelHomeAsk();" in shell
+    assert "const formatRule = (r) => {" in programs
+    assert "const origin = r[3];" in programs
+    assert "const para = r[4] ? String(r[4]) : '';" in programs
+    assert "const member = r[5] ? String(r[5]) : '';" in programs
+    assert "function cancelHomeAsk() {" in home
+    assert "fetch('/api/cancel'" in home
+    assert "if (prevView === 'home' && view !== 'home') S.cancelHomeAsk?.();" in router
