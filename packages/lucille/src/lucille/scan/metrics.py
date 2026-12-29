@@ -58,7 +58,7 @@ from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from lucille.core.db import (
     DB_ERRORS,
@@ -223,6 +223,8 @@ TABLES = (
 
 #: The connection types that make their source depend on their target.
 DEPENDS = (CALLS, INCLUDES, EXECUTES)
+#: The connection types naming a dataset a job step uses.
+_DATASET_TYPES = (DEPENDS_ON_DATASET, CREATES_DATASET, NAMES_DATASET)
 _PROGRAM_KINDS = frozenset({"program", "exec"})
 _STEP_SOURCES = frozenset({"job"})
 _SQL_KINDS = frozenset({"table", "view", "procedure"})
@@ -291,6 +293,55 @@ def _post_order(children: dict[int, set[int]], nodes: list[int]) -> list[int]:
     return order
 
 
+class _Connection(NamedTuple):
+    """One ``connections`` row, with its ``detail_json`` parsed once.
+
+    Every metrics row builder reads from one snapshot of these instead of
+    re-querying and re-parsing the same rows; the snapshot is in
+    ``(source_file_id, line IS NULL, line, id)`` order, the order the
+    step and touch builders number steps by."""
+
+    id: int
+    source_file_id: int
+    source_name: str | None
+    source_kind: str | None
+    type: str
+    target_name: str | None
+    target_kind: str | None
+    target_file_id: int | None
+    resolution: str | None
+    derived: int | None
+    line: int | None
+    detail_json: str
+    detail: dict[str, Any]
+
+
+def _load_connections(con: DbConnection) -> list[_Connection]:
+    return [
+        _Connection(
+            row[0],
+            row[1],
+            row[2],
+            row[3],
+            row[4],
+            row[5],
+            row[6],
+            row[7],
+            row[8],
+            row[9],
+            row[10],
+            row[11],
+            json.loads(row[11]),
+        )
+        for row in con.execute(
+            "SELECT id, source_file_id, source_name, source_kind, type,"
+            " target_name, target_kind, target_file_id, resolution, derived,"
+            " line, detail_json FROM connections"
+            " ORDER BY source_file_id, line IS NULL, line, id"
+        )
+    ]
+
+
 def _hands_control(detail_json: str) -> bool:
     """Whether a ``calls`` row is an ``EXEC CICS XCTL``: control passes to
     the other program, which runs none of the caller's code, so a change
@@ -304,31 +355,34 @@ def _hands_control(detail_json: str) -> bool:
         return False
 
 
-def load_graph(con: DbConnection) -> Graph:
-    """The files and the dependency rows of the database in *con*."""
+def load_graph(
+    con: DbConnection, connections: list[_Connection] | None = None
+) -> Graph:
+    """The files and the dependency rows of the database in *con*; from the
+    shared *connections* snapshot when one is loaded."""
     files = {
         row[0]: (row[1], row[2], row[3], row[4])
         for row in con.execute("SELECT id, path, language, kind, name FROM files")
     }
     graph = Graph(files)
-    marks = ", ".join("?" for _ in DEPENDS)
-    for source, target, name, resolution, detail in con.execute(
-        "SELECT source_file_id, target_file_id, target_name, resolution,"
-        f" detail_json FROM connections WHERE type IN ({marks})",
-        DEPENDS,
-    ):
-        if target is not None and target != source:
-            if not _hands_control(detail):
-                graph.dependents[target].add(source)
-            graph.targets[source].add(target)
-        elif target is None and resolution != SYSTEM:
-            graph.targets[source].add(name)
-    for source, name in con.execute(
-        "SELECT source_file_id, target_name FROM connections WHERE type = ?"
-        " OR (type = ? AND target_kind = 'cics_file')",
-        (COBOL_DATASET_WRITES, WRITES_FILE),
-    ):
-        graph.writes[source].add(name)
+    if connections is None:
+        connections = _load_connections(con)
+    for row in connections:
+        if row.type in DEPENDS:
+            if (
+                row.target_file_id is not None
+                and row.target_file_id != row.source_file_id
+            ):
+                if not _hands_control(row.detail_json):
+                    graph.dependents[row.target_file_id].add(row.source_file_id)
+                graph.targets[row.source_file_id].add(row.target_file_id)
+            elif row.target_file_id is None and row.resolution != SYSTEM:
+                graph.targets[row.source_file_id].add(row.target_name)
+        elif row.type == COBOL_DATASET_WRITES or (
+            row.type == WRITES_FILE and row.target_kind == "cics_file"
+        ):
+            if row.target_name is not None:
+                graph.writes[row.source_file_id].add(row.target_name)
     _reach(graph)
     return graph
 
@@ -545,7 +599,7 @@ def _bits(value: int, graph: Graph) -> list[tuple[int, int]]:
 
 
 def _step_programs(
-    con: DbConnection,
+    connections: list[_Connection],
 ) -> tuple[dict[tuple[int, str, str], str], dict[tuple[int, str], dict[str, int]]]:
     """(job file, job, step) -> the program that step runs, and each job's steps
     numbered from 1 in the order the job runs them (steps naming no dataset
@@ -556,29 +610,24 @@ def _step_programs(
     found: dict[tuple[int, str, str], str] = {}
     ranks: dict[tuple[int, str, str], int] = {}
     order: dict[tuple[int, str], dict[str, int]] = defaultdict(dict)
-    for file_id, job, kind, target, resolution, detail in con.execute(
-        "SELECT source_file_id, source_name, type, target_name, resolution, detail_json"
-        " FROM connections"
-        " WHERE source_kind = 'job' AND ("
-        "   type = ?"
-        "   OR (type IN (?, ?, ?) AND target_kind = 'dataset')"
-        " )"
-        # NULL lines last on both backends (SQLite sorts them first)
-        " ORDER BY source_file_id, line IS NULL, line, id",
-        (EXECUTES, DEPENDS_ON_DATASET, CREATES_DATASET, NAMES_DATASET),
-    ):
-        facts = json.loads(detail)
+    for row in connections:
+        if row.source_kind != "job" or (
+            row.type != EXECUTES
+            and not (row.type in _DATASET_TYPES and row.target_kind == "dataset")
+        ):
+            continue
+        facts = row.detail
         step = str(facts.get("step", ""))
-        job_key = (file_id, str(job))
-        if kind == EXECUTES:
-            key = (file_id, str(job), step)
-            rank = 0 if resolution != SYSTEM else (1 if "via" in facts else 2)
+        job_key = (row.source_file_id, str(row.source_name))
+        if row.type == EXECUTES:
+            key = (row.source_file_id, str(row.source_name), step)
+            rank = 0 if row.resolution != SYSTEM else (1 if "via" in facts else 2)
             if key not in ranks or rank < ranks[key]:
-                found[key] = target
+                found[key] = row.target_name  # type: ignore[assignment]
                 ranks[key] = rank
             if step:  # an INTRDR submit row names no step: it takes no number
                 order[job_key].setdefault(step, len(order[job_key]) + 1)
-        elif step and _is_dataset(target):
+        elif step and _is_dataset(row.target_name or ""):
             order[job_key].setdefault(step, len(order[job_key]) + 1)
     return found, order
 
@@ -642,24 +691,24 @@ def _defines_gdg(command: str) -> bool:
 
 
 def _program_opens(
-    con: DbConnection,
+    connections: list[_Connection],
 ) -> dict[tuple[str, str, str, str], set[str]]:
     """``(job path, job, step, DD)`` -> how the COBOL program the step runs
     opens the file behind the DD (``read``, ``write``)."""
     found: dict[tuple[str, str, str, str], set[str]] = defaultdict(set)
-    for kind, detail in con.execute(
-        "SELECT type, detail_json FROM connections WHERE type IN (?, ?)"
-        " AND derived = 1",
-        (COBOL_DATASET_READS, COBOL_DATASET_WRITES),
-    ):
-        facts = json.loads(detail)
+    for row in connections:
+        if row.type not in (COBOL_DATASET_READS, COBOL_DATASET_WRITES):
+            continue
+        if row.derived != 1:
+            continue
+        facts = row.detail
         key = (
             str(facts.get("jcl_file", "")),
             str(facts.get("job", "")),
             str(facts.get("step", "")),
             str(facts.get("dd_name", "")).upper(),
         )
-        found[key].add("read" if kind == COBOL_DATASET_READS else "write")
+        found[key].add("read" if row.type == COBOL_DATASET_READS else "write")
     return found
 
 
@@ -667,23 +716,29 @@ def _is_dataset(name: str) -> bool:
     return bool(name) and not name.startswith("&&") and name != "NULLFILE"
 
 
-def _touch_rows(con: DbConnection) -> list[tuple[Any, ...]]:
+def _touch_rows(
+    connections: list[_Connection], paths: Mapping[int, str]
+) -> list[tuple[Any, ...]]:
     """Each job step's use of a dataset, in the order the job runs them:
     ``seq`` numbers a job's steps from 1 by their first line."""
-    programs, order = _step_programs(con)
-    opens = _program_opens(con)
+    programs, order = _step_programs(connections)
+    opens = _program_opens(connections)
     rows = []
-    for file_id, job, kind, dataset, line, detail, path in con.execute(
-        "SELECT c.source_file_id, c.source_name, c.type, c.target_name, c.line,"
-        " c.detail_json, f.path FROM connections c"
-        " JOIN files f ON f.id = c.source_file_id"
-        " WHERE c.type IN (?, ?, ?) AND c.target_kind = 'dataset'"
-        " AND c.source_kind = 'job' ORDER BY c.source_file_id, c.line, c.id",
-        (DEPENDS_ON_DATASET, CREATES_DATASET, NAMES_DATASET),
-    ):
-        if not _is_dataset(dataset):
+    for row in connections:
+        if (
+            row.type not in _DATASET_TYPES
+            or row.target_kind != "dataset"
+            or row.source_kind != "job"
+            or not _is_dataset(row.target_name or "")
+        ):
             continue
-        facts = json.loads(detail)
+        file_id, job, kind, dataset = (
+            row.source_file_id,
+            row.source_name,
+            row.type,
+            row.target_name or "",
+        )
+        facts = row.detail
         generation = str(facts.get("generation") or "")
         if not generation:
             ref = jcl_api.gdg_reference(dataset)
@@ -698,6 +753,7 @@ def _touch_rows(con: DbConnection) -> list[tuple[Any, ...]]:
         ddname = str(facts.get("ddname", ""))
         program = programs.get((file_id, job_name, step), "")
         dd_key = ddname.upper()
+        path = paths[file_id]
         step_opens = opens.get((path, job_name, step, dd_key)) or opens.get(
             (path, "", step, dd_key), set()
         )
@@ -705,24 +761,44 @@ def _touch_rows(con: DbConnection) -> list[tuple[Any, ...]]:
         if mode == "scratch":
             continue
         rows.append(
-            (dataset, file_id, job, step, seq, ddname, mode, program, line, generation)
+            (
+                dataset,
+                file_id,
+                job,
+                step,
+                seq,
+                ddname,
+                mode,
+                program,
+                row.line,
+                generation,
+            )
         )
     return rows
 
 
-def _gdg_datasets(con: DbConnection) -> tuple[set[str], dict[str, int | None]]:
+def _gdg_datasets(
+    connections: list[_Connection], paths: Mapping[int, str]
+) -> tuple[set[str], dict[str, int | None]]:
     """Every GDG base name seen in the scan (defined by IDCAMS/IEHPROGM or
     referenced with a relative/absolute generation) and its ``LIMIT``/``ENTRIES``.
     When two definitions of the same GDG disagree, the first by ``(path, line)``
     wins."""
     gdg_names: set[str] = set()
     gdg_limits: dict[str, int | None] = {}
-    for kind, target_name, detail_json in con.execute(
-        "SELECT c.type, c.target_name, c.detail_json FROM connections c"
-        " JOIN files f ON f.id = c.source_file_id"
-        " WHERE c.target_kind = 'dataset' ORDER BY f.path, c.line, c.id"
-    ):
-        facts = json.loads(detail_json)
+    # NULL lines first, as the ``ORDER BY f.path, c.line, c.id`` it replaces
+    # sorted them on SQLite.
+    ordered = sorted(
+        (row for row in connections if row.target_kind == "dataset"),
+        key=lambda row: (
+            paths[row.source_file_id],
+            row.line is not None,
+            row.line or 0,
+            row.id,
+        ),
+    )
+    for row in ordered:
+        kind, target_name, facts = row.type, row.target_name or "", row.detail
         gdg = facts.get("gdg") if kind == NAMES_DATASET else None
         if isinstance(gdg, dict):
             base = jcl_api.dataset_key(target_name)
@@ -744,24 +820,26 @@ def _gdg_datasets(con: DbConnection) -> tuple[set[str], dict[str, int | None]]:
 
 
 def _dataset_rows(
-    con: DbConnection, touches: list[tuple[Any, ...]]
+    connections: list[_Connection],
+    touches: list[tuple[Any, ...]],
+    paths: Mapping[int, str],
 ) -> list[tuple[Any, ...]]:
     readers: dict[str, set[int]] = defaultdict(set)
     writers: dict[str, set[int]] = defaultdict(set)
-    for kind, dataset, file_id in con.execute(
-        "SELECT type, target_name, source_file_id FROM connections"
-        " WHERE type IN (?, ?)",
-        (COBOL_DATASET_READS, COBOL_DATASET_WRITES),
-    ):
-        name = jcl_api.dataset_key(dataset)
-        (readers if kind == COBOL_DATASET_READS else writers)[name].add(file_id)
+    for row in connections:
+        if row.type not in (COBOL_DATASET_READS, COBOL_DATASET_WRITES):
+            continue
+        name = jcl_api.dataset_key(row.target_name or "")
+        (readers if row.type == COBOL_DATASET_READS else writers)[name].add(
+            row.source_file_id
+        )
     jobs: dict[str, set[int]] = defaultdict(set)
     steps: dict[tuple[str, str], set[tuple[int, str, str]]] = defaultdict(set)
     for dataset, file_id, job, step, _, _, mode, _, _, _ in touches:
         jobs[dataset].add(file_id)
         for how in ("read", "write") if mode == "update" else (mode,):
             steps[(dataset, how)].add((file_id, str(job), step))
-    gdg_names, gdg_limits = _gdg_datasets(con)
+    gdg_names, gdg_limits = _gdg_datasets(connections, paths)
     names = sorted({*readers, *writers, *jobs})
     return [
         (
@@ -779,41 +857,51 @@ def _dataset_rows(
     ]
 
 
-def _need(kind: str, target_kind: str, detail: dict[str, Any]) -> str | None:
+def _need(kind: str, target_kind: str | None, detail: dict[str, Any]) -> str | None:
     """Which kind of stand-in a program's row asks of its test."""
     if kind == CALLS:
         return "cics" if detail.get("cics_command") else "call"
     if kind in (READS_FILE, WRITES_FILE):
-        return {"file": "file", "cics_file": "cics_file"}.get(target_kind)
+        return {"file": "file", "cics_file": "cics_file"}.get(target_kind or "")
     if kind == USES_IMS_SEGMENT:
         return "ims"
     return "sql" if target_kind in _SQL_KINDS else None
 
 
-def _mock_rows(con: DbConnection, graph: Graph) -> list[tuple[Any, ...]]:
+def _load_traits(con: DbConnection) -> dict[int, dict[str, Any]]:
+    return {
+        file_id: json.loads(traits_json)
+        for file_id, traits_json in con.execute(
+            "SELECT id, traits_json FROM files WHERE traits_json != '{}'"
+        )
+    }
+
+
+def _mock_rows(
+    connections: list[_Connection],
+    graph: Graph,
+    traits: dict[int, dict[str, Any]],
+) -> list[tuple[Any, ...]]:
     """What each program's test stands in for: one row per kind and name,
     ``uses`` the statements (or rows) naming it. The CICS commands that
     name no program or file (SEND, RECEIVE, RETURN...) come from the
     program's traits."""
     needs: dict[tuple[int, str, str], int] = defaultdict(int)
-    for file_id, kind, name, target_kind, detail_json, target_id in con.execute(
-        "SELECT source_file_id, type, target_name, target_kind, detail_json,"
-        " target_file_id FROM connections WHERE source_kind = 'program'"
-        " AND derived = 0"
-    ):
-        if kind == CALLS and target_id == file_id:
+    for row in connections:
+        if row.source_kind != "program" or row.derived != 0:
+            continue
+        if row.type == CALLS and row.target_file_id == row.source_file_id:
             # a program nested in the same file is compiled with it: no
             # boundary to stand in for
             continue
-        detail = json.loads(detail_json)
-        need = _need(kind, target_kind, detail)
+        need = _need(row.type, row.target_kind, row.detail)
         if need is not None:
-            lines = detail.get("lines")
-            needs[(file_id, need, name)] += len(lines) if lines else 1
-    for file_id, traits_json in con.execute(
-        "SELECT id, traits_json FROM files WHERE traits_json != '{}'"
-    ):
-        commands = (json.loads(traits_json).get("cics") or {}).get("commands", [])
+            lines = row.detail.get("lines")
+            needs[(row.source_file_id, need, row.target_name or "")] += (
+                len(lines) if lines else 1
+            )
+    for file_id, traits_data in traits.items():
+        commands = (traits_data.get("cics") or {}).get("commands", [])
         for command in commands:
             needs.setdefault((file_id, "cics_command", str(command)), 1)
     return [
@@ -841,24 +929,26 @@ def _store(
     repo_root: Path | None,
     reached: bool = True,
 ) -> dict[str, int]:
-    graph = load_graph(con)
+    connections = _load_connections(con)
+    graph = load_graph(con, connections)
     ids = {path: file_id for file_id, (path, _, _, _) in graph.files.items()}
+    paths = {file_id: values[0] for file_id, values in graph.files.items()}
     measures = {ids[f.path]: f.measures for f in files if f.path in ids}
-    touches = _touch_rows(con)
+    touches = _touch_rows(connections, paths)
     tables: dict[str, list[tuple[Any, ...]]] = {
         "file_metrics": _file_rows(con, graph, measures, touches),
         "program_code": _code_rows(measures),
         "field_metrics": _field_rows(graph, measures),
         "dataset_touches": touches,
-        "dataset_metrics": _dataset_rows(con, touches),
-        "mock_needs": _mock_rows(con, graph),
+        "dataset_metrics": _dataset_rows(connections, touches, paths),
+        "mock_needs": _mock_rows(connections, graph, _load_traits(con)),
         "test_status": mock_results.rows(repo_root, graph.files, files),
     }
     for table, rows in tables.items():
         _insert(con, table, rows)
     tables["risk"] = summaries.risk_rows(con)
     _insert(con, "risk", tables["risk"])
-    tables["summaries"] = summaries.summary_rows(con)
+    tables["summaries"] = summaries.summary_rows(con, connections)
     _insert(con, "summaries", tables["summaries"])
     languages = {file_id: f[1] for file_id, f in graph.files.items()}
     tables["lint_findings"] = findings.lint_rows(files, ids, languages)

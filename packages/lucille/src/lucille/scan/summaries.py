@@ -26,6 +26,7 @@ import json
 import math
 import sqlite3
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from typing import Any
 
 from lucille.core.db import DB_ERRORS, DbConnection, DbRow, has_table
@@ -218,25 +219,46 @@ class _Uses:
             self.next_transactions.add(target)
 
 
-def _uses(con: DbConnection) -> dict[int, _Uses]:
+def _uses(
+    con: DbConnection, connections: Iterable[tuple[Any, ...]]
+) -> dict[int, _Uses]:
+    """*connections* are ``metrics._Connection`` rows (fields in order:
+    id, source_file_id, source_name, source_kind, type, target_name,
+    target_kind, target_file_id, resolution, derived, line, detail_json,
+    parsed detail)."""
     found: dict[int, _Uses] = defaultdict(_Uses)
-    for file_id, target_id, detail, *row in con.execute(
-        "SELECT source_file_id, target_file_id, detail_json, source_name, type,"
-        " target_name, target_kind, resolution, derived FROM connections"
-        " ORDER BY source_file_id, line, id"
-    ):
-        if row[1] == CALLS and target_id == file_id:
+    for conn in connections:
+        (
+            _id,
+            file_id,
+            source_name,
+            _source_kind,
+            kind,
+            target,
+            target_kind,
+            target_id,
+            resolution,
+            derived,
+            _line,
+            _detail_json,
+            detail,
+        ) = conn
+        if kind == CALLS and target_id == file_id:
             continue  # a program nested in the same file: compiled with it
-        if row[1] == CALLS and '"XCTL"' in detail:
-            if json.loads(detail).get("cics_command") == "XCTL" and row[4] != SYSTEM:
-                found[file_id].transfers.add(row[2])
-                continue
-        if row[1] == USES_VIEW and '"writes_table"' in detail:
-            if json.loads(detail).get("table_type") == WRITES_TABLE:
-                found[file_id].writes.add(row[2])
-                continue
-        step = str(json.loads(detail).get("step", "")) if row[1] == EXECUTES else ""
-        found[file_id].add((*row, step))
+        if (
+            kind == CALLS
+            and detail.get("cics_command") == "XCTL"
+            and resolution != SYSTEM
+        ):
+            found[file_id].transfers.add(target)
+            continue
+        if kind == USES_VIEW and detail.get("table_type") == WRITES_TABLE:
+            found[file_id].writes.add(target)
+            continue
+        step = str(detail.get("step", "")) if kind == EXECUTES else ""
+        found[file_id].add(
+            (source_name, kind, target, target_kind, resolution, derived, step)
+        )
     for file_id, step, dataset, mode, dd in con.execute(
         "SELECT file_id, step, dataset, mode, ddname FROM dataset_touches ORDER BY id"
     ):
@@ -348,22 +370,19 @@ def _rules_tokens(con: DbConnection) -> dict[int, int]:
     return found
 
 
-def _executed_files(con: DbConnection) -> dict[str, dict[int, set[str]]]:
+def _executed_files(
+    connections: Iterable[tuple[Any, ...]],
+) -> dict[str, dict[int, set[str]]]:
     """Program name -> the files a job's ``executes`` rows resolve it to,
-    each with the jobs whose EXEC resolved to that file."""
+    each with the jobs whose EXEC resolved to that file. *connections*
+    are ``metrics._Connection`` rows in field order (see ``_uses``)."""
     found: dict[str, dict[int, set[str]]] = defaultdict(lambda: defaultdict(set))
-    try:
-        rows = con.execute(
-            "SELECT target_name, target_file_id, source_name, source_kind"
-            " FROM connections"
-            " WHERE type = 'executes' AND target_file_id IS NOT NULL"
-        ).fetchall()
-    except DB_ERRORS:
-        return found
-    for name, file_id, source, kind in rows:
-        jobs = found[str(name)][int(file_id)]
-        if kind == "job":
-            jobs.add(str(source).upper())
+    for conn in connections:
+        if conn[4] != EXECUTES or conn[7] is None:
+            continue
+        jobs = found[str(conn[5])][int(conn[7])]
+        if conn[3] == "job":
+            jobs.add(str(conn[2]).upper())
     return found
 
 
@@ -384,10 +403,13 @@ def _own_starters(
     return [s for s in found if not s.startswith("job ") or s[4:].upper() in jobs]
 
 
-def summary_rows(con: DbConnection) -> list[tuple[Any, ...]]:
-    """The ``summaries`` rows: one per program, exec and job."""
-    uses, starters, rules = _uses(con), _starters(con), _rules_tokens(con)
-    executed = _executed_files(con)
+def summary_rows(
+    con: DbConnection, connections: Iterable[tuple[Any, ...]]
+) -> list[tuple[Any, ...]]:
+    """The ``summaries`` rows: one per program, exec and job. *connections*
+    is the shared ``metrics._Connection`` snapshot (see ``_uses``)."""
+    uses, starters, rules = _uses(con, connections), _starters(con), _rules_tokens(con)
+    executed = _executed_files(connections)
     con.row_factory = sqlite3.Row
     try:
         found = con.execute(
