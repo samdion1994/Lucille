@@ -472,6 +472,39 @@ def test_field_flow_evidence_boosts_confidence(tmp_path: Path) -> None:
         assert loaded[0].detail.get("field_evidence") is True
 
 
+def test_write_relations_defers_indexes_and_rebuilds_on_rewrite(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "deferred.db"
+    with closing(sqlite3.connect(db)) as con:
+        con.executescript(store.SCHEMA)
+        con.execute(
+            "INSERT INTO files (id, path, language, kind, name, sha256, mtime, parse_status)"
+            " VALUES (1, 'P1.cbl', 'cobol', 'program', 'P1', 'a', 0, 'ok')"
+        )
+        con.execute(
+            "INSERT INTO connections (source_file_id, source_name, source_kind, type,"
+            " target_name, target_kind, resolution, confidence, detail_json, derived)"
+            " VALUES (1, 'P1', 'program', 'reads_table', 'T_IN', 'table', 'external', 0.85, '{}', 0),"
+            " (1, 'P1', 'program', 'writes_table', 'T_OUT', 'table', 'external', 0.85, '{\"write_verb\":\"INSERT\"}', 0)"
+        )
+        expected = {
+            statement.split(" ON ")[0].rsplit(None, 1)[-1]
+            for statement in relations.DEFERRED_INDEXES
+        }
+        assert expected
+        for _ in range(2):
+            count, err = relations.write_relations(con)
+            assert (count, err) == (1, None)
+            assert {
+                row[0]
+                for row in con.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'index'"
+                    " AND name LIKE 'ix_data_relations_%'"
+                )
+            } == expected
+
+
 def test_load_relations_and_list_stores_on_empty_db(tmp_path: Path) -> None:
     with closing(sqlite3.connect(tmp_path / "empty.db")) as con:
         assert load_relations(con) == []

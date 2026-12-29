@@ -69,6 +69,30 @@ CREATE VIEW entry_point_members AS
 """
 
 
+def _statements(script: str) -> list[str]:
+    return [part.strip() for part in script.split(";") if part.strip()]
+
+
+#: The ``flow_nodes``/``entry_points`` indexes, built only once the rows
+#: are in: an index built over the rows in one go is several times faster
+#: than one kept up row by row during the bulk insert.
+DEFERRED_INDEXES = tuple(
+    part for part in _statements(SCHEMA) if part.upper().startswith("CREATE INDEX")
+)
+
+#: :data:`SCHEMA` without :data:`DEFERRED_INDEXES`.
+SCHEMA_FIRST = ";\n".join(
+    part for part in _statements(SCHEMA) if part not in DEFERRED_INDEXES
+)
+
+
+def create_deferred_indexes(con: DbConnection) -> None:
+    """Build :data:`DEFERRED_INDEXES` (a database written with
+    :data:`SCHEMA_FIRST`, once its rows are in)."""
+    for statement in DEFERRED_INDEXES:
+        con.execute(statement)
+
+
 def _tree_rows(
     entry_id: int, tree: CallTree, first_id: int
 ) -> list[tuple[object, ...]]:
@@ -124,20 +148,22 @@ def write_flows(con: DbConnection) -> tuple[Counter[str], str | None]:
     if is_postgres(con):
         con.execute("SAVEPOINT flows")
         try:
-            exec_script(con, SCHEMA)
+            exec_script(con, SCHEMA_FIRST)
             counts = _store(con)
+            create_deferred_indexes(con)
         except Exception as exc:  # the files and connections are kept
             _undo(con)
             return Counter(), f"{type(exc).__name__}: {exc}"[:500]
         con.execute("RELEASE SAVEPOINT flows")
         return counts, None
     try:
-        exec_script(con, SCHEMA)
+        exec_script(con, SCHEMA_FIRST)
     except DB_ERRORS as exc:  # the files and connections are committed
         return Counter(), f"{type(exc).__name__}: {exc}"[:500]
     con.execute("SAVEPOINT flows")
     try:
         counts = _store(con)
+        create_deferred_indexes(con)
     except Exception as exc:  # the files and connections are kept
         _undo(con)
         return Counter(), f"{type(exc).__name__}: {exc}"[:500]

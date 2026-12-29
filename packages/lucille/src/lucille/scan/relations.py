@@ -124,6 +124,37 @@ CREATE INDEX IF NOT EXISTS ix_data_relations_program
 CREATE INDEX IF NOT EXISTS ix_data_relations_job ON data_relations(job_file_id);
 """
 
+
+def _statements(script: str) -> list[str]:
+    return [part.strip() for part in script.split(";") if part.strip()]
+
+
+#: The ``data_relations`` indexes, built only once the rows are in: an
+#: index built over the rows in one go is several times faster than one
+#: kept up row by row during the bulk insert.
+DEFERRED_INDEXES = tuple(
+    part for part in _statements(SCHEMA) if part.upper().startswith("CREATE INDEX")
+)
+
+#: :data:`SCHEMA` without :data:`DEFERRED_INDEXES`.
+SCHEMA_FIRST = ";\n".join(
+    part for part in _statements(SCHEMA) if part not in DEFERRED_INDEXES
+)
+
+
+def _drop_deferred_indexes(con: DbConnection) -> None:
+    for statement in DEFERRED_INDEXES:
+        name = statement.split(" ON ")[0].rsplit(None, 1)[-1]
+        con.execute(f"DROP INDEX IF EXISTS {name}")
+
+
+def create_deferred_indexes(con: DbConnection) -> None:
+    """Build :data:`DEFERRED_INDEXES` (a database written with
+    :data:`SCHEMA_FIRST`, once its rows are in)."""
+    for statement in DEFERRED_INDEXES:
+        con.execute(statement)
+
+
 _SKIP_DDS = frozenset(
     {
         "STEPLIB",
@@ -1834,7 +1865,7 @@ def _write_relations(con: DbConnection) -> tuple[int, str | None]:
     try:
         # SQLite's executescript commits first: only where the table is missing
         if not _has_table(con):
-            exec_script(con, SCHEMA)
+            exec_script(con, SCHEMA_FIRST)
     except DB_ERRORS as exc:
         if pg:
             con.execute("ROLLBACK TO SAVEPOINT relation_schema")
@@ -1844,6 +1875,7 @@ def _write_relations(con: DbConnection) -> tuple[int, str | None]:
         con.execute("RELEASE SAVEPOINT relation_schema")
     con.execute("SAVEPOINT data_relations")
     try:
+        _drop_deferred_indexes(con)
         con.execute("DELETE FROM data_relations")
         files, conns, field_pairs = _load_snapshot(con)
         rels = derive_relations(files, conns, field_pairs)
@@ -1870,6 +1902,7 @@ def _write_relations(con: DbConnection) -> tuple[int, str | None]:
                 for r in rels
             ],
         )
+        create_deferred_indexes(con)
     except Exception as exc:  # keep files, connections, flows and metrics intact
         if con.in_transaction:
             con.execute("ROLLBACK TO SAVEPOINT data_relations")
