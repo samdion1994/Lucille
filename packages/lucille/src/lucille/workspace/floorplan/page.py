@@ -85,6 +85,15 @@ def style_code(source: str) -> str:
     return re.sub(r"</(style)", r"<\\/\1", source, flags=re.IGNORECASE)
 
 
+_VIEWER_PREFLIGHT = (
+    '  if (!window.FLOORPLAN) { document.body.innerHTML = \'<p style="padding:2rem">'
+    "No data. Run build.mjs.</p>'; return; }\n"
+    "  if (typeof ELK === 'undefined') { document.body.innerHTML = "
+    '\'<p style="padding:2rem">Could not load the ELK layout engine. '
+    "Rebuild the map with build.mjs.</p>'; return; }\n"
+)
+
+
 def _inline_viewer_parts(template: str) -> str:
     """Expand modular viewer CSS/JS placeholders when present in viewer.html."""
     if "/*__VIEWER_STYLES__*/" in template:
@@ -100,8 +109,13 @@ def _inline_viewer_parts(template: str) -> str:
             f"// viewer/js/{p.name}\n{p.read_text('utf-8')}"
             for p in sorted(js_dir.glob("*.js"))
         ]
-        wrapped = "(() => {\n  'use strict';\n" + "\n".join(js_parts) + "\n})();"
-        template = template.replace("/*__VIEWER_SCRIPT__*/", script_code(wrapped))
+        wrapped = (
+            "(() => {\n  'use strict';\n"
+            + _VIEWER_PREFLIGHT
+            + "\n".join(js_parts)
+            + "\n})();"
+        )
+        template = template.replace("/*__VIEWER_SCRIPT__*/", wrapped)
     return template
 
 
@@ -113,7 +127,10 @@ def viewer_template() -> str:
         if template.count(old) != 1:
             raise ValueError(f"the viewer changed: no single {old[:40]!r}...")
         template = template.replace(old, new)
-    return template
+    return _SCRIPT.sub(
+        lambda m: f"<script{m.group(1) or ''}>{script_code(m.group(2))}</script>",
+        template,
+    )
 
 
 def _script_hash(body: str) -> str:

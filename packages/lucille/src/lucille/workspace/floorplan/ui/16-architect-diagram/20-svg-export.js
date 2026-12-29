@@ -1,5 +1,6 @@
 // lucille: Architect diagram SVG markup rendering and SVG/PNG export.
 (() => {
+  'use strict';
   const M = window.ZL_ARCH_DIA;
   if (!M) return;
   const { SC, D, h, fmt, plural, nodes, edges, groups, TONE, MARK, DIA_CSS } = M;

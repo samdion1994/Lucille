@@ -1,6 +1,7 @@
 // lucille: Status & Options view renderer — KPIs, auto-watch switch,
 // per-refresh file change history, focus preservation, and view registration.
 (() => {
+  'use strict';
   const S = window.ZL_STATUS;
   if (!S) return;
   const { G, h, hk, SERVER, FILE_SET, state } = S;

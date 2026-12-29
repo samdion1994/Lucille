@@ -70,6 +70,7 @@ delete window.Floorplan;
 
 // cssEscape: fallback and native CSS.escape
 assert.strictEqual(U.cssEscape('a"b\\\\c'), 'a\\\\"b\\\\\\\\c');
+assert.strictEqual(U.cssEscape('id.1:foo[0]'), 'id\\\\.1\\\\:foo\\\\[0\\\\]');
 assert.strictEqual(U.cssEscape(null), '');
 globalThis.CSS = { escape: (s) => 'ESC:' + s };
 assert.strictEqual(U.cssEscape('foo'), 'ESC:foo');
@@ -259,6 +260,11 @@ picker.cancel();
   nextResp = { ok: false, status: 502, text: async () => '' };
   await assert.rejects(() => U.apiFetch('/api/refresh'), /Request failed \\(502\\)/);
 
+  window.FLOORPLAN_SERVER = {};
+  nextResp = { ok: true, status: 200, text: async () => '{"ok":true}' };
+  await U.apiFetch('/api/refresh/status');
+  assert.strictEqual('X-Floorplan-Token' in calls[calls.length - 1].opts.headers, false);
+
   // debounced filter triggers when not cancelled
   inputEl.value = 'DEBOUNCED';
   inputEvs.input[0]({ inputType: 'insertText' });
@@ -367,6 +373,29 @@ def test_inline_viewer_parts_and_missing_charset_guards() -> None:
     assert "/* viewer/styles/01-tokens.css */" in expanded
     assert "// viewer/js/01-core.js" in expanded
     assert "(() => {\n  'use strict';" in expanded
+    assert "if (!window.FLOORPLAN)" in expanded
+    assert "return; }" in expanded
+    assert "throw new Error('Floorplan:" not in expanded
+
+    # Verify assembled viewer IIFE returns cleanly (no uncaught throw) when data/ELK absent
+    script_body = expanded.split("<script>", 1)[1].rsplit("</script>", 1)[0]
+    run_node(
+        """
+const assert = require('assert');
+globalThis.window = {};
+globalThis.document = { body: { innerHTML: '' } };
+"""
+        + script_body
+        + """
+assert(document.body.innerHTML.includes('No data.'));
+globalThis.window.FLOORPLAN = { meta: {} };
+document.body.innerHTML = '';
+"""
+        + script_body
+        + """
+assert(document.body.innerHTML.includes('ELK layout engine'));
+"""
+    )
 
     with pytest.raises(ValueError, match="no <meta charset>"):
         page.with_policy("<html></html>")

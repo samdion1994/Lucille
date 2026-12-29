@@ -1,6 +1,7 @@
 // lucille: Architect diagram interactive controller — style/theme/legend/focus,
 // passport & overview details panels, zoom, mount lifecycle, and ZL_ARCH_DIAGRAM API.
 (() => {
+  'use strict';
   const M = window.ZL_ARCH_DIA;
   if (!M) return;
   const { SC, A, D, h, fmt, nodes, byId, edges, TONE, TYPES, LINKS } = M;

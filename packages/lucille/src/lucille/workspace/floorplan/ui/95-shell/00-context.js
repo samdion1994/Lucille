@@ -1,7 +1,5 @@
 // lucille: Stitch shell shared context, graph data accessors, UI helpers, and
-// view registry exposed on window.ZL_SHELL.
-// Zero DOM side effects at load time so legacy ui/95-stitch-shell.js continues
-// working until Wave 2 replaces it.
+// view registry exposed on window.ZL_SHELL (zero DOM side effects on load).
 (() => {
   'use strict';
 

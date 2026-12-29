@@ -28,7 +28,10 @@
       ? opts.server
       : (typeof window !== 'undefined' ? window.FLOORPLAN_SERVER : null);
     if (!server) throw new Error('Live server not available');
-    const headers = { 'X-Floorplan-Token': server.token, ...(opts.headers || {}) };
+    const headers = { ...(opts.headers || {}) };
+    if (server.token !== undefined && !Object.keys(headers).some((k) => k.toLowerCase() === 'x-floorplan-token')) {
+      headers['X-Floorplan-Token'] = server.token;
+    }
     const hasContentType = Object.keys(headers).some((k) => k.toLowerCase() === 'content-type');
     if (opts.body !== undefined && !hasContentType) {
       headers['Content-Type'] = 'application/json';
@@ -81,7 +84,7 @@
     if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
       return CSS.escape(s);
     }
-    return s.replace(/["\\]/g, '\\$&');
+    return s.replace(/([!"#$%&'()*+,./:;<=>?@[\\\]^`{|}~])/g, '\\$1');
   }
 
   function onActivateKey(el, fn, opts = {}) {

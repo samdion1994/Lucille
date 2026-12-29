@@ -2,6 +2,7 @@
 // (graph.architect.diagram, from architect_diagram.py). DIA_CSS stays as a JS
 // string so exportSvg() can embed it into standalone exported SVGs.
 (() => {
+  'use strict';
   const SC = window.Floorplan;
   const A = SC && SC.graph.architect;
   const D = A && A.diagram;

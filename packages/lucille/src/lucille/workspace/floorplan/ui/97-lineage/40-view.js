@@ -24,141 +24,14 @@
     renderBrowse,
   } = L;
 
-  const breakAtDots = (text) => {
-    const fn = window.ZL_UTIL?.breakAtDots;
-    if (fn) return fn(text);
-    return h(text).replace(/\./g, '.<wbr>');
-  };
-  const cssEscape = (val) => {
-    const fn = window.ZL_UTIL?.cssEscape;
-    if (fn) return fn(val);
-    return typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-      ? CSS.escape(val)
-      : String(val).replace(/["\\]/g, '\\$&');
-  };
-  const onActivateKey = (el, fn) => {
-    const utilFn = window.ZL_UTIL?.onActivateKey;
-    if (utilFn) {
-      utilFn(el, fn);
-      return;
-    }
-    el.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter' || ev.key === ' ') {
-        ev.preventDefault();
-        fn();
-      }
-    });
-  };
-  const bindDragPan = (scroll) => {
-    const utilFn = window.ZL_UTIL?.bindDragPan;
-    if (utilFn) {
-      utilFn(scroll);
-      return;
-    }
-    if (!scroll || !scroll.addEventListener) return;
-    let start = null;
-    let suppressClick = null;
-    let suppressTimer = null;
-    const clearSuppressor = () => {
-      if (suppressTimer !== null) {
-        clearTimeout(suppressTimer);
-        suppressTimer = null;
-      }
-      if (suppressClick) {
-        scroll.removeEventListener?.('click', suppressClick, { capture: true });
-        suppressClick = null;
-      }
-    };
-    const unbindWindow = () => {
-      if (typeof window.removeEventListener === 'function') {
-        window.removeEventListener('mouseup', end);
-        window.removeEventListener('blur', cancel);
-      }
-    };
-    const end = () => {
-      if (!start) return;
-      const moved = start.moved;
-      start = null;
-      scroll.classList.remove('panning');
-      unbindWindow();
-      if (moved) {
-        // the click that ends a drag opens nothing; expire if no click fires
-        clearSuppressor();
-        suppressClick = (e) => {
-          e.stopPropagation();
-          clearSuppressor();
-        };
-        scroll.addEventListener('click', suppressClick, { capture: true });
-        suppressTimer = setTimeout(clearSuppressor, 0);
-      }
-    };
-    const cancel = () => {
-      if (!start) return;
-      start = null;
-      scroll.classList.remove('panning');
-      unbindWindow();
-    };
-    scroll.addEventListener('mousedown', (ev) => {
-      if (ev.button !== 0) return;
-      start = { x: ev.clientX, y: ev.clientY, left: scroll.scrollLeft, top: scroll.scrollTop, moved: false };
-      if (typeof window.addEventListener === 'function') {
-        window.addEventListener('mouseup', end);
-        window.addEventListener('blur', cancel);
-      }
-    });
-    scroll.addEventListener('mousemove', (ev) => {
-      if (!start) return;
-      const dx = ev.clientX - start.x;
-      const dy = ev.clientY - start.y;
-      if (!start.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
-      start.moved = true;
-      scroll.classList.add('panning');
-      scroll.scrollLeft = start.left - dx;
-      scroll.scrollTop = start.top - dy;
-      ev.preventDefault();
-    });
-    scroll.addEventListener('mouseup', end);
-    scroll.addEventListener('mouseleave', cancel);
-  };
-  const bindDatalistPicker = (input, opts) => {
-    const utilFn = window.ZL_UTIL?.bindDatalistPicker;
-    if (utilFn) return utilFn(input, opts);
-    let timer = null;
-    const cancel = () => {
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-    };
-    input.addEventListener('input', (ev) => {
-      cancel();
-      const val = input.value;
-      if (opts.onInput && opts.onInput(val, ev) === false) return;
-      if (ev?.inputType === 'insertReplacementText' || ev?.inputType === undefined) {
-        const shouldCommit = typeof opts.canInstantCommit === 'function'
-          ? opts.canInstantCommit(val, ev)
-          : Boolean(String(val || '').trim());
-        if (shouldCommit && opts.onCommit?.(val, ev) !== false) return;
-        opts.onFilter?.(val);
-        return;
-      }
-      timer = setTimeout(() => {
-        timer = null;
-        if (input.isConnected === false) return;
-        opts.onFilter?.(input.value);
-      }, opts.delay ?? 150);
-    });
-    input.addEventListener('keydown', (ev) => {
-      if (ev.key !== 'Enter') return;
-      cancel();
-      opts.onCommit?.(input.value, ev);
-    });
-    input.addEventListener('change', (ev) => {
-      cancel();
-      opts.onCommit?.(input.value, ev);
-    });
-    return { cancel };
-  };
+  const U = window.ZL_UTIL || {};
+  const breakAtDots = (text) => (U.breakAtDots ? U.breakAtDots(text) : h(text).replace(/\./g, '.<wbr>'));
+  const cssEscape = (val) => (U.cssEscape ? U.cssEscape(val) : String(val ?? '').replace(/["\\]/g, '\\$&'));
+  const onActivateKey = (el, fn) => U.onActivateKey?.(el, fn);
+  const bindDragPan = (scroll) => U.bindDragPan?.(scroll);
+  const bindDatalistPicker = (input, opts) => (
+    U.bindDatalistPicker ? U.bindDatalistPicker(input, opts) : { cancel: () => {} }
+  );
 
   // ---------- Paging & zoom ----------
   // a page of a table, and the most stores one column of the diagram draws

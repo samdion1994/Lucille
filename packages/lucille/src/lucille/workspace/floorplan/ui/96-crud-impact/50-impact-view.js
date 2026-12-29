@@ -36,49 +36,9 @@
   C.impactState = impactState;
 
   function bindPicker(input, opts = {}) {
-    if (window.ZL_UTIL?.bindDatalistPicker) {
-      return window.ZL_UTIL.bindDatalistPicker(input, opts);
-    }
-    if (!input || typeof input.addEventListener !== 'function') {
-      return { cancel: () => {} };
-    }
-    const delay = typeof opts.delay === 'number' ? opts.delay : 150;
-    let timer = null;
-    const cancel = () => {
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-    };
-    input.addEventListener('input', (ev) => {
-      cancel();
-      const val = input.value;
-      if (opts.onInput && opts.onInput(val, ev) === false) return;
-      if (ev?.inputType === 'insertReplacementText' || ev?.inputType === undefined) {
-        const shouldCommit = typeof opts.canInstantCommit === 'function'
-          ? opts.canInstantCommit(val, ev)
-          : Boolean(String(val || '').trim());
-        if (shouldCommit && opts.onCommit?.(val, ev) !== false) return;
-        opts.onFilter?.(val);
-        return;
-      }
-      timer = setTimeout(() => {
-        timer = null;
-        if (input.isConnected === false) return;
-        opts.onFilter?.(input.value);
-      }, delay);
-    });
-    input.addEventListener('keydown', (ev) => {
-      if (ev.key !== 'Enter') return;
-      if (opts.preventEnterDefault) ev.preventDefault();
-      cancel();
-      opts.onCommit?.(input.value, ev);
-    });
-    input.addEventListener('change', (ev) => {
-      cancel();
-      opts.onCommit?.(input.value, ev);
-    });
-    return { cancel };
+    return window.ZL_UTIL?.bindDatalistPicker
+      ? window.ZL_UTIL.bindDatalistPicker(input, opts)
+      : { cancel: () => {} };
   }
 
   // what the impact view can be asked about: members (by f: id), then stores

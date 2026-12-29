@@ -1,6 +1,7 @@
 // lucille: Status & Options state store — live map refresh, native OS auto-watch,
 // revision-guarded snapshot state, sidebar indicator, and server commands.
 (() => {
+  'use strict';
   const SC = window.Floorplan;
   if (!SC) return;
   const G = SC.graph || {};
@@ -32,25 +33,10 @@
   };
 
   async function apiFetch(path, opts = {}) {
-    if (typeof U.apiFetch === 'function') {
-      return U.apiFetch(path, { ...opts, server: SERVER });
+    if (typeof U.apiFetch !== 'function') {
+      throw new Error('Live server helper not available');
     }
-    if (!SERVER) throw new Error('Live server not available');
-    const headers = { 'X-Floorplan-Token': SERVER.token };
-    if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
-    const res = await fetch(path, {
-      method: opts.method || 'GET',
-      headers,
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-      cache: 'no-store',
-    });
-    const text = await res.text();
-    let payload = {};
-    try { payload = text ? JSON.parse(text) : {}; } catch { payload = { error: text }; }
-    if (!res.ok) {
-      throw new Error(payload.error || `Request failed (${res.status})`);
-    }
-    return payload;
+    return U.apiFetch(path, { ...opts, server: SERVER });
   }
 
   function updateSidebarDot() {

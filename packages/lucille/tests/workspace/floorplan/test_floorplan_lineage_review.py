@@ -248,12 +248,13 @@ def test_the_picker_commits_a_store_only_on_a_pick_enter_or_change() -> None:
 
     shared = load_ui_text("00-shared/01-utils.js")
     view = load_ui_text("97-lineage/40-view.js")
-    for src in (shared, view):
-        handler = src[src.index("input.addEventListener('input'") :]
-        handler = handler[: handler.index("});") + 3]
-        assert "insertReplacementText" in handler
-        assert "findStoreIndexByName" not in handler
-        assert "input.addEventListener('keydown'" in src
+    handler = shared[shared.index("input.addEventListener('input'") :]
+    handler = handler[: handler.index("});") + 3]
+    assert "insertReplacementText" in handler
+    assert "findStoreIndexByName" not in handler
+    assert "input.addEventListener('keydown'" in shared
+    assert "U.bindDatalistPicker" in view
+    assert "bindDatalistPicker(input," in view
     assert '<option value="all"' in view
     resources = load_ui_text("95-shell/33-view-resources.js")
     assert resources.count("ZL_OPEN_LINEAGE?.(") == 2

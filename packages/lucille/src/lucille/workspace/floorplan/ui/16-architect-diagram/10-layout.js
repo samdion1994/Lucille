@@ -1,5 +1,6 @@
 // lucille: Architect diagram sizing, multi-lane ELK layout, and edge routing.
 (() => {
+  'use strict';
   const M = window.ZL_ARCH_DIA;
   if (!M) return;
   const { nodes, byId, edges, lanes, groups, MONO } = M;
