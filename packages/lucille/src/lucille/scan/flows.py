@@ -145,13 +145,13 @@ def _tree_rows(
     return rows
 
 
-#: Below this many entry points the worker processes do not pay for
-#: themselves: spawn time and one ``ScanGraph`` per worker against a few
-#: shallow trees.
-_PARALLEL_MIN = 16
-#: More workers than this stampede the graph load in their warm-ups
-#: (measured: 4 and 8 jobs beat 16 on the examples corpus).
-_PARALLEL_MAX = 8
+#: Fewer entry points than this and the tree workers do not pay for
+#: themselves: spawn time and one ``ScanGraph`` load per worker against a
+#: few shallow trees.
+_MIN_ENTRY_POINTS_FOR_WORKERS = 16
+#: More tree workers than this stampede the graph load in their warm-ups
+#: (measured: 8 jobs beat 12 and 16 on the examples corpus).
+_MAX_TREE_WORKERS = 8
 
 
 def write_flows(
@@ -220,7 +220,7 @@ def _insert_entry_point(con: DbConnection, entry: Any) -> int:
 def _store(con: DbConnection, jobs: int | None = None) -> Counter[str]:
     graph = load_graph(con)
     entries = find_entry_points(graph)
-    if jobs and jobs > 1 and len(entries) >= _PARALLEL_MIN:
+    if jobs and jobs > 1 and len(entries) >= _MIN_ENTRY_POINTS_FOR_WORKERS:
         all_rows = _build_trees_parallel(con, graph, entries, jobs)
     else:
         all_rows = [_tree_rows(0, build_tree(graph, entry), 0) for entry in entries]
@@ -316,7 +316,7 @@ def _build_trees_parallel(
         finished = iter_isolated(
             _build_tree_in_worker,
             [(entry,) for entry in entries],
-            workers=max(1, min(jobs, _PARALLEL_MAX)),
+            workers=max(1, min(jobs, _MAX_TREE_WORKERS)),
             failure=lambda i, reason: _tree_failure(i, reason, failed),
             warmup=_warm_trees,
             warmup_args=(db_path,),
