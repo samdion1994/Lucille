@@ -477,12 +477,23 @@ VIEWER_TEXT += [
         "const logo = $('.brand .mark').cloneNode(); logo.src = '__FLOORPLAN_LOGO__';",
     ),
     (
-        # Ignore map keyboard shortcuts while a Stitch shell view covers the canvas
+        # Ignore map keyboard shortcuts while a Stitch shell view or command
+        # palette covers the canvas, or focus is inside a form control; close
+        # #modal on Escape
         "window.addEventListener('keydown', (ev) => {\n"
         "  if (pal.classList.contains('open') || ev.target.tagName === 'INPUT') return;",
         "window.addEventListener('keydown', (ev) => {\n"
+        "  if (ev.defaultPrevented) return;\n"
+        "  if ($('#modal').classList.contains('open')) {\n"
+        "    if (ev.key === 'Escape') { ev.preventDefault(); "
+        "$('#modal [data-close]')?.click(); }\n"
+        "    return;\n"
+        "  }\n"
+        "  const t = ev.target;\n"
         "  if (document.body.classList.contains('zl-shell-active') || "
-        "pal.classList.contains('open') || ev.target.tagName === 'INPUT') return;",
+        "document.getElementById('zl-cmd-palette')?.hidden === false || "
+        "pal.classList.contains('open') || (t && (/^(INPUT|TEXTAREA|SELECT)$/"
+        ".test(t.tagName || '') || t.isContentEditable))) return;",
     ),
     (
         # Avoid duplicate X button on final flow step and label prev/next buttons
@@ -628,6 +639,284 @@ VIEWER_TEXT += [
         '<input id="search" aria-label="Search programs, transactions, copybooks, '
         'and datasets" placeholder="Search programs, transactions, '
         'copybooks, datasets…" autocomplete="off" spellcheck="false">',
+    ),
+    (
+        # Do not trigger hidden ELK re-layout on Stitch shell Back/Forward navigation
+        "window.addEventListener('popstate', () => { const { v, s } = readHash(); "
+        "go(v, { select: s, push: false }); });",
+        "window.addEventListener('popstate', () => { "
+        "if (/^#view=(?!map$)/.test(location.hash)) return; "
+        "const { v, s } = readHash(); go(v, { select: s, push: false }); });",
+    ),
+    (
+        # Landmark roles for flowbar, toast, modal, palette, and header menus
+        '<div id="flowbar" class="glass" hidden></div>',
+        '<div id="flowbar" class="glass" role="region" '
+        'aria-label="Flow walkthrough" hidden></div>',
+    ),
+    (
+        '<div id="modal"><div class="box glass"></div></div>',
+        '<div id="modal" role="dialog" aria-modal="true" '
+        'aria-labelledby="modal-title"><div class="box glass"></div></div>',
+    ),
+    (
+        '<div id="toast" class="glass"></div>',
+        '<div id="toast" class="glass" role="status" aria-live="polite"></div>',
+    ),
+    (
+        '<div id="palette"><div class="box glass">',
+        '<div id="palette" role="dialog" aria-modal="true" '
+        'aria-label="Search map"><div class="box glass">',
+    ),
+    (
+        '<button class="btn" id="flows-btn" aria-label="Flows">',
+        '<button class="btn" id="flows-btn" aria-label="Flows" '
+        'aria-haspopup="true" aria-expanded="false">',
+    ),
+    (
+        '<button class="btn icon" id="filters-btn" title="Connection types" '
+        'aria-label="Connection types">',
+        '<button class="btn icon" id="filters-btn" title="Connection types" '
+        'aria-label="Connection types" aria-haspopup="true" aria-expanded="false">',
+    ),
+    (
+        # Sync aria-expanded on Flows and Connection types menu triggers
+        "const legendEl = $('#legend');\n"
+        "$('#flows-btn').onclick = (ev) => { ev.stopPropagation(); "
+        "legendEl.classList.remove('open'); fm.classList.toggle('open'); };\n"
+        "$('#filters-btn').onclick = (ev) => { ev.stopPropagation(); "
+        "fm.classList.remove('open'); legendEl.classList.toggle('open'); };\n"
+        "legendEl.addEventListener('click', (ev) => ev.stopPropagation());\n"
+        "window.addEventListener('click', () => { fm.classList.remove('open'); "
+        "legendEl.classList.remove('open'); });",
+        "const legendEl = $('#legend');\n"
+        "const syncMenuAria = () => {\n"
+        "  $('#flows-btn')?.setAttribute('aria-expanded', "
+        "String(fm.classList.contains('open')));\n"
+        "  $('#filters-btn')?.setAttribute('aria-expanded', "
+        "String(legendEl.classList.contains('open')));\n"
+        "};\n"
+        "{ const mo = new MutationObserver(syncMenuAria); "
+        "mo.observe(fm, { attributes: true, attributeFilter: ['class'] }); "
+        "mo.observe(legendEl, { attributes: true, attributeFilter: ['class'] }); }\n"
+        "$('#flows-btn').onclick = (ev) => { ev.stopPropagation(); "
+        "legendEl.classList.remove('open'); fm.classList.toggle('open'); "
+        "syncMenuAria(); };\n"
+        "$('#filters-btn').onclick = (ev) => { ev.stopPropagation(); "
+        "fm.classList.remove('open'); legendEl.classList.toggle('open'); "
+        "syncMenuAria(); };\n"
+        "legendEl.addEventListener('click', (ev) => ev.stopPropagation());\n"
+        "window.addEventListener('click', () => { fm.classList.remove('open'); "
+        "legendEl.classList.remove('open'); syncMenuAria(); });",
+    ),
+    (
+        # Restore focus and sync menu aria-expanded when Escape closes open menus
+        "if (!ctxEl.hidden || fm.classList.contains('open') || "
+        "legendEl.classList.contains('open')) { closeMenu(); "
+        "fm.classList.remove('open'); legendEl.classList.remove('open'); }",
+        "if (!ctxEl.hidden || fm.classList.contains('open') || "
+        "legendEl.classList.contains('open')) { "
+        "const ret = fm.contains(document.activeElement) ? $('#flows-btn') : "
+        "legendEl.contains(document.activeElement) ? $('#filters-btn') : null; "
+        "closeMenu(); fm.classList.remove('open'); legendEl.classList.remove('open'); "
+        "syncMenuAria(); ret?.focus({ preventScroll: true }); }",
+    ),
+    (
+        # Restore focus when closing #palette
+        "function openPalette() { pal.classList.add('open'); sInput.value = ''; "
+        "runSearch(); setTimeout(() => sInput.focus(), 0); }\n"
+        "function closePalette() { pal.classList.remove('open'); }",
+        "let palReturn = null;\n"
+        "function openPalette() { palReturn = document.activeElement; "
+        "pal.classList.add('open'); sInput.value = ''; runSearch(); "
+        "setTimeout(() => sInput.focus(), 0); }\n"
+        "function closePalette() { pal.classList.remove('open'); "
+        "const r = palReturn; palReturn = null; "
+        "if (r && r.isConnected && typeof r.focus === 'function') "
+        "r.focus({ preventScroll: true }); }",
+    ),
+    (
+        # Move focus into #modal on open and restore it on close
+        "function showModal({ title = '', html = '', actions = [] } = {}) {\n"
+        "  const m = $('#modal'), box = m.querySelector('.box');\n"
+        '  box.innerHTML = `<h2>${h(title)}</h2><div class="mb">${html}</div>'
+        '<div class="ma">${actions.map((a, i) => `<button class="btn '
+        "${a.primary ? 'primary' : 'soft'}\" data-mi=\"${i}\">"
+        "${a.icon ? iconI(a.icon) : ''}${h(a.label)}</button>`).join('')}"
+        '<button class="btn" data-close>Close</button></div>`;\n'
+        "  const close = () => m.classList.remove('open');\n"
+        "  box.querySelectorAll('[data-mi]').forEach((b) => b.onclick = () => { "
+        "const a = actions[+b.dataset.mi]; if (a.onClick?.(close) !== false && "
+        "!a.keepOpen) close(); });\n"
+        "  box.querySelector('[data-close]').onclick = close;\n"
+        "  m.onmousedown = (ev) => { if (ev.target === m) close(); };\n"
+        "  m.classList.add('open');\n"
+        "  return { close, el: box };\n"
+        "}",
+        "function showModal({ title = '', html = '', actions = [] } = {}) {\n"
+        "  const m = $('#modal'), box = m.querySelector('.box');\n"
+        "  const prevFocus = document.activeElement;\n"
+        '  box.innerHTML = `<h2 id="modal-title">${h(title)}</h2>'
+        '<div class="mb">${html}</div>'
+        '<div class="ma">${actions.map((a, i) => `<button type="button" '
+        "class=\"btn ${a.primary ? 'primary' : 'soft'}\" data-mi=\"${i}\">"
+        "${a.icon ? iconI(a.icon) : ''}${h(a.label)}</button>`).join('')}"
+        '<button type="button" class="btn" data-close>Close</button></div>`;\n'
+        "  const close = () => { if (!m.classList.contains('open')) return; "
+        "m.classList.remove('open'); "
+        "if (prevFocus && prevFocus.isConnected && "
+        "typeof prevFocus.focus === 'function') "
+        "prevFocus.focus({ preventScroll: true }); };\n"
+        "  box.querySelectorAll('[data-mi]').forEach((b) => b.onclick = () => { "
+        "const a = actions[+b.dataset.mi]; if (a.onClick?.(close) !== false && "
+        "!a.keepOpen) close(); });\n"
+        "  box.querySelector('[data-close]').onclick = close;\n"
+        "  m.onmousedown = (ev) => { if (ev.target === m) close(); };\n"
+        "  m.classList.add('open');\n"
+        "  box.tabIndex = -1;\n"
+        "  setTimeout(() => { (box.querySelector('button, [href], input, select, "
+        'textarea, [tabindex]:not([tabindex="-1"])\') || box)'
+        ".focus({ preventScroll: true }); }, 0);\n"
+        "  return { close, el: box };\n"
+        "}",
+    ),
+    (
+        # Keyboard activation and ARIA labels for #flowmenu items and delete button
+        "  fm.innerHTML = G.flows.map((f) => f.custom && !EXPORTED\n"
+        '    ? `<div class="r custom" data-flow="${hk(f.id)}"><div class="rt">'
+        '<b>${h(f.title)}<span class="yours">yours</span></b>'
+        "<span>${f.steps.length} steps${f.description ? ' · ' + "
+        "h(f.description) : ''}</span></div><button class=\"del\" "
+        'data-del="${hk(f.id)}" title="Delete flow">${iconI(\'x\')}</button>'
+        "</div>`\n"
+        '    : `<div class="r" data-flow="${hk(f.id)}"><b>${h(f.title)}</b>'
+        "<span>${f.steps.length} steps${f.description ? ' · ' + "
+        "h(f.description) : ''}</span></div>`).join('')\n"
+        "    + (EXPORTED ? (G.flows.length ? '' : '<div class=\"r\" "
+        'style="cursor:default"><span>No flows in this copy.</span></div>\') : '
+        "(G.flows.length ? '<div class=\"mi-sep\"></div>' : '')\n"
+        "    + `<div class=\"r new\" data-new>${iconI('spark')}"
+        "<b>Request a new flow…</b></div>`);\n"
+        "  fm.querySelectorAll('[data-flow]').forEach((r) => r.onclick = () => { "
+        "fm.classList.remove('open'); startFlow(r.dataset.flow); });\n"
+        "  fm.querySelectorAll('[data-del]').forEach((b) => b.onclick = (ev) => { "
+        "ev.stopPropagation(); deleteCustomFlow(b.dataset.del); });\n"
+        "  const nf = fm.querySelector('[data-new]'); if (nf) nf.onclick = "
+        "showFlowForm;",
+        "  fm.innerHTML = G.flows.map((f) => f.custom && !EXPORTED\n"
+        '    ? `<div class="r custom" data-flow="${hk(f.id)}" tabindex="0" '
+        'role="button"><div class="rt"><b>${h(f.title)}<span class="yours">'
+        "yours</span></b><span>${f.steps.length} steps${f.description ? ' · ' + "
+        'h(f.description) : \'\'}</span></div><button type="button" class="del" '
+        'data-del="${hk(f.id)}" title="Delete flow" aria-label="Delete flow">'
+        "${iconI('x')}</button></div>`\n"
+        '    : `<div class="r" data-flow="${hk(f.id)}" tabindex="0" '
+        'role="button"><b>${h(f.title)}</b><span>${f.steps.length} steps'
+        "${f.description ? ' · ' + h(f.description) : ''}</span></div>`).join('')\n"
+        "    + (EXPORTED ? (G.flows.length ? '' : '<div class=\"r\" "
+        'style="cursor:default"><span>No flows in this copy.</span></div>\') : '
+        "(G.flows.length ? '<div class=\"mi-sep\"></div>' : '')\n"
+        '    + `<div class="r new" data-new tabindex="0" role="button">'
+        "${iconI('spark')}<b>Request a new flow…</b></div>`);\n"
+        "  const onKey = (el, fn) => el.addEventListener('keydown', (ev) => { "
+        "if (ev.target.closest('button')) { "
+        "if (ev.key === 'Enter' || ev.key === ' ') ev.stopPropagation(); return; } "
+        "if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); "
+        "ev.stopPropagation(); fn(); } });\n"
+        "  fm.querySelectorAll('[data-flow]').forEach((r) => { "
+        "const run = () => { fm.classList.remove('open'); "
+        "startFlow(r.dataset.flow); }; r.onclick = run; onKey(r, run); });\n"
+        "  fm.querySelectorAll('[data-del]').forEach((b) => b.onclick = (ev) => { "
+        "ev.stopPropagation(); deleteCustomFlow(b.dataset.del); });\n"
+        "  const nf = fm.querySelector('[data-new]'); "
+        "if (nf) { nf.onclick = showFlowForm; onKey(nf, showFlowForm); }",
+    ),
+    (
+        # Keyboard focus styles for #flowmenu items, custom delete button, and #panel rows
+        "#flowmenu .r:hover { background: rgba(var(--ink), .07); }",
+        "#flowmenu .r:hover, #flowmenu .r:focus-visible { "
+        "background: rgba(var(--ink), .07); } "
+        "#flowmenu .r:focus-visible { outline: 2px solid var(--ring); "
+        "outline-offset: -2px; }",
+    ),
+    (
+        "#flowmenu .r:hover .del { opacity: 1; }",
+        "#flowmenu .r:hover .del, #flowmenu .r:focus-within .del { opacity: 1; }",
+    ),
+    (
+        ".row:hover { background: rgba(var(--ink), .06); }",
+        ".row:hover, .row:focus-visible { background: rgba(var(--ink), .06); } "
+        ".row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }",
+    ),
+    (
+        # Keyboard activation for #panel clickable rows and stopFlow() on "Back to map"
+        "  panel.querySelectorAll('[data-go]').forEach((a) => "
+        "a.addEventListener('click', (ev) => { ev.preventDefault(); "
+        "reveal(a.dataset.go); }));\n"
+        "  panel.querySelectorAll('[data-open]').forEach((a) => "
+        "a.addEventListener('click', (ev) => { ev.preventDefault(); "
+        "open(a.dataset.open); }));\n"
+        "  panel.querySelectorAll('[data-flow]').forEach((a) => "
+        "a.addEventListener('click', (ev) => { ev.preventDefault(); "
+        "startFlow(a.dataset.flow); }));\n"
+        "  panel.querySelectorAll('[data-sel]').forEach((a) => "
+        "a.addEventListener('click', (ev) => { ev.preventDefault(); "
+        "select(a.dataset.sel); centerOn(a.dataset.sel); }));\n"
+        "  panel.querySelector('[data-goroot]')?.addEventListener('click', "
+        "() => go('root'));",
+        "  const wirePanelRow = (a, fn) => {\n"
+        "    a.addEventListener('click', (ev) => { ev.preventDefault(); fn(); });\n"
+        "    if (a.tagName === 'A' && !a.hasAttribute('href')) {\n"
+        "      if (!a.hasAttribute('tabindex')) a.setAttribute('tabindex', '0');\n"
+        "      if (!a.hasAttribute('role')) a.setAttribute('role', 'button');\n"
+        "      a.addEventListener('keydown', (ev) => {\n"
+        "        if (ev.defaultPrevented) return;\n"
+        "        if (ev.key === 'Enter' || ev.key === ' ') { "
+        "ev.preventDefault(); ev.stopPropagation(); fn(); }\n"
+        "      });\n"
+        "    }\n"
+        "  };\n"
+        "  panel.querySelectorAll('[data-go]').forEach((a) => "
+        "wirePanelRow(a, () => reveal(a.dataset.go)));\n"
+        "  panel.querySelectorAll('[data-open]').forEach((a) => "
+        "wirePanelRow(a, () => open(a.dataset.open)));\n"
+        "  panel.querySelectorAll('[data-flow]').forEach((a) => "
+        "wirePanelRow(a, () => startFlow(a.dataset.flow)));\n"
+        "  panel.querySelectorAll('[data-sel]').forEach((a) => "
+        "wirePanelRow(a, () => { select(a.dataset.sel); "
+        "centerOn(a.dataset.sel); }));\n"
+        "  panel.querySelector('[data-goroot]')?.addEventListener('click', "
+        "() => { if (state.flow) stopFlow(); go('root'); });",
+    ),
+    (
+        "  sheet.querySelector('[data-act=\"map\"]')?.addEventListener("
+        "'click', () => go('root'));",
+        "  sheet.querySelector('[data-act=\"map\"]')?.addEventListener("
+        "'click', () => { if (state.flow) stopFlow(); go('root'); });",
+    ),
+    (
+        # Missing ARIA labels on pathBox copy button and #ask-sheet close button
+        'const pathBox = (p) => `<div class="pp"><span>${h(p)}</span>'
+        '<button data-copy="${hk(p)}" title="Copy">${iconI(\'copy\')}'
+        "</button></div>`;",
+        'const pathBox = (p) => `<div class="pp"><span>${h(p)}</span>'
+        '<button type="button" data-copy="${hk(p)}" title="Copy" '
+        "aria-label=\"Copy path\">${iconI('copy')}</button></div>`;",
+    ),
+    (
+        '<button class="btn icon" data-act="close" title="Close">'
+        "${iconI('x')}</button>",
+        '<button type="button" class="btn icon" data-act="close" title="Close" '
+        "aria-label=\"Close answer\">${iconI('x')}</button>",
+    ),
+    (
+        # Tighten #ask-warn code padding to avoid an awkward visual gap before punctuation
+        "#ask-warn code { font-family: var(--mono); font-size: 12px; "
+        "background: var(--well); padding: 1px 7px; border-radius: 7px; "
+        "color: var(--text); }",
+        "#ask-warn code { font-family: var(--mono); font-size: 12px; "
+        "background: var(--well); padding: 1px 4px; border-radius: 5px; "
+        "color: var(--text); }",
     ),
 ]
 

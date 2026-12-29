@@ -268,3 +268,208 @@ def test_a_refused_request_says_the_connection_closes(
         assert reply.getheader("Connection") == "close"
     finally:
         conn.close()
+
+
+def test_mock_ui_round3_concurrency_bookdirs_errors_escaping_and_contrast() -> None:
+    """Verify Round 3 mock UI fixes: v.busy concurrency guard, bookDirs copybook
+    filter, non-2xx JSON { error } parsing, hk() data attributes, and .mk-why contrast."""
+    import shutil
+    import subprocess
+
+    from lucille.workspace.floorplan import page
+
+    node = shutil.which("node")
+    if node is None:
+        return
+    source = (Path(page.__file__).parent / "ui" / "90-mock.js").read_text("utf-8")
+    script = (
+        """
+const assert = require('assert');
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const injectedStyles = [];
+let panelFn = null;
+const fetchCalls = [];
+let nextFetch = null;
+const progPath = 'cbl/O"R<D>.cbl';
+
+const graph = {
+  files: [
+    { p: progPath, l: 'COBOL', kind: 'program' },
+    { p: 'cpy/ORDREC.cpy', l: 'COBOL', kind: 'copybook' },
+    { p: 'procs/MYPROC.prc', l: 'JCL', kind: 'proc' },
+    { p: 'maps/ORDMAP.bms', l: 'BMS', kind: 'bms' },
+  ],
+  links: [
+    { a: 'f:' + progPath, b: 'f:cpy/ORDREC.cpy', k: 'import' },
+    { a: 'f:' + progPath, b: 'f:procs/MYPROC.prc', k: 'import' },
+    { a: 'f:' + progPath, b: 'f:maps/ORDMAP.bms', k: 'import' },
+    { a: 'f:' + progPath, b: 'f:inc/UNLISTED.cpy', k: 'import' },
+  ],
+};
+
+function makeControl(tag, attrs = {}, parentRow = null) {
+  const listeners = {};
+  const el = {
+    tagName: tag.toUpperCase(),
+    id: attrs.id || '',
+    attrs,
+    value: attrs.value || 'happy',
+    disabled: 'disabled' in attrs,
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k); },
+    closest(sel) { return sel === '[data-mk-id]' ? parentRow : null; },
+    addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); },
+    fire(ev, e = {}) {
+      const evObj = { preventDefault() {}, stopPropagation() {}, target: el, ...e };
+      (listeners[ev] || []).forEach((fn) => fn(evObj));
+    },
+  };
+  return el;
+}
+
+function makePanel(htmlInit) {
+  let bodyHtml = htmlInit;
+  let controls = [];
+  const parseBody = () => {
+    controls = [];
+    const rowRe = /<div class="mk-row[^"]*" data-mk-id="([^"]*)">([\\s\\S]*?)<\\/div>\\s*(?=<div class="mk-row|<\\/div>)/g;
+    let rm;
+    while ((rm = rowRe.exec(bodyHtml)) !== null) {
+      const row = { dataset: { mkId: rm[1].replace(/&quot;/g, '"').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&') } };
+      const btnRe = /<button\\b([^>]*)>/g;
+      let bm;
+      while ((bm = btnRe.exec(rm[2])) !== null) {
+        const attrs = {};
+        for (const m of bm[1].matchAll(/([\\w-]+)(?:="([^"]*)")?/g)) attrs[m[1]] = m[2] ?? '';
+        controls.push(makeControl('button', attrs, row));
+      }
+    }
+    const topBtnRe = /<button\\b([^>]*)>/g;
+    let tm;
+    while ((tm = topBtnRe.exec(bodyHtml)) !== null) {
+      if (tm[1].includes('data-mk-real') || tm[1].includes('data-mk-mock')) continue;
+      const attrs = {};
+      for (const m of tm[1].matchAll(/([\\w-]+)(?:="([^"]*)")?/g)) attrs[m[1]] = m[2] ?? '';
+      controls.push(makeControl('button', attrs, null));
+    }
+    const selMatch = bodyHtml.match(/<select\\b([^>]*)>/);
+    if (selMatch) {
+      const attrs = {};
+      for (const m of selMatch[1].matchAll(/([\\w-]+)(?:="([^"]*)")?/g)) attrs[m[1]] = m[2] ?? '';
+      controls.push(makeControl('select', attrs, null));
+    }
+  };
+  parseBody();
+  const bodyEl = {
+    get innerHTML() { return bodyHtml; },
+    set innerHTML(v) { bodyHtml = String(v); parseBody(); },
+  };
+  return {
+    isConnected: true,
+    dataset: { mk: progPath },
+    querySelector(sel) {
+      if (sel === '[data-mk-body]') return bodyEl;
+      if (sel === '#mk-sc') return controls.find((c) => c.id === 'mk-sc') || null;
+      if (sel === '[data-mk-result]') return { scrollIntoView() {} };
+      return null;
+    },
+    querySelectorAll(sel) {
+      const parts = sel.split(',').map((s) => s.trim());
+      return controls.filter((c) => parts.some((p) => p.startsWith('[') && c.hasAttribute(p.slice(1, -1))));
+    },
+  };
+}
+
+globalThis.document = {
+  head: { appendChild(el) { if (el.textContent) injectedStyles.push(el.textContent); } },
+  createElement: () => ({ textContent: '' }),
+  querySelectorAll: () => [],
+};
+globalThis.fetch = async (path, opts) => {
+  fetchCalls.push({ path, body: JSON.parse(opts.body) });
+  return nextFetch(path, opts);
+};
+globalThis.window = {
+  FLOORPLAN_SERVER: { token: 'tok' },
+  Floorplan: {
+    graph, h: esc, hk: esc, exported: false,
+    addPanelSection: (w, fn) => { if (w === 'item') panelFn = fn; },
+  },
+};
+"""
+        + source
+        + """
+(async () => {
+  // 1. .mk-why uses var(--text-3) for readable contrast.
+  const css = injectedStyles.join('\\n');
+  assert(/\\.mk-why\\s*\\{[^}]*color:\\s*var\\(--text-3\\)/.test(css), '.mk-why must use var(--text-3)');
+
+  // 2. hk() escapes data-mk attribute on the panel root.
+  const sec = panelFn('f:' + progPath);
+  assert(sec && sec.html.includes('data-mk="cbl/O&quot;R&lt;D&gt;.cbl"'), 'data-mk escaped via hk()');
+  const bodyMatch = sec.html.match(/<div data-mk-body>([\\s\\S]*)<\\/div><\\/div>$/);
+  const panelEl = makePanel(bodyMatch[1]);
+  sec.bind(panelEl);
+
+  // 3. Non-2xx JSON { error } parsing & plain-text fallback.
+  nextFetch = async () => ({ ok: false, status: 400, text: async () => JSON.stringify({ error: 'Custom mock failure' }) });
+  panelEl.querySelectorAll('[data-mk-load]')[0].fire('click');
+  await new Promise((r) => setImmediate(r));
+  assert(panelEl.querySelector('[data-mk-body]').innerHTML.includes('Custom mock failure'));
+
+  nextFetch = async () => ({ ok: false, status: 500, text: async () => '<html>bad gateway</html>' });
+  panelEl.querySelectorAll('[data-mk-load]')[0].fire('click');
+  await new Promise((r) => setImmediate(r));
+  assert(panelEl.querySelector('[data-mk-body]').innerHTML.includes('The map server answered 500.'));
+
+  // 4. v.busy concurrency guard during load(), bookDirs copybook-only filter, and hk() on data-mk-id.
+  let resolveLoad;
+  nextFetch = () => new Promise((r) => { resolveLoad = r; });
+  const beforeLoad = fetchCalls.length;
+  panelEl.querySelectorAll('[data-mk-load]')[0].fire('click');
+  assert.strictEqual(panelEl.querySelectorAll('[data-mk-load]')[0].disabled, true);
+  panelEl.querySelectorAll('[data-mk-load]')[0].fire('click');
+  assert.strictEqual(fetchCalls.length, beforeLoad + 1, 'duplicate load blocked while busy');
+
+  const depId = 'call:SUB"A<1>';
+  resolveLoad({
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify({
+      dependencies: [{ id: depId, kind: 'call', name: 'SUB', lines: [10], real: { source: 'SUB.cbl' } }],
+      problems: [],
+      unsupported: [],
+    }),
+  });
+  await new Promise((r) => setImmediate(r));
+  const loadedHtml = panelEl.querySelector('[data-mk-body]').innerHTML;
+  assert(loadedHtml.includes('data-mk-id="call:SUB&quot;A&lt;1&gt;"'), 'data-mk-id escaped via hk()');
+  assert(loadedHtml.includes('--extra-copybook-path cpy'), 'copybook dir kept');
+  assert(loadedHtml.includes('--extra-copybook-path inc'), 'unlisted import defaults to copybook');
+  assert(!loadedHtml.includes('--extra-copybook-path procs'), 'proc dir excluded');
+  assert(!loadedHtml.includes('--extra-copybook-path maps'), 'bms dir excluded');
+
+  // 5. v.busy concurrency guard during generate() blocks gen, real/mock toggles, all/none, and scenario select.
+  let resolveGen;
+  nextFetch = () => new Promise((r) => { resolveGen = r; });
+  const beforeGen = fetchCalls.length;
+  panelEl.querySelectorAll('[data-mk-gen]')[0].fire('click');
+  const v = window.FloorplanMocks.views.get(progPath);
+  assert.strictEqual(v.busy, true);
+  assert.strictEqual(panelEl.querySelectorAll('[data-mk-gen]')[0].disabled, true);
+  assert.strictEqual(panelEl.querySelector('#mk-sc').disabled, true);
+  panelEl.querySelectorAll('[data-mk-gen]')[0].fire('click');
+  panelEl.querySelectorAll('[data-mk-all]')[0].fire('click');
+  panelEl.querySelectorAll('[data-mk-real]')[0].fire('click');
+  panelEl.querySelector('#mk-sc').value = 'all';
+  panelEl.querySelector('#mk-sc').fire('change');
+  assert.strictEqual(fetchCalls.length, beforeGen + 1, 'duplicate generate blocked while busy');
+  assert.strictEqual(v.real.size, 0, 'real set unchanged while busy');
+  assert.strictEqual(v.scenarios, 'happy', 'scenarios unchanged while busy');
+
+  resolveGen({ ok: true, status: 200, text: async () => JSON.stringify({ ok: true, testCases: 1, cutFile: 'a.cut' }) });
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(v.busy, false);
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+    )
+    subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)

@@ -2027,3 +2027,161 @@ def test_a_graph_an_engine_switch_loaded_first_still_reloads_the_tabs(
     assert sent == ["reload"]
     server._on_refreshed()  # nothing new since: the tabs stay
     assert sent == ["reload"]
+
+
+def test_status_refresh_ui_round3_recovery_busy_and_open_ids() -> None:
+    """Verify Round 3 Status UI fixes: statusError same-revision recovery,
+    triggerRefresh immediate busy state & double-click guard, and string openIds."""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        return
+    source = (Path(page.__file__).parent / "ui" / "97-status-refresh.js").read_text(
+        "utf-8"
+    )
+    script = (
+        """
+const assert = require('assert');
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const winListeners = {};
+const fetchCalls = [];
+let nextFetch = null;
+
+function makeMain() {
+  let html = '';
+  let details = [];
+  let refreshBtn = null;
+  const main = {
+    get innerHTML() { return html; },
+    set innerHTML(v) {
+      html = String(v);
+      details = [];
+      const re = /<details\\b[^>]*data-hist-id="([^"]*)"([^>]*)>/g;
+      let m;
+      while ((m = re.exec(html)) !== null) {
+        const detListeners = {};
+        details.push({
+          dataset: { histId: m[1] },
+          open: /\\bopen\\b/.test(m[2]),
+          addEventListener(ev, fn) { (detListeners[ev] ||= []).push(fn); },
+          fire(ev) { (detListeners[ev] || []).forEach((fn) => fn()); },
+        });
+      }
+      const btnMatch = html.match(/<button\\b[^>]*id="zl-refresh-now-btn"([^>]*)>/);
+      const btnListeners = {};
+      refreshBtn = btnMatch
+        ? {
+            attrs: btnMatch[1],
+            getAttribute(k) {
+              const am = this.attrs.match(new RegExp(k + '="([^"]*)"'));
+              return am ? am[1] : null;
+            },
+            addEventListener(ev, fn) { (btnListeners[ev] ||= []).push(fn); },
+            fire(ev) { (btnListeners[ev] || []).forEach((fn) => fn()); },
+          }
+        : null;
+    },
+    contains() { return false; },
+    querySelector(sel) {
+      if (sel === '#zl-status-root') return html.includes('id="zl-status-root"') ? {} : null;
+      if (sel === '#zl-refresh-now-btn') return refreshBtn;
+      if (sel === '#zl-autorefresh-toggle') return { addEventListener() {} };
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel === 'details[data-hist-id]') return details;
+      return [];
+    },
+  };
+  return main;
+}
+
+globalThis.CSS = { escape: (s) => String(s) };
+globalThis.location = { hash: '' };
+globalThis.document = {
+  activeElement: null,
+  head: { appendChild() {} },
+  createElement: () => ({}),
+  getElementById: () => null,
+};
+globalThis.fetch = async (path, opts) => {
+  fetchCalls.push({ path, method: opts.method || 'GET' });
+  return nextFetch(path, opts);
+};
+globalThis.window = {
+  FLOORPLAN_SERVER: { token: 'tok' },
+  Floorplan: { graph: { files: [{ p: 'c/A.cbl' }] }, h: esc, hk: esc },
+  addEventListener(ev, fn) { (winListeners[ev] ||= []).push(fn); },
+};
+
+const snapRev5 = {
+  revision: 5,
+  state: 'idle',
+  autoRefresh: false,
+  fileCount: 1,
+  repo: '/repo',
+  history: [
+    { id: 'run-alpha', status: 'ok', trigger: 'manual', counts: { total: 0 }, files: {} },
+    { id: 'run-beta', status: 'ok', trigger: 'manual', counts: { total: 0 }, files: {} },
+  ],
+};
+nextFetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify(snapRev5) });
+"""
+        + source
+        + """
+(async () => {
+  const main = makeMain();
+  const api = { openInMap() {} };
+  window.ZL_EXTRA_VIEWS.status(main, api);
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(window.ZL_REFRESH_STATUS.get().revision, 5);
+
+  // 1. statusError appears on failed GET, ignores stale rev 4, and clears on same rev 5.
+  nextFetch = async () => ({ ok: false, status: 503, text: async () => JSON.stringify({ error: 'temporary outage' }) });
+  await window.ZL_REFRESH_STATUS.reload();
+  assert(main.innerHTML.includes('temporary outage'), 'statusError rendered');
+
+  (winListeners['zl-refresh'] || []).forEach((fn) => fn({ detail: { ...snapRev5, revision: 4 } }));
+  assert(main.innerHTML.includes('temporary outage'), 'older rev 4 must not clear statusError');
+
+  nextFetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify(snapRev5) });
+  await window.ZL_REFRESH_STATUS.reload();
+  assert(!main.innerHTML.includes('temporary outage'), 'same rev 5 clears statusError');
+
+  // 2. String openIds: toggling non-numeric data-hist-id persists across repaints.
+  const dets = main.querySelectorAll('details[data-hist-id]');
+  const alpha = dets.find((d) => d.dataset.histId === 'run-alpha');
+  assert(alpha && !alpha.open);
+  alpha.open = true;
+  alpha.fire('toggle');
+  (winListeners['zl-refresh'] || []).forEach((fn) => fn({ detail: { ...snapRev5, revision: 6 } }));
+  const alphaAfterOpen = main.querySelectorAll('details[data-hist-id]').find((d) => d.dataset.histId === 'run-alpha');
+  assert.strictEqual(alphaAfterOpen.open, true, 'string openId persisted open');
+  alphaAfterOpen.open = false;
+  alphaAfterOpen.fire('toggle');
+  (winListeners['zl-refresh'] || []).forEach((fn) => fn({ detail: { ...snapRev5, revision: 7 } }));
+  const alphaAfterClose = main.querySelectorAll('details[data-hist-id]').find((d) => d.dataset.histId === 'run-alpha');
+  assert.strictEqual(alphaAfterClose.open, false, 'string openId persisted closed');
+
+  // 3. triggerRefresh sets immediate busy state before POST resolves and blocks duplicate POSTs.
+  let resolvePost;
+  const postPromise = new Promise((r) => { resolvePost = r; });
+  nextFetch = () => postPromise;
+  const beforePosts = fetchCalls.filter((c) => c.path === '/api/refresh').length;
+  const p1 = window.ZL_REFRESH_STATUS.trigger();
+  const btnBusy = main.querySelector('#zl-refresh-now-btn');
+  assert.strictEqual(btnBusy.getAttribute('aria-disabled'), 'true');
+  assert.strictEqual(btnBusy.getAttribute('aria-busy'), 'true');
+  const p2 = window.ZL_REFRESH_STATUS.trigger();
+  assert.strictEqual(fetchCalls.filter((c) => c.path === '/api/refresh').length, beforePosts + 1);
+  resolvePost({ ok: false, status: 500, text: async () => JSON.stringify({ error: 'scan failed' }) });
+  await Promise.all([p1, p2]);
+  const btnDone = main.querySelector('#zl-refresh-now-btn');
+  assert.strictEqual(btnDone.getAttribute('aria-busy'), null);
+  assert(main.innerHTML.includes('scan failed'));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+    )
+    subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)

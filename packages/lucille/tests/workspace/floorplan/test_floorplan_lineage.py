@@ -291,3 +291,241 @@ def test_lineage_ambiguous_store_and_standalone_dataset_crud_stores() -> None:
     # Picking by map ref disambiguates
     picked = lineage_of(graph, "n:ext.db2.shared")
     assert picked["store"]["kind"] == STORE_DB2
+
+
+def test_lineage_ui_round3_cycle_escape_and_overlay_focus() -> None:
+    """Verify Round 3 & P1-3 lineage UI fixes: two-pass cycle wires before pills,
+    Escape/empty-input browse restore, and #zl-lin-overlay dialog ARIA, Tab trap,
+    and focus restore on SVG node/edge/table-link activation."""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        return
+    ui_dir = Path(page.__file__).parent / "ui"
+    source = (ui_dir / "97-lineage.js").read_text("utf-8")
+    script = (
+        """
+const assert = require('assert');
+const graph = {
+  lineage: {
+    stores: [
+      { name: 'ALPHA.DS', kind: 'dataset', in: 1, out: 1 },
+      { name: 'BETA.DS', kind: 'dataset', in: 1, out: 1 },
+      { name: 'GAMMA.DS', kind: 'dataset', in: 1, out: 1 },
+    ],
+    edges: [
+      { s: 1, t: 0, p: 'P1', j: 'J1', st: 'S1', v: 'batch_program' },
+      { s: 0, t: 2, p: 'P2', j: 'J2', st: 'S2', v: 'batch_program' },
+      { s: 2, t: 1, p: 'P3', j: 'J3', st: 'S3', v: 'batch_program' },
+    ],
+  },
+};
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+function makeNode(tag, attrs = {}, owner = null) {
+  const listeners = {};
+  const classes = new Set(String(attrs.class || '').split(/\\s+/).filter(Boolean));
+  const dataset = {};
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith('data-')) {
+      const camel = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+      dataset[camel] = v;
+    }
+  }
+  const el = {
+    tagName: tag.toUpperCase(),
+    id: attrs.id || '',
+    attrs: { ...attrs },
+    dataset,
+    owner,
+    value: attrs.value || '',
+    hidden: 'hidden' in attrs,
+    disabled: 'disabled' in attrs,
+    isConnected: true,
+    scrollLeft: 0,
+    scrollTop: 0,
+    clientWidth: 800,
+    clientHeight: 400,
+    _children: [],
+    _innerHTML: '',
+    classList: {
+      add(c) { classes.add(c); },
+      remove(c) { classes.delete(c); },
+      contains(c) { return classes.has(c); },
+      toggle(c, on) { if (on) classes.add(c); else classes.delete(c); },
+    },
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+    setAttribute(k, v) {
+      this.attrs[k] = String(v);
+      if (k === 'id') this.id = String(v);
+    },
+    addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); },
+    removeEventListener(ev, fn) { listeners[ev] = (listeners[ev] || []).filter((x) => x !== fn); },
+    fire(ev, e = {}) { (listeners[ev] || []).forEach((fn) => fn(e)); },
+    focus() { document.activeElement = this; },
+    scrollIntoView() {},
+    remove() { this.removed = true; this.isConnected = false; },
+    contains(target) { return !!target && (target === this || this._children.includes(target) || target.owner === this); },
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+    querySelectorAll(sel) {
+      const matchOne = (n, part) => {
+        if (part.startsWith('#')) return n.id === part.slice(1);
+        if (part === '.zl-lin-scroll') return n.classList.contains('zl-lin-scroll');
+        if (part === '.zl-lin-edge-g.back[data-edge-pair]') return n.classList.contains('zl-lin-edge-g') && n.classList.contains('back') && 'edgePair' in n.dataset;
+        if (part === '[data-node-idx]') return 'nodeIdx' in n.dataset;
+        if (part === '[data-edge-pair]') return 'edgePair' in n.dataset;
+        if (part === '[data-center-idx]') return 'centerIdx' in n.dataset;
+        if (part === '[data-pick-store]') return 'pickStore' in n.dataset;
+        if (part === '[data-lin-kind]') return 'linKind' in n.dataset;
+        if (part === '[data-lin-dir]') return 'linDir' in n.dataset;
+        if (part === '[data-chip-toggle]') return 'chipToggle' in n.dataset;
+        if (part === '[data-trail-i]') return 'trailI' in n.dataset;
+        if (part === '[data-open-ref]') return 'openRef' in n.dataset;
+        if (part.startsWith('[data-edge-pair="')) {
+          const wantTab = part.endsWith('[tabindex="0"]');
+          const raw = part.slice('[data-edge-pair="'.length, wantTab ? -'"][tabindex="0"]'.length : -'"]'.length).replace(/\\\\(.)/g, '$1');
+          return n.dataset.edgePair === raw && (!wantTab || n.getAttribute('tabindex') === '0');
+        }
+        if (part.startsWith('[data-node-idx="')) {
+          const raw = part.slice('[data-node-idx="'.length, -'"]'.length);
+          return n.dataset.nodeIdx === raw;
+        }
+        if (part.includes('button:not([disabled])')) {
+          return (n.tagName === 'BUTTON' || n.getAttribute('tabindex') === '0') && !n.hidden && !n.disabled;
+        }
+        return false;
+      };
+      return this._children.filter((n) => sel.split(',').map((s) => s.trim()).some((p) => matchOne(n, p)));
+    },
+  };
+  Object.defineProperty(el, 'innerHTML', {
+    get() { return this._innerHTML; },
+    set(html) {
+      if (this.contains(document.activeElement)) document.activeElement = document.body;
+      this._innerHTML = String(html);
+      this._children = [];
+      const tagRe = /<(div|button|input|select|g|tr|span|section)\\b([^>]*)>/g;
+      let m;
+      while ((m = tagRe.exec(this._innerHTML)) !== null) {
+        const attrs = {};
+        const attrRe = /([\\w-]+)(?:="([^"]*)")?/g;
+        let am;
+        while ((am = attrRe.exec(m[2])) !== null) {
+          attrs[am[1]] = (am[2] || '').replace(/&quot;/g, '"').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
+        }
+        if (attrs.id || attrs['data-node-idx'] || attrs['data-edge-pair'] || attrs['data-center-idx']
+            || attrs['data-pick-store'] || attrs['data-lin-kind'] || attrs['data-lin-dir']
+            || (attrs.class || '').includes('zl-lin-scroll') || m[1] === 'button') {
+          this._children.push(makeNode(m[1], attrs, this));
+        }
+      }
+    },
+  });
+  return el;
+}
+
+const appended = [];
+const bodyEl = { tagName: 'BODY', appendChild(el) { appended.push(el); } };
+globalThis.location = { hash: '' };
+globalThis.document = {
+  body: bodyEl,
+  activeElement: bodyEl,
+  head: { appendChild() {} },
+  createElement: (tag) => makeNode(tag),
+  getElementById: (id) => appended.find((el) => el.id === id && !el.removed) || null,
+};
+globalThis.window = {
+  Floorplan: { graph, h: esc, hk: esc, exists: () => true },
+};
+"""
+        + source
+        + """
+const main = makeNode('main');
+const api = {
+  pageOf: (total, page, size) => ({ page: 1, pages: Math.max(1, Math.ceil(total / size)), start: 0, end: Math.min(total, size) }),
+  pagerHtml: () => '',
+  bindPager: () => {},
+  openInMap: () => {},
+};
+// 1. Escape / empty-input browse restore (inputType undefined clears filter immediately).
+window.ZL_EXTRA_VIEWS.lineage(main, api);
+const linInput = main.querySelector('#zl-lin-input');
+const linBody = main.querySelector('#zl-lin-body');
+linInput.value = 'BETA';
+linInput.fire('input', { inputType: undefined });
+assert(linBody.innerHTML.includes('BETA.DS') && !linBody.innerHTML.includes('ALPHA.DS'));
+linInput.value = '';
+linInput.fire('input', { inputType: undefined });
+assert(linBody.innerHTML.includes('ALPHA.DS') && linBody.innerHTML.includes('BETA.DS'));
+
+// 2. Two-pass cycle SVG: wires strictly precede pills, wire has no tabindex, pill has tabindex="0", hover syncs.
+window.ZL_OPEN_LINEAGE('ALPHA.DS');
+window.ZL_EXTRA_VIEWS.lineage(main, api);
+const svgHtml = main.querySelector('#zl-lin-body').innerHTML;
+const wirePos = svgHtml.indexOf('<g class="zl-lin-back-wires">');
+const pillPos = svgHtml.indexOf('<g class="zl-lin-back-pills">');
+assert(wirePos > 0 && pillPos > wirePos, 'cycle wires must render before pills');
+const backEls = main.querySelector('#zl-lin-body').querySelectorAll('.zl-lin-edge-g.back[data-edge-pair]');
+assert.strictEqual(backEls.length, 2);
+assert.strictEqual(backEls[0].getAttribute('tabindex'), null);
+assert.strictEqual(backEls[1].getAttribute('tabindex'), '0');
+backEls[0].fire('mouseenter');
+assert(backEls[0].classList.contains('hovered') && backEls[1].classList.contains('hovered'));
+backEls[0].fire('mouseleave');
+assert(!backEls[0].classList.contains('hovered') && !backEls[1].classList.contains('hovered'));
+
+// 3. Full-screen #zl-lin-overlay dialog ARIA, Tab trap, and P1-3 focus restore.
+main.querySelector('#zl-lin-body').querySelector('#zl-lin-full').fire('click');
+const overlay = document.getElementById('zl-lin-overlay');
+assert(overlay, 'overlay created');
+assert.strictEqual(overlay.getAttribute('role'), 'dialog');
+assert.strictEqual(overlay.getAttribute('aria-modal'), 'true');
+assert.strictEqual(overlay.getAttribute('aria-label'), 'Data Lineage Diagram');
+assert.strictEqual(document.activeElement.id, 'zl-lin-full');
+
+// 3a. Tab trap wraps last -> first and Shift+Tab wraps first -> last.
+const focusables = overlay.querySelectorAll('button:not([disabled])');
+assert(focusables.length >= 2);
+document.activeElement = focusables[focusables.length - 1];
+let prevented = false;
+overlay.fire('keydown', { key: 'Tab', shiftKey: false, preventDefault() { prevented = true; } });
+assert(prevented && document.activeElement === focusables[0]);
+prevented = false;
+overlay.fire('keydown', { key: 'Tab', shiftKey: true, preventDefault() { prevented = true; } });
+assert(prevented && document.activeElement === focusables[focusables.length - 1]);
+
+// 3b. Activating a cycle edge pill inside overlay restores focus to the focusable pill (not body or wire).
+const cyclePill = overlay.querySelectorAll('.zl-lin-edge-g.back[data-edge-pair]').find((e) => e.getAttribute('tabindex') === '0');
+assert(cyclePill);
+const cyclePair = cyclePill.dataset.edgePair;
+cyclePill.focus();
+cyclePill.fire('click');
+assert(overlay.contains(document.activeElement), 'focus stayed in overlay after edge activation');
+assert.strictEqual(document.activeElement.dataset.edgePair, cyclePair);
+assert.strictEqual(document.activeElement.getAttribute('tabindex'), '0');
+
+// 3c. Activating a step edge opens the edge-detail table; activating a [data-center-idx] link restores focus to #zl-lin-full.
+const stepEdge = overlay.querySelectorAll('[data-edge-pair]').find((e) => !e.classList.contains('back'));
+assert(stepEdge);
+stepEdge.focus();
+stepEdge.fire('click');
+const centerLink = overlay.querySelectorAll('[data-center-idx]')[0];
+assert(centerLink, 'edge detail table center link rendered');
+centerLink.focus();
+centerLink.fire('click');
+assert(overlay.contains(document.activeElement), 'focus stayed in overlay after table link activation');
+assert.strictEqual(document.activeElement.id, 'zl-lin-full');
+
+// 3d. Activating an SVG node inside overlay re-centers and restores focus to matching [data-node-idx].
+const otherNode = overlay.querySelectorAll('[data-node-idx]').find((n) => n.dataset.nodeIdx !== '0');
+assert(otherNode);
+const targetIdx = otherNode.dataset.nodeIdx;
+otherNode.focus();
+otherNode.fire('click');
+assert(overlay.contains(document.activeElement), 'focus stayed in overlay after SVG node activation');
+assert.strictEqual(document.activeElement.dataset.nodeIdx, targetIdx);
+"""
+    )
+    subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)

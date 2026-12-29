@@ -248,5 +248,88 @@ def test_viewer_wording_is_swapped() -> None:
         'id="ask-input" aria-label="Ask a question about this codebase"',
         'id="ask-send" type="submit" title="Ask" aria-label="Send question"',
         'id="search" aria-label="Search programs, transactions, copybooks, and datasets"',
+        "/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || t.isContentEditable",
+        "$('#modal [data-close]')?.click();",
+        "if (/^#view=(?!map$)/.test(location.hash)) return;",
+        'id="flowbar" class="glass" role="region" aria-label="Flow walkthrough" hidden',
+        'id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"',
+        'id="toast" class="glass" role="status" aria-live="polite"',
+        'id="palette" role="dialog" aria-modal="true" aria-label="Search map"',
+        'id="flows-btn" aria-label="Flows" aria-haspopup="true" aria-expanded="false"',
+        'id="filters-btn" title="Connection types" aria-label="Connection types" '
+        'aria-haspopup="true" aria-expanded="false"',
+        "const syncMenuAria = () => {",
+        "let palReturn = null;",
+        '<h2 id="modal-title">${h(title)}</h2>',
+        'aria-label="Delete flow"',
+        'data-new tabindex="0" role="button"',
+        "const wirePanelRow = (a, fn) => {",
+        "panel.querySelector('[data-goroot]')?.addEventListener('click', "
+        "() => { if (state.flow) stopFlow(); go('root'); });",
+        'aria-label="Copy path"',
+        'aria-label="Close answer"',
+        "padding: 1px 4px; border-radius: 5px;",
+        "if (ev.defaultPrevented) return;",
+        "document.getElementById('zl-cmd-palette')?.hidden === false",
+        "if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); "
+        "ev.stopPropagation(); fn(); }",
     ):
         assert expected in template
+
+    # Both #flowmenu onKey and wirePanelRow must stop propagation on Enter/Space.
+    assert (
+        template.count(
+            "if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); "
+            "ev.stopPropagation(); fn(); }"
+        )
+        == 2
+    )
+
+
+def test_stitch_shell_round3_fixes() -> None:
+    shell = (page.LUCILLE_UI / "95-stitch-shell.js").read_text("utf-8")
+
+    # P0-1: mobile #flowbar flex override must not defeat [hidden]
+    assert (
+        "body.zl-has-sidebar #flowbar[hidden] {\n  display: none !important;\n}"
+        in shell
+    )
+    assert "body.zl-has-sidebar #flowbar:not([hidden]) {" in shell
+    assert "@media (max-width: 640px) {\n  body.zl-has-sidebar #flowbar {" not in shell
+
+    # P0-2: playInMap refits out of hidden-stage scale; openInMap only skips fit
+    # when revealing a leaf or changing containers
+    assert "function playInMap(flowId) {" in shell
+    play_block = shell.split("function playInMap(flowId) {", 1)[1].split(
+        "function showScreenBehind", 1
+    )[0]
+    assert "skipFit" not in play_block
+    assert "setView('map', hasFlow ? { skipPush: true } : {});" in play_block
+
+    open_block = shell.split("function openInMap(id) {", 1)[1].split(
+        "function editorHref", 1
+    )[0]
+    assert "SC.state && SC.state.container !== id" in open_block
+    assert "skipFit: willReveal || changingContainer" in open_block
+
+    # P1-1: command palette keydown cannot bubble to viewer.html window handler
+    assert (
+        "cmdPal.addEventListener('keydown', (e) => { e.stopPropagation(); });" in shell
+    )
+
+    # P1-2: capture-phase guard lets Escape reach #modal's close handler on Stitch views
+    modal_guard = (
+        "if (document.getElementById('modal')?.classList.contains('open')) return;"
+    )
+    shell_guard = "if (!document.body.classList.contains('zl-shell-active')) return;"
+    assert modal_guard in shell
+    assert shell.index(modal_guard) < shell.index(shell_guard)
+
+    # Round 3: formatRule tuple unpacking + cancelHomeAsk SSE abort on view switch
+    assert "const formatRule = (r) => {" in shell
+    assert "const origin = r[3];" in shell
+    assert "const para = r[4] ? String(r[4]) : '';" in shell
+    assert "const member = r[5] ? String(r[5]) : '';" in shell
+    assert "function cancelHomeAsk() {" in shell
+    assert "fetch('/api/cancel'" in shell
+    assert "if (prevView === 'home' && view !== 'home') cancelHomeAsk();" in shell
