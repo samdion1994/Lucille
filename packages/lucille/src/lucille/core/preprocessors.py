@@ -652,7 +652,7 @@ def apply(path: str | Path, text: str) -> str:
     shown = os.path.abspath(path)
     key = (
         shown,
-        tuple(_stamp(m) for m in modules),
+        tuple((m, _stamp(m)) for m in modules),
         hashlib.blake2b(
             text.encode("utf-8", "surrogatepass"), digest_size=16
         ).hexdigest(),

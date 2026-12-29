@@ -84,6 +84,11 @@ def check_step_operands(step: Step) -> list[ValidationError]:
             errors.extend(
                 _check_cond(value, step.line_number, f"COND on step {_label(step)}")
             )
+    errors.extend(
+        _check_unwrapped_cond(
+            step.parameters, step.line_number, f"COND on step {_label(step)}"
+        )
+    )
     for dd in step.dd_statements:
         errors.extend(_check_dd_operands(dd))
         errors.extend(_check_dd_keywords(dd))
@@ -542,13 +547,53 @@ def _check_restart(job: Job) -> list[ValidationError]:
     ]
 
 
+def _check_unwrapped_cond(
+    parameters: dict[str, Any], line_number: int, where: str
+) -> list[ValidationError]:
+    """Flag trailing positional operands immediately following ``COND=``.
+
+    ``COND=(4,LT),(8,EQ,S1)`` parses ``COND=(4,LT)`` and drops ``(8,EQ,S1)``
+    into a trailing ``_pos_N`` key; z/OS requires outer parentheses, e.g.
+    ``COND=((4,LT),(8,EQ,S1))``.
+    """
+    errors: list[ValidationError] = []
+    items = list(parameters.items())
+    for idx, (key, value) in enumerate(items):
+        if not (key == "COND" or key.startswith("COND.")) or _has_symbol(value):
+            continue
+        extras: list[str] = []
+        for next_key, next_val in items[idx + 1 :]:
+            if not next_key.startswith(POSITIONAL_PARAM_PREFIX):
+                break
+            text = jcl_value_text(next_val).strip()
+            if text and not _has_symbol(next_val):
+                extras.append(text)
+        if extras:
+            joined = ",".join(extras)
+            errors.append(
+                _finding(
+                    f"{where} has unwrapped trailing operand(s) {joined}; "
+                    "wrap multiple COND tests/flags in outer parentheses, "
+                    "e.g. COND=((code,op),...)",
+                    line_number,
+                )
+            )
+    return errors
+
+
 def _check_job_cond(job: Job) -> list[ValidationError]:
     value = job.parameters.get("COND")
     if value is None:
         return []
-    return _check_cond(
+    errors = _check_cond(
         value, job.line_number, "COND on the JOB statement", job_level=True
     )
+    errors.extend(
+        _check_unwrapped_cond(
+            job.parameters, job.line_number, "COND on the JOB statement"
+        )
+    )
+    return errors
 
 
 def _check_cntl_refs(job: Job) -> list[ValidationError]:

@@ -470,6 +470,9 @@ class SpecialEntryParser:
             return
         sign, literal, end_offset = matched
         item.false_value = f"{sign}{_condition_literal(literal)}"
+        item.set_metadata(
+            "false_value_kind", "numeric" if sign else _literal_kind(literal)
+        )
         for _ in range(end_offset + 1):
             token_stream.consume()
 

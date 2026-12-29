@@ -187,14 +187,17 @@ space** (`tests/cobol/regression/test_continued_literal_normalization.py`):
 
 `normalize_fixed_format` recognizes `>>SOURCE [FORMAT] [IS] {FREE|FIXED}`
 (`_source_directive.py`: `source_format_directive`, `free_format_flags`) in
-cols 7-72 of a fixed record or anywhere on a free line. The directive becomes
+cols 7-72 of a fixed record or anywhere on a free line. `free_format_flags`
+accepts `initial_free: bool = False` so callers such as `lint_fixer` and
+`rename` can also track `>>SOURCE FORMAT FIXED` switches inside files starting
+in free format. The directive becomes
 blank; free-format lines pass through whole (no continuation merge, no col-72
 warnings) until `>>SOURCE FIXED`. Copybook expansion honors `free_format_flags`
 so `remove_comment_lines` / `strip_sequence_area` keep free lines whole and
 re-padding skips them; conditional compilation passes
 `keep_source_format_directives=True` during expansion so the directive survives
 to the final parse. Not handled: free-format literal continuation, or
-`>>SOURCE FIXED` inside a file detected as free-form.
+`>>SOURCE FIXED` inside a file detected as free-form during initial normalization.
 
 ### Column-72 overflow warning
 

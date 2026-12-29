@@ -1284,17 +1284,34 @@ _FLOAT_USAGES = frozenset({"COMP-1", "COMP-2", "FLOAT-SHORT", "FLOAT-LONG"})
 def _apply_row_overrides(
     table: Table,
     row_overrides: Mapping[str, Sequence[Mapping[int, str]]] | None,
-) -> None:
+) -> bool:
     """Apply validated scenario field overrides onto *table*'s initial rows."""
     if not row_overrides:
-        return
+        return False
     scenarios = row_overrides.get(table.layout.dataset)
     if not scenarios:
-        return
+        return False
+    applied = False
     for row, fields in zip(table.data.rows, scenarios, strict=False):
         for index, value in fields.items():
             if 0 <= index < len(row):
                 row[index] = value
+                applied = True
+    return applied
+
+
+def _apply_all_row_overrides(
+    tables: Mapping[str, Table],
+    row_overrides: Mapping[str, Sequence[Mapping[int, str]]] | None,
+    *,
+    charset: cobol_api.Charset,
+) -> None:
+    """Apply scenario overrides onto final sorted tables and re-encode raw bytes."""
+    if not row_overrides:
+        return
+    for table in tables.values():
+        if _apply_row_overrides(table, row_overrides):
+            finish(table, charset=charset)
 
 
 def build(
@@ -1332,7 +1349,6 @@ def build(
         # One record per key before values are shared, so a key column gives
         # as many values as it has records.
         finish(table, charset=charset)
-        _apply_row_overrides(table, row_overrides)
         tables[layout.dataset] = table
     # Unique alternate keys get fresh values before links share them, and
     # are checked again after (a link may fill one: its repeats go).
@@ -1341,11 +1357,14 @@ def build(
     if mask_pii:
         # Only a link that was applied keeps its field from the mask.
         _mask_tables(tables, result.links, result, seed)
-    _check_digits(tables, result)
     # after the mask, a repeat is left out rather than given a new value:
     # the generator's values are not masked
     _settle_alternates(tables, plan, seed, result, charset, vary=not mask_pii)
     for table in tables.values():
         finish(table, charset=charset)
+    # Apply validated non-key scenario overrides after link(), masking, and
+    # final KSDS key sorting so rows 1..N match README.md scenario provenance.
+    _apply_all_row_overrides(tables, row_overrides, charset=charset)
+    _check_digits(tables, result)
     result.tables = list(tables.values())
     return result

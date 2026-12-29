@@ -348,16 +348,20 @@ reason (`caveats` inherits `input_caveats(ast)`):
   `--new-code-since`, and `--min-severity`; trims trailing blanks past col 72
   or past col 80 when an id stamp fills 73-80; preserves cols 1-72 before `-`
   continuation lines; skips non-blank overflow), `stop-run-in-subprogram`
-  (`STOP RUN` -> `GOBACK`, matching the specific token pair by `origin_column`
-  / statement column and skipping `RETURNING`/`GIVING`, multi-line pairs, and
-  ambiguous multi-`STOP RUN` lines), `evaluate-other` (inserts `WHEN OTHER
-  CONTINUE` before matching `END-EVALUATE` when fixed-format col 72 permits and
-  `END-EVALUATE` begins its line), and `self-assignment` (comments out lines
-  matching the strict single-MOVE allowlist `MOVE <src> TO <dst> [.]` via
-  col-7 `*` or free-format `*> `, rejecting any trailing token such as
-  `ELSE`/`END-ADD`/`END-IF`, skipping sentence-closing periods, and tracking
-  remaining live statements per enclosing block container across edits in the
-  same pass so no block becomes empty).
+  (`STOP RUN` -> `GOBACK`, matching the specific non-literal token pair by
+  `origin_column` / statement column and skipping `RETURNING`/`GIVING`,
+  multi-line pairs, and ambiguous multi-`STOP RUN` lines), `evaluate-other`
+  (inserts `WHEN OTHER CONTINUE` before matching `END-EVALUATE`, ignoring
+  `TokenType.STRING_LITERAL` tokens when scanning for `EVALUATE`/`WHEN`/
+  `END-EVALUATE`, when fixed-format col 72 permits and `END-EVALUATE` begins
+  its line), and `self-assignment` (comments out lines matching the strict
+  single-MOVE allowlist `MOVE <src> TO <dst> [.]` via col-7 `*` or free-format
+  `*> `, rejecting any trailing token such as `ELSE`/`END-ADD`/`END-IF`,
+  skipping sentence-closing periods, and tracking remaining live statements per
+  enclosing block container across edits in the same pass so no block becomes
+  empty). `_build_layout` passes `initial_free=not is_fixed` to
+  `free_format_flags` so `>>SOURCE FORMAT FIXED` switches after a free-format
+  header still enforce fixed-format column 72 and preserve cols 73-80 tags.
 * `next-sentence` is excluded from `FIXABLE_RULES` and always recorded in
   `FixSummary.skipped` because replacing `NEXT SENTENCE` with `CONTINUE`
   changes runtime control flow whenever statements follow `END-IF` before the

@@ -26,6 +26,7 @@ from __future__ import annotations
 from ..model import Step
 from ._launched import (
     IMS_LAUNCHERS,
+    IMS_UTILITY_REGIONS,
     ims_parm_fields,
     ims_region_names_program,
     parm_text,
@@ -52,9 +53,9 @@ class DFSRRC00Profile(ProgramProfile):
         # string, the equally common unquoted ``PARM=(BMP,PROG,PSB)`` (the
         # IBM-supplied DLIBATCH/IMSBATCH procedures code it that way) as a
         # list of sub-parameters.  Standard layout:
-        #   [0] region type  (BMP / MPP / DLI / DBB / IFP / …)
-        #   [1] application program
-        #   [2] PSB name  (optional)
+        #   [0] region type  (BMP / DLI / DBB / ULU / UDR / UPB / MSG / IFP / …)
+        #   [1] application or utility program
+        #   [2] PSB or DBD name  (optional)
         parm = parm_text(raw_parm, ",")
         parts = ims_parm_fields(raw_parm)
 
@@ -70,7 +71,8 @@ class DFSRRC00Profile(ProgramProfile):
         if app_program:
             notes.append(f"application program: {app_program}")
         if psb_name:
-            notes.append(f"PSB: {psb_name}")
+            third_label = "DBD" if region_type in IMS_UTILITY_REGIONS else "PSB"
+            notes.append(f"{third_label}: {psb_name}")
 
         if app_program:
             summary = f"IMS {region_type} step running {app_program}"

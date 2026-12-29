@@ -207,23 +207,36 @@ def _env_cli_path(name: str) -> str | None:
     return _env_str(f"LUCILLE_AI_{upper}") or _env_str(f"FLOORPLAN_{upper}")
 
 
+def _cli_command(candidate: str) -> list[str] | None:
+    if not Path(candidate).is_file():
+        return None
+    if candidate.endswith(".py"):
+        return [sys.executable, candidate]
+    return [candidate]
+
+
 def find_cli(
     name: str, given: str | None = None, repo: Path | None = None
 ) -> list[str] | None:
     """Command to run *name* (``claude`` or ``copilot``).
 
-    Checks *given*, ``$LUCILLE_AI_<NAME>``, ``$FLOORPLAN_<NAME>``, *name* on
+    When *given* is non-empty, only that explicit path is checked (returning
+    ``None`` if missing rather than falling back to environment or ``PATH``).
+    Otherwise checks ``$LUCILLE_AI_<NAME>``, ``$FLOORPLAN_<NAME>``, *name* on
     ``PATH`` (never from the current directory or *repo*), and
     ``~/.local/bin/<name>``. A ``.py`` path runs under this Python.
     """
+    explicit = _clean_opt(given)
+    if explicit is not None:
+        return _cli_command(explicit)
     home = Path.home() / ".local" / "bin" / name
     found = find_executable(name, exclude=[repo] if repo else ())
     env = _env_cli_path(name)
-    for candidate in (_clean_opt(given), env, found, str(home)):
-        if candidate and Path(candidate).is_file():
-            if candidate.endswith(".py"):
-                return [sys.executable, candidate]
-            return [candidate]
+    for candidate in (env, found, str(home)):
+        if candidate:
+            cmd = _cli_command(candidate)
+            if cmd is not None:
+                return cmd
     return None
 
 
@@ -281,26 +294,48 @@ def fail_code(message: str) -> str:
     return "cli_error"
 
 
-def parse_json_object(text: str) -> dict[str, Any] | None:
-    """Extract a JSON object from *text* (raw, fenced, or outermost braces)."""
-    fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", text)
-    brace_start = text.find("{")
-    brace_end = text.rfind("}")
-    braced = (
-        text[brace_start : brace_end + 1]
-        if brace_start >= 0 and brace_end > brace_start
-        else ""
-    )
-    for candidate in (text, fence.group(1) if fence else "", braced):
-        if not candidate.strip():
-            continue
+_CODE_FENCE_RE = re.compile(r"```[ \t]*([A-Za-z0-9_-]*)[ \t]*(?:\r?\n)?([\s\S]*?)```")
+
+
+def _load_json_dict(raw: str) -> dict[str, Any] | None:
+    if not raw.strip():
+        return None
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _scan_json_object(text: str) -> dict[str, Any] | None:
+    decoder = json.JSONDecoder()
+    pos = text.find("{")
+    while pos >= 0:
         try:
-            value = json.loads(candidate)
+            value, _ = decoder.raw_decode(text, pos)
         except ValueError:
+            pos = text.find("{", pos + 1)
             continue
         if isinstance(value, dict):
             return value
+        pos = text.find("{", pos + 1)
     return None
+
+
+def parse_json_object(text: str) -> dict[str, Any] | None:
+    """Extract a JSON object from *text* (raw, fenced, or balanced braces)."""
+    direct = _load_json_dict(text)
+    if direct is not None:
+        return direct
+    fences = list(_CODE_FENCE_RE.finditer(text))
+    ordered = [m for m in fences if m.group(1).lower() == "json"] + [
+        m for m in fences if m.group(1).lower() != "json"
+    ]
+    for match in ordered:
+        parsed = _load_json_dict(match.group(2))
+        if parsed is not None:
+            return parsed
+    return _scan_json_object(text)
 
 
 # -- Configuration ------------------------------------------------------------
@@ -637,10 +672,9 @@ def _extract_copilot_text(data: Mapping[str, Any]) -> str:
     return content if isinstance(content, str) and content.strip() else ""
 
 
-def _parse_copilot_output(
-    stdout: str, stderr: str, returncode: int
-) -> tuple[dict[str, Any], str | None]:
-    events = _protocol_events(stdout)
+def _collect_copilot_events(
+    events: list[dict[str, Any]],
+) -> tuple[str, list[tuple[str, str]], dict[str, Any] | None]:
     text = ""
     errors: list[tuple[str, str]] = []
     result_event: dict[str, Any] | None = None
@@ -661,8 +695,17 @@ def _parse_copilot_output(
             )
         elif kind == "result":
             result_event = event
-    exit_code = result_event.get("exitCode") if result_event else returncode
-    if exit_code not in (0, None) or (errors and not text):
+    return text, errors, result_event
+
+
+def _parse_copilot_output(
+    stdout: str, stderr: str, returncode: int
+) -> tuple[dict[str, Any], str | None]:
+    events = _protocol_events(stdout)
+    text, errors, result_event = _collect_copilot_events(events)
+    raw_exit = result_event.get("exitCode") if result_event is not None else None
+    exit_code = returncode if raw_exit is None else raw_exit
+    if exit_code != 0 or (errors and not text):
         if errors:
             kind_err, msg_err = errors[-1]
             code = _COPILOT_ERROR_CODES.get(kind_err) or fail_code(msg_err)

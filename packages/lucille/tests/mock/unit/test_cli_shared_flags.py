@@ -128,6 +128,33 @@ def test_a_missing_config_file_is_a_usage_error(
     assert "--config: no such file" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("argv", "expected_key"),
+    [
+        (["improve", "PROG.cut", "--json"], "code"),
+        (["lint", "PROG.cbl", "--json"], "problems"),
+        (["collect", "--json"], "error"),
+        (["suites", "--json"], "code"),
+    ],
+)
+def test_missing_config_with_json_emits_structured_json_and_exits_2(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    argv: list[str],
+    expected_key: str,
+) -> None:
+    """Wave-3 regression: --config <missing> + --json emits JSON on stdout and exits 2."""
+    missing = tmp_path / "does-not-exist.toml"
+    assert run_command_line([*argv, "--config", str(missing)]) == 2
+    captured = capsys.readouterr()
+    payload = json.loads(captured.out)
+    assert expected_key in payload
+    if "ok" in payload:
+        assert payload["ok"] is False
+    if "exitCode" in payload:
+        assert payload["exitCode"] == 2
+
+
 def test_the_choice_is_passed_on_to_child_commands(tmp_path: Path) -> None:
     assert config_argv() == []
     with selected_config(tmp_path / "z.toml"):

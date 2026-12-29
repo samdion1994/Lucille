@@ -2746,3 +2746,164 @@ def test_safe_write_path_additional_edge_cases(
     # require_within_anchor refuses path outside anchor
     with pytest.raises(ImproveError, match="escapes"):
         _check_safe_write_path(other / "out.cut", work, require_within_anchor=True)
+
+
+def test_improve_refuses_out_overwriting_cobol_source_directly_or_via_symlink(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Wave-3 regression: --out targeting the COBOL SUT (direct or symlink) exits 2 cleanly."""
+    src, cut = _write_sample_pair(tmp_path)
+    original_src = src.read_text(encoding="utf-8")
+    judge = FakeJudge(outcome=_base_outcome(src, cut, []))
+
+    with pytest.raises(ImproveError) as direct_exc:
+        improve_suite(
+            src,
+            cut,
+            ai_config=AIConfig(),
+            options=ImproveOptions(out_path=src),
+            judge=judge,
+        )
+    assert direct_exc.value.exit_code == 2
+    assert src.read_text(encoding="utf-8") == original_src
+
+    # Symlink pointing at the COBOL SUT also refuses with exit_code == 2.
+    link_to_src = tmp_path / "alias.cut"
+    link_to_src.symlink_to(src)
+    with pytest.raises(ImproveError) as link_exc:
+        improve_suite(
+            src,
+            cut,
+            ai_config=AIConfig(),
+            options=ImproveOptions(out_path=link_to_src),
+            judge=judge,
+        )
+    assert link_exc.value.exit_code == 2
+    assert src.read_text(encoding="utf-8") == original_src
+
+    # CLI surfaces exit code 2 and structured JSON with code="improve_error".
+    code = main(["improve", str(cut), "--out", str(src), "--json"])
+    assert code == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is False
+    assert payload["code"] == "improve_error"
+    assert src.read_text(encoding="utf-8") == original_src
+
+
+def test_improve_safety_accepts_comma_decimals_digit_names_and_quoted_keywords() -> (
+    None
+):
+    """Wave-3 regressions: comma decimals, digit-prefixed data-names, and quoted TO/THRU."""
+    from lucille.mock.dsl.parser import parse_cut
+    from lucille.mock.mutation import _improve_safety as safety
+
+    # Comma-decimal numeric literals (DECIMAL-POINT IS COMMA)
+    for lit in ("12,50", "-0,05", "+1,25", ",50", "1,5E-2"):
+        assert safety.check_value_expr_safety(lit, "MOVE setup") is None, lit
+        assert safety.check_expect_value_safety(lit, "EXPECT") is None, lit
+    assert safety.check_value_expr_safety("12,50,3", "MOVE setup") is not None
+
+    # Digit-prefixed COBOL data-names (still rejecting pure digit targets)
+    assert safety.check_data_name_safety("100-AMOUNT", "MOVE", writable=True) is None
+    assert (
+        safety.check_data_name_safety("100-TBL(200-IDX)", "MOVE", writable=True) is None
+    )
+    assert safety.check_data_name_safety("WS-ARR(100-COPY)", "MOVE") is None
+    assert safety.check_expect_value_safety("200-RESULT", "EXPECT") is None
+    assert safety.check_data_name_safety("100", "MOVE", writable=True) is not None
+    assert safety.check_data_name_safety("100-200", "MOVE", writable=True) is not None
+
+    # Quote-aware MOVE ... TO and WHEN ... THRU/THROUGH, comma decimals & digit names in MOCK body
+    base = parse_cut(SAMPLE_CUT)
+    cand = (
+        'TESTCASE "comma decimal digit names and quoted keywords"\n'
+        '    MOCK CALL "SUB"\n'
+        '        MOVE "READY TO GO" TO 100-TIER\n'
+        "        MOVE 'GO TO HOME' TO 200-MSG\n"
+        "        ADD 12,50, -0,05 TO 100-AMOUNT\n"
+        "        COMPUTE 200-RESULT = 100-AMOUNT * 1,05 + ,50\n"
+        "        IF 100-AMOUNT >= 12,50\n"
+        "            MOVE -0,05 TO 200-RESULT\n"
+        "        END-IF\n"
+        "        EVALUATE 100-TIER\n"
+        '            WHEN "A THRU B" THRU "Z"\n'
+        "                MOVE 1 TO WS-DISCOUNT\n"
+        '            WHEN "X THROUGH Y" THROUGH "ZZ"\n'
+        "                MOVE 2 TO WS-DISCOUNT\n"
+        "            WHEN WS-THRU-LOW THRU WS-THRU-HIGH\n"
+        "                MOVE 3 TO WS-DISCOUNT\n"
+        "        END-EVALUATE\n"
+        "    END-MOCK\n"
+        "    MOVE 12,50 TO 100-AMOUNT\n"
+        "    PERFORM CALC-DISCOUNT\n"
+        "    EXPECT 200-RESULT TO BE 12,50\n"
+    )
+    combined = parse_cut(SAMPLE_CUT + "\n" + cand)
+    assert (
+        safety.check_case_ast_safety(
+            combined, combined.test_cases[-1], (), baseline_suite=base
+        )
+        is None
+    )
+
+    # Malformed MOVE / multi-decimal operands remain rejected.
+    from lucille.mock.model import MockCategory, MockDirective
+
+    for bad_line in (
+        'MOVE "A" TO WS-A TO WS-B',
+        "MOVE TO WS-A",
+        "ADD 12,50,3 TO WS-A",
+        'WHEN "A" THRU "B" THRU "C"',
+    ):
+        bad_mock = MockDirective(MockCategory.CALL, "SUB", body_lines=[bad_line])
+        assert safety.check_mock_directive_safety(bad_mock) is not None, bad_line
+
+
+def test_improve_paragraphs_filter_matches_enclosing_section_and_child_paragraphs() -> (
+    None
+):
+    """Wave-3 regression: --paragraphs <SECTION> matches mutants in child paragraphs."""
+    from lucille.mock.mutation.operators import generate_mutants
+
+    lines = [
+        "       IDENTIFICATION DIVISION.",
+        "       PROGRAM-ID. SEC1.",
+        "       DATA DIVISION.",
+        "       WORKING-STORAGE SECTION.",
+        "       01  WS-X PIC 9(3) VALUE 0.",
+        "       PROCEDURE DIVISION.",
+        "       MAIN-SEC SECTION.",
+        "       CALC-PARA.",
+        "           IF WS-X >= 10",
+        "               MOVE 1 TO WS-X",
+        "           END-IF.",
+        "       OTHER-SEC SECTION.",
+        "       OTHER-PARA.",
+        "           MOVE 2 TO WS-X.",
+    ]
+    mutants = generate_mutants(lines)
+
+    # Innermost paragraph name is preserved by _paragraph_by_line.
+    para_map = _paragraph_by_line(lines)
+    assert para_map[9] == "CALC-PARA"
+    assert para_map[14] == "OTHER-PARA"
+
+    # Filtering by enclosing SECTION selects child paragraph mutants.
+    sec_flt = build_mutant_filter(lines, ImproveOptions(paragraphs=("MAIN-SEC",)))
+    assert sec_flt is not None
+    sec_matched = sec_flt(mutants)
+    assert len(sec_matched) > 0
+    assert all(m.line in (9, 10) for m in sec_matched)
+
+    # Filtering by child paragraph name still selects only that paragraph.
+    para_flt = build_mutant_filter(lines, ImproveOptions(paragraphs=("CALC-PARA",)))
+    assert para_flt is not None
+    para_matched = para_flt(mutants)
+    assert para_matched == sec_matched
+
+    # Filtering by OTHER-SEC selects only OTHER-PARA's mutant.
+    other_flt = build_mutant_filter(lines, ImproveOptions(paragraphs=("OTHER-SEC",)))
+    assert other_flt is not None
+    other_matched = other_flt(mutants)
+    assert len(other_matched) > 0
+    assert all(m.line == 14 for m in other_matched)

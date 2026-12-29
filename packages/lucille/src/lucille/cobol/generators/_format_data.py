@@ -191,14 +191,23 @@ def _format_configuration_section(writer: FormatWriter, section: CobolSection) -
         )
     special = section.get_metadata("special_names")
     if isinstance(special, dict):
-        _format_special_names(writer, special)
+        operand_kinds = section.get_metadata("special_names_operand_kinds")
+        _format_special_names(
+            writer,
+            special,
+            operand_kinds if isinstance(operand_kinds, dict) else None,
+        )
     repo = section.get_metadata("repository")
     if isinstance(repo, dict):
         _format_repository(writer, repo)
 
 
-def _format_special_names(writer: FormatWriter, special: dict[str, Any]) -> None:
-    clauses = _collect_special_names_clauses(writer, special)
+def _format_special_names(
+    writer: FormatWriter,
+    special: dict[str, Any],
+    operand_kinds: dict[str, Any] | None = None,
+) -> None:
+    clauses = _collect_special_names_clauses(writer, special, operand_kinds)
     if not clauses:
         return
     writer.emit_area_a(f"{writer.kw('SPECIAL-NAMES')}.")
@@ -208,15 +217,19 @@ def _format_special_names(writer: FormatWriter, special: dict[str, Any]) -> None
 
 
 def _collect_special_names_clauses(
-    writer: FormatWriter, special: dict[str, Any]
+    writer: FormatWriter,
+    special: dict[str, Any],
+    operand_kinds: dict[str, Any] | None = None,
 ) -> list[str]:
     clauses: list[str] = []
     clauses.extend(_format_special_mnemonics(writer, special))
     clauses.extend(_format_special_currency(writer, special))
     if special.get("decimal_point_is_comma"):
         clauses.append(writer.kw("DECIMAL-POINT IS COMMA"))
-    clauses.extend(_format_special_alphabets(writer, special))
-    clauses.extend(_format_special_classes(writer, special))
+    alpha_kinds = (operand_kinds or {}).get("alphabet")
+    class_kinds = (operand_kinds or {}).get("class")
+    clauses.extend(_format_special_alphabets(writer, special, alpha_kinds))
+    clauses.extend(_format_special_classes(writer, special, class_kinds))
     clauses.extend(_format_special_symbolics(writer, special))
     return clauses
 
@@ -276,29 +289,37 @@ def _format_special_currency(
 
 
 def _format_special_alphabets(
-    writer: FormatWriter, special: dict[str, Any]
+    writer: FormatWriter,
+    special: dict[str, Any],
+    kinds_list: list[list[str]] | None = None,
 ) -> list[str]:
     out: list[str] = []
-    for entry in special.get("alphabet_definitions") or []:
+    for idx, entry in enumerate(special.get("alphabet_definitions") or []):
         name = str(entry.get("name") or "")
         vals = entry.get("values") or []
         if not name or not vals:
             continue
-        rendered = _format_special_value_list(writer, vals)
+        kinds = kinds_list[idx] if kinds_list and idx < len(kinds_list) else None
+        rendered = _format_special_value_list(writer, vals, kinds)
         out.append(
             f"{writer.kw('ALPHABET')} {writer.ident(name)} {writer.kw('IS')} {rendered}"
         )
     return out
 
 
-def _format_special_classes(writer: FormatWriter, special: dict[str, Any]) -> list[str]:
+def _format_special_classes(
+    writer: FormatWriter,
+    special: dict[str, Any],
+    kinds_list: list[list[str]] | None = None,
+) -> list[str]:
     out: list[str] = []
-    for entry in special.get("class_definitions") or []:
+    for idx, entry in enumerate(special.get("class_definitions") or []):
         name = str(entry.get("name") or "")
         ranges = entry.get("ranges") or []
         if not name or not ranges:
             continue
-        rendered = _format_special_value_list(writer, ranges)
+        kinds = kinds_list[idx] if kinds_list and idx < len(kinds_list) else None
+        rendered = _format_special_value_list(writer, ranges, kinds)
         out.append(
             f"{writer.kw('CLASS')} {writer.ident(name)} {writer.kw('IS')} {rendered}"
         )
@@ -324,7 +345,11 @@ def _format_special_symbolics(
     return out
 
 
-def _format_special_value_list(writer: FormatWriter, items: list[Any]) -> str:
+def _format_special_value_list(
+    writer: FormatWriter,
+    items: list[Any],
+    kinds: list[str] | None = None,
+) -> str:
     keywords = {
         "THRU",
         "THROUGH",
@@ -336,13 +361,18 @@ def _format_special_value_list(writer: FormatWriter, items: list[Any]) -> str:
         "STANDARD-2",
     }
     parts: list[str] = []
-    for raw in items:
+    for idx, raw in enumerate(items):
         s = str(raw)
         up = s.upper()
-        if up in keywords or up in _FIGURATIVES:
+        kind = kinds[idx] if kinds and idx < len(kinds) else None
+        if kind == "string":
+            parts.append(writer.quote_literal(s))
+        elif kind == "numeric":
+            parts.append(s)
+        elif up in keywords or up in _FIGURATIVES:
             parts.append(writer.kw(s))
         elif s.isdigit():
-            parts.append(writer.quote_literal(s))
+            parts.append(s)
         else:
             parts.append(writer.quote_literal(s))
     return " ".join(parts)
@@ -997,7 +1027,7 @@ def _format_data_item(writer: FormatWriter, item: CobolDataItem, depth: int) -> 
 
     for child in item.children:
         if isinstance(child, ConditionNameItem):
-            _format_condition_name(writer, child, depth + 1)
+            _format_condition_name(writer, child, depth + 1, parent=item)
         elif isinstance(child, CobolDataItem):
             _format_data_item(writer, child, depth + 1)
 
@@ -1103,8 +1133,47 @@ def _format_occurs_clause(writer: FormatWriter, occurs: OccursClause) -> str:
     return " ".join(parts)
 
 
+_NUMERIC_USAGES: frozenset[str] = frozenset(
+    {
+        "COMP",
+        "COMP-1",
+        "COMP-2",
+        "COMP-3",
+        "COMP-4",
+        "COMP-5",
+        "BINARY",
+        "PACKED-DECIMAL",
+    }
+)
+
+
+def _infer_false_value_kind(
+    item: ConditionNameItem, parent: CobolDataItem | None
+) -> str | None:
+    if item.false_value is not None and item.false_value.upper() in _FIGURATIVES:
+        return "figurative"
+    if parent is not None:
+        pic = parent.picture_clause
+        if pic is not None:
+            return (
+                "numeric"
+                if (pic.total_digits is not None and not pic.is_edited)
+                else "string"
+            )
+        if parent.usage and parent.usage.upper() in _NUMERIC_USAGES:
+            return "numeric"
+        return "string"
+    if item.value_kinds and item.value_kinds[0] in ("string", "numeric"):
+        return item.value_kinds[0]
+    return None
+
+
 def _format_condition_name(
-    writer: FormatWriter, item: ConditionNameItem, depth: int
+    writer: FormatWriter,
+    item: ConditionNameItem,
+    depth: int,
+    *,
+    parent: CobolDataItem | None = None,
 ) -> None:
     val_parts: list[str] = []
     kinds = item.value_kinds
@@ -1114,7 +1183,10 @@ def _format_condition_name(
     kw_val = writer.kw("VALUES ARE") if len(val_parts) > 1 else writer.kw("VALUE")
     body = f"88 {writer.ident(item.name)} {kw_val} {' '.join(val_parts)}"
     if item.false_value is not None:
-        false_lit = _format_condition_literal(writer, item.false_value, None)
+        false_kind = item.get_metadata("false_value_kind")
+        if not isinstance(false_kind, str):
+            false_kind = _infer_false_value_kind(item, parent)
+        false_lit = _format_condition_literal(writer, item.false_value, false_kind)
         body += f" {writer.kw('WHEN SET TO FALSE')} {false_lit}"
     writer.emit_area_b(f"{body}.", depth=max(0, depth - 1))
 
@@ -1139,11 +1211,11 @@ def _format_condition_literal(
         inner = value[4:].strip() if value.upper().startswith("ALL ") else value
         return f"{writer.kw('ALL')} {writer.quote_literal(inner)}"
     if kind == "numeric":
-        return value
+        return writer._format_number(value)
     if value.upper() in _FIGURATIVES:
         return writer.kw(value)
     if _looks_numeric(value):
-        return value
+        return writer._format_number(value)
     return writer.quote_literal(value)
 
 

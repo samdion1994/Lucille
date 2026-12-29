@@ -49,6 +49,7 @@ from lucille.core.ai import (
     resolve_cli,
     run_structured,
 )
+from lucille.core.exit_codes import USAGE
 from lucille.core.lines import split_source_lines
 from lucille.core.paths import is_within_directory
 from lucille.mock._lines import read_utf8_source, strip_inline_comment
@@ -167,7 +168,7 @@ def _max_proposals_per_batch(batch_size: int) -> int:
 _PROC_DIV_RE = re.compile(r"\bPROCEDURE\s+DIVISION\b", re.IGNORECASE)
 _DATA_DIV_RE = re.compile(r"\bDATA\s+DIVISION\b", re.IGNORECASE)
 _PARA_HEADER_RE = re.compile(
-    r"^([A-Z0-9][A-Z0-9-]*)(?:\s+SECTION)?\s*\.\s*$", re.IGNORECASE
+    r"^([A-Z0-9][A-Z0-9-]*)(?:\s+(SECTION)(?:\s+\d+)?)?\s*\.\s*$", re.IGNORECASE
 )
 _NON_PARAGRAPH_HEADERS: frozenset[str] = frozenset(
     {
@@ -490,41 +491,58 @@ def _source_code_area(raw: str, *, fixed: bool) -> str | None:
     return strip_inline_comment(area, rstrip=True)
 
 
-def _is_paragraph_header(stripped: str) -> str | None:
+def _parse_procedure_header(stripped: str) -> tuple[str, bool] | None:
+    """Return ``(name, is_section)`` for a paragraph/section header, or None."""
     match = _PARA_HEADER_RE.match(stripped)
     if match is None:
         return None
     name = match.group(1).upper()
     if name.startswith("END-") or name in _NON_PARAGRAPH_HEADERS:
         return None
-    return name
+    return name, match.group(2) is not None
 
 
-def _paragraph_by_line(lines: Sequence[str]) -> dict[int, str]:
-    """Map 1-based PROCEDURE DIVISION line numbers to enclosing paragraph/section."""
+def _line_scopes(paragraph: str, section: str) -> tuple[str, ...]:
+    """Return active ``(paragraph?, section?)`` scope names, innermost first."""
+    if paragraph and section:
+        return (paragraph, section)
+    if paragraph:
+        return (paragraph,)
+    return (section,) if section else ()
+
+
+def _procedure_scopes_by_line(lines: Sequence[str]) -> dict[int, tuple[str, ...]]:
+    """Map 1-based PROCEDURE DIVISION line numbers to active ``(paragraph?, section?)``."""
     from lucille.cobol.api import detect_fixed_format
 
     fixed = detect_fixed_format("\n".join(lines))
-    mapping: dict[int, str] = {}
+    mapping: dict[int, tuple[str, ...]] = {}
     in_proc = False
-    current = ""
+    section = ""
+    paragraph = ""
     for line_no, raw in enumerate(lines, start=1):
         area = _source_code_area(raw, fixed=fixed)
-        if area is None:
-            continue
-        stripped = area.strip()
+        stripped = area.strip() if area else ""
         if not stripped:
             continue
         if not in_proc:
-            if _PROC_DIV_RE.search(area):
-                in_proc = True
+            in_proc = _PROC_DIV_RE.search(area or "") is not None
             continue
-        indent = len(area) - len(area.lstrip())
-        if (not fixed or indent < 4) and (header := _is_paragraph_header(stripped)):
-            current = header
-        if current:
-            mapping[line_no] = current
+        indent = len(area or "") - len((area or "").lstrip())
+        hdr = _parse_procedure_header(stripped) if (not fixed or indent < 4) else None
+        if hdr is not None:
+            section, paragraph = (hdr[0], "") if hdr[1] else (section, hdr[0])
+        if scopes := _line_scopes(paragraph, section):
+            mapping[line_no] = scopes
     return mapping
+
+
+def _paragraph_by_line(lines: Sequence[str]) -> dict[int, str]:
+    """Map 1-based PROCEDURE DIVISION line numbers to innermost paragraph/section."""
+    return {
+        line_no: scopes[0]
+        for line_no, scopes in _procedure_scopes_by_line(lines).items()
+    }
 
 
 def build_mutant_filter(
@@ -536,14 +554,18 @@ def build_mutant_filter(
     limit = options.max_mutants
     if not op_set and not para_set and limit is None:
         return None
-    para_map = _paragraph_by_line(original_lines) if para_set else {}
+    scope_map = _procedure_scopes_by_line(original_lines) if para_set else {}
 
     def _filter(mutants: list[Mutant]) -> list[Mutant]:
         selected = mutants
         if op_set:
             selected = [m for m in selected if m.operator.lower() in op_set]
         if para_set:
-            selected = [m for m in selected if para_map.get(m.line, "") in para_set]
+            selected = [
+                m
+                for m in selected
+                if any(name in para_set for name in scope_map.get(m.line, ()))
+            ]
         if limit is not None:
             selected = selected[:limit]
         return selected
@@ -985,16 +1007,30 @@ def _check_safe_write_path(
         raise ImproveError(f"output path escapes {anchor}: {target}")
 
 
+def _check_not_source_path(dest: Path, source_path: Path) -> None:
+    """Refuse writing the updated ``.cut`` suite over the COBOL program under test."""
+    if dest.resolve() == source_path.resolve() or (
+        dest.exists() and source_path.exists() and dest.samefile(source_path)
+    ):
+        raise ImproveError(
+            f"refusing to overwrite COBOL source file with .cut suite: {dest}",
+            exit_code=USAGE,
+        )
+
+
 def _write_updated_suite(
     dest: Path,
     anchor: Path,
     updated_text: str,
     *,
+    source_path: Path,
     require_within_anchor: bool = False,
 ) -> None:
-    """Validate *dest* against symlink escapes and write *updated_text* atomically."""
+    """Validate *dest* against source overwrite & symlink escapes, then write atomically."""
+    _check_not_source_path(dest, source_path)
     _check_safe_write_path(dest, anchor, require_within_anchor=require_within_anchor)
     dest.parent.mkdir(parents=True, exist_ok=True)
+    _check_not_source_path(dest, source_path)
     _check_safe_write_path(dest, anchor, require_within_anchor=require_within_anchor)
     atomic_write.write_text(dest, updated_text, encoding="utf-8", newline="")
 
@@ -1276,6 +1312,7 @@ def improve_suite(
     """Run closed-loop AI test synthesis for ``(source_path, cut_path)``."""
     in_place = options.out_path is None
     dest_path = options.out_path if options.out_path is not None else cut_path
+    _check_not_source_path(dest_path, source_path)
     if not options.dry_run:
         _check_safe_write_path(
             dest_path, cut_path.parent, require_within_anchor=in_place
@@ -1351,6 +1388,7 @@ def improve_suite(
                 dest_path,
                 cut_path.parent,
                 state.current_cut_text,
+                source_path=source_path,
                 require_within_anchor=in_place,
             )
             report.wrote_suite = True

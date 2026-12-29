@@ -87,3 +87,6 @@ Source of truth: `src/lucille/asm/lexer.py`. Originally distilled from the pre-m
 2026-12-23 (complexity burndown): `_parse_line()` delegates label/opcode scanning to `_scan_label_and_opcode()`, comment/continuation token emission to `_emit_trailing_tokens()`, and continuation-record folding to `_parse_continuations()` with unchanged tokenization behavior.
 
 2026-12-23 (bug hunt): `_split_exec_field()` tracks single-quoted string state across continued `EXEC` records, preserving trailing spaces through column 71 (and leading spaces from column 16 on the continuation record) while joining directly without inserting an extra blank inside open quoted literals.
+
+2026-12-29 (Wave 3): `HlasmLexer.tokenize()` recognizes an unlabelled `ICTL begin[,end[,continue]]` as the first non-comment statement (`_parse_ictl`, `_build_ictl_margins`, `_Margins`), validating IBM HLASM 1.6 bounds (`1 <= begin <= 40`, `41 <= end <= 80`, `end >= begin + 5`, `2 <= continue <= 40`, `continue > begin`, no `continue` when `end == 80`) and applying the custom statement slice (`begin..end`), continuation column (`end + 1` when continuations are enabled), and resume column (`continue`) across all following statements and continuations.
+

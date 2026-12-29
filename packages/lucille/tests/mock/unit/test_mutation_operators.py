@@ -652,3 +652,24 @@ def test_boundary_literal_never_mutates_the_digits_of_a_data_name():
 
 def test_compiler_directive_lines_are_never_mutated():
     assert [m for m in generate_mutants(_MUTATION_SOURCE) if m.line in (7, 9)] == []
+
+
+def test_boundary_literal_skips_comma_decimal_literals():
+    """Wave-3 regression: DECIMAL-POINT IS COMMA literals (0,05) must not mutate to 1,05."""
+    lines = _procedure(
+        "           IF WS-RATE > 0,05",
+        "               MOVE 1,50 TO WS-OUT",
+        "           END-IF.",
+        "           IF WS-RATE >= 0.05",
+        "               MOVE 2 TO WS-OUT",
+        "           END-IF.",
+        "           IF WS-COUNT > 0, WS-FLAG = 1",
+        "               CONTINUE",
+        "           END-IF.",
+    )
+    boundary = [m for m in generate_mutants(lines) if m.operator == "boundary-literal"]
+    # Neither 0,05 (line 5) nor 0.05 (line 8) mutates; separator comma (line 11) still mutates.
+    assert [(m.line, m.description) for m in boundary] == [
+        (11, "> 0 -> > 1"),
+        (11, "= 1 -> = 2"),
+    ]

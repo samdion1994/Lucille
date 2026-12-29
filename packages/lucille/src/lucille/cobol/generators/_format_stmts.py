@@ -574,6 +574,9 @@ def _fmt_perform(
 
 def _format_perform_clauses(writer: FormatWriter, stmt: PerformStatement) -> list[str]:
     parts: list[str] = []
+    if stmt.perform_type == "FOREVER":
+        parts.append(writer.kw("FOREVER"))
+        return parts
     if stmt.perform_type == "TIMES" and stmt.times_count is not None:
         parts.append(
             f"{writer.literal_or_ident(str(stmt.times_count))} {writer.kw('TIMES')}"
@@ -665,6 +668,37 @@ def _fmt_goto(
     writer.emit_area_b(f"{text}{dot}", depth=depth)
 
 
+_STOP_FIGURATIVES: frozenset[str] = frozenset(
+    {
+        "ZERO",
+        "ZEROS",
+        "ZEROES",
+        "SPACE",
+        "SPACES",
+        "HIGH-VALUE",
+        "HIGH-VALUES",
+        "LOW-VALUE",
+        "LOW-VALUES",
+        "QUOTE",
+        "QUOTES",
+        "NULL",
+        "NULLS",
+    }
+)
+_STOP_NUMBER_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$")
+
+
+def _format_stop_operand(writer: FormatWriter, stmt: StopStatement) -> str:
+    raw = stmt.stop_type
+    if stmt.get_metadata("stop_literal_kind") == "string":
+        return writer.quote_literal(raw)
+    if _STOP_NUMBER_RE.match(raw):
+        return writer._format_number(raw)
+    if raw.upper() in _STOP_FIGURATIVES:
+        return writer.kw(raw)
+    return writer.quote_literal(raw)
+
+
 def _fmt_stop(
     writer: FormatWriter, stmt: StopStatement, depth: int, top_level: bool
 ) -> None:
@@ -676,7 +710,7 @@ def _fmt_stop(
                 f" {writer.kw('RETURNING')} {writer.literal_or_ident(stmt.returning)}"
             )
     else:
-        text = f"{writer.kw('STOP')} {writer.literal_or_ident(stmt.stop_type)}"
+        text = f"{writer.kw('STOP')} {_format_stop_operand(writer, stmt)}"
     writer.emit_area_b(f"{text}{dot}", depth=depth)
 
 
@@ -1390,9 +1424,9 @@ def _fmt_exec_cics(
     cmd = writer.kw(stmt.cics_command) if stmt.cics_command else ""
     head = f"{writer.kw('EXEC CICS')} {cmd}".strip()
     writer.emit_area_b(head, depth=depth)
-    writer.emit_raw_block_lines(
-        split_source_lines(stmt.cics_text or ""), depth=depth + 1
-    )
+    quoted = stmt.get_metadata("quoted_cics_text")
+    cics_body = quoted if isinstance(quoted, str) else (stmt.cics_text or "")
+    writer.emit_raw_block_lines(split_source_lines(cics_body), depth=depth + 1)
     writer.emit_area_b(f"{writer.kw('END-EXEC')}{dot}", depth=depth)
 
 
@@ -1402,9 +1436,9 @@ def _fmt_exec_ims(
     dot = "." if top_level else ""
     cmd = writer.kw(stmt.ims_command) if stmt.ims_command else ""
     head = f"{writer.kw('EXEC DLI')} {cmd}".strip()
-    body_lines = [
-        ln.strip() for ln in split_source_lines(stmt.ims_text or "") if ln.strip()
-    ]
+    quoted = stmt.get_metadata("quoted_ims_text")
+    ims_body = quoted if isinstance(quoted, str) else (stmt.ims_text or "")
+    body_lines = [ln.strip() for ln in split_source_lines(ims_body) if ln.strip()]
     if body_lines:
         writer.emit_area_b(f"{head} {body_lines[0]}", depth=depth)
         writer.emit_raw_block_lines(body_lines[1:], depth=depth + 1)

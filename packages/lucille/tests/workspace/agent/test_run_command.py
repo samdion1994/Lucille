@@ -558,3 +558,42 @@ class TestScanCaveats:
         result = _tools(root).entry_points()
         assert any("outside this root" in c["detail"] for c in result["caveats"])
         assert "OTHER" not in json.dumps(result["answer"])
+
+    def test_lucille_toml_outside_search_paths_are_refused(
+        self, tmp_path: Path
+    ) -> None:
+        root = tmp_path / "repo"
+        root.mkdir()
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "SECRET.cpy").write_text(
+            "       01 SECRET-KEY PIC X(12) VALUE 'TOPSECRET123'.\n", encoding="utf-8"
+        )
+        (root / "HELLO.cbl").write_text(HELLO, encoding="utf-8")
+        (root / "lucille.toml").write_text(
+            f'[cobol.project]\ncopybook_path = ["{outside.as_posix()}"]\n',
+            encoding="utf-8",
+        )
+        with pytest.raises(ToolError, match="outside the workspace root"):
+            _tools(root).run_command(["cobol", "preprocess", "HELLO.cbl", "--expand"])
+        with pytest.raises(ToolError, match="outside the workspace root"):
+            _tools(root).run_write_command(["scan", ".", "--no-progress"])
+
+    def test_lucille_toml_outside_scan_db_is_refused_by_read_and_write_tools(
+        self, tmp_path: Path
+    ) -> None:
+        root = tmp_path / "repo"
+        root.mkdir()
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        outside_db = outside / "escaped.db"
+        (root / "HELLO.cbl").write_text(HELLO, encoding="utf-8")
+        (root / "lucille.toml").write_text(
+            f'[scan]\ndb = "{outside_db.as_posix()}"\n', encoding="utf-8"
+        )
+        tools = _tools(root)
+        with pytest.raises(ToolError, match="outside the workspace root"):
+            tools.entry_points()
+        with pytest.raises(ToolError, match="outside the workspace root"):
+            tools.run_write_command(["scan", ".", "--no-progress"])
+        assert not outside_db.exists()

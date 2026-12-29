@@ -38,18 +38,25 @@ def source_format_directive(text: str) -> str | None:
     return match.group(1).upper() if match else None
 
 
-def free_format_flags(lines: list[str], indicator_position: int = 6) -> list[bool]:
-    """Per line of a fixed-format file, whether it is in free format.
+def free_format_flags(
+    lines: list[str],
+    indicator_position: int = 6,
+    *,
+    initial_free: bool = False,
+) -> list[bool]:
+    """Per line of a source file, whether it is in free format.
 
-    A line is free when a ``>>SOURCE ... FREE`` directive before it is still
-    in force.  The directive records themselves are flagged with the format
-    they are *written* in (the one in force before them).  In fixed format a
-    directive is looked for from the indicator column (*indicator_position*,
-    0-based: 6 for raw records, 0 once columns 1-6 are stripped) to column
-    72, or from column 1; on a free-format line, anywhere.
+    A line is free when *initial_free* holds or a ``>>SOURCE ... FREE``
+    directive before it is still in force (until a ``>>SOURCE ... FIXED``
+    directive switches back to fixed format).  The directive records
+    themselves are flagged with the format they are *written* in (the one
+    in force before them).  In fixed format a directive is looked for from
+    the indicator column (*indicator_position*, 0-based: 6 for raw records,
+    0 once columns 1-6 are stripped) to column 72, or from column 1; on a
+    free-format line, anywhere.
     """
     flags: list[bool] = []
-    free = False
+    free = initial_free
     fixed_end = indicator_position + 66
     for line in lines:
         flags.append(free)

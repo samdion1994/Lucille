@@ -56,37 +56,101 @@ _STRING_LITERAL_RE = re.compile(r"C'(?:[^']|'')*'", re.IGNORECASE)
 _HEX_LITERAL_RE = re.compile(r"X'[0-9A-Fa-f]*'", re.IGNORECASE)
 
 
-#: Column 72 (1-based) is the continuation indicator; everything a record
-#: contributes to a statement lives in columns 1-71.
+#: Default column 72 (1-based) continuation indicator; statements live in cols 1-71.
 _CONTINUATION_COLUMN = 72
-#: A continuation record's own text starts in the continue column, 16.
+#: Default continue column (16, 1-based) for continuation records.
 _CONTINUE_COLUMN = 16
 
 
-def _statement_area(line_text: str) -> str:
-    """Return the part of *line_text* a statement is built from (cols 1-71)."""
-    return line_text.rstrip("\n\r")[: _CONTINUATION_COLUMN - 1]
+@dataclass(frozen=True)
+class _Margins:
+    """Active HLASM input margins (1-based columns), defaulting to ``ICTL 1,71,16``."""
+
+    begin: int = 1
+    end: int = 71
+    continue_col: int | None = _CONTINUE_COLUMN
+
+    @property
+    def area_width(self) -> int:
+        return self.end - self.begin + 1
+
+    @property
+    def continuation_col(self) -> int | None:
+        if self.end >= 80 or self.continue_col is None:
+            return None
+        return self.end + 1
+
+    @property
+    def continue_offset(self) -> int:
+        """0-based offset inside the sliced statement area where continuation text starts."""
+        if self.continue_col is None:
+            return self.area_width
+        return self.continue_col - self.begin
+
+
+_DEFAULT_MARGINS = _Margins()
+
+
+def _build_ictl_margins(nums: list[int]) -> _Margins | None:
+    """Validate parsed integer operands of ``ICTL`` per IBM HLASM 1.6 bounds."""
+    begin = nums[0]
+    if not (1 <= begin <= 40):
+        return None
+    if len(nums) == 1:
+        return _Margins(begin=begin, end=71, continue_col=16 if begin < 16 else None)
+    end = nums[1]
+    if not (41 <= end <= 80) or end < begin + 5:
+        return None
+    if len(nums) == 2:
+        return _Margins(begin=begin, end=end, continue_col=None)
+    cont = nums[2]
+    if end >= 80 or not (2 <= cont <= 40) or cont <= begin:
+        return None
+    return _Margins(begin=begin, end=end, continue_col=cont)
+
+
+def _parse_ictl(tokens: list[Token]) -> _Margins | None:
+    """Parse an unlabelled ``ICTL begin[,end[,continue]]`` directive, or None."""
+    if any(t.type == TokenType.LABEL for t in tokens):
+        return None
+    opcode = next((t.value.upper() for t in tokens if t.type == TokenType.OPCODE), None)
+    if opcode != "ICTL":
+        return None
+    operand = next((t.value for t in tokens if t.type == TokenType.OPERAND), None)
+    if not operand:
+        return None
+    parts = [p.strip() for p in operand.split(",")]
+    if not (1 <= len(parts) <= 3) or not all(p.isdigit() for p in parts):
+        return None
+    return _build_ictl_margins([int(p) for p in parts])
+
+
+def _statement_area(line_text: str, margins: _Margins = _DEFAULT_MARGINS) -> str:
+    """Return the part of *line_text* a statement is built from (cols begin..end)."""
+    return line_text.rstrip("\n\r")[margins.begin - 1 : margins.end]
 
 
 def _is_comment_record(statement_area: str) -> bool:
-    """Return True for a full-line comment: ``*`` in column 1, or ``.*``.
+    """Return True for a full-line comment: ``*`` in begin column, or ``.*``.
 
-    ``.*`` in columns 1-2 is an internal (macro) comment. A sequence symbol
-    such as ``.SEQ`` in column 1 is a label, not a comment.
+    ``.*`` in columns begin..begin+1 is an internal (macro) comment. A sequence
+    symbol such as ``.SEQ`` in column begin is a label, not a comment.
     """
     return statement_area.startswith(("*", ".*"))
 
 
-def has_continuation(line_text: str) -> bool:
+def has_continuation(line_text: str, margins: _Margins = _DEFAULT_MARGINS) -> bool:
     """Return True when *line_text* is continued on the following record.
 
-    Column 72 (0-indexed 71) holds the continuation indicator: any non-blank
-    character there means the statement carries on into the next record.
+    Column ``end + 1`` (default 72, 0-indexed 71) holds the continuation
+    indicator: any non-blank character there means the statement carries on
+    into the next record (when continuations are permitted by *margins*).
     """
+    cont_col = margins.continuation_col
+    if cont_col is None:
+        return False
     stripped = line_text.rstrip("\n\r")
-    return len(stripped) >= _CONTINUATION_COLUMN and bool(
-        stripped[_CONTINUATION_COLUMN - 1].strip()
-    )
+    return len(stripped) >= cont_col and bool(stripped[cont_col - 1].strip())
 
 
 #: Attribute letters that may precede an apostrophe without opening a quoted
@@ -230,21 +294,22 @@ def _operands_continue(
     in_quotes: bool,
     *,
     is_conditional: bool = False,
+    area_width: int = _DEFAULT_MARGINS.area_width,
 ) -> bool:
     """Return True when an operand field carries on into the next record.
 
-    It does when it ends with a comma (the next operand follows in column
-    16), runs right up to column 71, is inside an open quoted literal, is
-    still empty, or (for conditional-assembly statements) ends with a
-    continuation operator such as ``.``, ``+``, ``-``, ``*``, ``/``, or ``(``.
-    Otherwise it ended at a blank and the record's comment field -- including
-    every continuation record after it -- has begun.
+    It does when it ends with a comma (the next operand follows in the
+    continue column), runs right up to the end column, is inside an open
+    quoted literal, is still empty, or (for conditional-assembly statements)
+    ends with a continuation operator such as ``.``, ``+``, ``-``, ``*``,
+    ``/``, or ``(``. Otherwise it ended at a blank and the record's comment
+    field -- including every continuation record after it -- has begun.
     """
     return (
         in_quotes
         or not operand_text
         or operand_text.endswith(",")
-        or operand_end >= _CONTINUATION_COLUMN - 1
+        or operand_end >= area_width
         or (is_conditional and operand_text[-1] in _CONDITIONAL_CONTINUATION_ENDERS)
     )
 
@@ -264,16 +329,20 @@ def _literal_tokens(text: str, line_number: int, column: int) -> list[Token]:
 
 
 def _scan_label_and_opcode(
-    padded: str, line_number: int, tokens: list[Token]
+    padded: str,
+    line_number: int,
+    tokens: list[Token],
+    *,
+    begin_col: int = 1,
 ) -> tuple[int, str]:
-    """Scan optional column-1 label and opcode word; return ``(pos, opcode_upper)``."""
-    # Label (column 1): present only when the record does not start blank.
+    """Scan optional begin-column label and opcode word; return ``(pos, opcode_upper)``."""
+    # Label (begin column): present only when the record does not start blank.
     pos = 0
     if not padded[0].isspace():
         end = pos
         while end < len(padded) and not padded[end].isspace():
             end += 1
-        tokens.append(Token(TokenType.LABEL, padded[pos:end], line_number, 1))
+        tokens.append(Token(TokenType.LABEL, padded[pos:end], line_number, begin_col))
         pos = end
 
     # Opcode: the next blank-delimited word, however long.
@@ -284,25 +353,38 @@ def _scan_label_and_opcode(
         pos += 1
     if pos > op_start:
         tokens.append(
-            Token(TokenType.OPCODE, padded[op_start:pos], line_number, op_start + 1)
+            Token(
+                TokenType.OPCODE,
+                padded[op_start:pos],
+                line_number,
+                begin_col + op_start,
+            )
         )
     return pos, padded[op_start:pos].upper()
 
 
 def _emit_trailing_tokens(
-    area: str, raw: str, end: int, line_number: int, tokens: list[Token]
+    area: str,
+    raw: str,
+    end: int,
+    line_number: int,
+    tokens: list[Token],
+    margins: _Margins = _DEFAULT_MARGINS,
 ) -> None:
     """Emit COMMENT and CONTINUATION tokens for one statement record."""
     comment_text = area[end:].strip()
     if comment_text:
-        tokens.append(Token(TokenType.COMMENT, comment_text, line_number, end + 1))
-    if has_continuation(raw):
+        tokens.append(
+            Token(TokenType.COMMENT, comment_text, line_number, margins.begin + end)
+        )
+    cont_col = margins.continuation_col
+    if cont_col is not None and has_continuation(raw, margins):
         tokens.append(
             Token(
                 TokenType.CONTINUATION,
-                raw[_CONTINUATION_COLUMN - 1],
+                raw[cont_col - 1],
                 line_number,
-                _CONTINUATION_COLUMN,
+                cont_col,
             )
         )
 
@@ -318,24 +400,27 @@ def _parse_continuations(
     operands_open: bool,
     operand_parts: list[str],
     tokens: list[Token],
+    margins: _Margins = _DEFAULT_MARGINS,
 ) -> None:
     """Append continuation-record operand chunks and trailing tokens."""
     # Continuation records: their operand text joins this statement's, and they
     # deliberately produce no LABEL/OPCODE of their own.
+    cont_offset = margins.continue_offset
+    area_width = margins.area_width
     for cont_idx, (cont_text, cont_number) in enumerate(continuations):
-        cont_area = _statement_area(cont_text)
+        cont_area = _statement_area(cont_text, margins)
         cont_raw = cont_text.rstrip("\n\r")
         was_in_quotes = in_quotes
         if is_exec:
             start, end, in_quotes = _split_exec_field(
                 cont_area,
-                _CONTINUE_COLUMN - 1,
+                cont_offset,
                 in_quotes,
                 continued=cont_idx + 1 < len(continuations),
             )
         elif operands_open:
             start, end, in_quotes, depth = _split_operand_field(
-                cont_area, _CONTINUE_COLUMN - 1, in_quotes, depth
+                cont_area, cont_offset, in_quotes, depth
             )
             if end > start:
                 operands_open = bool(depth) or _operands_continue(
@@ -343,9 +428,10 @@ def _parse_continuations(
                     end,
                     in_quotes,
                     is_conditional=is_conditional,
+                    area_width=area_width,
                 )
         else:
-            start = end = _CONTINUE_COLUMN - 1
+            start = end = cont_offset
         chunk = cont_area[start:end]
         if chunk:
             joiner = _continuation_joiner(
@@ -355,27 +441,29 @@ def _parse_continuations(
                 was_in_quotes=was_in_quotes,
                 start=start,
                 prev_part=operand_parts[-1],
+                continue_offset=cont_offset,
             )
             operand_parts.append(joiner + chunk)
-            tokens.extend(_literal_tokens(chunk, cont_number, start + 1))
-        runs_to_col71 = len(cont_area.rstrip()) == _CONTINUATION_COLUMN - 1
-        _emit_trailing_tokens(cont_area, cont_raw, end, cont_number, tokens)
+            tokens.extend(_literal_tokens(chunk, cont_number, margins.begin + start))
+        runs_to_col71 = len(cont_area.rstrip()) == area_width
+        _emit_trailing_tokens(cont_area, cont_raw, end, cont_number, tokens, margins)
 
 
 def _parse_line(
     line_text: str,
     line_number: int,
     continuations: list[tuple[str, int]] | None = None,
+    margins: _Margins = _DEFAULT_MARGINS,
 ) -> list[Token]:
     """Parse one HLASM statement -- a record plus its continuation records.
 
-    Fixed-column format:
+    Standard fixed-column format (overridable via ``ICTL begin,end,continue``):
       col 1-8:   label (blank when the statement has none)
       col 10-14: opcode, by convention -- a longer mnemonic or macro name runs
                  past column 14 and is still one field
       col 16-71: operands, ending at the first blank outside a quoted literal;
                  the rest of the record is its comment field
-      col 72:    continuation indicator
+      col 72:    continuation indicator (``end + 1``)
       col 73-80: sequence number (ignored)
 
     Fields are located by scanning for the blanks that separate them rather
@@ -392,19 +480,21 @@ def _parse_line(
     """
     tokens: list[Token] = []
 
-    padded = _statement_area(line_text)
+    padded = _statement_area(line_text, margins)
     raw = line_text.rstrip("\n\r")
 
     # Blank line
     if not padded.strip():
         return tokens
 
-    # Full-line comment: * in column 1, or the internal (macro) comment .*
+    # Full-line comment: * in begin column, or the internal (macro) comment .*
     if _is_comment_record(padded):
-        tokens.append(Token(TokenType.BLANK_COMMENT, raw, line_number, 1))
+        tokens.append(Token(TokenType.BLANK_COMMENT, raw, line_number, margins.begin))
         return tokens
 
-    pos, opcode_upper = _scan_label_and_opcode(padded, line_number, tokens)
+    pos, opcode_upper = _scan_label_and_opcode(
+        padded, line_number, tokens, begin_col=margins.begin
+    )
 
     # EXEC CICS / EXEC SQL: blank-separated words, no comment field.
     is_exec = opcode_upper == "EXEC"
@@ -423,16 +513,17 @@ def _parse_line(
         )
     operand_text = padded[operand_start:operand_end]
     operand_parts = [operand_text]
-    operand_column = operand_start + 1
+    operand_column = margins.begin + operand_start
 
     if operand_text:
         tokens.extend(_literal_tokens(operand_text, line_number, operand_column))
 
-    _emit_trailing_tokens(padded, raw, operand_end, line_number, tokens)
+    _emit_trailing_tokens(padded, raw, operand_end, line_number, tokens, margins)
 
-    # Whether the previous record's text runs right up to column 71: its last
-    # character and the next record's column 16 are then adjacent (see below).
-    runs_to_col71 = len(padded.rstrip()) == _CONTINUATION_COLUMN - 1
+    # Whether the previous record's text runs right up to the end column: its
+    # last character and the next record's continue column are then adjacent.
+    area_width = margins.area_width
+    runs_to_col71 = len(padded.rstrip()) == area_width
 
     is_conditional = depth is not None
 
@@ -443,7 +534,11 @@ def _parse_line(
         is_exec
         or bool(depth)
         or _operands_continue(
-            operand_text, operand_end, in_quotes, is_conditional=is_conditional
+            operand_text,
+            operand_end,
+            in_quotes,
+            is_conditional=is_conditional,
+            area_width=area_width,
         )
     )
 
@@ -458,6 +553,7 @@ def _parse_line(
             operands_open=operands_open,
             operand_parts=operand_parts,
             tokens=tokens,
+            margins=margins,
         )
 
     merged = "".join(operand_parts)
@@ -475,23 +571,25 @@ def _continuation_joiner(
     was_in_quotes: bool,
     start: int,
     prev_part: str,
+    continue_offset: int = _DEFAULT_MARGINS.continue_offset,
 ) -> str:
     """Return ``' '`` or ``''`` to place between consecutive continued chunks.
 
     EXEC words on separate records are separate words unless split across
-    column 71 -> column 16 or inside an open quoted literal (whose trailing
-    spaces to column 71 are already preserved). Conditional-assembly
-    continuations (``AIF`` / ``SETB`` / ``SETA``) that begin with leading
-    spaces at column 16 preserve a space separator so tokens at column 71 and
-    column 16+ are not glued together (e.g. ``AND`` + ``NOT`` -> ``ANDNOT``).
+    end column -> continue column or inside an open quoted literal (whose
+    trailing spaces to the end column are already preserved). Conditional-
+    assembly continuations (``AIF`` / ``SETB`` / ``SETA``) that begin with
+    leading spaces at the continue column preserve a space separator so tokens
+    at the end and continue columns are not glued together (e.g. ``AND`` +
+    ``NOT`` -> ``ANDNOT``).
     """
-    split_word = runs_to_col71 and start == _CONTINUE_COLUMN - 1
+    split_word = runs_to_col71 and start == continue_offset
     if is_exec and not split_word and not was_in_quotes:
         return " "
     if (
         is_conditional
         and not was_in_quotes
-        and start > _CONTINUE_COLUMN - 1
+        and start > continue_offset
         and prev_part
         and not prev_part[-1].isspace()
     ):
@@ -535,31 +633,46 @@ class HlasmLexer:
         self._errors = []
 
         lines = split_source_lines(source)
+        margins = _DEFAULT_MARGINS
+        seen_statement = False
         i = 0
         while i < len(lines):
             line_text = lines[i]
             line_num = i + 1
             continuations: list[tuple[str, int]] = []
-            stmt_area = _statement_area(line_text)
+            stmt_area = _statement_area(line_text, margins)
             if not stmt_area.strip():
                 i += 1
                 continue
             if _is_comment_record(stmt_area):
-                # A comment that reaches column 72 continues the comment on
-                # the next record (HLASM Language Reference, "Comment
-                # statements"): that record is comment text, never code.
-                self._tokens.extend(_parse_line(line_text, line_num, []))
-                while has_continuation(lines[i]) and i + 1 < len(lines):
+                # A comment that reaches the continuation column continues the
+                # comment on the next record (HLASM Language Reference,
+                # "Comment statements"): that record is comment text, never code.
+                comment_tokens = (
+                    _parse_line(line_text, line_num, [])
+                    if margins == _DEFAULT_MARGINS
+                    else _parse_line(line_text, line_num, [], margins=margins)
+                )
+                self._tokens.extend(comment_tokens)
+                while has_continuation(lines[i], margins) and i + 1 < len(lines):
                     i += 1
                     text = lines[i].rstrip("\n\r")
-                    self._tokens.append(Token(TokenType.BLANK_COMMENT, text, i + 1, 1))
+                    self._tokens.append(
+                        Token(TokenType.BLANK_COMMENT, text, i + 1, margins.begin)
+                    )
                 i += 1
                 continue
-            while has_continuation(lines[i]) and i + 1 < len(lines):
+            while has_continuation(lines[i], margins) and i + 1 < len(lines):
                 i += 1
                 continuations.append((lines[i], i + 1))
             try:
-                stmt_tokens = _parse_line(line_text, line_num, continuations)
+                stmt_tokens = (
+                    _parse_line(line_text, line_num, continuations)
+                    if margins == _DEFAULT_MARGINS
+                    else _parse_line(
+                        line_text, line_num, continuations, margins=margins
+                    )
+                )
             except Exception as exc:
                 if on_error is None:
                     raise
@@ -567,6 +680,9 @@ class HlasmLexer:
                 on_error(exc, line_num)
                 stmt_tokens = []
             self._tokens.extend(stmt_tokens)
+            if not seen_statement:
+                seen_statement = True
+                margins = _parse_ictl(stmt_tokens) or margins
             i += 1
             if _is_repro(stmt_tokens) and i < len(lines):
                 # REPRO copies the next record verbatim to the object deck: it

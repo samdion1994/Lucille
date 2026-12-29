@@ -146,13 +146,19 @@ and `CobolLexer` for exact 1-based token spans (`RenameEdit`, `RenamePlan` with
 `ok`, `edits`, `errors`, `caveats: list[str]`, `to_dict()`).
 
 * **Namespaces (`RENAME_KINDS`)**: `auto`, `data-item` (covers `data-item` and
-  level-88 `condition-name`), `paragraph`, `section`, and `file` (`SELECT`,
-  `FD`/`SD`, `I-O-CONTROL` clauses such as `SAME AREA`/`APPLY WRITE-ONLY`/
-  `RERUN`/`MULTIPLE FILE`, `UNLOCK`, multi-file `SORT`/`MERGE` `USING`/`GIVING`
-  lists, and I/O statements). `THRU`/`THROUGH` procedure targets are scoped to
-  procedure ranges (`PERFORM` and `SORT`/`MERGE`/`XML` `PROCEDURE`), not
-  `EVALUATE ... WHEN ... THRU ...`, and `SORT`/`MERGE` `USING`/`GIVING` scans
-  stop at any intervening statement verb.
+  level-88 `condition-name`; excludes both `KIND_PARAGRAPH` and `KIND_SECTION`
+  procedure references such as `PERFORM P1 OF <section>` while still renaming
+  data items in `USE FOR DEBUGGING ON`), `paragraph`, `section` (covers
+  comma-separated and `OF`/`IN` section-qualified `GO TO ... DEPENDING ON`
+  target lists as well as `USE FOR DEBUGGING ON <procedure>` in
+  `DECLARATIVES`), and `file` (`SELECT`, `FD`/`SD`, `I-O-CONTROL` clauses such
+  as `SAME AREA`/`APPLY WRITE-ONLY`/`RERUN`/`MULTIPLE FILE`, `UNLOCK`,
+  multi-file `SORT`/`MERGE` `USING`/`GIVING` lists, `OPEN` option clauses such
+  as `WITH NO REWIND`/`REVERSED`, and comma-separated `OPEN`/`CLOSE` lists).
+  `THRU`/`THROUGH` procedure targets are scoped to procedure ranges (`PERFORM`
+  and `SORT`/`MERGE`/`XML` `PROCEDURE`), not `EVALUATE ... WHEN ... THRU ...`,
+  and `SORT`/`MERGE` `USING`/`GIVING` scans stop at any intervening statement
+  verb.
 * **Exclusions & EXEC blocks**: comments, string literals, `IDENTIFICATION
   DIVISION` (`PROGRAM-ID`), `END PROGRAM`/`END CLASS`/`END METHOD`/`END
   FUNCTION` names, entire `COPY ... .` / `REPLACE ... .` statements (including
@@ -173,8 +179,9 @@ and `CobolLexer` for exact 1-based token spans (`RenameEdit`, `RenamePlan` with
   `FILLER`, identical names, undeclared symbols, duplicate or cross-namespace
   ambiguous declarations, collisions with existing declared or undefined
   symbols, copybook-origin declarations or references (via `source_map`), and
-  fixed-format column-72 overflows (while preserving cols 1-6 and aligning cols
-  73-80).
+  fixed-format column-72 overflows (honoring `>>SOURCE FORMAT FIXED` switches
+  after free-format lines via `free_format_flags(..., initial_free=not is_fixed)`,
+  preserving cols 1-6 and aligning cols 73-80).
 * **CLI**: `src/lucille/cobol/cli/commands/rename.py` (`_build_rename_parser`,
   `_cmd_rename`): `lu cobol rename FILE OLD NEW [--kind ...] [--dry-run]
   [--in-place|-i] [--format diff|source|json]`, reading raw bytes to preserve

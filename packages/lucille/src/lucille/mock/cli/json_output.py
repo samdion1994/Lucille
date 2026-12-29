@@ -265,14 +265,16 @@ def run_with_json_output(
     return exit_code
 
 
-def config_error_document(command: str, message: str) -> dict[str, Any]:
-    """The document for a malformed config file, which stops a command
-    before it starts."""
+def config_error_document(
+    command: str, message: str, *, exit_code: int = FINDINGS
+) -> dict[str, Any]:
+    """The document for a malformed or missing config file, which stops a
+    command before it starts."""
     return {
         "version": JSON_OUTPUT_VERSION,
         "command": command,
         "ok": False,
-        "exitCode": FINDINGS,
+        "exitCode": exit_code,
         "problems": [{"code": None, "message": message, "detail": [], "fix": None}],
         "messages": [message],
     }

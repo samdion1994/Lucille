@@ -164,18 +164,22 @@ arm.
 ## PERFORM
 
 - **Structure.** `parse()` handles the missing-target error, then tries
-  `_parse_inline_form` (VARYING, `[WITH TEST] UNTIL`, `n TIMES` via
-  `_try_parse_inline_literal_times`) and `_parse_procedure_form` (`id TIMES`
-  inline, else target -> `_parse_thru_phrase` -> `_parse_trailing_times` ->
+  `_parse_inline_form` (`FOREVER` via `_try_parse_inline_forever`, VARYING,
+  `[WITH TEST] UNTIL`, `n TIMES` via `_try_parse_inline_literal_times`) and
+  `_parse_procedure_form` (`id TIMES` inline, else target ->
+  `_parse_thru_phrase` -> `_parse_trailing_times` (including `FOREVER`) ->
   `[WITH TEST]` -> `_parse_out_of_line_loop` for VARYING / UNTIL), and ends with
   `_consume_perform_end` (period or END-PERFORM). `_is_times_word` is the one
   TIMES/TIME lookahead test.
-- **Forms.** Inline (`PERFORM [WITH TEST ...] [UNTIL ... | VARYING ... | n
-  TIMES] ... END-PERFORM`) and out-of-line (`PERFORM p [THRU q] [n TIMES | [WITH
-  TEST ...] UNTIL ... | VARYING ...]`). `PERFORM id TIMES` and `PERFORM P id
-  (sub) TIMES` are accepted, as is `PERFORM P, 3 TIMES` (a separator comma
-  before the count, META-C18); `PERFORM P OF SECTION` keeps the qualifier in
-  `metadata["target_qualifier"]` (target stays the bare name).
+- **Forms.** Inline (`PERFORM [FOREVER | [WITH TEST ...] [UNTIL ... | VARYING
+  ... | n TIMES]] ... END-PERFORM`) and out-of-line (`PERFORM p [THRU q]
+  [FOREVER | n TIMES | [WITH TEST ...] UNTIL ... | VARYING ...]`).
+  `PERFORM FOREVER` sets `perform_type = "FOREVER"` (while still allowing a
+  paragraph named `FOREVER` when followed by `.`, `THRU`, `OF`/`IN`, or loop
+  modifiers). `PERFORM id TIMES` and `PERFORM P id (sub) TIMES` are accepted, as
+  is `PERFORM P, 3 TIMES` (a separator comma before the count, META-C18);
+  `PERFORM P OF SECTION` keeps the qualifier in `metadata["target_qualifier"]`
+  (target stays the bare name).
 - **Diagnostics (#99).** Only END-PERFORM closes an inline PERFORM:
   `_parse_inline_statements` reports "inline PERFORM requires END-PERFORM; a
   period does not close it" when a period comes first ("... before the end of
@@ -355,8 +359,10 @@ arm.
 - **STOP** consumes its sentence period (an unconsumed period becomes a phantom
   `"."` paragraph). `STOP RUN RETURNING x` -> `StopStatement.returning`
   (RETURNING and x may each start a line, META-C17); a bare
-  numeric operand is `stop_type`; `STOP ZERO` / `STOP QUOTE` are accepted; the
-  operand may be on the next line.
+  numeric operand is `stop_type`; `STOP ZERO` / `STOP QUOTE` are accepted; a
+  `STRING_LITERAL` operand records `metadata["stop_literal_kind"] = "string"`
+  so formatters preserve quotes even for numeric-looking strings; the operand
+  may be on the next line.
 - **EXIT**: `EXIT SECTION.` is a statement, never a section header (see
   [divisions.md](divisions.md)).
 - **NEXT SENTENCE** has its own parser (`NextSentenceStatementParser`, registered

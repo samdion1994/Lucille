@@ -302,6 +302,8 @@ def classify_caveat(sentence: str) -> StructuredCaveat:
 
 def _coerce_caveat(entry: object) -> StructuredCaveat | None:
     """Convert one caveat string, mapping, or :class:`StructuredCaveat`."""
+    if entry is None:
+        return None
     if isinstance(entry, StructuredCaveat):
         return entry
     if isinstance(entry, Mapping):
@@ -310,10 +312,11 @@ def _coerce_caveat(entry: object) -> StructuredCaveat | None:
         raw_effect = entry.get("effect")
         detail = str(raw_detail).strip() if raw_detail is not None else ""
         effect = (str(raw_effect).strip() or None) if raw_effect else None
-        if isinstance(raw_kind, str) and raw_kind in _CAVEAT_KIND_SET and detail:
+        if not detail:
+            return None
+        if isinstance(raw_kind, str) and raw_kind in _CAVEAT_KIND_SET:
             return StructuredCaveat(kind=raw_kind, detail=detail, effect=effect)
-        text = detail or str(entry).strip()
-        return classify_caveat(text) if text else None
+        return classify_caveat(detail)
     text = str(entry).strip()
     return classify_caveat(text) if text else None
 

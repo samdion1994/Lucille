@@ -145,7 +145,11 @@ and skips statement separators in its body.
 - **Structure.** `_parse_cics_options` parses the CICS option list into
   `ExecCicsStatement.options: dict[str, str | None]` (keyword -> argument text
   inside parentheses, `None` for flags such as `ERASE` / `NOHANDLE`; nested
-  parentheses and quoted literals handled). The CICS command verb is read after
+  parentheses and quoted literals handled); the re-quoted text from
+  `collect_exec_sql_text(..., quoted_text=...)` is stored in
+  `metadata["quoted_cics_text"]` (and `metadata["quoted_ims_text"]` on
+  `ExecImsStatement`) so formatters preserve string literal quotes without
+  changing `cics_text` / `ims_text`. The CICS command verb is read after
   skipping layout, so `EXEC CICS` / newline / `SEND ...` (the usual layout) keeps
   its verb. `ExecImsStatement` captures the DLI function code plus top-level
   positional arguments (PCB, I/O area, SSAs); its `ims_call_type` is the command

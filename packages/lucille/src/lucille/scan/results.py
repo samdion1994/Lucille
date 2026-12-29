@@ -977,6 +977,25 @@ def _label(command: list[str]) -> str:
     return " ".join(_words(command))
 
 
+#: Non-fatal ``[preprocess]`` warnings written to stderr by
+#: :mod:`lucille.core.preprocessors` when a hook times out or is skipped.
+_PREPROCESS_WARNING = re.compile(
+    r"^(?:preprocessor .+; the text is read as it is"
+    r"|a preprocessor call timed out after \d+(?:\.\d+)?s"
+    r"|lucille\.toml: \[preprocess\] .+)$"
+)
+
+
+def _only_non_fatal_change_scope_stderr(stderr_text: str) -> bool:
+    """Whether *stderr_text* from ``change-scope`` has only non-fatal
+    ``[preprocess]`` warnings (or is empty)."""
+    for raw in split_source_lines(stderr_text):
+        line = raw.strip()
+        if line and not _PREPROCESS_WARNING.fullmatch(line):
+            return False
+    return True
+
+
 def _is_expected_fill_exit(command: list[str], rc: int, stderr_text: str) -> bool:
     """Whether *rc* is an expected exit status for a fill probe command."""
     if rc == 0:
@@ -987,7 +1006,11 @@ def _is_expected_fill_exit(command: list[str], rc: int, stderr_text: str) -> boo
         return True
     if sub == "copybook-impact" and rc == 2:
         return _only_files_failed(stderr_text)
-    return sub == "change-scope" and rc == 1 and not stderr_text.strip()
+    return (
+        sub == "change-scope"
+        and rc == 1
+        and _only_non_fatal_change_scope_stderr(stderr_text)
+    )
 
 
 #: How ``copybook-impact`` ends when some programs failed to parse
