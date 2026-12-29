@@ -31,7 +31,17 @@ Split the two black boxes that hid the targets:
 All three baselines are recorded in [performance.md](performance.md).
 The second relations pass is not small, so Workstream 1 stands.
 
-## Workstream 1 — Derive relations once per scan
+## Workstream 1 — Derive relations once per scan (done, `ec254134`)
+
+**Result:** nothing between the passes read `data_relations` (the fill
+subprocess commands use `file_results`/scope tables as a facts cache;
+`carry` never carries relations). `write_database(..., store_results=True)`
+now writes the database without relations, marked pending
+(`relations.mark_relations_pending`), and `results.write_tables(...,
+derive_relations=True)` derives them once with the field flows; scans
+without stored results still derive in `store._add_relations`.
+Full `--jobs 16` storing scan vs parent: writing the database
+35.50s → 22.99s (−35%); relations tables byte-identical.
 
 **Problem:** `data_relations` is derived twice on every fresh scan —
 once in `write_database` (`store._add_relations`) and again inside
