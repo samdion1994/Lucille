@@ -21,7 +21,7 @@ from lucille.core.lines import split_source_lines
 from ._asm import read_statements
 from ._cards import is_card_deck, overlong_records, strip_sequence_field
 
-#: DFHCSDUP commands: a word that starts a new command when it has no value.
+#: DFHCSDUP / CEDA commands: a word that starts a new command when it has no value.
 _COMMANDS = frozenset(
     {
         "DEFINE",
@@ -34,6 +34,12 @@ _COMMANDS = frozenset(
         "DELETE",
         "LIST",
         "REMOVE",
+        "RENAME",
+        "MOVE",
+        "VIEW",
+        "DISPLAY",
+        "EXPAND",
+        "INSTALL",
         "LOCK",
         "UNLOCK",
         "USERDEFINE",
@@ -571,6 +577,13 @@ def _unapplied(command: list[_Token], result: CsdDefinitions) -> str | None:
             "MIGRATE is not read: the table entries it turns into resources "
             "are not in this deck"
         )
+    if verb == "RENAME":
+        return (
+            "RENAME is not applied: renamed resources keep their earlier name "
+            "or are not listed under their new name"
+        )
+    if verb == "MOVE":
+        return "MOVE is not applied: moved resources keep their earlier group"
     values = _values(command)
     if verb == "REMOVE":
         group, list_name = values.get("GROUP"), values.get("LIST", "")

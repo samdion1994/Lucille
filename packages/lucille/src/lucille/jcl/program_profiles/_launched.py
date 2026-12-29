@@ -50,8 +50,10 @@ _TSO_COMMANDS = frozenset(
 #: Every program whose step runs another program.
 LAUNCHERS = TSO_LAUNCHERS | IMS_LAUNCHERS | USS_LAUNCHERS
 
-#: IMS region types whose ``PARM`` names the program second and the PSB third.
-IMS_BATCH_REGIONS = frozenset({"BMP", "DLI", "DBB"})
+#: IMS batch and utility region types whose ``PARM`` names the program second
+#: and the PSB (or DBD, for utility regions) third.
+IMS_UTILITY_REGIONS = frozenset({"ULU", "UDR", "UPB"})
+IMS_BATCH_REGIONS = frozenset({"BMP", "DLI", "DBB"}) | IMS_UTILITY_REGIONS
 
 
 @dataclass(frozen=True)
@@ -215,6 +217,7 @@ def step_launched_programs(step: Step) -> list[LaunchedProgram]:
 
 __all__ = [
     "IMS_BATCH_REGIONS",
+    "IMS_UTILITY_REGIONS",
     "IMS_LAUNCHERS",
     "LAUNCHERS",
     "TSO_LAUNCHERS",

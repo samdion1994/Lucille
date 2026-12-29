@@ -835,3 +835,90 @@ def test_bench_help_documents_eval_and_existing_eval_dir_benchmarks(
     )
     generated = json.loads(capsys.readouterr().out)
     assert generated["categories"] == ["calls"]
+
+
+def test_eval_corpus_wave3_regressions(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from lucille.workspace.bench import eval_cli
+
+    # 1. Malformed dataset JSON (non-dict items, null ints, bad caveats) -> ValueError / exit 2
+    bad_ds = tmp_path / "bad_ds.json"
+    bad_ds.write_text('{"items": [123]}', encoding="utf-8")
+    pred_ok = tmp_path / "pred_ok.json"
+    pred_ok.write_text('{"id1": 1}', encoding="utf-8")
+    with pytest.raises(ValueError, match="JSON object"):
+        load_eval_dataset(bad_ds)
+    assert eval_cli.main(["score", str(bad_ds), str(pred_ok)]) == 2
+    assert "Traceback" not in capsys.readouterr().err
+
+    with pytest.raises(ValueError, match="integer"):
+        EvalDataset.from_dict({"items": [], "programs_analyzed": True})
+    with pytest.raises(ValueError, match="list"):
+        EvalDataset.from_dict({"items": [], "caveats": "not-a-list"})
+    assert (
+        EvalDataset.from_dict(
+            {"items": [], "programs_analyzed": None}
+        ).programs_analyzed
+        == 0
+    )
+
+    # 2. Duplicate PROGRAM-ID across two files resolves callees per file
+    dup_repo = tmp_path / "dup_repo"
+    dup_repo.mkdir()
+    (dup_repo / "clean_callee.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. CALLEE.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-P.\n"
+        "           GOBACK.\n",
+        encoding="utf-8",
+    )
+    (dup_repo / "calling_callee.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. CALLEE.\n"
+        "       PROCEDURE DIVISION.\n"
+        "       ALT-P.\n"
+        "           CALL 'THIRD'\n"
+        "           GOBACK.\n",
+        encoding="utf-8",
+    )
+    dup_ds = generate_eval_dataset(dup_repo, categories=["calls"])
+    by_file = {it.source_file: it.expected for it in dup_ds.items}
+    assert by_file == {"clean_callee.cbl": [], "calling_callee.cbl": ["THIRD"]}
+
+    # 3. Single-line JSONL unanswered prediction {"id": "..."}
+    one_line = tmp_path / "one_line.jsonl"
+    one_line.write_text('{"id": "dead_code:P:1"}\n', encoding="utf-8")
+    assert load_eval_predictions(one_line) == {"dead_code:P:1": None}
+
+    # 4. Wrapper object with 4+ metadata keys unwraps "predictions"
+    wrapped_four = tmp_path / "wrapped4.json"
+    wrapped_four.write_text(
+        json.dumps(
+            {
+                "model": "m",
+                "run_id": "1",
+                "timestamp": "2026-12-27T00:00:00Z",
+                "predictions": {"dead_code:P:1": ["DEAD-P"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert load_eval_predictions(wrapped_four) == {"dead_code:P:1": ["DEAD-P"]}
+
+    # 5. Symlink escaping repo_dir is skipped by generate_eval_dataset
+    outside = tmp_path / "secret.cbl"
+    outside.write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. SECRET.\n"
+        "       PROCEDURE DIVISION.\n"
+        "           STOP RUN.\n",
+        encoding="utf-8",
+    )
+    sym_repo = tmp_path / "sym_repo"
+    sym_repo.mkdir()
+    (sym_repo / "escape.cbl").symlink_to(outside)
+    sym_ds = generate_eval_dataset(sym_repo)
+    assert sym_ds.programs_analyzed == 0
+    assert sym_ds.items == []

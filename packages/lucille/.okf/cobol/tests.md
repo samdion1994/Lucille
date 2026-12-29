@@ -72,6 +72,15 @@ and `--allow-lossy` / OO / nested / REPORT / SCREEN / encoding round-trips
 (`tests/cobol/unit/generators/test_formatter.py`), `lint --fix` safety guards and
 raw-byte preservation (`tests/cobol/unit/analysis/test_lint_fixer.py`), and
 unit-isolated symbol renaming (`tests/cobol/unit/analysis/test_rename.py`).
+`tests/cobol/regression/test_wave3_cobol_fixes.py` pins the Wave-3 formatter,
+`lint --fix`, `rename`, ANSI dialect, and CLI fixes (typed/parenthesized
+literal wrapping, deep-nesting identifier preservation, level-88 comma decimals
+and `WHEN SET TO FALSE` quoting, `SPECIAL-NAMES` ordinals, `STOP` literal
+quoting, digit-prefixed identifier casing, `PERFORM FOREVER`, `EXEC CICS`/`IMS`
+quotes, `lint --fix` string-literal and free-to-fixed handling, `rename`
+section qualifiers / `GO TO` / `OPEN`/`CLOSE` / `USE FOR DEBUGGING ON` /
+free-to-fixed overflow, ANSI dialect literal exclusions, `format --encoding
+auto -o` / `-o <dir>`, and multi-file `--caveat-envelope`).
 
 ## See also
 

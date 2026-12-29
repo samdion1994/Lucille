@@ -62,28 +62,40 @@ below. CLI flags live in [cli.md](cli.md).
 `FormatWriter`) pretty-prints a parsed `CobolProgram` AST into canonical
 fixed-format (Area A col 8, Area B col 12, col-72 wrapping with `-` continuation
 always split at col 72 so `line_length < 72` never injects phantom spaces) or
-free-format COBOL source. It builds a recursive `enclosing_program` unit tree
-for multi-level nested programs and OO COBOL (`CLASS-ID`, `FACTORY.`/`END
-FACTORY.`, `OBJECT.`/`END OBJECT.`, `METHOD-ID.`/`END METHOD '<name>'.`) and
-keeps scientific-notation numeric literals (`1.5E+2`) intact in expressions.
+free-format COBOL source. It splits plain, typed (`X'...'`, `Z'...'`, `N'...'`,
+`NX'...'`), and parenthesized (`('...')`) overlong literals cleanly across
+col-72 continuations (`_parse_splittable_literal`), caps `level_col()` at
+`line_length - 32` (and outdents overlong single tokens toward `area_b_col`) so
+30-character identifiers never overflow col 72 under deep nesting, applies
+`identifier_case` to digit-prefixed COBOL identifiers (`01-AMOUNT`) in
+expressions, builds a recursive `enclosing_program` unit tree for multi-level
+nested programs and OO COBOL (`CLASS-ID`, `FACTORY.`/`END FACTORY.`,
+`OBJECT.`/`END OBJECT.`, `METHOD-ID.`/`END METHOD '<name>'.`), and keeps
+scientific-notation numeric literals (`1.5E+2`) intact in expressions.
 Division helpers live in:
 
 - `generators/_format_data.py` — `IDENTIFICATION DIVISION` (`PROGRAM-ID` /
   `CLASS-ID` / `FACTORY` / `OBJECT` / `METHOD-ID` / `FUNCTION-ID`, comment
-  entries), `ENVIRONMENT DIVISION` (`CONFIGURATION SECTION` / `SPECIAL-NAMES` /
-  `REPOSITORY`, `INPUT-OUTPUT SECTION` / `FILE-CONTROL` `SELECT` / `I-O-CONTROL`
-  supporting both parser `list[dict]` and `dict` forms), and `DATA DIVISION`
-  (`FILE` FD/SD, `WORKING-STORAGE`, `LOCAL-STORAGE`, `LINKAGE`, `REPORT` with
-  `RD` / `report_clauses` and anonymous entries without `ANONYMOUS-*` names,
-  `SCREEN` from data items or `screen_items`/`screen_references`, levels
-  01/05/66/77/88, `PIC`/`USAGE`/`VALUE`/`OCCURS`/`REDEFINES`/`SIGN`/`BLANK WHEN
-  ZERO`/`JUSTIFIED`/`SYNCHRONIZED`, `COPY`, `EXEC SQL`).
+  entries), `ENVIRONMENT DIVISION` (`CONFIGURATION SECTION` / `SPECIAL-NAMES`
+  using `special_names_operand_kinds` to keep `ALPHABET`/`CLASS` integer
+  ordinals unquoted while preserving quoted digit strings / `REPOSITORY`,
+  `INPUT-OUTPUT SECTION` / `FILE-CONTROL` `SELECT` / `I-O-CONTROL` supporting
+  both parser `list[dict]` and `dict` forms), and `DATA DIVISION` (`FILE` FD/SD,
+  `WORKING-STORAGE`, `LOCAL-STORAGE`, `LINKAGE`, `REPORT` with `RD` /
+  `report_clauses` and anonymous entries without `ANONYMOUS-*` names, `SCREEN`
+  from data items or `screen_items`/`screen_references`, levels 01/05/66/77/88
+  with `DECIMAL-POINT IS COMMA` formatting via `FormatWriter._format_number` and
+  parent/metadata kind preservation for `WHEN SET TO FALSE`,
+  `PIC`/`USAGE`/`VALUE`/`OCCURS`/`REDEFINES`/`SIGN`/`BLANK WHEN ZERO`/
+  `JUSTIFIED`/`SYNCHRONIZED`, `COPY`, `EXEC SQL`).
 - `generators/_format_stmts.py` — `PROCEDURE DIVISION` (`USING`/`RETURNING`,
   `DECLARATIVES`, sections, named and implicit paragraphs, `NEXT SENTENCE`
-  multi-statement sentence grouping, dynamic `CALL` with
-  `called_program_reference` subscripts, quoted `XML`/`JSON` `clause_text`
+  multi-statement sentence grouping, `PERFORM FOREVER` inline and out-of-line,
+  quoted literal operands in `STOP` via `_format_stop_operand`, dynamic `CALL`
+  with `called_program_reference` subscripts, quoted `XML`/`JSON` `clause_text`
   literals, per-item `DISPLAY` `AT`/`LINE`/`COLUMN` positions, `ACCEPT` `AT` /
-  `SECURE`, explicit scope terminators, and `EXEC SQL`/`CICS`/`DLI`).
+  `SECURE`, explicit scope terminators, and `EXEC SQL`/`CICS`/`DLI` preserving
+  quoted literals via `quoted_cics_text`/`quoted_ims_text` metadata).
 
 `FormatOptions` accepts `style` (`"fixed"` | `"free"`), `indent` (default `4`),
 `keyword_case` (`"upper"` | `"lower"`), `identifier_case` (`"preserve"` |

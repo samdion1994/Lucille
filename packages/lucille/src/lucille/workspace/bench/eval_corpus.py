@@ -34,6 +34,7 @@ from lucille.cobol.api import (
 from lucille.core.caveats import classify_caveat
 from lucille.core.discovery import iter_sources
 from lucille.core.lines import split_source_lines
+from lucille.core.paths import is_within_directory
 from lucille.core.source_io import SourceDecodeError, read_source
 
 __all__ = [
@@ -91,6 +92,25 @@ _READ_ROLES: frozenset[str] = frozenset({"read", ROLE_CONDITION})
 # ---------------------------------------------------------------------------
 
 
+def _coerce_int(value: Any, *, default: int, field_name: str) -> int:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        raise ValueError(f"dataset '{field_name}' field must be an integer")
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"dataset '{field_name}' field must be an integer") from exc
+
+
+def _coerce_str_list(value: Any, *, field_name: str) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError(f"'{field_name}' field must be a list")
+    return [str(entry) for entry in value]
+
+
 @dataclass(frozen=True)
 class EvalItem:
     """One deterministic ground-truth comprehension question and expected answer."""
@@ -122,6 +142,13 @@ class EvalItem:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> EvalItem:
+        if not isinstance(data, Mapping):
+            raise ValueError(
+                f"each dataset item must be a JSON object, got {type(data).__name__}"
+            )
+        for required in ("id", "category", "expected"):
+            if required not in data:
+                raise ValueError(f"dataset item missing required field {required!r}")
         item_id = str(data["id"])
         category = str(data["category"])
         expected = data["expected"]
@@ -140,8 +167,8 @@ class EvalItem:
             question=str(data.get("question", "")),
             answer_kind=answer_kind,
             expected=expected,
-            evidence=[str(e) for e in data.get("evidence", [])],
-            caveats=[str(c) for c in data.get("caveats", [])],
+            evidence=_coerce_str_list(data.get("evidence"), field_name="evidence"),
+            caveats=_coerce_str_list(data.get("caveats"), field_name="caveats"),
         )
 
 
@@ -188,6 +215,10 @@ class EvalDataset:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> EvalDataset:
+        if not isinstance(data, Mapping):
+            raise ValueError(
+                f"eval dataset must be a JSON object, got {type(data).__name__}"
+            )
         raw_items = data.get("items", [])
         if not isinstance(raw_items, list):
             raise ValueError("dataset 'items' field must be a list")
@@ -201,10 +232,18 @@ class EvalDataset:
         return cls(
             repo=str(data.get("repo", "")),
             categories=categories,
-            programs_analyzed=int(data.get("programs_analyzed", 0)),
+            programs_analyzed=_coerce_int(
+                data.get("programs_analyzed"),
+                default=0,
+                field_name="programs_analyzed",
+            ),
             items=items,
-            caveats=[str(c) for c in data.get("caveats", [])],
-            schema_version=int(data.get("schema_version", EVAL_SCHEMA_VERSION)),
+            caveats=_coerce_str_list(data.get("caveats"), field_name="caveats"),
+            schema_version=_coerce_int(
+                data.get("schema_version"),
+                default=EVAL_SCHEMA_VERSION,
+                field_name="schema_version",
+            ),
             lucille_version=str(data.get("lucille_version", __version__)),
         )
 
@@ -925,9 +964,12 @@ def _extract_complexity_items(analyzed: _AnalyzedProgram) -> list[EvalItem]:
     return items
 
 
-def _extract_calls_items(analyzed: _AnalyzedProgram, graph: Any) -> list[EvalItem]:
+def _extract_calls_items(
+    analyzed: _AnalyzedProgram,
+    callees_by_file: Mapping[str, Sequence[str]],
+) -> list[EvalItem]:
     flow = ProgramFlowAnalyzer().analyze(analyzed.context)
-    callees = graph.callees_of(analyzed.program) if graph is not None else []
+    callees = callees_by_file.get(analyzed.source_file, ())
     call_lines = [call.get("location", {}).get("line") for call in flow.external_calls]
     evidence = _format_evidence(analyzed.source_file, call_lines)
     if not evidence:
@@ -952,6 +994,37 @@ def _extract_calls_items(analyzed: _AnalyzedProgram, graph: Any) -> list[EvalIte
             caveats=caveats,
         )
     ]
+
+
+def _build_callees_by_file(
+    analyzed_programs: Sequence[_AnalyzedProgram],
+    graph: Any,
+    cb_paths: Sequence[str],
+) -> dict[str, list[str]]:
+    """Resolve callees per source file so duplicate PROGRAM-IDs do not merge."""
+    counts: dict[str, int] = {}
+    for prog in analyzed_programs:
+        counts[prog.program] = counts.get(prog.program, 0) + 1
+    entry_map: dict[str, str] = {}
+    if graph is not None:
+        for edge in getattr(graph, "call_edges", ()):
+            if getattr(edge, "entry", None):
+                entry_map[str(edge.entry).upper()] = str(edge.callee)
+    callees_by_file: dict[str, list[str]] = {}
+    for prog in analyzed_programs:
+        if counts.get(prog.program, 0) <= 1:
+            callees_by_file[prog.source_file] = (
+                graph.callees_of(prog.program) if graph is not None else []
+            )
+            continue
+        single = CodebaseGraphBuilder(
+            copybook_paths=list(cb_paths) or None,
+            workers=1,
+        ).build([prog.abs_path])
+        callees_by_file[prog.source_file] = sorted(
+            {entry_map.get(c.upper(), c) for c in single.callees_of(prog.program)}
+        )
+    return callees_by_file
 
 
 _CROSS_PROGRAM_CAVEAT_KINDS: frozenset[str] = frozenset(
@@ -1018,6 +1091,7 @@ def _collect_program_items(
     prog: _AnalyzedProgram,
     selected_set: frozenset[str],
     graph: Any,
+    callees_by_file: Mapping[str, Sequence[str]],
     call_sites_by_target: Mapping[str, list[str]],
     cross_program_caveats: Sequence[str],
     by_category: dict[str, list[EvalItem]],
@@ -1037,7 +1111,7 @@ def _collect_program_items(
     if "complexity" in selected_set:
         by_category["complexity"].extend(_extract_complexity_items(prog))
     if "calls" in selected_set:
-        by_category["calls"].extend(_extract_calls_items(prog, graph))
+        by_category["calls"].extend(_extract_calls_items(prog, callees_by_file))
 
 
 def generate_eval_dataset(
@@ -1058,7 +1132,11 @@ def generate_eval_dataset(
     selected_set = frozenset(selected_categories)
     cb_paths = [str(Path(p)) for p in copybook_paths]
 
-    files = iter_sources([repo_path], suffixes=SOURCE_SUFFIXES)
+    files = [
+        path
+        for path in iter_sources([repo_path], suffixes=SOURCE_SUFFIXES)
+        if is_within_directory(path, repo_path)
+    ]
     repo_caveats: list[str] = []
     analyzed_programs: list[_AnalyzedProgram] = []
     for path in files:
@@ -1067,6 +1145,7 @@ def generate_eval_dataset(
             analyzed_programs.append(analyzed)
 
     graph: Any = None
+    callees_by_file: dict[str, list[str]] = {}
     call_sites_by_target: dict[str, list[str]] = {}
     cross_program_caveats: list[str] = []
     if analyzed_programs and ({"callers", "calls"} & selected_set):
@@ -1075,6 +1154,8 @@ def generate_eval_dataset(
             workers=1,
         )
         graph = builder.build([prog.abs_path for prog in analyzed_programs])
+        if "calls" in selected_set:
+            callees_by_file = _build_callees_by_file(analyzed_programs, graph, cb_paths)
         call_sites_by_target, cross_program_caveats = _collect_call_info(
             analyzed_programs, repo_caveats
         )
@@ -1085,6 +1166,7 @@ def generate_eval_dataset(
             prog,
             selected_set,
             graph,
+            callees_by_file,
             call_sites_by_target,
             cross_program_caveats,
             by_category,
@@ -1178,16 +1260,14 @@ def _extract_prediction_value(entry: Mapping[str, Any]) -> Any:
 
 def _is_single_prediction_record(payload: Mapping[str, Any]) -> bool:
     item_id = payload.get("id")
-    return (
-        isinstance(item_id, str)
-        and bool(item_id.strip())
-        and any(key in payload for key in _PRED_VALUE_KEYS)
-    )
+    if not isinstance(item_id, str) or not item_id.strip():
+        return False
+    return len(payload) == 1 or any(key in payload for key in _PRED_VALUE_KEYS)
 
 
 def _normalize_predictions_payload(payload: Any) -> dict[str, Any]:
     if isinstance(payload, Mapping):
-        if "predictions" in payload and len(payload) <= 3:
+        if "predictions" in payload:
             nested = payload["predictions"]
             if isinstance(nested, (Mapping, list)):
                 return _normalize_predictions_payload(nested)

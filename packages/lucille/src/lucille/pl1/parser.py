@@ -986,6 +986,26 @@ class PL1Parser:
         return pos
 
     @staticmethod
+    def _skip_preprocessor_when(tokens: list[Token], pos: int) -> int:
+        """Advance past ``(...)`` after ``%WHEN``, stopping before its controlled statement."""
+        length = len(tokens)
+        if pos >= length or tokens[pos].type != TokenType.LPAREN:
+            return PL1Parser._advance_past_semicolon(tokens, pos)
+        depth = 0
+        while pos < length:
+            kind = tokens[pos].type
+            if kind == TokenType.LPAREN:
+                depth += 1
+            elif kind == TokenType.RPAREN:
+                depth -= 1
+                if depth == 0:
+                    return pos + 1
+            elif kind == TokenType.SEMICOLON:
+                return pos + 1
+            pos += 1
+        return pos
+
+    @staticmethod
     def _skip_preprocessor_statement(
         tokens: list[Token],
         pos: int,
@@ -993,19 +1013,22 @@ class PL1Parser:
     ) -> int:
         """Return the position after the preprocessor statement at *pos*.
 
-        For ``%IF cond %THEN <stmt>;`` and ``%ELSE <stmt>;``, stops right
-        after ``%THEN`` / ``%ELSE`` so the controlled PL/I statement (``CALL``,
-        ``FETCH``, ``DCL``, ``%INCLUDE``, ``%DO``, etc.) is still parsed.
+        For ``%IF cond %THEN <stmt>;``, ``%ELSE <stmt>;``, ``%WHEN (...) <stmt>;``,
+        and ``%OTHERWISE <stmt>;``, stops right before the controlled PL/I
+        statement (``CALL``, ``FETCH``, ``DCL``, ``%INCLUDE``, ``%DO``, etc.)
+        so it is still parsed.
         For preprocessor procedures (``%NAME: PROC ... %END;``), skips the
         entire compile-time procedure body through its matching ``%END;``.
         Also stops early at a ``%INCLUDE`` / ``%COPY`` so the include is
         still recorded.
         """
         directive = tokens[pos].value.upper()
-        if directive in ("%ELSE", "%THEN"):
+        if directive in ("%ELSE", "%THEN", "%OTHERWISE", "%OTHER"):
             return pos + 1
         if directive == "%IF":
             return PL1Parser._skip_preprocessor_if(tokens, pos + 1)
+        if directive == "%WHEN":
+            return PL1Parser._skip_preprocessor_when(tokens, pos + 1)
         if PL1Parser._is_preprocessor_proc(tokens, pos):
             return PL1Parser._skip_preprocessor_proc(tokens, pos, skipped_spans)
         pos += 1
@@ -1152,7 +1175,12 @@ class PL1Parser:
 
 
 def _is_percent_opener(tok: Token) -> bool:
-    return tok.type == TokenType.PERCENT and tok.value.upper() in ("%THEN", "%ELSE")
+    return tok.type == TokenType.PERCENT and tok.value.upper() in (
+        "%THEN",
+        "%ELSE",
+        "%OTHERWISE",
+        "%OTHER",
+    )
 
 
 def _matching_open_paren(tokens: list[Token], rparen_pos: int) -> int | None:
@@ -1920,6 +1948,12 @@ class _TokenWalk:
                 self.stack[:] = self.pp_stack.pop().saved_stack
                 self._drop_completed_ifs(nxt)
                 self.checkpoint_depth = -1
+            return nxt
+        if directive == "%WHEN":
+            if nxt > i + 1 and self.tokens[nxt - 1].type == TokenType.RPAREN:
+                self.parser._unit_starts.add(nxt)
+            return nxt
+        if directive in ("%OTHERWISE", "%OTHER"):
             return nxt
         if self.parser._is_preprocessor_do(
             self.tokens, i

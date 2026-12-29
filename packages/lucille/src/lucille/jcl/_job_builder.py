@@ -612,6 +612,7 @@ class JobBuilder:
         # Check for inline data marker (only for non-override DDs)
         instream = instream_delimiter(current_dd.parameters)
         if instream is not None:
+            self._snapshot_instream_dd_symbols(current_dd)
             logger.debug(
                 "inline-data block started at DD %s (line %d)",
                 current_dd.name or "(unnamed)",
@@ -628,6 +629,22 @@ class JobBuilder:
                 )
             self.current_delimiter = current_delimiter
             self.current_terminates_on_slash = terminates_on_slash
+
+    def _snapshot_instream_dd_symbols(self, dd: DDStatement) -> None:
+        """Record active SET and EXPORT snapshots at *dd*'s exact source position."""
+        if self.current_procedure is not None:
+            setattr(  # noqa: B010
+                dd, "_proc_set_symbols", dict(self.current_procedure.set_statements)
+            )
+            return
+        snapshot = {
+            **self.pending_sets,
+            **(self.job.set_statements if self.job is not None else {}),
+        }
+        setattr(dd, "_active_set_symbols", snapshot)  # noqa: B010
+        setattr(  # noqa: B010
+            dd, "_active_exported_symbols", frozenset(self.active_exported)
+        )
 
     def _statement_error(self, line_num: int, message: str) -> None:
         """Record a statement z/OS rejects that the parse recovers from."""

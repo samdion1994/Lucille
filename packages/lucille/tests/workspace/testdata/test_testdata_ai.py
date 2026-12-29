@@ -1840,3 +1840,82 @@ def test_hardening_sync_applied_scenarios_and_summary_phrasing(
     assert cli_module._ai_dataset_summary(2, 0) == "2 dataset(s) generated"
     assert cli_module._ai_dataset_summary(0, 2) == "2 dataset(s) from cache"
     assert cli_module._ai_dataset_summary(1, 1) == "1 dataset(s) generated, 1 cached"
+
+
+def test_build_linked_ksds_row_overrides_match_final_sorted_row_order(
+    tmp_path: Path,
+) -> None:
+    from lucille.scan import api as scan_api
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "REORD.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. REORD.\n"
+        "       ENVIRONMENT DIVISION.\n"
+        "       INPUT-OUTPUT SECTION.\n"
+        "       FILE-CONTROL.\n"
+        "           SELECT M1-FILE ASSIGN TO M1DD\n"
+        "               ORGANIZATION IS INDEXED\n"
+        "               ACCESS MODE IS DYNAMIC\n"
+        "               RECORD KEY IS M1-KEY.\n"
+        "           SELECT M2-FILE ASSIGN TO M2DD\n"
+        "               ORGANIZATION IS INDEXED\n"
+        "               ACCESS MODE IS DYNAMIC\n"
+        "               RECORD KEY IS M2-KEY.\n"
+        "       DATA DIVISION.\n"
+        "       FILE SECTION.\n"
+        "       FD M1-FILE.\n"
+        "       01 M1-REC.\n"
+        "          05 M1-KEY   PIC X(6).\n"
+        "          05 M1-A     PIC X(4).\n"
+        "       FD M2-FILE.\n"
+        "       01 M2-REC.\n"
+        "          05 M2-KEY   PIC X(6).\n"
+        "          05 M2-NOTE  PIC X(10).\n"
+        "       PROCEDURE DIVISION.\n"
+        "       MAIN-PARA.\n"
+        "           OPEN INPUT M1-FILE M2-FILE\n"
+        "           READ M1-FILE\n"
+        "           MOVE M1-KEY TO M2-KEY\n"
+        "           READ M2-FILE\n"
+        "           CLOSE M1-FILE M2-FILE\n"
+        "           STOP RUN.\n",
+        encoding="utf-8",
+    )
+    (repo / "RUNJ.jcl").write_text(
+        "//RUNJ     JOB (ACCT),'REORD'\n"
+        "//DEF      EXEC PGM=IDCAMS\n"
+        "//SYSIN    DD *\n"
+        "  DEFINE CLUSTER (NAME(PROD.M1.KSDS) INDEXED KEYS(6 0) RECORDSIZE(10 10))\n"
+        "  DEFINE CLUSTER (NAME(PROD.M2.KSDS) INDEXED KEYS(6 0) RECORDSIZE(16 16))\n"
+        "/*\n"
+        "//STEP1    EXEC PGM=REORD\n"
+        "//M1DD     DD DSN=PROD.M1.KSDS,DISP=SHR\n"
+        "//M2DD     DD DSN=PROD.M2.KSDS,DISP=SHR\n",
+        encoding="utf-8",
+    )
+    db = tmp_path / "scan.db"
+    assert (
+        scan_api.main([str(repo), "--db", str(db), "--no-progress", "--jobs", "1"]) == 0
+    )
+    with closing(sqlite3.connect(db)) as con:
+        plan = plan_module.load(con, repo)
+    result = build_module.build(
+        plan,
+        rows=5,
+        seed=7,
+        row_overrides={
+            "PROD.M2.KSDS": [
+                {1: "SCENARIO-1"},
+                {1: "SCENARIO-2"},
+                {1: "SCENARIO-3"},
+            ]
+        },
+    )
+    m2 = next(t for t in result.tables if t.layout.dataset == "PROD.M2.KSDS")
+    assert [r[1] for r in m2.data.rows[:3]] == [
+        "SCENARIO-1",
+        "SCENARIO-2",
+        "SCENARIO-3",
+    ]

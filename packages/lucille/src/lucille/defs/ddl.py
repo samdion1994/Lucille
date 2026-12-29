@@ -851,7 +851,7 @@ class _DdlBuilder:
         depth = 0
         while cursor.peek() is not None:
             word = cursor.peek_upper()
-            if depth == 0 and word in _ALTER_CLAUSE_STOP:
+            if depth == 0 and remainder and word in _ALTER_CLAUSE_STOP:
                 break
             tok = cursor.next()
             if tok is None:
@@ -886,14 +886,18 @@ class _DdlBuilder:
         if table is None:
             self.warn(line, f"ALTER TABLE {name}, which this member does not create")
             return
-        while cursor.peek() is not None:
-            if not cursor.accept("ADD"):
+        while (tok := cursor.peek()) is not None:
+            if tok.kind == "word" and tok.upper == "ADD":
                 cursor.next()
-                continue
-            explicit_column = cursor.accept("COLUMN")
-            remainder = self._collect_alter_add_clause(cursor)
-            if remainder:
-                self._apply_alter_add(table, remainder, explicit_column)
+                explicit_column = cursor.accept("COLUMN")
+                remainder = self._collect_alter_add_clause(cursor)
+                if remainder:
+                    self._apply_alter_add(table, remainder, explicit_column)
+            elif tok.kind == "word" and tok.upper in _ALTER_ACTION_KEYWORDS:
+                cursor.next()
+                _skip_alter_action(cursor, tok.upper)
+            else:
+                cursor.next()
 
     def comment(self, cursor: _Cursor, attr: str) -> None:
         target_kind = cursor.peek_upper()
@@ -994,6 +998,45 @@ def _is_non_column_alter_add(tokens: list[_Tok]) -> bool:
     if len(tokens) >= 2 and tokens[1].kind == "word":
         return (first.upper, tokens[1].upper) in _NON_COLUMN_ALTER_ADD_PAIRS
     return False
+
+
+_DROP_OBJECT_KINDS = frozenset(
+    {"COLUMN", "CONSTRAINT", "UNIQUE", "CHECK", "PERIOD", "PARTITION"}
+)
+
+
+def _consume_alter_action_target(cursor: _Cursor, action: str) -> None:
+    """Consume optional object-kind keywords and target name(s) of an ALTER/DROP/RENAME action."""
+    if action in ("ALTER", "RENAME"):
+        cursor.accept("COLUMN", "PARTITION")
+        cursor.next()
+        if action == "RENAME" and cursor.accept("TO"):
+            cursor.next()
+        return
+    if action == "DROP":
+        if cursor.accept("PRIMARY", "FOREIGN"):
+            cursor.accept("KEY")
+        else:
+            cursor.accept(*_DROP_OBJECT_KINDS)
+        if cursor.peek_upper() not in ("", ","):
+            cursor.next()
+
+
+def _skip_alter_action(cursor: _Cursor, action: str) -> None:
+    """Skip a non-ADD ``ALTER TABLE`` action up to the next top-level action or ``,``."""
+    _consume_alter_action_target(cursor, action)
+    depth = 0
+    while (tok := cursor.peek()) is not None:
+        if depth == 0 and tok.kind == "word" and tok.upper in _ALTER_ACTION_KEYWORDS:
+            break
+        if depth == 0 and tok.text == ",":
+            cursor.next()
+            break
+        cursor.next()
+        if tok.text == "(":
+            depth += 1
+        elif tok.text == ")" and depth > 0:
+            depth -= 1
 
 
 _FROM_STOP = frozenset(

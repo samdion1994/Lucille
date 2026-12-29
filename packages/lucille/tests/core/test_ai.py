@@ -599,3 +599,49 @@ def test_ai_config_upper_bounds_and_control_char_sanitization(
     )
     assert sanitized.prompt == "line1[31m\n\tline2"
     assert sanitized.instructions == "sys\nprompt"
+
+
+def test_find_cli_explicit_missing_path_does_not_fall_back(
+    clean_ai_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fallback = clean_ai_env / "fallback.py"
+    fallback.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+    monkeypatch.setenv("LUCILLE_AI_CLAUDE", str(fallback))
+    missing = clean_ai_env / "does-not-exist-claude"
+    assert ai.find_cli("claude", given=str(missing)) is None
+
+
+def test_parse_json_object_multiple_fences_and_trailing_braces() -> None:
+    text_trailing = (
+        "Snippet:\n```cobol\nDISPLAY 'HI'.\n```\n"
+        'Answer:\n```json\n{"datasets": []}\n```\nNote {not json}'
+    )
+    assert ai.parse_json_object(text_trailing) == {"datasets": []}
+
+    text_braces_in_earlier_fence = (
+        'Context:\n```cobol\n    MOVE "{placeholder}" TO WS-MSG\n```\n'
+        'Result:\n```json\n{"cases": []}\n```\n'
+    )
+    assert ai.parse_json_object(text_braces_in_earlier_fence) == {"cases": []}
+
+    assert ai.parse_json_object('Note {bad} then {"ok": true} tail {also bad}') == {
+        "ok": True
+    }
+
+
+def test_copilot_nonzero_returncode_preserved_when_exitcode_omitted() -> None:
+    stdout = (
+        '{"type":"assistant.message","data":{"content":"{\\"partial\\": true}"}}\n'
+        '{"type":"result","sessionId":"c-no-code"}\n'
+    )
+    with pytest.raises(ai.AIError) as exc_info:
+        ai._parse_copilot_output(stdout, "HTTP 401 Unauthorized", 1)
+    assert exc_info.value.code == "not_logged_in"
+
+    stdout_null = (
+        '{"type":"assistant.message","data":{"content":"{\\"partial\\": true}"}}\n'
+        '{"type":"result","sessionId":"c-null","exitCode":null}\n'
+    )
+    with pytest.raises(ai.AIError) as exc_null:
+        ai._parse_copilot_output(stdout_null, "", 2)
+    assert exc_null.value.code == "cli_error"

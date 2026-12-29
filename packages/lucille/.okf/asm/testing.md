@@ -116,3 +116,6 @@ TDD is the standard workflow: write a failing test first, then implement.
 
 2026-12-23 (wave 2 bug hunt): `tests/asm/test_bug_hunt_w2_asm.py` (17 tests) covers `DSECT`/`COM` `DC` filtering, `LOCTR` section ownership for `DC` resolution and `&SYSECT`, 8-byte `DC` truncation (`CL16`), parenthesized duplication factors `(2)CL4`, multi-operand `DC` concatenation (`CL4'PAYR',CL4'OLL1'`), `T'` on negative `SETA`/`SETB`, `SETC` duplication factor shift/bitwise arithmetic, `COPY` splicing inside inline/library macro definitions (including `MEND` inside `COPY` members, accurate `statements_generated` on spliced `COPY` invocations, and nested/dynamic/missing/recursive cases), `&SYSECT` updates on `COM` and unnamed sections, `END` termination from macros and `COPY` members, and `EXEC` continuation quote-space preservation across column 71 -> column 16.
 
+2026-12-29 (Wave 3): `tests/asm/unit/test_wave3_regressions.py` covers `ICTL begin,end,continue` custom margins, `ICTL 1,80` (no continuation column), invalid `ICTL` bounds, and non-first-statement `ICTL` ignored.
+
+

@@ -73,7 +73,7 @@ SYSTEM_LITERALS = frozenset(
 )
 #: Statements of an MFS member this module reads past without modelling.
 _NOT_MODELLED = frozenset({"TABLE", "IF", "ENDTAB", "PASSWORD", "PDB", "PD", "RCD"})
-_QUOTED = re.compile(r"^[CX]?'(.*)'$", re.DOTALL)
+_QUOTED = re.compile(r"^[CX]?'(.*)'$", re.DOTALL | re.IGNORECASE)
 
 
 @dataclass

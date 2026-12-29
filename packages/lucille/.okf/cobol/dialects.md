@@ -38,7 +38,10 @@ diagnostics: list[DialectDiagnostic] = spec.validate_ast(ast)
   `allows_screen_section`, `allows_comp_3`, `allows_comp_5`, `allows_display_1`,
   `allows_free_directives`, `allows_dollar_set`, `is_intrinsic_function()`,
   `validate_ast(ast)`), AST helpers (`node_position`, `iter_data_division_sql`,
-  `extract_function_calls`), and registry (`register_dialect`, `get_dialect`).
+  `extract_function_calls`, which skips unquoted literal payload fields such as
+  `called_program`/`stop_type`/`program_names`/`entry_name`, quoted `EVALUATE`
+  `Literal` selectors, and `EXEC` blocks to avoid false positives on string
+  literals), and registry (`register_dialect`, `get_dialect`).
   `extra_reserved_words` maps uppercase words to `TokenType` member names so
   `dialects` (layer 3) never imports `lexer` (layer 3).
 * `ibm_enterprise.py` -- `IBMEnterpriseDialect` (`DialectType.IBM_ENTERPRISE`,

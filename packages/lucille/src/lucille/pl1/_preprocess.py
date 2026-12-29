@@ -31,11 +31,21 @@ import re
 _NAME = r"[A-Z@#$_][A-Z0-9@#$_]*"
 _NAME_LIST = rf"{_NAME}(?:\s*,\s*{_NAME})*"
 _LITERAL = r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|[+-]?\d+"
+_REPLACE_LITERAL = rf"{_LITERAL}|[+-]?\d+\.\d+"
+_LITERAL_FULL = re.compile(rf"^(?:{_REPLACE_LITERAL})$")
 _DCL_HEAD = re.compile(
     r"^%\s*(?:DCL|DECLARE)(?:\s+(?!\s*=)|(?=\())",
     re.IGNORECASE,
 )
 _ASSIGN = re.compile(rf"^%\s*({_NAME})\s*=\s*({_LITERAL})\s*$", re.I)
+_REPLACE = re.compile(
+    rf"^%\s*REPLACE\s+({_NAME})\s+BY\s+({_REPLACE_LITERAL})\s*$",
+    re.IGNORECASE,
+)
+_SELECT_HEAD = re.compile(
+    rf"^%\s*(?:{_NAME}\s*:\s*)*SELECT\b(?!\s*=)\s*(?:\((.*)\))?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
 _GROUP_OPEN = re.compile(
     rf"^%\s*(?:(?:{_NAME}\s*:\s*)*(?:DO|PROC|PROCEDURE|SELECT)|DO|SELECT)\b(?!\s*=)",
     re.IGNORECASE,
@@ -69,9 +79,12 @@ _BODY_PROC = re.compile(
 #: The labels in front of a statement (``A: B: DO;``).
 _LEADING_LABELS = re.compile(rf"^%?\s*((?:{_NAME}\s*:\s*)+)", re.IGNORECASE)
 _BODY_END = re.compile(rf"^%?\s*END\b(?!\s*=)\s*({_NAME})?", re.IGNORECASE)
-#: ``%DEACTIVATE A, B;`` / ``%ACTIVATE A;`` (``DEACT`` / ``ACT``).
+#: ``%DEACTIVATE A, B;`` / ``%ACTIVATE A NORESCAN, B RESCAN;`` (``DEACT`` / ``ACT``).
 _ACTIVATION = re.compile(
-    rf"^%\s*(DEACTIVATE|DEACT|ACTIVATE|ACT)\s+({_NAME_LIST})", re.IGNORECASE
+    r"^%\s*(DEACTIVATE|DEACT|ACTIVATE|ACT)\b(?!\s*=)\s+(.+)$", re.IGNORECASE
+)
+_ACTIVATION_ITEM = re.compile(
+    rf"^({_NAME})(?:\s+(?:RESCAN|NORESCAN|SCAN|NOSCAN))?$", re.IGNORECASE
 )
 _CONDITION = re.compile(rf"^\s*({_NAME})\s*(=|\^=|¬=|~=|<>)\s*({_LITERAL})\s*$", re.I)
 _WORD_START = re.compile(_NAME, re.IGNORECASE)
@@ -245,6 +258,39 @@ def _split_else(text: str, start: int, end: int) -> int | None:
     return _match_percent_kw(text, pos, end, "ELSE")
 
 
+def _split_when(text: str, start: int, end: int) -> tuple[str, int] | None:
+    """If ``text[start:end]`` is ``%WHEN (...) body``, return ``(clean_inner, body_start)``."""
+    pos = _skip_trivia(text, start, end)
+    after_kw = _match_percent_kw(text, pos, end, "WHEN")
+    if after_kw is None:
+        return None
+    lp = _skip_trivia(text, after_kw, end)
+    if lp >= end or text[lp] != "(":
+        return None
+    rp = _matching_paren(text[:end], lp)
+    if rp is None:
+        return None
+    return _clean(text[lp + 1 : rp]), rp + 1
+
+
+def _split_otherwise(text: str, start: int, end: int) -> int | None:
+    """If ``text[start:end]`` starts with ``%OTHERWISE``/``%OTHER``, return offset after it."""
+    pos = _skip_trivia(text, start, end)
+    return _match_percent_kw(text, pos, end, "OTHERWISE") or _match_percent_kw(
+        text, pos, end, "OTHER"
+    )
+
+
+def _strip_outer_parens(text: str) -> str:
+    """Strip balanced outer parentheses: ``((A = 'X'))`` -> ``A = 'X'``."""
+    text = text.strip()
+    while (
+        len(text) >= 2 and text[0] == "(" and _matching_paren(text, 0) == len(text) - 1
+    ):
+        text = text[1:-1].strip()
+    return text
+
+
 class _Frame:
     def __init__(
         self,
@@ -253,6 +299,7 @@ class _Frame:
         group: bool = False,
         labels: frozenset[str] = frozenset(),
         transient: bool = False,
+        select_expr: str | None = None,
     ) -> None:
         self.taken = taken  # None: the condition could not be read
         self.outer = outer
@@ -260,6 +307,8 @@ class _Frame:
         self.group = group  # a standalone %DO/%SELECT/%PROC group, no %IF of its own
         self.labels = labels
         self.transient = transient
+        self.select_expr = select_expr  # None unless this frame is a %SELECT group
+        self.select_matched: bool | None = False
 
     @property
     def active(self) -> bool:
@@ -305,6 +354,12 @@ class _Preprocessor:
     def _group_depth(self) -> int:
         return sum(1 for frame in self.frames if not frame.transient)
 
+    def _current_select(self) -> _Frame | None:
+        for frame in reversed(self.frames):
+            if not frame.transient:
+                return frame if frame.select_expr is not None else None
+        return None
+
     def _clear_pending_elses(self, min_depth: int | None = None) -> None:
         cutoff = self._group_depth() if min_depth is None else min_depth
         while self.pending_elses and self.pending_elses[-1][0] >= cutoff:
@@ -341,7 +396,7 @@ class _Preprocessor:
                 self.out[index] = " "
 
     def condition(self, text: str) -> bool | None:
-        match = _CONDITION.match(text)
+        match = _CONDITION.match(_strip_outer_parens(text))
         if match is None or match.group(1).upper() not in self.values:
             return None
         equal = self.values[match.group(1).upper()] == _value(match.group(3))
@@ -382,6 +437,23 @@ class _Preprocessor:
                 pending.in_else = True
                 self.branch(pending, start, else_body, end, reopen=True)
                 return
+        if self._select_arm(start, end):
+            return
+        select_match = _SELECT_HEAD.match(clean)
+        if select_match is not None:
+            expr = _clean(select_match.group(1) or "")
+            self.frames.append(
+                _Frame(
+                    True,
+                    self.active,
+                    group=True,
+                    labels=_labels(clean),
+                    select_expr=expr,
+                )
+            )
+            if not self.active:
+                self.blank(start, end)
+            return
         if _GROUP_OPEN.match(clean):
             self.frames.append(
                 _Frame(True, self.active, group=True, labels=_labels(clean))
@@ -399,6 +471,99 @@ class _Preprocessor:
             return
         self.declaration(clean, start, end)
 
+    def _select_arm(self, start: int, end: int) -> bool:
+        """Handle ``%WHEN (...) body`` and ``%OTHERWISE body`` inside ``%SELECT``."""
+        when_parts = _split_when(self.text, start, end)
+        if when_parts is not None:
+            when_list, body_start = when_parts
+            taken = self._when_taken(when_list)
+            self.branch(
+                _Frame(taken, self.active, group=True),
+                start,
+                body_start,
+                end,
+                reopen=True,
+            )
+            return True
+        other_body = _split_otherwise(self.text, start, end)
+        if other_body is not None:
+            taken = self._otherwise_taken()
+            self.branch(
+                _Frame(taken, self.active, group=True),
+                start,
+                other_body,
+                end,
+                reopen=True,
+            )
+            return True
+        return False
+
+    def _when_taken(self, when_list: str) -> bool | None:
+        select = self._current_select()
+        if not self.active:
+            return False
+        if select is None:
+            return None
+        if select.select_matched is True:
+            return False
+        matched = self._eval_when(select.select_expr or "", when_list)
+        if matched is True:
+            taken: bool | None = True if select.select_matched is False else None
+            select.select_matched = True
+            return taken
+        if matched is None:
+            select.select_matched = None
+            return None
+        return False
+
+    def _otherwise_taken(self) -> bool | None:
+        select = self._current_select()
+        if not self.active:
+            return False
+        if select is None:
+            return None
+        if select.select_matched is True:
+            return False
+        return True if select.select_matched is False else None
+
+    def _eval_when(self, select_expr: str, when_list: str) -> bool | None:
+        items = [i for i in _split_top_level_commas(when_list) if i]
+        if not items:
+            return None
+        if not select_expr:
+            return self._eval_when_conditions(items)
+        key = _strip_outer_parens(select_expr).upper()
+        if key not in self.values:
+            return None
+        target = self.values[key]
+        unknown = False
+        for item in items:
+            matched = self._match_when_value(target, item)
+            if matched is True:
+                return True
+            if matched is None:
+                unknown = True
+        return None if unknown else False
+
+    def _eval_when_conditions(self, items: list[str]) -> bool | None:
+        unknown = False
+        for item in items:
+            res = self.condition(item)
+            if res is True:
+                return True
+            if res is None:
+                unknown = True
+        return None if unknown else False
+
+    def _match_when_value(self, target: str, item: str) -> bool | None:
+        text = _strip_outer_parens(item)
+        if _LITERAL_FULL.match(text):
+            return target == _value(text)
+        upper = text.upper()
+        if upper in self.values:
+            return target == self.values[upper]
+        return None
+
     def branch(
         self,
         frame: _Frame,
@@ -413,6 +578,8 @@ class _Preprocessor:
             self.frames.append(frame)
             if not frame.active:
                 self.blank(start, end)
+            elif frame.group:
+                self.blank(start, body_start)
             return
         if body_clean.startswith("%"):
             # Nested/chained directive (e.g. ``%ELSE %IF ...``, ``%IF ... %THEN %IF``
@@ -423,7 +590,7 @@ class _Preprocessor:
         if not frame.active:
             self.blank(start, end)
         else:
-            if frame.taken is not None:
+            if frame.taken is not None or frame.group:
                 self.blank(start, body_start)
             self.substitute(body_start, end)
         if not reopen:
@@ -442,13 +609,13 @@ class _Preprocessor:
         if end_match is not None:
             if not frame.active:
                 self.blank(start, end)
-            elif frame.taken is not None:
+            elif frame.taken is not None or frame.group:
                 self.blank(start, body_start)
                 self._pop_end_frame((end_match.group(1) or "").upper())
             if not reopen:
                 self.pending_elses.append((self._group_depth(), frame))
             return
-        if not frame.active or frame.taken is not None:
+        if not frame.active or frame.taken is not None or frame.group:
             self.blank(start, body_start)
         insert_depth = self._group_depth()
         insert_idx = len(self.pending_elses)
@@ -490,8 +657,14 @@ class _Preprocessor:
         elif (opened := _body_group_labels(code)) is not None:
             self.proc_groups.append(opened)
 
-    def activation(self, verb: str, names: str) -> None:
-        for name in (n.strip().upper() for n in names.split(",")):
+    def activation(self, verb: str, body: str) -> bool:
+        names: list[str] = []
+        for raw_item in body.split(","):
+            match = _ACTIVATION_ITEM.match(raw_item.strip())
+            if match is None:
+                return False
+            names.append(match.group(1).upper())
+        for name in names:
             if not self.certain:
                 # in a branch that may not run: whether the name is replaced
                 # from here is unknown, so it is not replaced, even after a
@@ -501,14 +674,20 @@ class _Preprocessor:
                 self.inactive.add(name)
             else:
                 self.inactive.discard(name)
+        return True
 
     def declaration(self, clean: str, start: int, end: int) -> None:
         if not self.active:
             self.blank(start, end)
             return
         activation = _ACTIVATION.match(clean)
-        if activation is not None:
-            self.activation(activation.group(1), activation.group(2))
+        if activation is not None and self.activation(
+            activation.group(1), activation.group(2)
+        ):
+            return
+        replace = _REPLACE.match(clean)
+        if replace is not None:
+            self._record_replace(replace.group(1).upper(), replace.group(2))
             return
         dcl, assign = _DCL_HEAD.match(clean), _ASSIGN.match(clean)
         if dcl is not None:
@@ -521,6 +700,14 @@ class _Preprocessor:
             else:
                 # assigned in a branch that may not run: unknown from here
                 self.values.pop(name, None)
+
+    def _record_replace(self, name: str, literal: str) -> None:
+        self.declared.add(name)
+        if self.certain:
+            self.values[name] = _value(literal)
+            self.inactive.discard(name)
+        else:
+            self.values.pop(name, None)
 
     def substituted(self) -> str:
         text = "".join(self.out)

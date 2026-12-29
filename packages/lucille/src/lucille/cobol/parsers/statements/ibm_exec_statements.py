@@ -320,12 +320,15 @@ class ExecCicsStatementParser(IStatementParser):
         # Collect remaining CICS text until END-EXEC
         quoted: list[str] = []
         stmt.cics_text = collect_exec_sql_text(token_stream, quoted_text=quoted)
+        quoted_str = "".join(quoted)
+        if quoted_str:
+            stmt.set_metadata("quoted_cics_text", quoted_str)
 
         # Structured option list (MAP('M1'), MAPSET('S1'), ERASE, ...)
         stmt.options = _parse_cics_options(stmt.cics_text)
         stmt.literal_options = {
             option
-            for option, argument in _parse_cics_options("".join(quoted)).items()
+            for option, argument in _parse_cics_options(quoted_str).items()
             if argument is not None and _is_single_literal(argument)
         }
 
@@ -398,7 +401,11 @@ class ExecImsStatementParser(IStatementParser):
             token_stream.consume()
 
         # Collect remaining text until END-EXEC
-        stmt.ims_text = collect_exec_sql_text(token_stream)
+        quoted: list[str] = []
+        stmt.ims_text = collect_exec_sql_text(token_stream, quoted_text=quoted)
+        quoted_str = "".join(quoted)
+        if quoted_str:
+            stmt.set_metadata("quoted_ims_text", quoted_str)
 
         # Structured positional arguments (PCB name, I/O area, SSAs, ...)
         stmt.arguments = _parse_ims_arguments(stmt.ims_text)

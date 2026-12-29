@@ -54,6 +54,7 @@ class StopStatementParser(IStatementParser):
                     value = next_token.value
                     quoted = value.upper() == "RUN"
                     stmt.stop_type = f'"{value}"' if quoted else value
+                    stmt.set_metadata("stop_literal_kind", "string")
                     token_stream.consume()  # consume the literal
                 elif next_token.type.name in (
                     "NUMERIC_LITERAL",

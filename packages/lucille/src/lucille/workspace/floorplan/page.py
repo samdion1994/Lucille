@@ -1070,25 +1070,22 @@ def render_page(graph: dict[str, Any], server: dict[str, Any] | None = None) -> 
     elk = (ASSETS / "vendor" / "elk.bundled.js").read_text("utf-8")
     query = (ASSETS / "graph-query.js").read_text("utf-8")
     title = html.escape(f"{graph['project']['name']} map", quote=True)
-    replacements = [
-        ("/*__GRAPH_QUERY__*/", script_code(query)),
-        (
-            "<!--__ELK_SCRIPT__-->",
-            f"<script>{ELK_NOTICE}{script_code(elk)}</script>",
-        ),
-        ("/*__FONTS__*/", _font_css()),
-        ("__FLOORPLAN_TITLE__", title),
-        ("__LUCILLE_LOGO__", _data_uri(BRAND / "logo.png")),
-        ("__FLOORPLAN_LOGO__", _data_uri(ASSETS / "logo.png")),
-        ("__FLOORPLAN_FAVICON__", _data_uri(BRAND / "favicon.png")),
-        ("<!--__UI_EXTENSIONS__-->", _ui_scripts()),
-        ("/*__FLOORPLAN_DATA__*/null", script_json(graph)),
-    ]
+    replacements: dict[str, str] = {
+        "/*__GRAPH_QUERY__*/": script_code(query),
+        "<!--__ELK_SCRIPT__-->": f"<script>{ELK_NOTICE}{script_code(elk)}</script>",
+        "/*__FONTS__*/": _font_css(),
+        "__FLOORPLAN_TITLE__": title,
+        "__LUCILLE_LOGO__": _data_uri(BRAND / "logo.png"),
+        "__FLOORPLAN_LOGO__": _data_uri(ASSETS / "logo.png"),
+        "__FLOORPLAN_FAVICON__": _data_uri(BRAND / "favicon.png"),
+        "<!--__UI_EXTENSIONS__-->": _ui_scripts(),
+        "/*__FLOORPLAN_DATA__*/null": script_json(graph),
+    }
     if server is not None:
-        # into the template, so nothing inlined below can hold the </head> it finds
+        # In the same single pass over the template, so neither inlined scripts
+        # nor server JSON can match or re-expand another placeholder.
         inject = f"<script>window.FLOORPLAN_SERVER={script_json(server)};</script>"
-        template = template.replace("</head>", inject + "</head>", 1)
-    page = template
-    for placeholder, value in replacements:
-        page = page.replace(placeholder, value)
+        replacements["</head>"] = inject + "</head>"
+    pattern = re.compile("|".join(re.escape(key) for key in replacements))
+    page = pattern.sub(lambda match: replacements[match.group(0)], template)
     return with_policy(with_notices(page))

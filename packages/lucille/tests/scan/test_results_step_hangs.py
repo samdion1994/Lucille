@@ -161,3 +161,19 @@ def test_the_fill_gives_its_commands_the_scan_deadline(
     assert seen[0] is not None and seen[0][ITEM_TIMEOUT_ENV] == "600"
     assert seen[1] is not None and ITEM_TIMEOUT_ENV not in seen[1]
     assert ITEM_TIMEOUT_ENV not in os.environ
+
+
+def test_change_scope_tolerates_preprocessor_timeout_warnings_on_stderr() -> None:
+    command = _command("change-scope")
+    warn_stderr = (
+        "preprocessor /repo/slow_hook.py: timed out after 0.25s; "
+        "the text is read as it is\n"
+        "a preprocessor call timed out after 0.25s\n"
+        "lucille.toml: [preprocess] timeout_seconds must be 0 or a positive number\n"
+    )
+    assert results._is_expected_fill_exit(command, 1, "")
+    assert results._is_expected_fill_exit(command, 1, warn_stderr)
+    assert not results._is_expected_fill_exit(
+        command, 1, warn_stderr + "error: unexpected failure\n"
+    )
+    assert not results._is_expected_fill_exit(command, 1, "Traceback ...\n")
