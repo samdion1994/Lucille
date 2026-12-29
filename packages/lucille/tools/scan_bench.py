@@ -8,6 +8,10 @@ so a scenario that edits a file never touches the original.
 Scenarios:
 
 * ``full``           a rebuild (no database);
+* ``full-results``   a rebuild with ``store_results=True``, so the run
+                     includes ``results.fill`` (the analysis subprocesses
+                     and ``write_tables``): the shape ``lu scan`` takes
+                     by default, and the most expensive one;
 * ``noop``           an incremental scan with nothing changed;
 * ``copybook``       an incremental scan after one appended comment line in
                      the copybook the most programs COPY;
@@ -48,7 +52,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-SCENARIOS = ("full", "noop", "copybook", "program")
+SCENARIOS = ("full", "full-results", "noop", "copybook", "program")
 
 #: (module, attribute, stage) wrapped in the measured process. A function a
 #: module imported by name is wrapped where it is looked up.
@@ -70,6 +74,10 @@ _STAGES = (
     ("lucille.scan.flows", "write_flows", "write.flows"),
     ("lucille.scan.metrics", "write_metrics", "write.metrics"),
     ("lucille.scan.results", "carry", "write.carry"),
+    # ``fill`` runs its analysis commands as subprocesses, so only the
+    # parent-side total (and ``write_tables``) is timed here.
+    ("lucille.scan.results", "fill", "results.fill"),
+    ("lucille.scan.results", "write_tables", "results.write_tables"),
 )
 
 
@@ -161,7 +169,11 @@ def _measure_one(args: argparse.Namespace) -> None:
         profiler.enable()
     t1 = time.perf_counter()
     summary = scan_repository(
-        args.repo, args.db, incremental=args.incremental, jobs=args.jobs
+        args.repo,
+        args.db,
+        incremental=args.incremental,
+        jobs=args.jobs,
+        store_results=args.store_results,
     )
     wall = time.perf_counter() - t1
     if profiler is not None:
@@ -195,7 +207,12 @@ def _measure_one(args: argparse.Namespace) -> None:
 
 
 def _run_child(
-    repo: Path, db: Path, jobs: int, incremental: bool, profile_to: Path | None
+    repo: Path,
+    db: Path,
+    jobs: int,
+    incremental: bool,
+    profile_to: Path | None,
+    store_results: bool = False,
 ) -> dict[str, Any]:
     cmd = [
         sys.executable,
@@ -210,6 +227,8 @@ def _run_child(
     ]
     if incremental:
         cmd.append("--incremental")
+    if store_results:
+        cmd.append("--store-results")
     if profile_to is not None:
         cmd += ["--profile-to", str(profile_to)]
     t0 = time.perf_counter()
@@ -337,12 +356,19 @@ def _bench_corpus(
             runs[key] = []
             for n in range(args.warmup + args.repeat):
                 # every scenario but a rebuild starts from a fresh full scan
-                if scenario != "full" or n == 0:
+                if scenario not in ("full", "full-results") or n == 0:
                     db.unlink(missing_ok=True)
                     _run_child(repo, db, jobs, False, None)
-                if scenario == "full":
+                if scenario in ("full", "full-results"):
                     db.unlink(missing_ok=True)
-                    result = _run_child(repo, db, jobs, False, profile_path(key, n))
+                    result = _run_child(
+                        repo,
+                        db,
+                        jobs,
+                        False,
+                        profile_path(key, n),
+                        store_results=scenario == "full-results",
+                    )
                 else:
                     target = None
                     if scenario == "copybook":
@@ -492,6 +518,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", help=argparse.SUPPRESS)
     parser.add_argument("--db", help=argparse.SUPPRESS)
     parser.add_argument("--incremental", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--store-results", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--profile-to", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.one:

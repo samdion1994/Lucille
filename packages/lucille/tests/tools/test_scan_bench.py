@@ -117,6 +117,22 @@ def test_a_failed_scan_shows_its_own_error(
     assert "Traceback: boom" in capsys.readouterr().err
 
 
+def test_run_child_passes_store_results_to_the_measured_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, list[str]] = {}
+
+    def fake_run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        seen["cmd"] = cmd
+        return subprocess.CompletedProcess(cmd, 0, '{"wall_s": 1.0}\n', "")
+
+    monkeypatch.setattr(scan_bench.subprocess, "run", fake_run)
+    scan_bench._run_child(tmp_path, tmp_path / "x.db", 2, False, None, True)
+    assert "--store-results" in seen["cmd"]
+    scan_bench._run_child(tmp_path, tmp_path / "x.db", 2, False, None)
+    assert "--store-results" not in seen["cmd"]
+
+
 def test_the_scratch_folder_is_private(tmp_path: Path) -> None:
     corpus = tmp_path / "corpus"
     corpus.mkdir()
