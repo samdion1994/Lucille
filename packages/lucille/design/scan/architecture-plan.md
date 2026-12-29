@@ -63,30 +63,29 @@ detail) on the examples corpus and the relations-review fixtures;
 benchmark `--jobs 16` write phase. Expected: up to ~14s saved on fresh
 scans, zero on incremental ones where the first pass is already cheap.
 
-## Workstream 2 — Pre-compute facts concurrently with `reach`
+## Workstream 2 — Pre-compute facts concurrently with `reach` (descoped: measured no-op)
 
-**Problem (corrected by Phase 0):** only `change-scope` computes facts
-(`reach` reads stored `file_results` and logged no facts computation).
-On a cold cache, facts for ~1,000 programs take 35.0s of
-`change-scope`'s 46.12s, and that time is serial with everything else
-in the first wave — even though `reach` runs concurrently and does not
-need facts.
+**Why descoped:** the premise does not hold on current code. `_Fill.start`
+launches the whole first wave at once, so `reach` and `change-scope`
+already run concurrently, and `fill` starts `copybook-impact` as soon
+as `change-scope` ends — before `reach` (Phase 0: `change-scope`
+46.12s, `reach` 49.41s). The facts work (35.0s) is therefore already
+overlapped with `reach`. A precompute would do the same 35s of CPU
+work that `change-scope` already overlaps; the precompute + non-facts
+chain (35.0 + ~11.1s) is identical to `change-scope` alone, so
+`copybook-impact` would start at the same instant. Expected saving:
+~0s, against a third CPU-bound pool (a `FactsStore` precompute cannot
+be in-process either: `scan` may not import `workspace`) and shared
+facts-cache SQLite write contention. `FactsStore.warm()` exists for
+long-lived servers; it does not apply to `fill`'s subprocesses.
 
-**Design:** Add a facts pre-computation step to `fill` that runs
-*concurrently with `reach`*: one `FactsStore` pass over all COBOL
-programs with the same root/config/cache dir the commands will use,
-using the same worker pool shape. `change-scope` then starts on a warm
-cache and should drop from ~46s to its non-facts work alone. Preserve
-stamp-based invalidation exactly (facts are keyed by file stamps +
-config/version; a precomputed-but-stale fact must still be recomputed
-by the command). Watch the shared facts-cache SQLite write contention
-between the pre-compute and `change-scope` when both touch it.
-
-**Validation:** cold-cache scan shows facts computed once, overlapping
-`reach`; `change-scope` total time falls by roughly the facts time;
-results tables identical to current output; `change-scope` exit-1
-semantics untouched. Expected: up to ~35s off the first wave on fresh
-scans; ~0 on incremental ones where facts are already cached.
+**Real first-wave lever (not yet pursued):** `change-scope` streams
+call-graph parts as workers finish, and `copybook-impact` only parses
+the programs whose part it could not keep — so `copybook-impact` could
+in principle start before `change-scope` exits and overlap its
+parsing with `change-scope`'s tail, at the cost of parsing programs
+whose parts are not yet kept. Bounded by `copybook-impact`'s ~8.8s;
+needs a measurement of how fast parts are kept.
 
 ## Workstream 3 — Stop extraction reading files twice and re-probing copybook dirs per worker
 
