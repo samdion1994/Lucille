@@ -10,13 +10,20 @@ import re
 from pathlib import Path
 from typing import Any
 
-from lucille.cobol.api import DDStatement, JclJob, JclParseResult, JobStep
+from lucille.cobol.api import (  # noqa: F401  -- re-exported
+    DDStatement,
+    JclJob,
+    JclParseResult,
+    JobStep,
+    _dd_uses,
+    file_uses,
+)
 from lucille.core.lines import split_source_lines
 from lucille.core.source_io import read_source
 from lucille.jcl.api import READ_STATUSES, parse_disposition
 
-from ..envelope import Response, ToolError
-from ..workspace import ParsedProgram, Workspace, stdout_to_stderr
+from ..envelope import Response
+from ..workspace import Workspace, _ParsedView
 from .jcl_index import (
     JclFile,
     JclIndex,
@@ -719,69 +726,6 @@ def _combine(use: str, disposition_access: str) -> str:
 _Open = tuple[str, str, str, int | None]
 
 
-def _dd_uses(
-    parsed: ParsedProgram,
-    unit: Any,
-    selects: list[dict[str, Any]],
-    crud: Any,
-    file: str,
-) -> tuple[dict[str, set[str]], dict[str, list[_Open]]]:
-    """DD name -> the modes *unit* opens it in, and DD name -> each OPEN,
-    from its SELECT rows and its CRUD report; *file* stands for an OPEN
-    whose line is not known."""
-    modes = {
-        e.file_name.upper(): {str(m).upper() for m in e.open_modes}
-        for e in crud.file_entries
-    }
-    lines = _open_lines(parsed, unit)
-    by_dd: dict[str, set[str]] = {}
-    opens: dict[str, list[_Open]] = {}
-    for row in selects:
-        if row.get("ddname"):
-            ddname = row["ddname"].upper()
-            file_name = row["file_name"].upper()
-            by_dd.setdefault(ddname, set()).update(modes.get(file_name, set()))
-            for mode in sorted(modes.get(file_name, set())):
-                opens.setdefault(ddname, []).append(
-                    (mode, file_name, *lines.get((file_name, mode), (file, None)))
-                )
-    return by_dd, opens
-
-
-def file_uses(parsed: ParsedProgram, file: str) -> list[dict[str, Any]]:
-    """What :class:`_ProgramUses` reads of each program unit of *parsed*
-    (outermost first), as JSON values: ``program`` (upper-cased), ``by_dd``
-    (DD -> sorted open modes; None when the SELECTs could not be read) and
-    ``opens`` (DD -> [mode, file name, source file, line]). Raises when the
-    file use of a unit cannot be analyzed: such a file is not kept, so the
-    question parses it and reports why."""
-    from .common import _crud
-    from .jcl_index import _selects
-
-    units: list[dict[str, Any]] = []
-    for unit in parsed.ast.program_units():
-        row: dict[str, Any] = {
-            "program": (unit.program_name or "").upper(),
-            "by_dd": None,
-            "opens": {},
-        }
-        units.append(row)
-        try:
-            with stdout_to_stderr():
-                selects = _selects(parsed, unit, Response())
-        except ToolError:
-            raise
-        except Exception:  # noqa: BLE001 -- as _program_selects: no SELECT join
-            logger.debug("SELECT files of %s not read", file, exc_info=True)
-            continue
-        with stdout_to_stderr():
-            crud = _crud(parsed, unit)
-        by_dd, opens = _dd_uses(parsed, unit, selects, crud, file)
-        row["by_dd"] = {dd: sorted(modes) for dd, modes in by_dd.items()}
-        row["opens"] = {dd: [list(one) for one in rows] for dd, rows in opens.items()}
-    return units
-
-
 class _ProgramUses:
     """Per COBOL program under the root: DD name -> open modes, read once."""
 
@@ -818,10 +762,11 @@ class _ProgramUses:
             return None
         parsed = self.workspace.program(file)
         unit = parsed.ast.find_program_unit(name) or parsed.ast
-        crud = _attempt(self.response, "file use", lambda: _crud(parsed, unit))
+        view = _ParsedView(self.workspace, parsed)
+        crud = _attempt(self.response, "file use", lambda: _crud(view, unit))
         if crud is None:
             return None
-        by_dd, opens = _dd_uses(parsed, unit, selects["files"], crud, file)
+        by_dd, opens = _dd_uses(view, unit, selects["files"], crud, file)
         self._opens[name] = opens
         return by_dd
 
@@ -884,27 +829,6 @@ class _ProgramUses:
                 "not whether it is read or written"
             )
         return text
-
-
-def _open_lines(
-    parsed: ParsedProgram, unit: Any
-) -> dict[tuple[str, str], tuple[str, int]]:
-    """(file, OPEN mode) -> where on disk its first OPEN in *unit* is."""
-    from lucille.cobol.ast import IOOpenStatement
-
-    lines: dict[tuple[str, str], tuple[str, int]] = {}
-    for stmt in unit.find_all_by_type("IOOpenStatement"):
-        if not isinstance(stmt, IOOpenStatement) or stmt.location is None:
-            continue
-        file_modes = getattr(stmt, "file_modes", None) or {}
-        for file_name in stmt.file_names:
-            mode = (file_modes.get(file_name) or stmt.open_mode or "").upper()
-            if not mode or (file_name.upper(), mode) in lines:
-                continue
-            at = parsed.locate(stmt.location.line, None, Response())
-            if at is not None:
-                lines[(file_name.upper(), mode)] = (at["file"], at["line"])
-    return lines
 
 
 class _NoProgramUses(_ProgramUses):

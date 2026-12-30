@@ -1,5 +1,5 @@
 """Derived dataflow relations between datasets, VSAM files, DB2 tables and IMS
-databases/segments, stored in the scan database (schema version 12).
+databases/segments, stored in the scan database (schema version 13).
 
 After ``files`` and ``connections`` are written, :func:`write_relations` derives
 directed ``source -> target`` dataflow edges in ``data_relations``, recording

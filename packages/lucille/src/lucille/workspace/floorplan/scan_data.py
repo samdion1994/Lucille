@@ -21,7 +21,7 @@ from lucille.scan import api as scan_api
 #: 10 added ``lint_findings`` and ``unused_code`` (``lucille.scan.findings``);
 #: 11 added ``dataset_touches.generation`` and ``dataset_metrics.gdg`` /
 #: ``gdg_limit``; 12 added ``data_relations`` (``lucille.scan.relations``).
-SCHEMA_VERSIONS = (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
+SCHEMA_VERSIONS = (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
 
 
 class ScanDataError(Exception):

@@ -512,6 +512,24 @@ class ParsedProgram:
         has nothing for the line: an honest gap beats a line nobody vouched
         for.
         """
+        return self.locate_view(
+            line,
+            column,
+            note=lambda kind, message, effect: response.caveat(kind, message, effect),
+            column_known=column_known,
+        )
+
+    def locate_view(
+        self,
+        line: int | None,
+        column: int | None = None,
+        *,
+        note: Callable[[str, str, str | None], None] | None = None,
+        column_known: bool = True,
+    ) -> dict[str, Any] | None:
+        """Like :meth:`locate`, with caveats reported through *note* as
+        ``(kind, message, effect)`` triples: the shape fact derivation
+        collects (``lucille.cobol.analysis.file_facts.ParseView``)."""
         if line is None or line <= 0:
             return None
         if self.source_map is None:
@@ -519,11 +537,13 @@ class ParsedProgram:
         else:
             origin = self.source_map.get(line)
         if origin is None:
-            response.caveat(
-                "unmapped-location",
-                "some locations could not be traced back to a file on disk "
-                "and are reported as null",
-            )
+            if note is not None:
+                note(
+                    "unmapped-location",
+                    "some locations could not be traced back to a file on disk "
+                    "and are reported as null",
+                    None,
+                )
             return None
         file, file_line = origin
         located: dict[str, Any] = {"file": self._display(file), "line": file_line}
@@ -532,6 +552,73 @@ class ParsedProgram:
             if offset is not None:
                 located["column"] = column + offset
         return located
+
+
+class _ParsedView:
+    """A :class:`~lucille.cobol.analysis.file_facts.ParseView` over a
+    workspace :class:`ParsedProgram`, for fact derivation and the tools
+    whose helpers now live in cobol."""
+
+    def __init__(self, workspace: Workspace, parsed: ParsedProgram) -> None:
+        self._workspace = workspace
+        self._parsed = parsed
+
+    @property
+    def ast(self) -> Any:
+        return self._parsed.ast
+
+    @property
+    def result(self) -> Any:
+        return self._parsed.result
+
+    @property
+    def source_map(self) -> dict[int, tuple[str, int]] | None:
+        return self._parsed.source_map
+
+    @property
+    def caveats(self) -> list[tuple[str, str, str | None]]:
+        return [(c.kind, c.detail, c.effect) for c in self._parsed.caveats]
+
+    @property
+    def is_copybook(self) -> bool:
+        return self._parsed.is_copybook
+
+    def context(self, unit: Any) -> Any:
+        return self._parsed.context(unit)
+
+    def flow(self, unit: Any) -> Any:
+        return self._parsed.flow(unit)
+
+    def xref(self, unit: Any) -> Any:
+        return self._parsed.xref(unit)
+
+    def report(self, name: str, unit: Any, build: Callable[[], Any]) -> Any:
+        return self._parsed.report(name, unit, build)
+
+    def display(self, path: str) -> str:
+        return self._workspace.display(Path(path))
+
+    def locate(
+        self,
+        line: int | None,
+        column: int | None = None,
+        *,
+        note: Callable[[str, str, str | None], None] | None = None,
+        column_known: bool = True,
+    ) -> dict[str, Any] | None:
+        return self._parsed.locate_view(
+            line, column, note=note, column_known=column_known
+        )
+
+    def read_lines(self, file: str) -> list[str]:
+        from lucille.core.lines import split_source_lines
+
+        try:
+            return split_source_lines(
+                Workspace.read_text(self._workspace.resolve(file))
+            )
+        except (ToolError, OSError):
+            return []
 
 
 #: Suffixes of the sources the tools do not parse, with their language.

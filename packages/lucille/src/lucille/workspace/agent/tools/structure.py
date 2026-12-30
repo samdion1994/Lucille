@@ -8,11 +8,15 @@ import difflib
 import functools
 import itertools
 from collections.abc import Iterator
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from lucille.cobol import PreprocessingError
+from lucille.cobol.api import (
+    _file_facts,
+    _FoundItem,
+    _walk_data_items,  # noqa: F401  -- re-exported
+)
 from lucille.cobol.ast import (
     CobolDataItem,
     CobolProgram,
@@ -23,14 +27,13 @@ from lucille.cobol.ast import (
 from lucille.core.lines import split_source_lines
 
 from ..envelope import Response, ToolError, clamp_limit
-from ..workspace import ParsedProgram, stdout_to_stderr
+from ..workspace import ParsedProgram, _ParsedView, stdout_to_stderr
 from .common import (
     BaseTools,
     _attempt,
     _carry_parse_caveats,
     _declared_elsewhere,
     _degraded_declaration,
-    _file_facts,
     _worth_showing,
 )
 
@@ -331,7 +334,9 @@ class StructureTools(BaseTools):
 
         answer: dict[str, Any] = {"name": wanted}
         facts = _attempt(
-            response, "file descriptions", lambda: _file_facts(parsed, unit)
+            response,
+            "file descriptions",
+            lambda: _file_facts(_ParsedView(self.workspace, parsed), unit),
         )
         fact = (facts or {}).get(wanted)
         if fact is not None:
@@ -388,7 +393,9 @@ class StructureTools(BaseTools):
                 parsed,
                 unit,
                 lambda other: bool(
-                    (_file_facts(parsed, other)).get(wanted)
+                    (_file_facts(_ParsedView(self.workspace, parsed), other)).get(
+                        wanted
+                    )
                     or _data_items_named(other, wanted)
                     or _renames_node(other, wanted.split(" OF ")[0].strip())
                 ),
@@ -417,39 +424,6 @@ class StructureTools(BaseTools):
         answer["records"] = records
         answer["offsets_from"] = "the start of each record's 01/77 item"
         return response.build(answer, program_info)
-
-
-@dataclass
-class _FoundItem:
-    """A data item, the 01/77 record it lies in, and its section."""
-
-    item: CobolDataItem
-    root: CobolDataItem
-    section: str
-    #: Names from the record down to the item, as layouts name them.
-    path: tuple[str, ...]
-
-
-def _walk_data_items(unit: CobolProgram) -> Iterator[_FoundItem]:
-    data = unit.get_division("DATA")
-    if data is None:
-        return
-    for name in _DATA_SECTIONS:
-        section = data.get_section_by_name(name)
-        if not isinstance(section, CobolSection):
-            continue
-        for root in section.data_items:
-            stack: list[tuple[CobolDataItem, tuple[str, ...]]] = [(root, (root.name,))]
-            while stack:
-                item, path = stack.pop()
-                yield _FoundItem(item, root, name, path)
-                children = [
-                    c
-                    for c in item.children
-                    if isinstance(c, CobolDataItem) and c.level != 77
-                ]
-                for child in reversed(children):
-                    stack.append((child, (*path, child.layout_name)))
 
 
 def _data_items_named(unit: CobolProgram, wanted: str) -> list[_FoundItem]:

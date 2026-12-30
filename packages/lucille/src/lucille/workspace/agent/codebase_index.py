@@ -31,57 +31,24 @@ that parsed with recovery or with a COPY left unexpanded.
 from __future__ import annotations
 
 import time
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from lucille.cobol.ast import CobolProgram
+from lucille.cobol.api import UnitFacts as UnitFacts
+from lucille.cobol.api import _debt as _debt
+from lucille.cobol.api import _entry_names as _entry_names
+from lucille.cobol.api import _field_flow as _field_flow
+from lucille.cobol.api import _redundancy as _redundancy
+from lucille.cobol.api import _units_with_depth as _units_with_depth
+from lucille.cobol.api import cics_file_uses as cics_file_uses
+from lucille.cobol.api import unit_commarea as unit_commarea
+from lucille.cobol.api import unit_services as unit_services
 
 from .envelope import Caveat
-from .workspace import ParsedProgram, Stamp, Workspace
+from .workspace import Stamp, Workspace
 
 if TYPE_CHECKING:
-    from lucille.cobol.api import ProgramContext
-
-
-@dataclass
-class UnitFacts:
-    """One program unit, as the ``programs`` index keeps it."""
-
-    program_id: str
-    file: str
-    #: 0 for an outermost (or stacked) unit of its file, 1 for one nested in
-    #: it, ...
-    depth: int
-    #: ``PROGRAM``, or ``CLASS`` / ``FACTORY`` / ``OBJECT`` / ``METHOD``.
-    unit_kind: str = "PROGRAM"
-    #: Its id in the codebase graph: the PROGRAM-ID, qualified by the
-    #: programs it is nested in for a nested one (``OUTER/INNER``, #532).
-    graph_id: str = ""
-    #: Its alternate ``ENTRY 'name'`` names, uppercased: a ``CALL 'name'``
-    #: reaches this program too (#521).
-    entries: list[str] = field(default_factory=list)
-    #: ``program_brief``'s ``calls`` rows: target, via, dynamic, candidates
-    #: and the sites (on-disk locations) of every CALL / LINK / XCTL.
-    calls: list[dict[str, Any]] = field(default_factory=list)
-    #: ``COBOL``, or ``PL/I`` / ``assembler`` for a source read through a
-    #: sibling parser (:mod:`.languages`).
-    language: str = "COBOL"
-    #: The services it requests itself (``CICS``, ``DB2 SQL``, ``IMS``,
-    #: ``MQ``), and whether its LINKAGE SECTION declares DFHCOMMAREA:
-    #: what ``RunsAs`` reads.
-    services: list[str] = field(default_factory=list)
-    commarea: bool = False
-    #: Every EXEC CICS file-control command (``cics_file_uses()``): the CICS
-    #: file it names, the access it makes and where, for ``dataset_users``.
-    cics_files: list[dict[str, Any]] = field(default_factory=list)
-
-    @property
-    def is_call_target(self) -> bool:
-        """False for a FACTORY / OBJECT / METHOD-ID unit: no ``CALL`` can
-        reach one, and the codebase graph has no node for it -- what it
-        CALLs is counted on its class (#500)."""
-        return self.unit_kind not in ("FACTORY", "OBJECT", "METHOD")
+    pass
 
 
 @dataclass
@@ -172,32 +139,6 @@ class HealthIndex(_Survey):
 # ---------------------------------------------------------------------------
 # The walk
 # ---------------------------------------------------------------------------
-
-
-def _units_with_depth(
-    program: CobolProgram, depth: int = 0
-) -> Iterator[tuple[CobolProgram, int]]:
-    yield program, depth
-    for contained in program.contained_programs:
-        # The source nesting: a stacked unit is outermost, not contained
-        # (#532).
-        yield from _units_with_depth(contained, contained.nesting_depth)
-
-
-def _entry_names(unit: CobolProgram) -> list[str]:
-    """*unit*'s own ``ENTRY 'name'`` names, normalized like PROGRAM-IDs."""
-    from lucille.cobol.api import normalize_program_name as _normalize_program_name
-    from lucille.cobol.api import own_statements
-    from lucille.cobol.ast import EntryStatement
-
-    return sorted(
-        {
-            _normalize_program_name(statement.entry_name)
-            for statement in own_statements(unit)
-            if isinstance(statement, EntryStatement) and statement.entry_name
-        }
-        - {""}
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -543,32 +484,6 @@ def _build_health(workspace: Workspace) -> tuple[HealthIndex, dict[str, Stamp]]:
     return index, stamps
 
 
-def _field_flow(unit: CobolProgram | ProgramContext) -> Any:
-    """The unit's field lineage report; given the parse's shared
-    ``ProgramContext`` of the unit, its cross-reference, value tracker run
-    and layout index are reused (``ParsedProgram.context``)."""
-    from lucille.cobol.api import FieldFlowAnalyzer
-
-    return FieldFlowAnalyzer().analyze(unit)
-
-
-def _redundancy(unit: CobolProgram) -> Any:
-    from lucille.cobol.api import RedundancyAnalyzer
-
-    return RedundancyAnalyzer().analyze(unit)
-
-
-def _debt(parsed: ParsedProgram, unit: CobolProgram, redundancy: Any) -> Any:
-    """The health score, sharing the flow graph and redundancy report the
-    other tools already computed (the same key as ``program_brief``'s)."""
-    from lucille.cobol.api import TechnicalDebtAnalyzer
-
-    parsed.flow(unit)  # built under stdout_to_stderr, then shared
-    return TechnicalDebtAnalyzer().analyze(
-        parsed.context(unit), redundancy_report=redundancy
-    )
-
-
 #: How many CALL levels :func:`call_chain` follows below the program run.
 CALL_CHAIN_DEPTH = 6
 
@@ -706,82 +621,6 @@ def call_chain(
 
 #: DL/I call interfaces: a CALL to one is an IMS request, not a program.
 _DLI_INTERFACES = frozenset({"CBLTDLI", "AIBTDLI", "CEETDLI", "AERTDLI"})
-
-
-def unit_services(unit: Any) -> list[str]:
-    """The services a COBOL unit requests itself: ``CICS``, ``DB2 SQL``,
-    ``IMS`` (EXEC DLI or a CALL to a DL/I interface), the vocabulary of a
-    PL/I or assembler source's ``services``."""
-    from lucille.cobol.api import own_statements
-
-    found: set[str] = set()
-    for statement in own_statements(unit):
-        kind = type(statement).__name__
-        if kind == "ExecCicsStatement":
-            found.add("CICS")
-        elif kind == "ExecSQLStatement":
-            found.add("DB2 SQL")
-        elif kind == "ExecImsStatement":
-            found.add("IMS")
-        elif kind == "CallStatement":
-            target = str(getattr(statement, "called_program", "") or "").upper()
-            if target.strip("'\"") in _DLI_INTERFACES:
-                found.add("IMS")
-    return sorted(found)
-
-
-def cics_file_uses(parsed: Any, unit: Any, response: Any) -> list[dict[str, Any]]:
-    """One row per EXEC CICS file-control command of *unit* (READ, WRITE,
-    REWRITE, DELETE, browse): ``files`` (the CICS file names it can reach),
-    ``complete`` (False when ``FILE(data-item)`` takes a value the tracker
-    could not resolve), ``via`` (that data item), ``command``, ``access``
-    (read / create / update / delete), ``location`` and ``paragraph``.
-
-    ``FILE(LIT-ACCTFILENAME)`` with ``VALUE 'ACCTDAT '`` names ACCTDAT: the
-    data item is resolved as a ``CALL`` variable is (``DynamicCallAnalyzer``),
-    trailing blanks dropped.
-    """
-    from lucille.cobol.api import DynamicCallAnalyzer, cics_file_facts, own_statements
-
-    from .navigation import _procedure_of
-
-    rows: list[dict[str, Any]] = []
-    tracker: DynamicCallAnalyzer | None = None
-    for fact in cics_file_facts(own_statements(unit)):
-        if fact.access is None or not fact.value:
-            continue
-        statement = fact.node
-        row: dict[str, Any] = {"command": fact.command, "access": fact.access}
-        if fact.literal:
-            row["files"] = [fact.file]
-            row["complete"] = True
-        else:
-            if tracker is None:
-                tracker = DynamicCallAnalyzer()
-                tracker.analyze(unit)
-            values, incomplete = tracker.resolve_variable(fact.value)
-            files = list(dict.fromkeys(v.rstrip().upper() for v in values if v.strip()))
-            row["files"] = files
-            row["complete"] = bool(files) and not incomplete
-            row["via"] = fact.value
-        line = statement.location.line if statement.location else None
-        row["location"] = parsed.locate(line, None, response)
-        paragraph, _section = _procedure_of(statement)
-        if paragraph:
-            row["paragraph"] = paragraph
-        rows.append(row)
-    return rows
-
-
-def unit_commarea(unit: Any) -> bool:
-    """Whether the unit's LINKAGE SECTION declares DFHCOMMAREA: a program
-    CICS LINKs or XCTLs to, whether or not it issues EXEC CICS itself."""
-    from .tools.structure import _walk_data_items
-
-    return any(
-        found.section == "LINKAGE" and found.item.name.upper() == "DFHCOMMAREA"
-        for found in _walk_data_items(unit)
-    )
 
 
 class RunsAs:

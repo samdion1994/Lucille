@@ -185,6 +185,68 @@ def test_the_store_starts_from_the_database_rows(
     assert [u.program_id for u in held["PAYCALC.cbl"].units] == ["PAYCALC"]
 
 
+def test_a_scan_alone_fills_the_facts_store(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Facts a scan extraction derived are read back without a parse, and
+    equal the facts the question path computes for itself."""
+    # Computed before the scan exists, so it cannot read the scan back.
+    expected = FactsStore(_workspace(root), workers=1).facts(heavy=True)
+    db = _scan(root)
+    con = sqlite3.connect(db)
+    try:
+        rows = con.execute("SELECT count(*) FROM file_facts").fetchone()[0]
+    finally:
+        con.close()
+    assert rows == 3
+    workspace = _workspace(root, tmp_path / "empty")
+    seen = _parses(workspace, monkeypatch)
+    held = workspace.facts_store.facts(heavy=True)
+    assert seen == []
+    assert all(f.heavy for f in held)
+    assert len(held) == len(expected) == 3
+    for mine, theirs in zip(held, expected, strict=True):
+        assert mine.display == theirs.display
+        assert mine.stamps == theirs.stamps
+        assert mine.caveats == theirs.caveats
+        assert mine.units == theirs.units
+        assert mine.graph_part == theirs.graph_part
+        assert mine.lineage == theirs.lineage
+        assert mine.lineage_problems == theirs.lineage_problems
+        assert mine.statements == theirs.statements
+        assert mine.scope_rows == theirs.scope_rows
+        assert mine.uses == theirs.uses
+    fresh = CobolTools(_workspace(root))
+    assert CobolTools(workspace).callers_of(None, "PAYCALC") == fresh.callers_of(
+        None, "PAYCALC"
+    )
+    assert CobolTools(workspace).change_scope("PAY-AMT") == fresh.change_scope(
+        "PAY-AMT"
+    )
+
+
+def test_stored_facts_of_another_version_or_bad_payload_are_left_out(
+    root: Path, tmp_path: Path
+) -> None:
+    from lucille.workspace.agent import scope_store
+
+    db = _scan(root)
+    con = sqlite3.connect(db)
+    try:
+        first = con.execute("SELECT sha256 FROM file_facts LIMIT 1").fetchone()[0]
+        with con:
+            con.execute(
+                "UPDATE file_facts SET extract_version = 999 WHERE sha256 = ?",
+                (first,),
+            )
+            con.execute(
+                "UPDATE file_facts SET payload = x'00' WHERE sha256 != ?", (first,)
+            )
+    finally:
+        con.close()
+    assert scope_store.ScopeDatabase(db, "key").stored_facts() == {}
+
+
 def test_an_edited_program_alone_is_parsed(
     root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -211,6 +273,11 @@ def test_rows_of_other_settings_or_another_shape_are_not_used(
     con = sqlite3.connect(db)
     with con:
         con.execute("UPDATE scope_files SET core = x'00' WHERE path LIKE '%PAYBAD.cbl'")
+        # Neither stored source may answer for PAYBAD: its facts row too.
+        con.execute(
+            "DELETE FROM file_facts WHERE file_id IN"
+            " (SELECT id FROM files WHERE path LIKE '%PAYBAD.cbl')"
+        )
     con.close()
     key = workspace.facts_store.config_key()
     kept = scope_store.ScopeDatabase(db, key).core_facts()

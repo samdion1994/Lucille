@@ -193,6 +193,10 @@ class ScannedFile:
     #: 0 for a file an incremental scan reused, -1 (``timing.UNTIMED``) for
     #: one whose worker died or ran out of time. Not stored.
     seconds: float = field(default=0.0, compare=False, repr=False)
+    #: The facts derived from its parse (zlib-pickled), stored in the
+    #: ``file_facts`` table; None for anything but a COBOL program whose
+    #: facts derived. Not compared, like ``seconds``.
+    facts_blob: bytes | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass

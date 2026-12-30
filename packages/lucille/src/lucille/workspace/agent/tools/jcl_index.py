@@ -34,14 +34,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from lucille.cobol.api import DDStatement, JclParseResult, JobStep
+from lucille.cobol.api import (
+    DDStatement,
+    JclParseResult,
+    JobStep,
+    _selects,  # noqa: F401  -- re-exported
+)
 from lucille.cobol.ast import CobolProgram
 from lucille.core.lines import split_source_lines
 from lucille.core.source_io import read_source
 from lucille.jcl.api import jcllib_order
 
 from ..envelope import Response, ToolError
-from ..workspace import ParsedProgram, Stamp, Workspace, _stamp
+from ..workspace import ParsedProgram, Stamp, Workspace, _ParsedView, _stamp
 
 #: Suffixes of the JCL files the root-wide tools read.
 JCL_SUFFIXES: tuple[str, ...] = (".jcl", ".job")
@@ -475,10 +480,12 @@ def step_dds(
     return found
 
 
-def program_dds(parsed: ParsedProgram, unit: CobolProgram) -> list[str]:
+def program_dds(
+    workspace: Workspace, parsed: ParsedProgram, unit: CobolProgram
+) -> list[str]:
     """The DD names a program's SELECTs need: not OPTIONAL, not a sort work
     file, not a run-time ASSIGN USING."""
-    rows = _selects(parsed, unit, Response())
+    rows = _selects(_ParsedView(workspace, parsed), unit, lambda *_args: None)
     return sorted(
         {
             str(r["ddname"]).upper()
@@ -509,7 +516,15 @@ def _program_selects(
         )
         return None
     unit = parsed.ast.find_program_unit(name) or parsed.ast
-    files = _attempt(response, "SELECT files", lambda: _selects(parsed, unit, response))
+    files = _attempt(
+        response,
+        "SELECT files",
+        lambda: _selects(
+            _ParsedView(workspace, parsed),
+            unit,
+            lambda kind, detail, effect: response.caveat(kind, detail, effect),
+        ),
+    )
     if files is None:
         return None
     return {"source": parsed.program_info(unit), "files": files}
@@ -531,44 +546,3 @@ def _declaring_file(workspace: Workspace, name: str) -> str | None:
         if declares.search(text):
             return workspace.display(path)
     return None
-
-
-def _selects(
-    parsed: ParsedProgram, unit: CobolProgram, response: Response
-) -> list[dict[str, Any]]:
-    from lucille.cobol.api import contained_node_ids as _contained_node_ids
-    from lucille.cobol.api import normalize_ddname
-    from lucille.cobol.ast import SelectStatement
-
-    from .common import _file_facts
-
-    facts = _file_facts(parsed, unit)
-    inner = _contained_node_ids(unit)
-    rows: list[dict[str, Any]] = []
-    for node in unit.traverse_depth_first():
-        if id(node) in inner or not isinstance(node, SelectStatement):
-            continue
-        if not node.file_name:
-            continue
-        row: dict[str, Any] = {"file_name": node.file_name}
-        if node.assign_using:
-            # The DD is a data item's value at run time.
-            row["ddname"] = None
-            row["assign_using"] = node.assign_using
-        else:
-            row["ddname"] = (
-                normalize_ddname(node.assign_external_name or node.assign_to) or None
-            )
-        if node.is_optional:
-            row["optional"] = True
-        fact = facts.get(node.file_name.upper())
-        if fact is not None and fact.record_type == "SD":
-            row["sort_work_file"] = True
-        row["declared_at"] = parsed.locate(
-            node.location.line if node.location else None,
-            None,
-            response,
-            column_known=False,
-        )
-        rows.append(row)
-    return rows

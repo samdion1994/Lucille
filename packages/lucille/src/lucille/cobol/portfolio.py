@@ -654,10 +654,10 @@ def _scan_one_uncached(
             # the expanded text -- past the first COPY it is not the line the
             # code sits on in *path*, and inside a member it is not in *path*
             # at all. Give each one the same "origin" lint findings carry.
-            from .analysis.lint import stamp_report_origins
+            from .analysis.lint import stamp_body_origins, stamp_report_origins
 
             stamp_report_origins(unit_scan.reports, source_map)
-            _stamp_body_origins(unit_scan.reports.get("redundancy"), source_map)
+            stamp_body_origins(unit_scan.reports.get("redundancy"), source_map)
         from .analysis.lineage_graph import add_written_names
 
         add_written_names(
@@ -746,32 +746,6 @@ def _lint_file(
             failed_rules=[{"rule": "lint", "error": f"{type(exc).__name__}: {exc}"}]
         )
     return report.to_dict()
-
-
-def _stamp_body_origins(
-    redundancy: Any, source_map: dict[int, tuple[str, int]]
-) -> None:
-    """Give each paragraph fingerprint whose whole body comes from one file a
-    ``body_origin``: that file and the line its first statement is on there.
-
-    Every expanded line of the body's span must map to the same file, so a
-    body that mixes a copybook with the program's own statements gets none
-    (those statements are the program's text, duplicated or not). The
-    header's ``origin`` cannot answer this: a program that writes the header
-    itself and copies in only the body has its own header line there (#470).
-    """
-    if not isinstance(redundancy, dict):
-        return
-    for entry in redundancy.get("paragraph_fingerprints", []):
-        span = entry.get("body_lines")
-        if not isinstance(span, list) or len(span) != 2:
-            continue
-        first, last = int(span[0]), int(span[1])
-        origins = [source_map.get(line) for line in range(first, last + 1)]
-        start = origins[0]
-        if start is None or any(o is None or o[0] != start[0] for o in origins):
-            continue
-        entry["body_origin"] = {"file": start[0], "line": start[1]}
 
 
 def _parse(

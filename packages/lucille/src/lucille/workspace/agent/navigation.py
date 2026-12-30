@@ -18,15 +18,18 @@ Like :mod:`.tools`, this module imports no SDK.
 from __future__ import annotations
 
 import difflib
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from lucille.cobol.api import code_area, has_plain_sequence_area, is_fixed_comment_line
-from lucille.cobol.ast import CobolParagraph, CobolProgram, CobolSection
+from lucille.cobol.api import LineReader as LineReader
+from lucille.cobol.api import StatementRow as StatementRow
+from lucille.cobol.api import _procedure_of as _procedure_of
+from lucille.cobol.api import _statement_text as _statement_text
+from lucille.cobol.api import is_fixed_comment_line as is_fixed_comment_line
+from lucille.cobol.api import statement_rows as statement_rows
 
 from .envelope import Response, ToolError, clamp_limit
-from .workspace import ParsedProgram, Stamp, Workspace
+from .workspace import ParsedProgram, Stamp, Workspace, _ParsedView
 
 #: Most lines one read_procedure answer shows.
 MAX_PROCEDURE_LINES = 300
@@ -59,56 +62,11 @@ def statement_verb(statement: Any) -> str:
     return kind.upper()
 
 
-def _procedure_of(statement: Any) -> tuple[str | None, str | None]:
-    """(paragraph, section) *statement* is written in."""
-    paragraph = section = None
-    node = getattr(statement, "parent", None)
-    while node is not None:
-        if isinstance(node, CobolParagraph) and paragraph is None:
-            paragraph = node.paragraph_name
-        if isinstance(node, CobolSection):
-            section = node.section_name
-            break
-        if isinstance(node, CobolProgram):
-            break
-        node = getattr(node, "parent", None)
-    return paragraph, section
-
-
 def _verb_matches(verb: str, wanted: str) -> bool:
     """*wanted* names *verb* or a word-prefix of it (``EXEC CICS`` matches
     ``EXEC CICS LINK``; ``WRITE`` does not match ``WRITE-X``)."""
     words, asked = verb.split(), wanted.split()
     return words[: len(asked)] == asked
-
-
-@dataclass
-class StatementRow:
-    """One PROCEDURE DIVISION statement, as find_statements searches it."""
-
-    program: str
-    file: str
-    line: int
-    verb: str
-    paragraph: str | None
-    section: str | None
-    text: str
-    #: Operand name (bare and qualified, uppercased) -> roles in it.
-    operands: dict[str, list[str]] = field(default_factory=dict)
-
-    def to_dict(self, matched: list[str] | None = None) -> dict[str, Any]:
-        row: dict[str, Any] = {
-            "location": {"file": self.file, "line": self.line},
-            "program": self.program,
-            "verb": self.verb,
-            "paragraph": self.paragraph,
-            "text": self.text,
-        }
-        if self.section:
-            row["section"] = self.section
-        if matched:
-            row["operand_roles"] = matched
-        return row
 
 
 class _Lines:
@@ -149,101 +107,6 @@ class _Lines:
         return _statement_text(self.line(file, number), fixed=self.fixed(file))
 
 
-def _statement_text(text: str, *, fixed: bool | None = None) -> str:
-    """A source line as a row shows it: sequence and indicator areas off
-    (in a fixed-format file -- *fixed*; when None, when the line itself
-    looks fixed-format), blanks collapsed, at most :data:`MAX_TEXT`
-    characters."""
-    if fixed is None:
-        fixed = has_plain_sequence_area(text)
-    if len(text) > 7 and fixed:
-        text = code_area(text)
-    text = " ".join(text.split())
-    return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 1] + "…"
-
-
-def _replaced_name_map(parsed: ParsedProgram) -> dict[str, set[str]]:
-    # A COPY ... REPLACING member's field answers to the name the member
-    # spells it with too (``:P:-AMT`` for ``CURR-AMT``).
-    written_as: dict[str, set[str]] = {}
-    replaced = getattr(parsed.result, "expansion_replaced_names", None) or {}
-    for word, words in replaced.items():
-        for new in words:
-            written_as.setdefault(new, set()).add(word)
-    return written_as
-
-
-def _unit_operands(
-    report: Any, written_as: dict[str, set[str]]
-) -> dict[tuple[int, str], dict[str, set[str]]]:
-    operands: dict[tuple[int, str], dict[str, set[str]]] = {}
-    for entry in report.entries:
-        if entry.kind not in ("data-item", "condition-name", "file", "index"):
-            continue
-        names = {entry.name.upper(), *written_as.get(entry.name.upper(), ())}
-        if entry.qualified_name:
-            names.add(entry.qualified_name.upper())
-        for ref in entry.references:
-            key = (ref.location.line, ref.statement)
-            held = operands.setdefault(key, {})
-            for n in names:
-                held.setdefault(n, set()).add(ref.role)
-    return operands
-
-
-def _enrich_sql_operands(
-    statement: Any,
-    cursors: dict[str, list[str]],
-    ops: dict[str, set[str]],
-    text: str,
-) -> tuple[dict[str, set[str]], str]:
-    tables = _sql_table_roles(statement, cursors)
-    if not tables:
-        return ops, text
-    ops = {k: set(v) for k, v in ops.items()}
-    for table, role in tables.items():
-        for qualified in {table, table.rsplit(".", 1)[-1]}:
-            ops.setdefault(qualified, set()).add(role)
-    if text.upper() == "EXEC SQL":
-        # The statement itself is on the lines that follow.
-        text = _statement_text("EXEC SQL " + str(getattr(statement, "sql_text", "")))
-    return ops, text
-
-
-def statement_rows(
-    parsed: ParsedProgram, lines: _Lines, response: Response
-) -> Iterator[StatementRow]:
-    """Every statement of every unit of *parsed*, with its operands."""
-    from lucille.cobol.api import own_statements
-
-    written_as = _replaced_name_map(parsed)
-    for unit in parsed.ast.program_units():
-        name = unit.program_name or "<unnamed>"
-        operands = _unit_operands(parsed.xref(unit), written_as)
-        cursors = _cursor_tables(unit)
-        for statement in own_statements(unit):
-            location = getattr(statement, "location", None)
-            if location is None or not location.line:
-                continue
-            located = parsed.locate(location.line, None, response)
-            if located is None:
-                continue
-            paragraph, section = _procedure_of(statement)
-            ops = operands.get((location.line, type(statement).__name__), {})
-            text = lines.text(located["file"], located["line"])
-            ops, text = _enrich_sql_operands(statement, cursors, ops, text)
-            yield StatementRow(
-                program=name,
-                file=located["file"],
-                line=located["line"],
-                verb=statement_verb(statement),
-                paragraph=paragraph,
-                section=section,
-                text=text,
-                operands={k: sorted(v) for k, v in ops.items()},
-            )
-
-
 #: The role of the table an EXEC SQL statement changes, by statement type.
 _SQL_WRITE_ROLES = {
     "INSERT": "insert",
@@ -252,46 +115,6 @@ _SQL_WRITE_ROLES = {
     "TRUNCATE": "delete",
     "MERGE": "merge",
 }
-
-
-def _cursor_tables(unit: CobolProgram) -> dict[str, list[str]]:
-    """Cursor name -> the tables its DECLARE CURSOR selects from, wherever
-    in *unit* the DECLARE is coded (often WORKING-STORAGE)."""
-    from lucille.cobol.ast import ExecSQLStatement, SQLStatementType
-
-    cursors: dict[str, list[str]] = {}
-    for node in unit.traverse_depth_first():
-        if (
-            isinstance(node, ExecSQLStatement)
-            and node.sql_type == SQLStatementType.DECLARE_CURSOR
-            and node.cursor_name
-        ):
-            held = cursors.setdefault(node.cursor_name.upper(), [])
-            held += [t.upper() for t in node.tables if t and t.upper() not in held]
-    return cursors
-
-
-def _sql_table_roles(statement: Any, cursors: dict[str, list[str]]) -> dict[str, str]:
-    """The SQL tables an EXEC SQL statement names, each with its role: the
-    one a data change targets ``insert`` / ``update`` / ``delete`` /
-    ``merge``, any other ``read``; an OPEN or FETCH reads its cursor's."""
-    from lucille.cobol.ast import ExecSQLStatement, SQLStatementType
-
-    if not isinstance(statement, ExecSQLStatement):
-        return {}
-    kind = statement.sql_type
-    tables = [t.upper() for t in statement.tables if t]
-    roles: dict[str, str] = {}
-    for verb, table in getattr(statement, "data_change_tables", []):
-        roles[table.upper()] = _SQL_WRITE_ROLES.get(verb, "merge")
-    if kind in _SQL_WRITE_ROLES and tables:
-        roles.setdefault(tables[0], _SQL_WRITE_ROLES[kind])
-        tables = tables[1:]
-    elif kind in (SQLStatementType.OPEN_CURSOR, SQLStatementType.FETCH):
-        tables = list(cursors.get((statement.cursor_name or "").upper(), []))
-    for table in tables:
-        roles.setdefault(table, "read")
-    return roles
 
 
 # ---------------------------------------------------------------------------
@@ -497,7 +320,16 @@ def find_statements(
 
         _carry_parse_caveats(parsed, response)
         program_info = parsed.program_info()
-        source = _Statements(list(statement_rows(parsed, _Lines(workspace), response)))
+        view = _ParsedView(workspace, parsed)
+        source = _Statements(
+            list(
+                statement_rows(
+                    view,
+                    LineReader(view),
+                    lambda kind, detail, effect: response.caveat(kind, detail, effect),
+                )
+            )
+        )
         scope = "file"
     else:
         source = _root_statements(workspace, response)

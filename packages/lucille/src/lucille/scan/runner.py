@@ -21,6 +21,7 @@ import os
 import pickle
 import time
 import uuid
+import zlib
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -641,6 +642,11 @@ def _extract_cobol(
     record.traits = found.traits
     record.rules = found.rules
     record.measures = found.measures
+    if found.facts is not None:
+        record.facts_blob = zlib.compress(
+            pickle.dumps({"derived": found.facts, "stamps": found.facts_stamps}),
+            6,
+        )
 
 
 def _extract_jcl(
@@ -1555,6 +1561,7 @@ def _cobol_project_settings(root: Path, define: dict[str, str]) -> cobol.CobolSe
         define=define,
         free_form=(config.source_format or "").lower() == "free",
         debug_lines=bool(config.debug_lines),
+        abend_programs=tuple(config.abend_programs),
     )
 
 
@@ -1850,6 +1857,7 @@ def _scan_repository(
             members_tag=_members_tag(),
             jobs=workers,
             store_results=store_results,
+            extract_version=EXTRACT_VERSION,
         )
     report(WRITE, 1, 1)
     display_db: Path | str = redact_db_url(db) if isinstance(db, str) else db

@@ -86,7 +86,7 @@ def _encode(row: Any) -> dict[str, Any]:
 
 
 def _decode(held: dict[str, Any]) -> Any:
-    from .tools.scope import ScopeRow
+    from lucille.cobol.api import ScopeRow
 
     return ScopeRow(
         name=held["name"],
@@ -96,8 +96,8 @@ def _decode(held: dict[str, Any]) -> Any:
         where=held["where"],
         notes=tuple(held["notes"]),
         references=tuple((file, tuple(lines)) for file, lines in held["references"]),
-        caveats=_caveats(held["caveats"]),
-        reference_caveats=_caveats(held["reference_caveats"]),
+        caveats=tuple(tuple(caveat) for caveat in held["caveats"]),
+        reference_caveats=tuple(tuple(caveat) for caveat in held["reference_caveats"]),
     )
 
 
@@ -219,7 +219,7 @@ class ScopeDatabase:
         row is current (``declared`` holds *leaf* alone, when the file
         declares it), the files whose current row says to parse them, and
         the files with no current row."""
-        from .facts import ScopeFacts
+        from lucille.cobol.api import ScopeFacts
 
         held, missing = self.files(paths)
         con = self._connect()
@@ -274,6 +274,44 @@ class ScopeDatabase:
                 log.debug(
                     "facts of %s not read from %s", path, self.shown, exc_info=True
                 )
+        return found
+
+    def stored_facts(self) -> dict[str, tuple[Any, dict[str, Any]]]:
+        """Path -> (derived facts, stamps) of every file whose extraction
+        derived facts (``lu scan``'s ``file_facts`` table), for the facts
+        store to start from without a parse. A row whose versions are not
+        the current ones, or whose payload cannot be read, is left out, so
+        that file is computed. Currency is the caller's stamps check."""
+        import pickle
+
+        from lucille.cobol.api import FACTS_VERSION
+        from lucille.scan.api import EXTRACT_VERSION
+
+        try:
+            con = self._connect()
+        except core_db.DB_ERRORS:
+            log.debug("stored facts not read from %s", self.shown, exc_info=True)
+            return {}
+        try:
+            rows = con.execute(
+                "SELECT f.path, ff.sha256, ff.payload FROM file_facts ff"
+                " JOIN files f ON f.id = ff.file_id"
+                " WHERE ff.extract_version = ? AND ff.facts_version = ?",
+                (EXTRACT_VERSION, FACTS_VERSION),
+            ).fetchall()
+        except core_db.DB_ERRORS:
+            log.debug("stored facts not read from %s", self.shown, exc_info=True)
+            return {}
+        finally:
+            con.close()
+        found: dict[str, tuple[Any, dict[str, Any]]] = {}
+        for path, _sha256, payload in rows:
+            try:
+                held = pickle.loads(zlib.decompress(payload))
+            except (zlib.error, pickle.UnpicklingError, ValueError, TypeError):
+                log.debug("stored facts of %s not read", path, exc_info=True)
+                continue
+            found[path] = (held["derived"], held["stamps"])
         return found
 
     def heavy_facts(self, paths: list[str]) -> dict[str, dict[str, Any]]:
@@ -354,7 +392,7 @@ class ScopeDatabase:
         it (bare, or by the last name of a qualified one); *verbs* those
         whose first verb word is one of them. Each is a first cut only: the
         caller applies its own exact test to what comes back."""
-        from .navigation import StatementRow
+        from lucille.cobol.api import StatementRow
 
         where, args = ["1 = 1"], []
         if verb:

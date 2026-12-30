@@ -76,7 +76,7 @@ from lucille.scan.relations import (
     query_lineage,
     segment_stores,
 )
-from lucille.scan.runner import scan_is_current, scan_repository
+from lucille.scan.runner import EXTRACT_VERSION, scan_is_current, scan_repository
 from lucille.scan.testdata.build import CODE_PAGE as TESTDATA_CODE_PAGE
 from lucille.scan.testdata.build import INVARIANT as TESTDATA_INVARIANT
 from lucille.scan.testdata.build import (
@@ -119,6 +119,7 @@ __all__ = [
     "Connection",
     "DatabaseError",
     "DataRelation",
+    "EXTRACT_VERSION",
     "DbConnection",
     "ConnectionRow",
     "EntryPoint",

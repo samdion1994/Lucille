@@ -19,10 +19,14 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import Any
 
-from lucille.cobol.api import code_area, has_plain_sequence_area, is_fixed_comment_line
+from lucille.cobol.api import (  # noqa: F401  -- re-exported
+    ScopeRow,
+    _code_of,
+    file_rows,
+)
 
-from ..envelope import Caveat, Response, ToolError
-from ..workspace import ParsedProgram
+from ..envelope import Response, ToolError
+from ..workspace import ParsedProgram, _ParsedView
 from .common import BaseTools, _carry_index_caveats, _listed
 
 log = logging.getLogger(__name__)
@@ -39,6 +43,29 @@ _UNRESOLVED_COPY_RE = re.compile(
     r"\b[^;\n]*\bnot\s+expanded\b",
     re.IGNORECASE,
 )
+
+
+class _LineReader:
+    """A displayed file's lines on disk (empty when it cannot be read),
+    each file read once."""
+
+    def __init__(self, workspace: Any) -> None:
+        self.workspace = workspace
+        self.held: dict[str, list[str]] = {}
+
+    def __call__(self, file: str) -> list[str]:
+        if file not in self.held:
+            from lucille.core.lines import split_source_lines
+
+            from ..workspace import Workspace
+
+            try:
+                self.held[file] = split_source_lines(
+                    Workspace.read_text(self.workspace.resolve(file))
+                )
+            except (ToolError, OSError):
+                self.held[file] = []
+        return self.held[file]
 
 
 def _ibm_supplied_copybooks() -> frozenset[str]:
@@ -87,145 +114,6 @@ def _emit_unresolved_caveats(
         response.caveat("unresolved-copybook", text, effect)
 
 
-@dataclass(frozen=True)
-class ScopeRow:
-    """One declared data item or condition name of a program unit, with
-    everything ``change_scope`` reports about it."""
-
-    #: The name, upper-cased, and it with the names a ``COPY ... REPLACING``
-    #: member spells it with.
-    name: str
-    names: frozenset[str]
-    #: The enclosing items, innermost first, and each one's spellings.
-    ancestors: tuple[str, ...]
-    ancestor_names: tuple[frozenset[str], ...]
-    #: The file declaring it, or None when the line could not be placed.
-    where: str | None
-    notes: tuple[str, ...]
-    #: Disk file -> the lines of the statements that refer to it.
-    references: tuple[tuple[str, tuple[int, ...]], ...]
-    #: What placing the declaration, then the references, could not vouch for.
-    caveats: tuple[Caveat, ...] = ()
-    reference_caveats: tuple[Caveat, ...] = ()
-
-
-def file_rows(
-    workspace: Any,
-    parsed: ParsedProgram,
-    shown: str,
-    disk_lines: Any = None,
-) -> list[tuple[str, list[ScopeRow]]]:
-    """(unit name, its :class:`ScopeRow` per declared name) for each program
-    unit of *parsed*, whose file is displayed as *shown*. *disk_lines* reads
-    a displayed file's lines (default: from *workspace*, each file once)."""
-    if disk_lines is None:
-        disk_lines = _LineReader(workspace)
-    written_as = _written_as(parsed)
-    out: list[tuple[str, list[ScopeRow]]] = []
-    for unit in parsed.ast.program_units():
-        name = (unit.program_name or Path(shown).stem).upper()
-        out.append((name, _unit_rows(parsed, unit, written_as, disk_lines)))
-    return out
-
-
-class _LineReader:
-    """A displayed file's lines on disk (empty when it cannot be read),
-    each file read once."""
-
-    def __init__(self, workspace: Any) -> None:
-        self.workspace = workspace
-        self.held: dict[str, list[str]] = {}
-
-    def __call__(self, file: str) -> list[str]:
-        if file not in self.held:
-            from lucille.core.lines import split_source_lines
-
-            from ..workspace import Workspace
-
-            try:
-                self.held[file] = split_source_lines(
-                    Workspace.read_text(self.workspace.resolve(file))
-                )
-            except (ToolError, OSError):
-                self.held[file] = []
-        return self.held[file]
-
-
-def _items_by_place(unit: Any) -> dict[tuple[str, int | None], Any]:
-    """(name, expanded-text line) -> the first data item declared there."""
-    from lucille.cobol.ast import CobolDataItem
-
-    found: dict[tuple[str, int | None], Any] = {}
-    for node in unit.traverse_depth_first():
-        if isinstance(node, CobolDataItem):
-            key = (node.name.upper(), getattr(node.location, "line", None))
-            found.setdefault(key, node)
-    return found
-
-
-def _unit_rows(
-    parsed: ParsedProgram,
-    unit: Any,
-    written_as: dict[str, set[str]],
-    disk_lines: Any,
-) -> list[ScopeRow]:
-    def spellings(word: str) -> frozenset[str]:
-        upper = word.upper()
-        return frozenset({upper, *written_as.get(upper, ())})
-
-    items: dict[tuple[str, int | None], Any] | None = None
-    starts: dict[str, set[int]] | None = None
-    rows: list[ScopeRow] = []
-    for entry in parsed.xref(unit).entries:
-        # The cross-reference lists a name nothing declares (an unexpanded
-        # COPY, a typo) so its references are kept; it is no declaration.
-        if entry.kind not in _DECLARED_KINDS or entry.definition is None:
-            continue
-        definition = entry.definition
-        placing = Response()
-        where = parsed.locate(definition.line, None, placing, column_known=False)
-        if items is None:
-            items = _items_by_place(unit)
-        item = items.get((entry.name.upper(), definition.line))
-        # The cross-reference places every operand on its statement's
-        # first line; ``ADD 1 TO`` / ``    CURR-AMT`` refers on the second.
-        referring = Response()
-        at: set[tuple[str, int]] = set()
-        for ref in entry.references:
-            located = parsed.locate(
-                ref.location.line, None, referring, column_known=False
-            )
-            if located is not None:
-                at.add((located["file"], located["line"]))
-        lines: dict[str, set[int]] = {}
-        if at:
-            if starts is None:
-                starts = _starts_by_file(parsed, unit)
-            words = set(spellings(entry.name))
-            for file, line in at:
-                lines.setdefault(file, set()).update(
-                    _token_lines(disk_lines(file), line, words, starts.get(file, set()))
-                )
-        ancestors = tuple(a.upper() for a in entry.ancestors)
-        rows.append(
-            ScopeRow(
-                name=entry.name.upper(),
-                names=spellings(entry.name),
-                ancestors=ancestors,
-                ancestor_names=tuple(spellings(a) for a in ancestors),
-                where=None if where is None else where["file"],
-                notes=tuple(_layout_notes(item) if item is not None else ()),
-                references=tuple(
-                    (file, tuple(sorted(found)))
-                    for file, found in sorted(lines.items())
-                ),
-                caveats=tuple(placing.caveats),
-                reference_caveats=tuple(referring.caveats),
-            )
-        )
-    return rows
-
-
 @dataclass
 class _Totals:
     """What ``change_scope`` adds up over the rows of every program."""
@@ -260,8 +148,8 @@ class _Totals:
             any(q in names for names in row.ancestor_names) for q in self.quals
         ):
             return
-        for caveat in row.caveats:
-            self.response.caveat(caveat.kind, caveat.detail, caveat.effect)
+        for kind, detail, effect in row.caveats:
+            self.response.caveat(kind, detail, effect)
         if self.copybook is not None and (
             row.where is None or _member_name(row.where) != self.copybook
         ):
@@ -279,8 +167,8 @@ class _Totals:
         for note in row.notes:
             if note not in held["notes"]:
                 held["notes"].append(note)
-        for caveat in row.reference_caveats:
-            self.response.caveat(caveat.kind, caveat.detail, caveat.effect)
+        for kind, detail, effect in row.reference_caveats:
+            self.response.caveat(kind, detail, effect)
         for file, lines in row.references:
             self.references.setdefault(file, set()).update(lines)
 
@@ -318,113 +206,16 @@ def _wanted_parts(field: str) -> tuple[str, list[str]]:
     return parts[0], parts[1:]
 
 
-def _written_as(parsed: ParsedProgram) -> dict[str, set[str]]:
-    """Name in the expanded program -> the names a COPY ... REPLACING member
-    spells it with (``CURR-AMT`` -> ``{":P:-AMT"}``)."""
-    held: dict[str, set[str]] = {}
-    replaced = getattr(parsed.result, "expansion_replaced_names", None) or {}
-    for word, words in replaced.items():
-        for new in words:
-            held.setdefault(str(new).upper(), set()).add(str(word).upper())
-    return held
-
-
 def _member_name(path: str) -> str:
     """A copybook's member name: ``copy/CVCUS01Y.cpy`` and ``cvcus01y``
     are both ``CVCUS01Y``."""
     return PurePath(path.replace("\\", "/")).stem.upper()
 
 
-def _layout_notes(item: Any) -> list[str]:
-    """What, above or at *item*, makes "the record gets longer" uncertain."""
-    from lucille.cobol.ast import CobolDataItem
-
-    notes: list[str] = []
-    node = item
-    while isinstance(node, CobolDataItem):
-        if node.redefines:
-            notes.append(
-                f"{node.name} REDEFINES {node.redefines}: the record gets "
-                "longer only if the redefining area becomes the larger one"
-            )
-        occurs = node.occurs_clause
-        if occurs is not None and getattr(occurs, "depending_on", None):
-            notes.append(
-                f"{node.name} OCCURS DEPENDING ON {occurs.depending_on}: the "
-                "record's length varies at run time"
-            )
-        node = node.parent
-    return notes
-
-
 #: How far past a statement's first line an operand may sit.
 _STATEMENT_SPAN = 200
 
 _LITERAL_OR_COMMENT = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|\*>.*$")
-
-
-def _code_of(line: str) -> str:
-    """A source line's code: fixed-format areas off when the line looks
-    fixed-format, comment lines blank, literals and ``*>`` comments out."""
-    if len(line) > 6 and has_plain_sequence_area(line):
-        if is_fixed_comment_line(line):
-            return ""
-        line = code_area(line)
-    return _LITERAL_OR_COMMENT.sub(" ", line)
-
-
-def _token_lines(
-    lines: list[str], start: int, words: set[str], starts: set[int]
-) -> set[int]:
-    """Every line of the statement beginning on *start* that names one of
-    *words*: *start* itself, then each following line up to the next line
-    where a statement, paragraph or data item begins (*starts*).
-
-    The cross-reference places every operand on its statement's first line
-    and counts a name once per statement, so ``IF X(1:4) = A`` /
-    ``AND X(6:2) = B`` and ``RIDFLD (X)`` / ``KEYLENGTH (LENGTH OF X)``
-    are one reference each: the text, not the count, says which lines name
-    it. Falls back to *start* when the text does not show it (a line the
-    source map could not place, an odd layout)."""
-    pattern = re.compile(
-        r"(?<![A-Z0-9:\-])(?:"
-        + "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True))
-        + r")(?![A-Z0-9:\-])",
-        re.IGNORECASE,
-    )
-    found: set[int] = set()
-    for number in range(start, min(start + _STATEMENT_SPAN, len(lines)) + 1):
-        if number != start and number in starts:
-            break
-        if pattern.search(_code_of(lines[number - 1])):
-            found.add(number)
-    return found or {start}
-
-
-def _starts_by_file(parsed: ParsedProgram, unit: Any) -> dict[str, set[int]]:
-    """Disk file -> the lines where one of *unit*'s statements, paragraphs,
-    sections or data items begins: where the statement before ends."""
-    from lucille.cobol.ast import (
-        CobolDataItem,
-        CobolParagraph,
-        CobolSection,
-        CobolStatement,
-        SourceLocation,
-    )
-
-    kinds = (CobolStatement, CobolDataItem, CobolParagraph, CobolSection)
-    scratch = Response()
-    starts: dict[str, set[int]] = {}
-    for node in unit.traverse_depth_first():
-        if not isinstance(node, kinds):
-            continue
-        location = getattr(node, "location", None)
-        if not isinstance(location, SourceLocation) or location.line <= 0:
-            continue
-        where = parsed.locate(location.line, None, scratch, column_known=False)
-        if where is not None:
-            starts.setdefault(where["file"], set()).add(where["line"])
-    return starts
 
 
 #: Cross-reference kinds that declare a data name: data items and level-88
@@ -558,7 +349,7 @@ class ScopeTools(BaseTools):
                     unresolved_effects.setdefault(member, caveat.effect)
                 else:
                     other_unresolved.append((shown, caveat.detail, caveat.effect))
-            rows = file_rows(self.workspace, parsed, shown, disk_lines)
+            rows = file_rows(_ParsedView(self.workspace, parsed), shown, disk_lines)
             totals.add_file(shown, rows, program_files)
         _emit_unresolved_caveats(
             response, unresolved_by_member, unresolved_effects, other_unresolved

@@ -16,7 +16,7 @@ from lucille.core.source_io import read_source
 
 from ..envelope import Response, ToolError, clamp_limit
 from ..link_decks import bound_into
-from ..workspace import ParsedProgram
+from ..workspace import ParsedProgram, _ParsedView
 from .common import (
     _CONTROL_EDGES,
     BaseTools,
@@ -321,7 +321,7 @@ class CallersTools(BaseTools):
         _carry_parse_caveats(parsed, response)
         unit = parsed.unit(program, response)
         program_info = parsed.program_info(unit)
-        flow = _flow(parsed, unit)
+        flow = _flow(_ParsedView(self.workspace, parsed), unit)
 
         wanted = wanted.replace(" IN ", " OF ")
         matches = [
@@ -346,7 +346,7 @@ class CallersTools(BaseTools):
                     unit,
                     lambda other: any(
                         n.key.upper() == wanted or n.name.upper() == wanted
-                        for n in _flow(parsed, other).nodes
+                        for n in _flow(_ParsedView(self.workspace, parsed), other).nodes
                     ),
                 )
             return result

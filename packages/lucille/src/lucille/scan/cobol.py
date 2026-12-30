@@ -14,9 +14,12 @@ import bisect
 import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from lucille.cobol import api as cobol_api
+from lucille.cobol.api import CobolParseView, derive_facts
+from lucille.core.lines import split_source_lines
 from lucille.core.wrappers import Wrapper
 from lucille.scan import (
     cobol_data,
@@ -79,6 +82,13 @@ class CobolExtract:
     #: Its code facts (``lucille.scan.measures.program_measures``); ``{}``
     #: when it has no AST.
     measures: dict[str, Any] = field(default_factory=dict)
+    #: The facts derived from this parse (``lucille.cobol.analysis.file_facts``),
+    #: stored in the scan database's ``file_facts`` table so later questions
+    #: need no re-parse; None when it has no AST or derivation failed.
+    facts: Any = None
+    #: Stamps of the files the parse read (the file itself and the copybooks
+    #: its expansion brought in), for the facts' validity.
+    facts_stamps: dict[str, Any] = field(default_factory=dict)
 
 
 def normalize(name: object) -> str:
@@ -218,6 +228,9 @@ class CobolSettings:
     define: Mapping[str, str] = field(default_factory=dict)
     free_form: bool = False
     debug_lines: bool = False
+    #: The site's abend routines (``project.abend_programs``): a CALL of one
+    #: returns, so reachability follows it like the workspace facts do.
+    abend_programs: tuple[str, ...] = ()
 
 
 def _parse(
@@ -557,6 +570,158 @@ def _ast_connections(
     return rows, found
 
 
+def _scan_root(path: str, rel: str) -> Path:
+    """The directory *rel* is spelled from, given its on-disk *path*."""
+    root = Path(path).parent
+    for _part in Path(rel).parts[:-1]:
+        root = root.parent
+    return root
+
+
+def _derive_facts(
+    result: Any,
+    rel: str,
+    path: str | None,
+    note: str | None,
+    settings: CobolSettings,
+    copybook_dirs: Sequence[str] = (),
+) -> tuple[Any, dict[str, Any]]:
+    """The facts of one parse, derived once here instead of by every later
+    question. Returns the payload and the stamps of the files the parse
+    read; raises when the parse has no AST (the caller keeps the file)."""
+    source_map = _absolute_source_map(
+        getattr(result, "expansion_source_map", None) or None, rel, path
+    )
+    view = CobolParseView(
+        path or rel,
+        result,
+        source_map,
+        display=_display_for(rel, path),
+        read_lines=_read_lines_for(rel, path),
+        caveats=_derivation_caveats(result, note),
+    )
+    from lucille.cobol.api import CodebaseGraphBuilder
+
+    builder = CodebaseGraphBuilder(copybook_paths=list(copybook_dirs))
+    builder.begin_build()
+    with cobol_api.using_site_abend_programs(settings.abend_programs):
+        facts = derive_facts(view, display=rel, path=path or rel, builder=builder)
+    return facts, _derivation_stamps(result, source_map, rel, path, copybook_dirs)
+
+
+def _absolute_source_map(
+    source_map: dict[int, tuple[str, int]] | None, rel: str, path: str | None
+) -> dict[int, tuple[str, int]] | None:
+    """The parse spelled the main file by its root-relative name; the facts
+    cite on-disk paths, as a workspace parse's source map does."""
+    if not source_map or path is None:
+        return source_map
+    return {
+        line: (path if file == rel else file, file_line)
+        for line, (file, file_line) in source_map.items()
+    }
+
+
+def _derivation_caveats(
+    result: Any, note: str | None
+) -> list[tuple[str, str, str | None]]:
+    caveats: list[tuple[str, str, str | None]] = []
+    for warning in getattr(result, "warnings", None) or ():
+        text = str(warning)
+        if "COPY" in text.upper() and "not expanded" in text:
+            caveats.append(
+                (
+                    "unresolved-copybook",
+                    text,
+                    "declarations from that member are missing; unused "
+                    "and undeclared names are unreliable",
+                )
+            )
+    if note and "copybook expansion failed" in note:
+        caveats.append(
+            (
+                "unresolved-copybook",
+                note,
+                "declarations from every copybook are missing; unused and "
+                "undeclared names are unreliable",
+            )
+        )
+    return caveats
+
+
+def _read_lines_for(rel: str, path: str | None) -> Callable[[str], list[str]]:
+    held: dict[str, list[str]] = {}
+
+    def read_lines(file: str) -> list[str]:
+        if file not in held:
+            try:
+                held[file] = split_source_lines(
+                    Path(path or file if file == rel else file).read_text(
+                        encoding="utf-8"
+                    )
+                )
+            except (OSError, UnicodeDecodeError):
+                held[file] = []
+        return held[file]
+
+    return read_lines
+
+
+def _display_for(rel: str, path: str | None) -> Callable[[str], str]:
+    # Locations are cited from the root, as the question path cites them;
+    # the parse itself keeps absolute paths in its source map.
+    def display(file: str) -> str:
+        if path is None:
+            return file
+        try:
+            return Path(file).relative_to(_scan_root(path, rel)).as_posix()
+        except ValueError:
+            return file
+
+    return display
+
+
+def _derivation_stamps(
+    result: Any,
+    source_map: dict[int, tuple[str, int]] | None,
+    rel: str,
+    path: str | None,
+    copybook_dirs: Sequence[str],
+) -> dict[str, Any]:
+    stamps: dict[str, Any] = {}
+    on_disk = [path or rel]
+    if source_map:
+        on_disk += [file for file, _line in set(source_map.values()) if file != rel]
+    # As a workspace parse stamps: a member that only COPYs another adds no
+    # line to the map, and a missing member is a new directory entry.
+    on_disk += list(getattr(result, "expansion_copybooks", None) or [])
+    for file in dict.fromkeys(on_disk):
+        _stamp_one(stamps, file)
+    for directory in dict.fromkeys(_copybook_directories(copybook_dirs)):
+        _stamp_one(stamps, directory, hidden=True)
+    return stamps
+
+
+def _copybook_directories(copybook_dirs: Sequence[str]) -> list[str]:
+    directories: list[str] = []
+    for base in copybook_dirs:
+        directories.append(base)
+        try:
+            directories.extend(
+                str(entry) for entry in Path(base).iterdir() if entry.is_dir()
+            )
+        except OSError:
+            pass
+    return directories
+
+
+def _stamp_one(stamps: dict[str, Any], name: str, *, hidden: bool = False) -> None:
+    try:
+        stamps[name] = cobol_api.facts_stamp(name, hidden=hidden)
+    except Exception:  # noqa: BLE001 -- a stamp that cannot be read
+        logger.debug("stamp of %s not read", name, exc_info=True)
+
+
 def extract_program(
     text: str,
     rel: str,
@@ -600,6 +765,12 @@ def extract_program(
         out.rules = rules.program_rules(result, rel, ctx)
         out.measures = measures.program_measures(result, rel, ctx)
         out.measures["lint"] = findings.cobol_lint(result, rel, path or rel, text, ctx)
+        try:
+            out.facts, out.facts_stamps = _derive_facts(
+                result, rel, path, note, settings, copybook_dirs
+            )
+        except Exception:  # a derivation failure costs only the stored facts
+            logger.debug("facts of %s not derived", rel, exc_info=True)
     try:  # ENTRY statements need no AST; a failure costs only the traits
         traits.opening_traits(text, out.traits)
     except Exception:

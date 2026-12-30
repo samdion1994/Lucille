@@ -54,22 +54,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from lucille.cobol.api import FACTS_VERSION as FACTS_VERSION
+from lucille.cobol.api import LineageFacts as LineageFacts
+from lucille.cobol.api import ScopeFacts as ScopeFacts
 from lucille.core import state
 from lucille.core.isolated import (
     WORKER_EXITED,
-    inherited_timeout,
     iter_isolated,
     validate_limits,
 )
 
-from .envelope import Caveat, Response, ToolError
-from .workspace import Cancelled, ParsedProgram, Stamp, Workspace, _stamp
+from .envelope import Caveat, ToolError
+from .workspace import Cancelled, Stamp, Workspace, _stamp
 
 log = logging.getLogger(__name__)
-
-#: Bumped whenever :class:`FileFacts` or anything it holds changes shape:
-#: facts on disk from another version are never read.
-FACTS_VERSION = "15"
 
 #: The fields only the lineage and statement indexes and ``change_scope`` read. They are most of
 #: the bytes of a file's facts (a field-flow report per unit), so on disk they
@@ -111,39 +109,6 @@ def _log_computed(done: int, total: int, display: str, started: float) -> None:
             total,
             time.monotonic() - started,
         )
-
-
-@dataclass
-class LineageFacts:
-    """One unit's field-flow report, as the ``lineage`` index joins it."""
-
-    program: str
-    report: dict[str, Any]
-    #: ((PROGRAM-ID, line, edge kind, statement), file) of every edge.
-    edge_files: list[tuple[tuple[str, int, str, str], str]] = field(
-        default_factory=list
-    )
-    #: The names ``value_reach`` can find a start under in the unit
-    #: (``lucille.cobol.api.start_names``), sorted; None when they could
-    #: not be read: the unit is then parsed to see.
-    start_names: list[str] | None = None
-
-
-@dataclass
-class ScopeFacts:
-    """What ``change_scope`` must know of a file to leave it unparsed when
-    it cannot declare the field asked about."""
-
-    #: The file is a copybook kept among the programs: never searched.
-    is_copybook: bool = False
-    #: Each program unit's PROGRAM-ID ("" when it has none), in order.
-    units: list[str] = field(default_factory=list)
-    #: Every data item and condition name the file's units declare,
-    #: upper-cased, each also under the names a ``COPY ... REPLACING``
-    #: member spells it with.
-    declared: frozenset[str] = frozenset()
-    #: (detail, effect) of each COPY the parse could not expand, in order.
-    unresolved: list[tuple[str, str | None]] = field(default_factory=list)
 
 
 @dataclass
@@ -239,8 +204,14 @@ def compute_facts(workspace: Workspace, path: Path, builder: Any) -> FileFacts:
 
 
 def _compute_facts(workspace: Workspace, path: Path, builder: Any) -> FileFacts:
-    """:func:`compute_facts` with the site settings applied."""
+    """:func:`compute_facts` with the site settings applied: one parse,
+    derivation in :mod:`lucille.cobol.analysis.file_facts` over a
+    :class:`~.workspace._ParsedView` of it, wrapped back into
+    :class:`FileFacts` (stamps and the graph part stay workspace-side)."""
     from lucille.cobol import BatchResult
+    from lucille.cobol.api import derive_facts
+
+    from .workspace import _ParsedView
 
     display = workspace.display(path)
     facts = FileFacts(path=str(path), display=display)
@@ -256,210 +227,50 @@ def _compute_facts(workspace: Workspace, path: Path, builder: Any) -> FileFacts:
             BatchResult(path=Path(str(path)), result=None, read_error=facts.failed)
         )
         return facts
-    facts.stamps.update(parsed.stamps)
-    facts.expanded = bool(parsed.source_map)
-    for caveat in parsed.caveats:
-        facts.note(caveat)
-    builder._reported_failures = set()
-    facts.graph_part = builder.absorb(
-        BatchResult(path=Path(str(path)), result=parsed.result, read_error=None)
+    derived = derive_facts(
+        _ParsedView(workspace, parsed),
+        display=display,
+        path=str(path),
+        builder=builder,
     )
-    _scope_facts(workspace, parsed, facts)
-    _unit_facts(workspace, parsed, facts)
-    _lineage_facts(workspace, parsed, facts)
-    _health_facts(parsed, facts)
-    _statement_facts(workspace, parsed, facts)
-    _uses_facts(parsed, facts)
+    facts.stamps.update(parsed.stamps)
+    for kind, detail, effect in derived.caveats:
+        facts.note(Caveat(kind, detail, effect))
+    facts.units = derived.units
+    facts.graph_part = derived.graph_part
+    facts.expanded = derived.expanded
+    facts.lineage = derived.lineage
+    facts.lineage_problems = derived.lineage_problems
+    facts.health = derived.health
+    facts.fingerprints = derived.fingerprints
+    facts.statements = derived.statements
+    facts.scope = derived.scope
+    facts.scope_rows = derived.scope_rows
+    facts.uses = derived.uses
     return facts
 
 
-def _scope_facts(workspace: Workspace, parsed: ParsedProgram, facts: FileFacts) -> None:
-    """The file's :class:`ScopeFacts`; left None when a unit's declarations
-    cannot be read, so the file is parsed whenever a field is asked about."""
-    from lucille.cobol.api import XrefAnalyzer
+def _from_derived(path: str, derived: Any, stamps: dict[str, Any]) -> FileFacts:
+    """A :class:`FileFacts` from facts a scan extraction stored, without a
+    parse. The stamps ride with the row, so :meth:`FileFacts.current`
+    still revalidates the file; heavy fields come with the payload."""
+    facts = FileFacts(path=path, display=derived.display, heavy=True)
+    facts.stamps.update(stamps)
+    for kind, detail, effect in derived.caveats:
+        facts.note(Caveat(kind, detail, effect))
+    facts.units = derived.units
+    facts.graph_part = derived.graph_part
+    facts.expanded = derived.expanded
+    facts.lineage = derived.lineage
+    facts.lineage_problems = derived.lineage_problems
+    facts.health = derived.health
+    facts.fingerprints = derived.fingerprints
+    facts.statements = derived.statements
+    facts.scope = derived.scope
+    facts.scope_rows = derived.scope_rows
+    facts.uses = derived.uses
+    return facts
 
-    scope = ScopeFacts(is_copybook=parsed.is_copybook)
-    scope.unresolved = [
-        (c.detail, c.effect) for c in parsed.caveats if c.kind == "unresolved-copybook"
-    ]
-    declared: set[str] = set()
-    try:
-        for unit in parsed.ast.program_units():
-            scope.units.append(unit.program_name or "")
-            declared |= XrefAnalyzer().declared_names(unit)
-    except Exception:  # noqa: BLE001 -- change_scope then parses the file
-        log.debug("declared names of %s not kept", facts.display, exc_info=True)
-        return
-    replaced = getattr(parsed.result, "expansion_replaced_names", None) or {}
-    for word, words in replaced.items():
-        if any(str(new).upper() in declared for new in words):
-            declared.add(str(word).upper())
-    scope.declared = frozenset(declared)
-    facts.scope_rows = []
-    if not parsed.is_copybook:
-        from .tools.scope import file_rows
-
-        try:
-            facts.scope_rows = file_rows(workspace, parsed, facts.display)
-        except Exception:  # noqa: BLE001 -- change_scope then parses the file
-            log.debug("field references of %s not kept", facts.display, exc_info=True)
-            return
-    facts.scope = scope
-
-
-def _unit_facts(workspace: Workspace, parsed: ParsedProgram, facts: FileFacts) -> None:
-    from lucille.cobol.api import program_graph_ids
-
-    from .codebase_index import (
-        UnitFacts,
-        _entry_names,
-        _units_with_depth,
-        cics_file_uses,
-        unit_commarea,
-        unit_services,
-    )
-    from .tools.brief import _calls
-    from .tools.common import _flow
-
-    response = Response()
-    graph_ids = program_graph_ids(parsed.ast.program_units(), facts.path)
-    for unit, depth in _units_with_depth(parsed.ast):
-        unit_facts = UnitFacts(
-            program_id=unit.program_name or "",
-            file=facts.display,
-            depth=depth,
-            unit_kind=unit.unit_kind,
-            graph_id=graph_ids.get(id(unit), ""),
-            entries=_entry_names(unit),
-        )
-        try:
-            unit_facts.calls = _calls(parsed, unit, _flow(parsed, unit), response)
-        except Exception as exc:  # noqa: BLE001
-            _failed(facts, "called programs", exc)
-        try:
-            unit_facts.services = unit_services(unit)
-            unit_facts.commarea = unit_commarea(unit)
-        except Exception as exc:  # noqa: BLE001
-            _failed(facts, "services", exc)
-        try:
-            unit_facts.cics_files = cics_file_uses(parsed, unit, response)
-        except Exception as exc:  # noqa: BLE001
-            _failed(facts, "CICS file use", exc)
-        facts.units.append(unit_facts)
-    for caveat in response.caveats:
-        facts.note(caveat)
-
-
-def _lineage_facts(
-    workspace: Workspace, parsed: ParsedProgram, facts: FileFacts
-) -> None:
-    from lucille.cobol.api import add_written_names, apply_source_map
-
-    from .codebase_index import _field_flow, _units_with_depth
-
-    for unit, _depth in _units_with_depth(parsed.ast):
-        name = unit.program_name or "<unnamed>"
-        try:
-            report = parsed.report(
-                "lineage", unit, functools.partial(_field_flow, parsed.context(unit))
-            )
-            report = apply_source_map(report, parsed.source_map)
-        except Exception as exc:  # noqa: BLE001
-            _failed(facts, f"field lineage of {name}", exc)
-            facts.lineage_problems.append(f"{facts.display}: {name}: no lineage report")
-            continue
-        data = report.to_dict()
-        add_written_names(
-            data, getattr(parsed.result, "expansion_replaced_names", None)
-        )
-        program = str(data.get("program_id") or "").upper()
-        entry = LineageFacts(program=program, report=data)
-        entry.start_names = _start_names(unit)
-        for edge in report.edges:
-            line = edge.origin_line or edge.line
-            if not line:
-                continue
-            file = (
-                workspace.display(edge.origin_file)
-                if edge.origin_file
-                else facts.display
-            )
-            entry.edge_files.append(((program, line, edge.kind, edge.statement), file))
-        facts.lineage.append(entry)
-
-
-def _start_names(unit: Any) -> list[str] | None:
-    from lucille.cobol.api import start_names
-
-    try:
-        return sorted(start_names(unit))
-    except Exception:  # noqa: BLE001 -- value_reach then parses the unit
-        log.debug("start names not read", exc_info=True)
-        return None
-
-
-def _health_facts(parsed: ParsedProgram, facts: FileFacts) -> None:
-    from lucille.cobol.api import stamp_body_origins as _stamp_body_origins
-    from lucille.cobol.api import stamp_report_origins
-
-    from .codebase_index import _debt, _redundancy, _units_with_depth
-
-    for unit, depth in _units_with_depth(parsed.ast):
-        name = unit.program_name or "<unnamed>"
-        try:
-            redundancy = parsed.report(
-                "redundancy", unit, functools.partial(_redundancy, unit)
-            )
-            debt = parsed.report(
-                "debt", unit, functools.partial(_debt, parsed, unit, redundancy)
-            )
-        except Exception as exc:  # noqa: BLE001
-            _failed(facts, f"health of {name}", exc)
-            continue
-        facts.health.append(
-            {
-                "program": unit.program_name,
-                "unit_kind": unit.unit_kind,
-                "file": facts.display,
-                "depth": depth,
-                "grade": debt.grade,
-                "score": debt.score,
-            }
-        )
-        fingerprints = stamp_report_origins(redundancy.to_dict(), parsed.source_map)
-        if parsed.source_map:
-            # A body COPYed under each program's own header is one source,
-            # as in ``scan`` (#470).
-            _stamp_body_origins(fingerprints, parsed.source_map)
-        facts.fingerprints.append((name, depth, fingerprints))
-
-
-def _statement_facts(
-    workspace: Workspace, parsed: ParsedProgram, facts: FileFacts
-) -> None:
-    from .navigation import _Lines, statement_rows
-
-    response = Response()
-    try:
-        facts.statements = list(statement_rows(parsed, _Lines(workspace), response))
-    except Exception as exc:  # noqa: BLE001
-        _failed(facts, "statements", exc)
-    for caveat in response.caveats:
-        facts.note(caveat)
-
-
-def _uses_facts(parsed: ParsedProgram, facts: FileFacts) -> None:
-    from .tools.jcl_common import file_uses
-
-    try:
-        facts.uses = file_uses(parsed, facts.display)
-    except Exception:  # noqa: BLE001 -- the JCL tools then parse the file
-        log.debug("file uses of %s not kept", facts.display, exc_info=True)
-
-
-# ---------------------------------------------------------------------------
-# Worker processes
-# ---------------------------------------------------------------------------
 
 _WORKER: dict[str, Any] = {}
 
@@ -719,6 +530,11 @@ class FactsStore:
             return
         for path, facts in database.core_facts().items():
             self._facts.setdefault(path, facts)
+        for path, (derived, stamps) in database.stored_facts().items():
+            # The scan database spells paths from the root; the store keys
+            # its facts by the absolute path it was asked for.
+            full = path if os.path.isabs(path) else str(self.workspace.root / path)
+            self._facts.setdefault(full, _from_derived(full, derived, stamps))
 
     def _load_cache(self, key: str) -> None:
         cache = self._cache_file()

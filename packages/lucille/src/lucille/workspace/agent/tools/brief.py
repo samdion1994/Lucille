@@ -7,13 +7,17 @@ import functools
 from pathlib import Path
 from typing import Any
 
-from lucille.cobol.api import is_fixed_comment_line, own_statements
-from lucille.cobol.ast import CallStatement, CobolProgram
+from lucille.cobol.api import (
+    _calls,  # noqa: F401  -- re-exported
+    is_fixed_comment_line,
+    own_statements,
+)
+from lucille.cobol.ast import CobolProgram
 from lucille.core.lines import split_source_lines
 
 from ..envelope import Response, ToolError, clamp_limit
 from ..link_decks import bound_into, own_decks
-from ..workspace import ParsedProgram, Workspace
+from ..workspace import ParsedProgram, Workspace, _ParsedView
 from .analysis import _finding, _lint_summary, _run_lint
 from .common import (
     _CONTROL_EDGES,
@@ -48,13 +52,16 @@ BRIEF_LINT = 5
 
 
 def _add_brief_flow(
+    workspace: Workspace,
     parsed: ParsedProgram,
     unit: CobolProgram,
     answer: dict[str, Any],
     response: Response,
     cap: int,
 ) -> Any:
-    flow = _attempt(response, "control flow", lambda: _flow(parsed, unit))
+    flow = _attempt(
+        response, "control flow", lambda: _flow(_ParsedView(workspace, parsed), unit)
+    )
     if flow is None:
         return None
     nodes = flow.nodes
@@ -134,20 +141,22 @@ def _add_brief_interface(
 
 
 def _add_brief_crud(
+    workspace: Workspace,
     parsed: ParsedProgram,
     unit: CobolProgram,
     answer: dict[str, Any],
     response: Response,
     cap: int,
 ) -> None:
-    crud = _attempt(response, "file and table use", lambda: _crud(parsed, unit))
+    view = _ParsedView(workspace, parsed)
+    crud = _attempt(response, "file and table use", lambda: _crud(view, unit))
     if crud is None:
         return
     # An EXEC CICS file command naming its file through a data item
     # has no row; say so rather than let ``files`` read as complete.
     for caveat in crud.caveats:
         response.caveat("incomplete-analysis", caveat)
-    facts = _attempt(response, "file descriptions", lambda: _file_facts(parsed, unit))
+    facts = _attempt(response, "file descriptions", lambda: _file_facts(view, unit))
     files = []
     for entry in sorted(crud.file_entries, key=lambda e: e.file_name):
         fact = (facts or {}).get(entry.file_name.upper())
@@ -279,14 +288,20 @@ class BriefTools(BaseTools):
         if unit.unit_kind != "PROGRAM":
             answer["unit_kind"] = unit.unit_kind
 
-        flow = _add_brief_flow(parsed, unit, answer, response, cap)
+        flow = _add_brief_flow(self.workspace, parsed, unit, answer, response, cap)
         _add_brief_interface(parsed, unit, answer, response)
-        _add_brief_crud(parsed, unit, answer, response, cap)
+        _add_brief_crud(self.workspace, parsed, unit, answer, response, cap)
         if flow is not None:
+            view = _ParsedView(self.workspace, parsed)
             calls = _attempt(
                 response,
                 "called programs",
-                lambda: _calls(parsed, unit, flow, response),
+                lambda: _calls(
+                    view,
+                    unit,
+                    flow,
+                    lambda kind, detail, effect: response.caveat(kind, detail, effect),
+                ),
             )
             if calls is not None:
                 answer["calls"] = response.cap(calls, cap, "calls")
@@ -425,7 +440,7 @@ class BriefTools(BaseTools):
             parsed = self.workspace.program(file)
             unit = parsed.ast.find_program_unit(program) or parsed.ast
             impl: dict[str, Any] = {"file": file, **self._program_uses(file, program)}
-            dds = program_dds(parsed, unit)
+            dds = program_dds(self.workspace, parsed, unit)
             if dds:
                 impl["dds"] = dds
                 impl["dds_coded_by"] = [
@@ -471,7 +486,7 @@ class BriefTools(BaseTools):
         command counts: the footprint part of its brief."""
         parsed = self.workspace.program(file)
         unit = parsed.ast.find_program_unit(program) or parsed.ast
-        crud = _crud(parsed, unit)
+        crud = _crud(_ParsedView(self.workspace, parsed), unit)
         out: dict[str, Any] = {}
         files = [
             {"name": e.file_name, "access": e.crud.as_string()}
@@ -680,203 +695,6 @@ def _debt(parsed: ParsedProgram, unit: CobolProgram) -> Any:
     return parsed.report(
         "debt", unit, lambda: TechnicalDebtAnalyzer().analyze(parsed.context(unit))
     )
-
-
-def _call_targets(values: list[str]) -> list[str]:
-    """Traced CALL / LINK / XCTL targets as the program names they reach:
-    trailing blanks dropped (``MOVE 'SUBY    ' TO WS-P`` of a PIC X(8)
-    calls SUBY, #754), duplicates after that merged."""
-    return list(dict.fromkeys(v.rstrip() for v in values))
-
-
-def _site_candidates(row: dict[str, Any]) -> None:
-    """Narrow a dynamic row to what its sites reach.
-
-    The tracker gives each site the value the MOVE just before it leaves,
-    when there is one (``MOVE 'PGMB' TO WS-PGM`` then ``XCTL PROGRAM(WS-PGM)``
-    in one WHEN branch), else every value the variable takes in the unit.
-    The row's ``candidates`` become the union over its sites, and a site
-    whose own differ carries ``candidates`` / ``candidates_complete``, so
-    ``callers_of`` lists that site only under the program it reaches.
-    """
-    per_site: list[tuple[dict[str, Any], list[str], bool]] = []
-    for site in row["sites"]:
-        node = site.pop("_node", None)
-        if node is None:
-            _drop_nodes(row)
-            return
-        narrowed = node.get_metadata("site_values")
-        if narrowed is not None:
-            raw = list(narrowed)
-            incomplete = node.get_metadata("site_values_incomplete")
-        else:
-            raw = (
-                node.possible_values
-                if isinstance(node, CallStatement)
-                else list(node.get_metadata("possible_values") or [])
-            )
-            incomplete = node.get_metadata("possible_values_incomplete")
-        values = _call_targets(raw)
-        complete = bool(values) and not incomplete
-        per_site.append((site, values, complete))
-    union = list(dict.fromkeys(v for _, values, _ in per_site for v in values))
-    complete = bool(per_site) and all(c for _, _, c in per_site)
-    nested = set(row.get("nested_candidates") or [])
-    row["candidates"] = union
-    row["candidates_complete"] = complete
-    if nested:
-        row["nested_candidates"] = [v for v in union if v in nested]
-        if not row["nested_candidates"]:
-            del row["nested_candidates"]
-    for site, values, site_complete in per_site:
-        if set(values) != set(union) or site_complete != complete:
-            site["candidates"] = values
-            site["candidates_complete"] = site_complete
-
-
-def _drop_nodes(row: dict[str, Any]) -> None:
-    """A site with no statement node: the row keeps its unit-wide values."""
-    for site in row["sites"]:
-        site.pop("_node", None)
-
-
-def _collect_external_calls(
-    parsed: ParsedProgram,
-    unit: CobolProgram,
-    flow: Any,
-    rows: dict[tuple[str, str], dict[str, Any]],
-    resolve_dynamic: Any,
-    response: Response,
-) -> None:
-    # The dynamic CALL statements by line: each site's own candidates are
-    # read off its node once the tracker has run.
-    dynamic_calls = {
-        statement.location.line: statement
-        for statement in own_statements(unit)
-        if isinstance(statement, CallStatement)
-        and statement.is_dynamic
-        and statement.location is not None
-    }
-    for call in flow.external_calls:
-        target = str(call.get("program") or "")
-        dynamic = bool(call.get("is_dynamic"))
-        row = rows.get((target.upper(), "CALL"))
-        if row is None:
-            row = {"program": target, "via": "CALL", "dynamic": dynamic, "sites": []}
-            if dynamic:
-                values, complete = resolve_dynamic(target)
-                row["candidates"] = values
-                row["candidates_complete"] = complete
-                nested = [v for v in values if unit.nested_program_called(v)]
-                if nested:
-                    row["nested_candidates"] = nested
-            elif unit.nested_program_called(target) is not None:
-                # COBOL scope: the CALL reaches the program nested here,
-                # not a separately compiled one of that name (#532).
-                row["nested"] = True
-            rows[(target.upper(), "CALL")] = row
-        location = call.get("location")
-        line = location.get("line") if isinstance(location, dict) else None
-        site: dict[str, Any] = {
-            "paragraph": call.get("called_from"),
-            "location": parsed.locate(line, None, response),
-        }
-        if dynamic and line in dynamic_calls:
-            site["_node"] = dynamic_calls[line]
-        row["sites"].append(site)
-
-
-def _collect_cics_calls(
-    parsed: ParsedProgram,
-    unit: CobolProgram,
-    rows: dict[tuple[str, str], dict[str, Any]],
-    resolve_dynamic: Any,
-    response: Response,
-) -> None:
-    for statement in own_statements(unit):
-        if getattr(statement, "node_type", None) != "EXEC_CICS":
-            continue
-        cics: Any = statement
-        command = (cics.cics_command or "").upper()
-        linked = (cics.options or {}).get("PROGRAM")
-        if command not in ("LINK", "XCTL") or not linked:
-            continue
-        literal = "PROGRAM" in cics.literal_options
-        row = rows.get((linked.upper(), command))
-        if row is None:
-            row = {
-                "program": linked,
-                "via": f"EXEC CICS {command}",
-                "dynamic": not literal,
-                "sites": [],
-            }
-            if not literal:
-                values, complete = resolve_dynamic(linked)
-                row["candidates"] = values
-                row["candidates_complete"] = complete
-            rows[(linked.upper(), command)] = row
-        site: dict[str, Any] = {
-            "location": parsed.locate(cics.location.line, None, response)
-        }
-        if not literal:
-            site["_node"] = cics
-        row["sites"].append(site)
-
-
-def _collect_user_function_calls(
-    parsed: ParsedProgram,
-    unit: CobolProgram,
-    rows: dict[tuple[str, str], dict[str, Any]],
-    response: Response,
-) -> None:
-    declared = frozenset(unit.user_function_names())
-    if not declared:
-        return
-    # FUNCTION name(...) of a user-defined function the REPOSITORY
-    # paragraph declares: control passes to that FUNCTION-ID unit.
-    from lucille.cobol.api import function_references
-
-    for statement in own_statements(unit):
-        for name in function_references(statement, declared):
-            if name not in declared:
-                continue
-            row = rows.get((name, "FUNCTION"))
-            if row is None:
-                row = rows[(name, "FUNCTION")] = {
-                    "program": name,
-                    "via": "FUNCTION",
-                    "dynamic": False,
-                    "sites": [],
-                }
-            line = statement.location.line if statement.location else None
-            row["sites"].append({"location": parsed.locate(line, None, response)})
-
-
-def _calls(
-    parsed: ParsedProgram, unit: CobolProgram, flow: Any, response: Response
-) -> list[dict[str, Any]]:
-    """Every program *unit* CALLs (or LINKs/XCTLs to), one row per target."""
-    from lucille.cobol.api import DynamicCallAnalyzer
-
-    rows: dict[tuple[str, str], dict[str, Any]] = {}
-    tracker: DynamicCallAnalyzer | None = None
-
-    def resolve_dynamic(target: str) -> tuple[list[str], bool]:
-        nonlocal tracker
-        if tracker is None:
-            tracker = DynamicCallAnalyzer()
-            tracker.analyze(unit)
-        values, incomplete = tracker.resolve_variable(target)
-        values = _call_targets(values)
-        return values, bool(values) and not incomplete
-
-    _collect_external_calls(parsed, unit, flow, rows, resolve_dynamic, response)
-    _collect_cics_calls(parsed, unit, rows, resolve_dynamic, response)
-    for row in rows.values():
-        if row.get("dynamic"):
-            _site_candidates(row)
-    _collect_user_function_calls(parsed, unit, rows, response)
-    return list(rows.values())
 
 
 BRIEF_ALSO_DECLARED = 5

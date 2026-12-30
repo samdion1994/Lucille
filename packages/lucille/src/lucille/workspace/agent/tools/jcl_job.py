@@ -9,7 +9,7 @@ from typing import Any
 from lucille.cobol.api import JclJob, JobStep
 
 from ..envelope import Response, ToolError, clamp_limit
-from ..workspace import Workspace
+from ..workspace import Workspace, _ParsedView
 from .jcl_common import (
     _MEMBER_RE,
     _SORT_PROGRAMS,
@@ -286,7 +286,7 @@ class _Layouts:
         file = selects["source"]["file"]
         parsed = self.workspace.program(file)
         unit = parsed.ast.find_program_unit(program) or parsed.ast
-        facts = _file_facts(parsed, unit)
+        facts = _file_facts(_ParsedView(self.workspace, parsed), unit)
         candidates = _record_candidates(unit, facts, file_names)
         tools = CobolTools(self.workspace)
         best: dict[str, Any] | None = None

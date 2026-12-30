@@ -67,7 +67,7 @@ from lucille.scan.timing import timed
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 #: Lucille-owned views dropped/swapped during atomic PostgreSQL replacement.
 _LUCILLE_VIEWS: tuple[str, ...] = (
@@ -109,6 +109,7 @@ _LUCILLE_TABLES: tuple[str, ...] = (
     "scope_names",
     "field_declarations",
     "field_references",
+    "file_facts",
 )
 
 #: Previous tables snapshotted to temp tables when in-schema PG fallback runs.
@@ -179,6 +180,13 @@ CREATE TABLE connections (
 CREATE TABLE copy_members (
     sha256 TEXT PRIMARY KEY,
     members_json TEXT NOT NULL
+);
+CREATE TABLE file_facts (
+    file_id INTEGER PRIMARY KEY REFERENCES files(id),
+    sha256 TEXT NOT NULL,
+    extract_version INTEGER NOT NULL,
+    facts_version TEXT NOT NULL,
+    payload BLOB NOT NULL
 );
 CREATE TABLE business_rules (
     id INTEGER PRIMARY KEY,
@@ -378,6 +386,7 @@ def write_database(
     members_tag: str = "",
     jobs: int | None = None,
     store_results: bool = False,
+    extract_version: int = 0,
 ) -> dict[str, Any]:
     """Write a fresh database at *db_path* (replacing any old one only once
     the new one is complete). *history* is the earlier scans' rows,
@@ -395,10 +404,24 @@ def write_database(
     if is_postgres_url(db_path):
         check_postgres_target(str(db_path))
         return _write_postgres(
-            str(db_path), run, files, history or [], tagged, jobs, store_results
+            str(db_path),
+            run,
+            files,
+            history or [],
+            tagged,
+            jobs,
+            store_results,
+            extract_version,
         )
     return _write_sqlite(
-        Path(db_path), run, files, history or [], tagged, jobs, store_results
+        Path(db_path),
+        run,
+        files,
+        history or [],
+        tagged,
+        jobs,
+        store_results,
+        extract_version,
     )
 
 
@@ -410,6 +433,7 @@ def _write_sqlite(
     copy_members: dict[str, list[str]],
     jobs: int | None = None,
     store_results: bool = False,
+    extract_version: int = 0,
 ) -> dict[str, Any]:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     # A unique name per scan: two scans of the same database never share it.
@@ -426,7 +450,15 @@ def _write_sqlite(
             # new one needs no journal on disk and no sync per transaction.
             con.execute("PRAGMA journal_mode = MEMORY")
             con.execute("PRAGMA synchronous = OFF")
-            counts = _fill(con, run, files, history, copy_members, jobs=jobs)
+            counts = _fill(
+                con,
+                run,
+                files,
+                history,
+                copy_members,
+                jobs=jobs,
+                extract_version=extract_version,
+            )
             with timed(logger, "  carrying stored results"):
                 results.carry(con, db_path)
             with timed(logger, "  creating deferred indexes"):
@@ -555,6 +587,7 @@ def _write_postgres(
     copy_members: dict[str, list[str]],
     jobs: int | None = None,
     store_results: bool = False,
+    extract_version: int = 0,
 ) -> dict[str, Any]:
     """Atomically replace Lucille's scan tables on PostgreSQL.
 
@@ -572,7 +605,14 @@ def _write_postgres(
         if _try_create_stage_schema(con, stage_schema):
             con.execute(f"SET LOCAL search_path TO {quote_ident(stage_schema)}")
             counts = _fill(
-                con, run, files, history, copy_members, commit=False, jobs=jobs
+                con,
+                run,
+                files,
+                history,
+                copy_members,
+                commit=False,
+                jobs=jobs,
+                extract_version=extract_version,
             )
             if has_table(con, "files", schema=target_schema):
                 results.carry_postgres(con, target_schema)
@@ -588,7 +628,14 @@ def _write_postgres(
             had_prev = _snapshot_prev_tables(con, target_schema, prefix)
             _drop_lucille_objects(con, target_schema)
             counts = _fill(
-                con, run, files, history, copy_members, commit=False, jobs=jobs
+                con,
+                run,
+                files,
+                history,
+                copy_members,
+                commit=False,
+                jobs=jobs,
+                extract_version=extract_version,
             )
             if had_prev:
                 results.carry_postgres(con, "pg_temp", table_prefix=prefix)
@@ -628,6 +675,7 @@ def _fill(
     *,
     commit: bool = True,
     jobs: int | None = None,
+    extract_version: int = 0,
 ) -> dict[str, Any]:
     exec_script(con, SCHEMA)
     # the results tables' big indexes come once their rows are carried over
@@ -642,6 +690,7 @@ def _fill(
         ids = _insert_files(con, files)
         _insert_connections(con, files, ids)
         _insert_rules(con, files, ids)
+        _insert_facts(con, files, ids, extract_version)
         con.executemany(
             "INSERT INTO copy_members (sha256, members_json) VALUES (?, ?)",
             sorted((sha, json.dumps(names)) for sha, names in copy_members.items()),
@@ -740,6 +789,29 @@ def _insert_rules(
         " decisions, max_complexity, total_complexity, paragraphs,"
         " worst_paragraph) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         metrics_rows,
+    )
+
+
+def _insert_facts(
+    con: DbConnection,
+    files: list[ScannedFile],
+    ids: dict[str, int],
+    extract_version: int,
+) -> None:
+    """``file_facts``: the facts each extraction derived, so a later
+    question reads them instead of re-parsing. A file whose extraction
+    derived none has no row and is computed on demand, as before."""
+    from lucille.cobol.api import FACTS_VERSION
+
+    rows = [
+        (ids[f.path], f.sha256, extract_version, FACTS_VERSION, f.facts_blob)
+        for f in files
+        if f.facts_blob is not None
+    ]
+    con.executemany(
+        "INSERT INTO file_facts (file_id, sha256, extract_version,"
+        " facts_version, payload) VALUES (?, ?, ?, ?, ?)",
+        rows,
     )
 
 

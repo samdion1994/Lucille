@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -558,8 +559,14 @@ def test_a_file_without_scope_facts_is_parsed(
     def broken(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("no names")
 
+    # Scope derivation lives in lucille.cobol.analysis.file_facts now; patch
+    # its module global (via the public facade, which loads it) rather than
+    # the facade attribute, which derive_facts never reads.
+    import lucille.cobol.api as cobol_api
+
+    _ = cobol_api.file_rows
     monkeypatch.setattr(
-        "lucille.workspace.agent.tools.scope.file_rows", broken, raising=True
+        sys.modules["lucille.cobol.analysis.file_facts"], "file_rows", broken
     )
     tools = _stored(shop, tmp_path / "facts")
     held = facts_module.store_for(tools.workspace).facts()

@@ -15,6 +15,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 
+from lucille.cobol.api import _crud as _crud
+from lucille.cobol.api import _file_facts as _file_facts
+from lucille.cobol.api import _flow as _flow
 from lucille.cobol.ast import CobolProgram
 
 from ..envelope import Response, ToolError
@@ -133,10 +136,6 @@ def _attempt(response: Response, what: str, build: Callable[[], _T]) -> _T | Non
         return None
 
 
-def _flow(parsed: ParsedProgram, unit: CobolProgram) -> Any:
-    return parsed.flow(unit)
-
-
 @dataclass(frozen=True)
 class _Reachability:
     """Which procedures of a unit can run, and which fall-throughs happen."""
@@ -176,28 +175,6 @@ def _reachability(
         "reachability",
         lambda: parsed.report("reachability", unit, build),
     )
-
-
-def _crud(parsed: ParsedProgram, unit: CobolProgram) -> Any:
-    from lucille.cobol.api import CRUDMatrixGenerator
-
-    return parsed.report("crud", unit, lambda: CRUDMatrixGenerator().analyze(unit))
-
-
-def _file_facts(parsed: ParsedProgram, unit: CobolProgram) -> dict[str, Any]:
-    """Every FD/SD's facts (organization, keys, records), by upper-cased name."""
-
-    def build() -> dict[str, Any]:
-        index = parsed.context(unit).layout
-        facts: dict[str, Any] = {}
-        for name in index.file_names():
-            fact = index.file_facts(name)
-            if fact is not None:
-                facts[name.upper()] = fact
-        return facts
-
-    result: dict[str, Any] = parsed.report("file-facts", unit, build)
-    return result
 
 
 def _label_runs_as(
