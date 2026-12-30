@@ -491,6 +491,24 @@ def stamp(path: str, *, hidden: bool = False) -> Stamp:
     return _with_preprocessors(path, found)
 
 
+#: Fingerprints by ``(directory, chain_key)``: a validation pass over
+#: thousands of files sharing one config fingerprints its hooks once,
+#: not once a file. The key is metadata only, the same mtime-based
+#: trade the digest cache above makes.
+_FINGERPRINTS: dict[tuple[str, Any], str] = {}
+
+
+def _preprocessor_tag(directory: str) -> str:
+    key = (directory, preprocessors.chain_key(directory))
+    if key in _FINGERPRINTS:
+        return _FINGERPRINTS[key]
+    tag = preprocessors.fingerprint(directory)
+    if len(_FINGERPRINTS) > 4096:
+        _FINGERPRINTS.clear()
+    _FINGERPRINTS[key] = tag
+    return tag
+
+
 def _with_preprocessors(path: str, found: Stamp) -> Stamp:
     """*found*, the content stamp of *path*, folded with the fingerprint of
     the preprocessors that apply to it (``[preprocess]`` of its nearest
@@ -500,7 +518,7 @@ def _with_preprocessors(path: str, found: Stamp) -> Stamp:
     none applies, so a project without any keeps its stamps."""
     if found is None:
         return None
-    tag = preprocessors.fingerprint(os.path.dirname(os.path.abspath(path)))
+    tag = _preprocessor_tag(os.path.dirname(os.path.abspath(path)))
     if not tag:
         return found
     digest, size = found

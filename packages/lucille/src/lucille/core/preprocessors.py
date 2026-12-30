@@ -60,7 +60,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from lucille.core.isolated import timeout_problem
 from lucille.core.preprocessor_cache import CacheStore
@@ -1149,6 +1149,35 @@ def fingerprint(folder: str | Path) -> str:
     return "" if chain is None else _fingerprint_chain(chain)
 
 
+def _stat_key(path: Path) -> tuple[str, int, int, int, int] | None:
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return (str(path), info.st_mtime_ns, info.st_size, info.st_ctime_ns, info.st_ino)
+
+
+def chain_key(folder: str | Path) -> tuple[Any, ...] | None:
+    """A metadata-only description of the chain applying under *folder*
+    (its config, modules and declared dependencies, each by path and
+    stat), or None when none applies. It changes with any of them's
+    metadata, so a caller that accepts mtime-based invalidation may key
+    a cached :func:`fingerprint` on it; it never reads content, so a
+    change under identical metadata is not seen here — unlike
+    :func:`fingerprint` itself."""
+    if _disabled():
+        return None
+    chain = _chain_for(Path(os.path.abspath(folder)))
+    if chain is None:
+        return None
+    return (
+        _stat_key(chain.config),
+        tuple(_stat_key(module) for module in chain.modules),
+        tuple(_stat_key(dependency) for dependency in chain.dependencies or ()),
+        chain.dependencies is not None,
+    )
+
+
 def _remember(
     key: tuple[str, tuple[object, ...], str, str], text: str, result: str
 ) -> None:
@@ -1203,6 +1232,7 @@ __all__ = [
     "apply",
     "cached_results",
     "cache_safe",
+    "chain_key",
     "clear_caches",
     "failures",
     "fingerprint",

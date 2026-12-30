@@ -350,3 +350,32 @@ def test_postgres_url_facts_cache(tmp_path: Path, monkeypatch) -> None:
     assert cache2.get(str(prog)) == {"v": 1}
     cache2.put(str(prog), {"v": 2}, {str(prog): stamp(str(prog))})
     assert cache2.get(str(prog)) == {"v": 2}
+
+
+def test_preprocessor_fingerprint_is_computed_once_per_chain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.cobol import _facts_cache
+    from lucille.core import preprocessors
+
+    (tmp_path / "pp.py").write_text("def preprocess(text, path):\n    return text\n")
+    (tmp_path / "lucille.toml").write_text('[preprocess]\nmodules = ["pp.py"]\n')
+    program = tmp_path / "X.cbl"
+    program.write_text("       01  X PIC X.\n")
+    calls: list[str] = []
+    real = preprocessors.fingerprint
+
+    def counting(folder: object) -> str:
+        calls.append(str(folder))
+        return real(folder)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(preprocessors, "fingerprint", counting)
+    _facts_cache._FINGERPRINTS.clear()
+    first = stamp(str(program))
+    assert stamp(str(program)) == first
+    assert len(calls) == 1
+    (tmp_path / "pp.py").write_text(
+        "def preprocess(text, path):\n    return text + ' '\n"
+    )
+    assert stamp(str(program)) != first
+    assert len(calls) == 2
