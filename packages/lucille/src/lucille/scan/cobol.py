@@ -702,17 +702,31 @@ def _derivation_stamps(
     return stamps
 
 
+#: `_copybook_directories` by its *copybook_dirs*: programs in one
+#: directory search the same order (``runner._copybook_dirs``), so the
+#: listing of every base is identical for all of them. The set is frozen
+#: for the worker's lifetime, as the search order itself is; the
+#: directories' stamps are still re-read by mtime in ``facts_stamp``.
+_COPYBOOK_DIRECTORIES: dict[tuple[str, ...], list[str]] = {}
+
+
 def _copybook_directories(copybook_dirs: Sequence[str]) -> list[str]:
-    directories: list[str] = []
-    for base in copybook_dirs:
-        directories.append(base)
-        try:
-            directories.extend(
-                str(entry) for entry in Path(base).iterdir() if entry.is_dir()
-            )
-        except OSError:
-            pass
-    return directories
+    key = tuple(copybook_dirs)
+    found = _COPYBOOK_DIRECTORIES.get(key)
+    if found is None:
+        directories: list[str] = []
+        for base in copybook_dirs:
+            directories.append(base)
+            try:
+                directories.extend(
+                    str(entry) for entry in Path(base).iterdir() if entry.is_dir()
+                )
+            except OSError:
+                pass
+        if len(_COPYBOOK_DIRECTORIES) > 1024:
+            _COPYBOOK_DIRECTORIES.clear()
+        found = _COPYBOOK_DIRECTORIES[key] = directories
+    return found
 
 
 def _stamp_one(stamps: dict[str, Any], name: str, *, hidden: bool = False) -> None:
