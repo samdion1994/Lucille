@@ -1188,12 +1188,16 @@ class _Fill:
                 seconds,
             )
         # the commands run side by side and are waited for in turn: a time
-        # is when it was seen done, at most that long
+        # is when it was seen done, at most that long. A non-zero exit the
+        # probe expects (no program declares the fill field) is not a
+        # failure, so say so: the line alone reads like one.
+        expected = rc != 0 and _is_expected_fill_exit(command, rc, stderr_text)
         log.info(
-            "  results: %s: done within %.2fs (exit %s)",
+            "  results: %s: done within %.2fs (exit %s%s)",
             label,
             time.monotonic() - self.started.get(id(process), time.monotonic()),
             rc,
+            ", expected" if expected else "",
         )
         if not _is_expected_fill_exit(command, rc, stderr_text):
             err_lines = split_source_lines(stderr_text.strip())
