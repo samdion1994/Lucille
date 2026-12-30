@@ -402,3 +402,16 @@ worker slices over the same 1,000 programs cost 193s vs 180.5s warm
 **131.5–131.7s (fill 53.0–53.8s)** vs parent `25db5c35` **138.72s
 (fill 53.85s)** — wall −5.1%, extract 39.9s → 36.5s, prepare 10.0s →
 6.6s.
+
+## change-scope: copybook folder stamps once per build
+
+`change-scope` (run by `results.fill`) stores each program's call-graph
+part through `CodebaseGraphBuilder.keep` → `_store_part`, which called
+`directory_stamps(self.copybook_paths)` for every file: 1,000 programs
+re-listed the same copybook folders 1,000 times. `_copybook_stamps`
+caches the stamps for the build (reset by `begin_build`).
+
+Cold `change-scope` on `examples` (scope tables cleared, same DB copy):
+**24.4–24.6s** vs parent `3980fb77` **34.24s** — −28%. `full-results@j16`
+**139.2–139.7s (fill 55.1–55.2s)** vs parent **144.48s (fill 60.24s)** —
+fill −5.1s, wall −3.7%.
