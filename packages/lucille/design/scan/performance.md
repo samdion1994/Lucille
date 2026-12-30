@@ -281,3 +281,21 @@ pass is parallel anyway. Net: neutral-to-negative, so not built —
 same conclusion as Workstream 3's byte-handoff variant. The corpus is
 too small for IO to matter; the real costs are `Path.is_dir` /
 `_copybook_directories`, `_derive_facts`, and `decode`.
+
+## Covering index (Tier 3, measured no-op)
+
+Every write-phase read of `files`, `connections`, `field_flows`, and
+`flow_nodes` is a full scan in `id` order, which a covering index
+cannot speed up. The one filtered write-phase query — metrics'
+sharded `_reaching_for` (`WHERE entry_point_id IN (...) ORDER BY id`,
+2.69M `flow_nodes` rows) — was measured on a copy of a real scan
+database: a covering index on
+`(entry_point_id, id, parent_id, file_id, detail_json)` cut it from
+2.65s to 2.39s serial (−10%), and it already runs sharded across
+workers, so the wall saving is ~0.03s. The remaining filtered queries
+are consumer-side (`findings`, `metrics_cli`, `testdata`) on small
+tables, where extra indexes cost more in build time than they save.
+Not built. The other two Tier 3 suggestions were not pursued either:
+Postgres parallel reads cannot be validated without a Postgres server,
+and typed detail columns are a schema migration with no measured
+bottleneck behind them.
