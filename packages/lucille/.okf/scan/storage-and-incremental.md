@@ -1,18 +1,18 @@
 ---
 type: Topic
 title: Scan storage, incremental scans, parallel workers, stored results, and PostgreSQL
-description: lucille.scan storage & execution -- SQLite schema v12, incremental context fingerprinting, isolated worker pool, locking/logging/heartbeat, stored COBOL results, and PostgreSQL backend.
+description: lucille.scan storage & execution -- SQLite schema v13, incremental context fingerprinting and derived-stage input fingerprints, isolated worker pool, locking/logging/heartbeat, stored COBOL results, and PostgreSQL backend.
 tags: [scan, schema, sqlite, postgres, incremental, parallel, lock, timing, results]
 timestamp: 2026-12-19T00:00:00Z
 ---
 
 # Storage, incremental scans, workers, stored results, and PostgreSQL
 
-## Schema (`PRAGMA user_version = 12`)
+## Schema (`PRAGMA user_version = 13`)
 
 Stored in SQLite `PRAGMA user_version` (and `schema_meta` on PostgreSQL). Any schema mismatch triggers an incremental fallback to full rebuild.
 
-* `scans(id, repo_root, mode, started_at, finished_at, lucille_version, detail_json)` — rebuild keeps one row; incremental appends one. `detail_json` records `reused`/`extracted`/`deleted`, `requested`/`fallback`, `extract_version`, `run_id` (`relations.RUN_ID`), `wrappers_error`, `results_error`, and `relations_error`. `store.load_previous` preserves `scans` history across schema upgrades.
+* `scans(id, repo_root, mode, started_at, finished_at, lucille_version, detail_json)` — rebuild keeps one row; incremental appends one. `detail_json` records `reused`/`extracted`/`deleted`, `requested`/`fallback`, `extract_version`, `run_id` (`relations.RUN_ID`), `wrappers_error`, `results_error`, `relations_error`, and `derived_fingerprints` (input fingerprints of the flows/metrics/relations stages, `derived.py`). `store.load_previous` preserves `scans` history across schema upgrades.
 * `files(id, path, language, kind, name, sha256, mtime, parse_status, error, names_json, defines_json, context, extract_json, traits_json)` — `parse_status`: `ok`, `partial`, `error`, `not_parsed`. A file whose read/stat failed or whose preprocessor hook failed is stored with no `sha256` so the next scan re-extracts it.
 * `connections(id, source_file_id, source_name, source_kind, type, target_name, target_kind, target_file_id, resolution, confidence, line, detail_json, derived)` — indexed on `source_file_id`, `target_file_id`, `target_name`, `type`.
 * `connections_all` (view) — forward rows (`inverse = 0`) plus computed inverses (`called_by`, `included_by`, `executed_by`, `main_program`, `inverse = 1`); never stored.
@@ -23,10 +23,11 @@ Stored in SQLite `PRAGMA user_version` (and `schema_meta` on PostgreSQL). Any sc
 * `lint_findings`, `unused_code` — stored default-config COBOL/JCL lint findings and unused code (`findings.py`).
 * `file_results`, `data_items`, `field_flows`, `scope_files` (with compressed `core` & `heavy` JSON), `scope_names`, `field_declarations`, `field_references`, `statements`, `statement_operands`, `program_dd_uses` — stored COBOL analyzer results (`results.py`, `workspace/agent/scope_store.py`).
 * `data_relations` — derived directed store-to-store dataflow lineage (`relations.py`).
+* `file_facts(file_id, sha256, extract_version, facts_version, payload)` — per-file COBOL facts derived during extraction (`cobol/analysis/file_facts.py`).
 
 ## Incremental scans (`context.py`, `runner.py`)
 
-`--incremental` reuses stored extractions whenever `sha256`, discovered `language`/`kind`, and `context` match, then re-runs resolution, dataset join, flows, metrics, and relations over the whole scan so incremental output equals a clean rebuild.
+`--incremental` reuses stored extractions whenever `sha256`, discovered `language`/`kind`, and `context` match, then re-runs resolution and the dataset join over the whole scan. The flows, metrics, and relations stages are pure functions of the inserted `files`/`connections` (relations also of the carried `field_flows`; metrics also of the suite/artifact files on disk), so `derived.py` fingerprints those inputs — recorded in the scan's `detail_json` under `derived_fingerprints`, with a `DERIVED_VERSION` — and, when the fingerprint still matches the previous scan's (SQLite only, same schema version), carries the previous rows via ATTACH (`flows.carry_flows`, `metrics.carry_metrics`, `relations.carry_relations`, generic remap in `derived.carry_table`) instead of re-deriving. Any carry failure falls back to recompute. PostgreSQL always recomputes. Incremental output still equals a clean rebuild.
 
 * Every `context` starts with `runner.EXTRACT_VERSION` (currently `35` — bump whenever an extractor's output changes for the same input).
 * **COBOL context**: hashes every candidate file for each `COPY`/`EXEC SQL INCLUDE` in search order (following nested copies; shadowing farther namesakes via `lucille.cobol.api.shadows_namesakes` unless escaping symlinks, library-qualified `COPY X OF LIB`, or `COPY ... REPLACING` marks apply), plus `[cobol]` settings (`copybook_path`, `source_format`, `define`, `debug_lines`, `wrappers_tag`). Memoizes canonical path resolution per fingerprint (`CopybookFiles._memo`) and re-verifies before reading (`CopybookFiles._read`).

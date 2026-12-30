@@ -238,3 +238,29 @@ is the design: extraction pays the derivation once (+15.9s) and
 `results.fill` stops re-deriving it (−15.6s). The durable win is
 downstream: `change-scope` and the agent tools now read stored facts
 instead of re-parsing and re-deriving per file.
+
+## Incremental derived stages carried by input fingerprint (Tier 2.1)
+
+Flows, metrics, and relations are pure functions of the inserted
+`files`/`connections` (relations also of the carried `field_flows`,
+metrics also of the suite/artifact files on disk), so `lucille.scan.derived`
+fingerprints those inputs, records them in `scans.detail_json` as
+`derived_fingerprints`, and carries the previous scan's rows instead of
+re-deriving when the fingerprint still matches (SQLite only; any carry
+failure falls back to recompute). One unprofiled
+`scan_bench.py examples --jobs 16 --repeat 1 --warmup 0 --scenarios
+noop,full-results` each, current tree vs parent (`4e18a101`) in a
+worktree, same `--work` folder:
+
+| Scenario / stage | Tier 2.1 | parent `4e18a101` |
+|---|---|---|
+| noop wall | 43.19s | 56.46s |
+| noop write | 26.02s | 37.50s |
+| noop write.flows | — (carried) | 14.21s |
+| noop write.metrics | — (carried) | 6.98s |
+| full-results wall | 163.42s | 171.29s |
+| full-results write | 26.20s | 26.10s |
+
+A no-change incremental scan is 23.5% faster; the remaining write time
+is deferred indexes, results carry, fingerprinting, and sync. A fresh
+scan has nothing to carry, so `full-results` is unchanged within noise.
