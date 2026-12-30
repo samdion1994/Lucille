@@ -54,6 +54,7 @@ stores none of them and costs nothing else of the scan.
 from __future__ import annotations
 
 import json
+import logging
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -69,7 +70,7 @@ from lucille.core.db import (
     table_columns,
 )
 from lucille.jcl import api as jcl_api
-from lucille.scan import findings, mock_results, summaries
+from lucille.scan import derived, findings, mock_results, summaries
 from lucille.scan.measures import NAMES_KEPT
 from lucille.scan.model import (
     CALLS,
@@ -86,6 +87,8 @@ from lucille.scan.model import (
     WRITES_FILE,
     ScannedFile,
 )
+
+logger = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE file_metrics (
@@ -1132,3 +1135,40 @@ def write_metrics(
         return {}, f"{type(exc).__name__}: {exc}"[:500]
     con.execute("RELEASE SAVEPOINT metrics")
     return counts, None
+
+
+def carry_metrics(con: DbConnection, previous: Path) -> dict[str, int] | None:
+    """Copy the metrics tables (and the ``findings`` tables) of the
+    database at *previous* into *con*, remapping file ids through the
+    previous files' paths. The caller has checked the metrics input
+    fingerprint still matches. Returns the rows stored per table, or
+    None when the carry failed: the tables it created are dropped, so
+    the caller recomputes with :func:`write_metrics`."""
+    if not derived.attach_previous(con, previous):
+        return None
+    try:
+        exec_script(con, findings.SCHEMA + SCHEMA)
+        con.execute("SAVEPOINT metrics_carry")
+        try:
+            counts = {
+                table: derived.carry_table(con, table)
+                for table in (*TABLES, "lint_findings", "unused_code")
+            }
+        except Exception:
+            con.execute("ROLLBACK TO SAVEPOINT metrics_carry")
+            con.execute("RELEASE SAVEPOINT metrics_carry")
+            raise
+        con.execute("RELEASE SAVEPOINT metrics_carry")
+        con.commit()
+    except Exception:
+        logger.debug("metrics not carried from %s", previous, exc_info=True)
+        for table in ("lint_findings", "unused_code", *TABLES):
+            try:
+                con.execute(f"DROP TABLE IF EXISTS {table}")
+            except DB_ERRORS:
+                pass
+        con.commit()
+        return None
+    finally:
+        derived.detach_previous(con)
+    return counts

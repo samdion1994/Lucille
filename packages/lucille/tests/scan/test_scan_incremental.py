@@ -176,6 +176,12 @@ def test_first_incremental_run_without_a_database(repo: Path, tmp_path: Path) ->
     stored = scans(path)
     # a fresh token per run (``relations.RUN_ID``)
     assert len(stored[0][1].pop("run_id")) == 32
+    # input fingerprints for the derived stages (``scan.derived``)
+    assert set(stored[0][1].pop("derived_fingerprints")) == {
+        "flows",
+        "metrics",
+        "relations",
+    }
     assert stored == [
         (
             "rebuild",
@@ -296,12 +302,14 @@ def test_concurrent_scans_of_one_database_do_not_clash(
     seen: list[Path] = []
     fill = store._fill
 
-    def nested_scan(con: sqlite3.Connection, *args: Any) -> dict[str, Any]:
+    def nested_scan(
+        con: sqlite3.Connection, *args: Any, **kwargs: Any
+    ) -> dict[str, Any]:
         # A second scan of the same database finishes while this one writes.
         seen.append(Path(con.execute("PRAGMA database_list").fetchone()[2]))
         if len(seen) == 1:
             api.scan_repository(repo, path)
-        return fill(con, *args)
+        return fill(con, *args, **kwargs)
 
     monkeypatch.setattr(store, "_fill", nested_scan)
     api.scan_repository(repo, path)

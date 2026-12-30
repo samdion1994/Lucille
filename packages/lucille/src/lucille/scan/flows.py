@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import logging
 from collections import Counter
+from pathlib import Path
 from typing import Any
 
 from lucille.core.db import (
@@ -36,6 +37,7 @@ from lucille.core.db import (
     is_postgres,
 )
 from lucille.core.isolated import iter_isolated
+from lucille.scan import derived
 from lucille.scan.call_tree import CallTree, Node, build_tree, category
 from lucille.scan.entry_points import find_entry_points, load_graph
 
@@ -186,6 +188,97 @@ def write_flows(
         return Counter(), f"{type(exc).__name__}: {exc}"[:500]
     con.execute("RELEASE SAVEPOINT flows")
     return counts, None
+
+
+def carry_flows(con: DbConnection, previous: Path) -> Counter[str] | None:
+    """Copy the ``entry_points`` and ``flow_nodes`` of the database at
+    *previous* into *con*, remapping entry point, parent and file ids
+    through the previous files' paths. The caller has checked the input
+    fingerprint still matches. Returns the counts stored, or None when
+    the carry failed: the tables it created are dropped, so the caller
+    recomputes with :func:`write_flows`."""
+    if not derived.attach_previous(con, previous):
+        return None
+    try:
+        exec_script(con, SCHEMA_FIRST)
+        con.execute("SAVEPOINT flows_carry")
+        try:
+            counts = _carry_rows(con)
+            create_deferred_indexes(con)
+        except Exception:
+            con.execute("ROLLBACK TO SAVEPOINT flows_carry")
+            con.execute("RELEASE SAVEPOINT flows_carry")
+            raise
+        con.execute("RELEASE SAVEPOINT flows_carry")
+        con.commit()
+    except Exception:
+        logger.debug("flows not carried from %s", previous, exc_info=True)
+        for statement in (
+            "DROP VIEW IF EXISTS entry_point_members",
+            "DROP TABLE IF EXISTS flow_nodes",
+            "DROP TABLE IF EXISTS entry_points",
+        ):
+            try:
+                con.execute(statement)
+            except DB_ERRORS:
+                pass
+        con.commit()
+        return None
+    finally:
+        derived.detach_previous(con)
+    return counts
+
+
+def _carry_rows(con: DbConnection) -> Counter[str]:
+    new_by_path = {
+        path: file_id for file_id, path in con.execute("SELECT id, path FROM files")
+    }
+    old_path_by_id = dict(con.execute("SELECT id, path FROM previous.files"))
+    entry_map: dict[int, int] = {}
+    counts: Counter[str] = Counter()
+    entry_rows = con.execute(
+        "SELECT id, kind, name, file_id, programs_json, detail_json"
+        " FROM previous.entry_points ORDER BY id"
+    ).fetchall()
+    for old_id, kind, name, old_file_id, programs, detail in entry_rows:
+        new_file_id = new_by_path.get(old_path_by_id.get(old_file_id, ""))
+        if new_file_id is None:
+            continue
+        entry_map[old_id] = insert_returning_id(
+            con,
+            "INSERT INTO entry_points (kind, name, file_id, programs_json,"
+            " detail_json) VALUES (?, ?, ?, ?, ?)",
+            (kind, name, new_file_id, programs, detail),
+        )
+        counts[kind] += 1
+    parent_map: dict[int, int] = {}
+    node_rows = con.execute(
+        "SELECT id, entry_point_id, parent_id, depth, name, kind, via, file_id,"
+        " resolution, seen, category, detail_json FROM previous.flow_nodes"
+        " ORDER BY id"
+    ).fetchall()
+    for row in node_rows:
+        entry_id = entry_map.get(row[1])
+        if entry_id is None:
+            continue
+        parent_id = None
+        if row[2] is not None:
+            parent_id = parent_map.get(row[2])
+            if parent_id is None:
+                continue
+        file_id = (
+            new_by_path.get(old_path_by_id.get(row[7], ""))
+            if row[7] is not None
+            else None
+        )
+        parent_map[row[0]] = insert_returning_id(
+            con,
+            "INSERT INTO flow_nodes (entry_point_id, parent_id, depth, name,"
+            " kind, via, file_id, resolution, seen, category, detail_json)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (entry_id, parent_id, *row[3:7], file_id, *row[8:]),
+        )
+    return counts
 
 
 def _undo(con: DbConnection) -> None:

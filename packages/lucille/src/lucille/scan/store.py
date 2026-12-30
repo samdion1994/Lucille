@@ -61,7 +61,7 @@ from lucille.core.db import (
     set_schema_version,
 )
 from lucille.scan import db as scan_db
-from lucille.scan import flows, metrics, relations, results
+from lucille.scan import derived, flows, metrics, relations, results
 from lucille.scan.model import INVERSE_TYPES, UNRESOLVED, Connection, ScannedFile
 from lucille.scan.timing import timed
 
@@ -450,6 +450,7 @@ def _write_sqlite(
             # new one needs no journal on disk and no sync per transaction.
             con.execute("PRAGMA journal_mode = MEMORY")
             con.execute("PRAGMA synchronous = OFF")
+            prev_fp = derived.previous_fingerprints(db_path, SCHEMA_VERSION)
             counts = _fill(
                 con,
                 run,
@@ -458,6 +459,8 @@ def _write_sqlite(
                 copy_members,
                 jobs=jobs,
                 extract_version=extract_version,
+                previous=db_path,
+                prev_fp=prev_fp,
             )
             with timed(logger, "  carrying stored results"):
                 results.carry(con, db_path)
@@ -467,7 +470,13 @@ def _write_sqlite(
                 # Derived once, with the field flows, by results.fill.
                 relations.mark_relations_pending(con)
             else:
-                _add_relations(con, counts)
+                _add_relations(
+                    con,
+                    counts,
+                    previous=db_path,
+                    prev_fp=prev_fp,
+                    extract_version=extract_version,
+                )
             con.commit()
         finally:
             con.close()
@@ -657,11 +666,33 @@ def _write_postgres(
     return counts
 
 
-def _add_relations(con: DbConnection, counts: dict[str, Any]) -> None:
+def _add_relations(
+    con: DbConnection,
+    counts: dict[str, Any],
+    *,
+    previous: Path | None = None,
+    prev_fp: dict[str, str] | None = None,
+    extract_version: int = 0,
+) -> None:
     """Derive ``data_relations`` after the carried field flows, which
-    corroborate edges, and add their outcome to *counts*."""
+    corroborate edges, and add their outcome to *counts*. When the
+    relations input fingerprint still matches the previous scan's, the
+    previous rows are carried instead (SQLite only)."""
+    fingerprint = derived.relations_fingerprint(con, extract_version)
+    carried = (
+        relations.carry_relations(con, previous)
+        if previous is not None and prev_fp and prev_fp.get("relations") == fingerprint
+        else None
+    )
+    if carried is not None:
+        derived.record_fingerprint(con, "relations", fingerprint)
+        counts["data_relations"] = carried
+        counts["relations_error"] = None
+        return
     with timed(logger, "  data relations"):
         rel_count, rel_error = relations.write_relations(con)
+    if rel_error is None and previous is not None:
+        derived.record_fingerprint(con, "relations", fingerprint)
     counts["data_relations"] = rel_count
     counts["relations_error"] = rel_error
 
@@ -676,6 +707,8 @@ def _fill(
     commit: bool = True,
     jobs: int | None = None,
     extract_version: int = 0,
+    previous: Path | None = None,
+    prev_fp: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     exec_script(con, SCHEMA)
     # the results tables' big indexes come once their rows are carried over
@@ -696,11 +729,24 @@ def _fill(
             sorted((sha, json.dumps(names)) for sha, names in copy_members.items()),
         )
     with timed(logger, "  entry points and flows"):
-        counts, error = flows.write_flows(con, jobs=jobs)
+        counts, error = _fill_flows(
+            con,
+            jobs,
+            previous=previous,
+            prev_fp=prev_fp,
+            extract_version=extract_version,
+        )
     root = Path(run.repo_root) if run.repo_root else None
     with timed(logger, "  metrics"):
-        stored, metrics_error = metrics.write_metrics(
-            con, files, root, reached=error is None, jobs=jobs
+        stored, metrics_error = _fill_metrics(
+            con,
+            files,
+            root,
+            reached=error is None,
+            jobs=jobs,
+            previous=previous,
+            prev_fp=prev_fp,
+            extract_version=extract_version,
         )
     if commit:
         con.commit()
@@ -710,6 +756,64 @@ def _fill(
         "metrics": stored,
         "metrics_error": metrics_error,
     }
+
+
+def _fill_flows(
+    con: DbConnection,
+    jobs: int | None,
+    *,
+    previous: Path | None,
+    prev_fp: dict[str, str] | None,
+    extract_version: int,
+) -> tuple[Any, str | None]:
+    """Store the flows, carrying the previous scan's rows when their
+    input fingerprint still matches (SQLite only; PostgreSQL recomputes).
+    The fingerprint is recorded on success either way, so a later scan
+    can carry from this one."""
+    fingerprint = derived.flows_fingerprint(con, extract_version)
+    carried = (
+        flows.carry_flows(con, previous)
+        if previous is not None and prev_fp and prev_fp.get("flows") == fingerprint
+        else None
+    )
+    if carried is not None:
+        if previous is not None:
+            derived.record_fingerprint(con, "flows", fingerprint)
+        return carried, None
+    counts, error = flows.write_flows(con, jobs=jobs)
+    if error is None and previous is not None:
+        derived.record_fingerprint(con, "flows", fingerprint)
+    return counts, error
+
+
+def _fill_metrics(
+    con: DbConnection,
+    files: list[ScannedFile],
+    root: Path | None,
+    *,
+    reached: bool,
+    jobs: int | None,
+    previous: Path | None,
+    prev_fp: dict[str, str] | None,
+    extract_version: int,
+) -> tuple[dict[str, int], str | None]:
+    """Store the metrics, carrying the previous scan's rows when their
+    input fingerprint still matches (SQLite only; PostgreSQL recomputes).
+    The fingerprint is recorded on success either way."""
+    fingerprint = derived.metrics_fingerprint(con, root, reached, extract_version)
+    carried = (
+        metrics.carry_metrics(con, previous)
+        if previous is not None and prev_fp and prev_fp.get("metrics") == fingerprint
+        else None
+    )
+    if carried is not None:
+        if previous is not None:
+            derived.record_fingerprint(con, "metrics", fingerprint)
+        return carried, None
+    stored, error = metrics.write_metrics(con, files, root, reached=reached, jobs=jobs)
+    if error is None and previous is not None:
+        derived.record_fingerprint(con, "metrics", fingerprint)
+    return stored, error
 
 
 def _run_row(run: ScanRun) -> tuple[Any, ...]:

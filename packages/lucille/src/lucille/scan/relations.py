@@ -48,6 +48,7 @@ from lucille.core.db import (
 )
 from lucille.jcl import api as jcl_api
 from lucille.scan import db as scan_db
+from lucille.scan import derived
 from lucille.scan.model import (
     CALLS,
     COBOL_DATASET_READS,
@@ -1994,6 +1995,48 @@ def _write_relations(con: DbConnection) -> tuple[int, str | None]:
         return 0, f"{type(exc).__name__}: {exc}"[:500]
     con.execute("RELEASE SAVEPOINT data_relations")
     return len(rels), None
+
+
+def carry_relations(con: DbConnection, previous: Path) -> int | None:
+    """Copy the ``data_relations`` rows of the database at *previous*
+    into *con*, remapping program and job file ids through the previous
+    files' paths. The caller has checked the relations input fingerprint
+    (files, connections and the carried ``field_flows``) still matches.
+    Returns the rows stored, or None when the carry failed: the table it
+    created is dropped, so the caller derives with :func:`write_relations`."""
+    if not derived.attach_previous(con, previous):
+        return None
+    try:
+        if not _has_table(con):
+            exec_script(con, SCHEMA_FIRST)
+        con.execute("SAVEPOINT relations_carry")
+        try:
+            count = derived.carry_table(con, "data_relations")
+            create_deferred_indexes(con)
+        except Exception:
+            con.execute("ROLLBACK TO SAVEPOINT relations_carry")
+            con.execute("RELEASE SAVEPOINT relations_carry")
+            raise
+        con.execute("RELEASE SAVEPOINT relations_carry")
+        con.commit()
+    except Exception:
+        log.debug("relations not carried from %s", previous, exc_info=True)
+        for statement in (
+            "DROP INDEX IF EXISTS ix_data_relations_job",
+            "DROP INDEX IF EXISTS ix_data_relations_program",
+            "DROP INDEX IF EXISTS ix_data_relations_target",
+            "DROP INDEX IF EXISTS ix_data_relations_source",
+            "DROP TABLE IF EXISTS data_relations",
+        ):
+            try:
+                con.execute(statement)
+            except DB_ERRORS:
+                pass
+        con.commit()
+        return None
+    finally:
+        derived.detach_previous(con)
+    return count
 
 
 def rewrite_relations(
