@@ -186,6 +186,8 @@ clean):
   stamps of the file, all resolved copybooks (nested incl.), and copybook
   dirs. Parts with errors are never cached; `_reported_failures` clears per
   file so cached parts are context-independent (`assemble` deduplicates).
+  The copybook folders' stamps are worked out once per build
+  (`_copybook_stamps`, reset by `begin_build`), not once per stored part.
   Byte-identical to uncached builds
   (`tests/cobol/unit/analysis/test_codebase_graph_cache.py`). Enabled via
   `--cache-dir` (default `lucille.core.state.area_dir("facts")`) /

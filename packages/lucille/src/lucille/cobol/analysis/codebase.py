@@ -1319,6 +1319,9 @@ class CodebaseGraphBuilder:
         self._member_copies: dict[str, list[tuple[str, str | None, bool, str]]] = {}
         # program file -> (member, line) of each COPY written in it
         self._copy_sites: dict[str, list[tuple[str, int]]] = {}
+        #: The copybook folders' stamps, worked out once per build: every
+        #: part stored carries them, and a folder's listing is not cheap.
+        self._copybook_stamps: dict[str, Any] | None = None
 
     # -- public API -------------------------------------------------------
 
@@ -1402,7 +1405,9 @@ class CodebaseGraphBuilder:
             for name in (edge.path, edge.parent_path):
                 if name is not None and name not in stamps:
                     stamps[name] = stamp(name)
-        stamps.update(directory_stamps(self.copybook_paths))
+        if self._copybook_stamps is None:
+            self._copybook_stamps = directory_stamps(self.copybook_paths)
+        stamps.update(self._copybook_stamps)
         cache.put(part.path, dataclasses.asdict(part), stamps)
 
     def build_from_results(
@@ -1434,6 +1439,7 @@ class CodebaseGraphBuilder:
         self._reported_failures = set()
         self._member_copies = {}
         self._copy_sites = {}
+        self._copybook_stamps = None
 
     def absorb(self, batch_result: BatchResult) -> GraphPart:
         """What one file adds to the graph: its program nodes and CALL edges
