@@ -379,3 +379,26 @@ the synthesis pass (8.1s, dominated by unpickling the full
 in the full scan, where fill runs concurrently with the rest of the
 write phase: `full-results@j16` **143.58s (fill 55.00s)** vs parent
 `89a9d7f7` **152.89s (fill 64.38s)** — fill −9.4s, wall −6.1%.
+
+## Serial extraction hotspots (workstream 1)
+
+Profiling 1,000 COBOL programs in one process (568s profiled) showed the
+extraction cost is serial CPU work, not worker cache misses: 16 cold
+worker slices over the same 1,000 programs cost 193s vs 180.5s warm
+(7%). Three fixes, all behaviour-preserving:
+
+* `scan/cobol.py::_display_for` computed `_scan_root` and
+  `Path.relative_to` on every report location (40,398 calls for 40
+  programs). It now computes the root once, uses a `str` prefix fast
+  path, and memoizes per file.
+* `cobol/analysis/redundancy.py::_normalize_text` split every operand
+  and detail string on quoted literals even when it held none. Text
+  without a quote character now normalizes in one pass.
+* `scan/runner.py::_note_preprocessors` called
+  `preprocessors.fingerprint` per file (5,855 calls for 89 folders).
+  `_Context.preprocess_by_dir` memoizes the fingerprint per folder.
+
+40-program slice: 6.53s → 5.36s. `full-results@j16` on `examples`:
+**131.5–131.7s (fill 53.0–53.8s)** vs parent `25db5c35` **138.72s
+(fill 53.85s)** — wall −5.1%, extract 39.9s → 36.5s, prepare 10.0s →
+6.6s.
