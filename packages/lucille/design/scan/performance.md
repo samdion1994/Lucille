@@ -355,3 +355,27 @@ an equivalence design first, since `scan_one`'s analyzer settings
 differ from scan extraction's. Concurrent fill already beats
 sequential (reach and `change-scope` finish together in ~37s), so
 staggering the two is not the lever.
+
+## `reach --store-only` served from stored `file_facts`
+
+`results.fill`'s `reach --all-paths LUCILLE-SCAN-FILL . --store-only`
+now stores the lineage report of every program the scan's `file_facts`
+already derived, without re-parsing (`lucille.cobol._stored_lineage`).
+`store_reports` then scans only the remainder. Guards: the facts must
+carry a lineage report with no problems, the extraction's stamps must
+lie inside the scan root, and every COPY the file made must resolve to
+the same file under the run's search order as under extraction's
+nearest-first order (the two orders differ on namesake copybooks —
+`test_bug_hunt_1209`). Stamps are not revalidated at synthesis time:
+every reader (`FactsCache.holds`/`get`, `results.write_tables`) checks
+them before trusting an entry, so a file edited since the scan is
+rescanned then.
+
+On `examples` (1,000 programs) 549 are synthesized; the other 449 fail
+the resolution-order guard and 2 have stamps outside the root. Cold
+`reach --store-only` on a fresh DB copy: 21.8–22.8s vs 20.6s before —
+the synthesis pass (8.1s, dominated by unpickling the full
+`DerivedFacts` blobs) roughly cancels the workers it saves. The win is
+in the full scan, where fill runs concurrently with the rest of the
+write phase: `full-results@j16` **143.58s (fill 55.00s)** vs parent
+`89a9d7f7` **152.89s (fill 64.38s)** — fill −9.4s, wall −6.1%.
