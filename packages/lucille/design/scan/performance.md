@@ -209,3 +209,32 @@ scan each on the examples corpus, cold facts caches:
 parses only the missing ones itself: started early, it found no parts
 kept yet and parsed the whole corpus while contending with the other
 two pools. The sequenced order in `results.fill` stays.
+
+## Facts moved down into extraction (Tier 1.1)
+
+Fact derivation moved from `lucille.workspace.agent.facts` into
+`lucille.cobol.analysis.file_facts`; `lu scan` workers derive facts
+once during extraction and store them in the new `file_facts` table
+(schema version 13), which `change-scope` and the agent tools read
+back instead of re-parsing. One unprofiled
+`scan_bench.py examples --jobs 16 --repeat 1 --warmup 0 --scenarios
+full-results` each, current tree vs parent (`7d6a1c0d`) in a worktree,
+same `--work` folder:
+
+| Stage | Fact move-down | parent `7d6a1c0d` |
+|---|---|---|
+| wall | 152.82s | 156.09s |
+| extract | 43.06s | 27.15s |
+| results.fill | 67.56s | 83.18s |
+| results.write_tables | 22.54s | 24.97s |
+| write | 21.53s | 23.66s |
+| write.flows | 13.37s | 14.71s |
+| prepare | 9.87s | 10.60s |
+| write.metrics | 6.70s | 7.19s |
+| discover | 3.51s | 3.81s |
+
+Wall is within noise (−2.1% on a single run each), but the stage trade
+is the design: extraction pays the derivation once (+15.9s) and
+`results.fill` stops re-deriving it (−15.6s). The durable win is
+downstream: `change-scope` and the agent tools now read stored facts
+instead of re-parsing and re-deriving per file.

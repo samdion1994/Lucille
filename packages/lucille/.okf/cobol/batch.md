@@ -245,7 +245,7 @@ across programs:
 
 * `CrossFileCloneMember`: `path`, `program_name`, `paragraph`, `line`,
   `origin_file`/`origin_line` (`"origin"`), `body_origin_file`/`body_origin_line`
-  (`_stamp_body_origins` maps `body_lines` through the source map when all lines
+  (`stamp_body_origins` in `analysis/lint.py` maps `body_lines` through the source map when all lines
   lie in one file, so copybook bodies under per-program headers share one key).
   `source_key` prefers body origin, then header origin, else `(path, line)`.
 * `CrossFileCloneGroup`: `clone_type` (`"TYPE_1"`/`"TYPE_2"`),
