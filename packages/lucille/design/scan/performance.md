@@ -264,3 +264,20 @@ worktree, same `--work` folder:
 A no-change incremental scan is 23.5% faster; the remaining write time
 is deferred indexes, results carry, fingerprinting, and sync. A fresh
 scan has nothing to carry, so `full-results` is unchanged within noise.
+
+## Blob store for the double read/hash (Tier 2.2, measured no-op)
+
+`_prepare` reads and SHA-256-hashes every file; `_scan_file` reads and
+hashes it again. A content-addressed blob store written once by
+`_prepare` (workers read blobs by hash) would remove the second pass.
+Measured on `examples` (5,855 files, 35.6 MB corpus): a targeted timing
+of one full read+hash pass costs **1.27s serial** (read alone 0.57s) —
+the whole saving available. A serial Tachyon profile of a full scan
+confirms it: `_scan_file`'s 215s cumulative is 201s inside
+`_dispatch_extract`, and `read_bytes`/hashing never reach the top-80
+cumtime cutoff. The blob store would have to *add* a 35.6 MB write pass
+in `_prepare` plus blob-dir reads in workers, and at jobs=16 the second
+pass is parallel anyway. Net: neutral-to-negative, so not built —
+same conclusion as Workstream 3's byte-handoff variant. The corpus is
+too small for IO to matter; the real costs are `Path.is_dir` /
+`_copybook_directories`, `_derive_facts`, and `decode`.
