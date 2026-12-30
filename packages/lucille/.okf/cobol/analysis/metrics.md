@@ -133,7 +133,8 @@ detection (no sliding windows or similarity thresholds; groups below
 
 * **Type-1 (exact)**: identical statement tree, operands, conditions, and
   details after `_normalize_text` (collapses whitespace and uppercases outside
-  quotes, keeping literal case intact, #391). Unquoted AST-marked literals
+  quotes, keeping literal case intact, #391; text with no quote character
+  skips the literal split and normalizes in one pass). Unquoted AST-marked literals
   (static CALL/INVOKE/STOP, EVALUATE `WHEN` Literal/Range with `quoted`/
   `start_quoted`/`end_quoted`) are re-quoted (`_unquoted_literals`,
   `_selector_text`).

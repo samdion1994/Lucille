@@ -197,17 +197,6 @@ def _normalize_text(
     if not text:
         return text
 
-    # Protect quoted substrings from case folding, whitespace collapsing and
-    # identifier substitution by splitting on them first (mirrors
-    # unused_variables.py's own quoted-text handling).
-    pieces = []
-    last = 0
-    for m in _QUOTED_TEXT_RE.finditer(text):
-        pieces.append(("text", text[last : m.start()]))
-        pieces.append(("quoted", m.group(0)))
-        last = m.end()
-    pieces.append(("text", text[last:]))
-
     after_function = False
 
     def repl(m: re.Match[str]) -> str:
@@ -219,6 +208,25 @@ def _normalize_text(
         if tok in keywords or name_of_function:
             return tok
         return id_map.setdefault(tok, f"ID{len(id_map) + 1}")
+
+    # Most operand and detail text holds no literal at all: skip the split
+    # and normalize the whole string in one pass.
+    if "'" not in text and '"' not in text:
+        chunk = _WHITESPACE_RUN_RE.sub(" ", text).upper()
+        if type2:
+            chunk = IDENTIFIER_TOKEN_RE.sub(repl, chunk)
+        return chunk.strip()
+
+    # Protect quoted substrings from case folding, whitespace collapsing and
+    # identifier substitution by splitting on them first (mirrors
+    # unused_variables.py's own quoted-text handling).
+    pieces = []
+    last = 0
+    for m in _QUOTED_TEXT_RE.finditer(text):
+        pieces.append(("text", text[last : m.start()]))
+        pieces.append(("quoted", m.group(0)))
+        last = m.end()
+    pieces.append(("text", text[last:]))
 
     out = []
     for kind, chunk in pieces:

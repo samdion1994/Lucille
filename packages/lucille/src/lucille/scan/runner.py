@@ -159,6 +159,9 @@ class _Context:
     #: config) that apply to each file (rel path, or a configured PROC
     #: member's label); files with none are left out.
     preprocess: dict[str, str] = field(default_factory=dict)
+    #: The preprocessor fingerprint of each folder already looked up, so a
+    #: folder's thousands of files pay for the lookup once.
+    preprocess_by_dir: dict[str, str] = field(default_factory=dict)
     #: Persistent scan reuse is unsafe for undeclared, non-regular or
     #: importable Python hook dependencies.
     preprocess_cache_safe: bool = True
@@ -185,9 +188,13 @@ def _note_preprocessors(ctx: _Context, key: str, path: Path) -> None:
     """Keep the fingerprint of the preprocessors that apply to *path* (its
     nearest config's, which may be a nested one): editing one of them reads
     the files under it again, and the files that read those."""
-    if not preprocessors.cache_safe(path.parent):
-        ctx.preprocess_cache_safe = False
-    tag = preprocessors.fingerprint(path.parent)
+    folder = str(path.parent)
+    tag = ctx.preprocess_by_dir.get(folder)
+    if tag is None:
+        if not preprocessors.cache_safe(path.parent):
+            ctx.preprocess_cache_safe = False
+        tag = preprocessors.fingerprint(path.parent)
+        ctx.preprocess_by_dir[folder] = tag
     if tag:
         ctx.preprocess[key] = tag
 

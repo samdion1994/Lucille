@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import bisect
 import logging
+import os
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -669,14 +670,28 @@ def _read_lines_for(rel: str, path: str | None) -> Callable[[str], list[str]]:
 
 def _display_for(rel: str, path: str | None) -> Callable[[str], str]:
     # Locations are cited from the root, as the question path cites them;
-    # the parse itself keeps absolute paths in its source map.
+    # the parse itself keeps absolute paths in its source map. The root is
+    # worked out once, and each file's spelling kept: a report cites the
+    # same copybook line after line, and ``relative_to`` on a Path costs
+    # more than the lookup.
+    if path is None:
+        return lambda file: file
+    root = _scan_root(path, rel)
+    prefix = str(root) + os.sep
+    held: dict[str, str] = {}
+
     def display(file: str) -> str:
-        if path is None:
-            return file
-        try:
-            return Path(file).relative_to(_scan_root(path, rel)).as_posix()
-        except ValueError:
-            return file
+        found = held.get(file)
+        if found is None:
+            if file.startswith(prefix):
+                found = file[len(prefix) :].replace(os.sep, "/")
+            else:
+                try:
+                    found = Path(file).relative_to(root).as_posix()
+                except ValueError:
+                    found = file
+            held[file] = found
+        return found
 
     return display
 
