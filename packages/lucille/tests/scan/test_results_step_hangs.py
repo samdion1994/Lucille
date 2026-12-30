@@ -133,8 +133,11 @@ def test_one_program_that_never_ends_fails_alone(
     took = time.monotonic() - started
     out = capsys.readouterr()
     assert rc == 0, out.err
-    # the program that never ends fails alone, the others are stored
-    assert "results: 6 data items" in out.out
+    # The program that never ends in a fill worker is timed out there, but
+    # reach stores its lineage from the facts the extraction already
+    # derived (it did not sleep: LUCILLE_SCAN_FILL is fill-only), so all
+    # four programs' items are stored and the scan still finishes fast.
+    assert "results: 8 data items" in out.out
     assert "incomplete" not in out.out
     assert took < 240
 
