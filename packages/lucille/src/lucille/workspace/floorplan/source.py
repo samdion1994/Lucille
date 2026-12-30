@@ -1,0 +1,1343 @@
+"""Safe, read-only source file viewer backend for ``lu floorplan serve``.
+
+Reads a single repository file for ``GET /api/source`` with strict containment
+inside the served repository root, denylisting internal/secret paths, rejecting
+non-regular files (directories, FIFOs, sockets, devices), enforcing a raw size
+cap, and performing EBCDIC-aware binary detection and decoding through
+:mod:`lucille.core.source_io` and :func:`lucille.core.lines.split_source_lines`.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import stat
+import time
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any
+from urllib.parse import quote
+
+from lucille.core.ai import SECRET_PATHS
+from lucille.core.lines import split_source_lines
+from lucille.core.paths import is_within_directory
+from lucille.core.source_io import decode_source, detect_encoding
+
+#: Hard cap on raw file size read from disk (5 MiB).
+MAX_FILE_BYTES = 5 * 1024 * 1024
+#: Maximum lines returned in a single ``/api/source`` response.
+MAX_RESPONSE_LINES = 5000
+#: Maximum total characters returned across ``lines`` in a single response.
+MAX_RESPONSE_CHARS = 1_500_000
+#: Maximum outline symbols returned for one file.
+MAX_OUTLINE_ITEMS = 500
+#: Maximum search matches returned by ``/api/source/search``.
+MAX_SEARCH_MATCHES = 2000
+#: Maximum query length accepted by ``/api/source/search``.
+MAX_SEARCH_QUERY_CHARS = 500
+#: Default wall-clock budget in seconds for ``/api/source/search``.
+DEFAULT_SEARCH_TIMEOUT_S = 5.0
+#: Prefix size examined for binary detection.
+_BINARY_SAMPLE_BYTES = 64 * 1024
+#: Maximum ratio of non-text control characters allowed in a decoded sample.
+_MAX_CONTROL_RATIO = 0.02
+
+_FORBIDDEN_DIRS = frozenset({".git", ".lucille"})
+_FORBIDDEN_NAMES = frozenset(
+    {
+        ".env",
+        ".envrc",
+        ".netrc",
+        ".npmrc",
+        ".pypirc",
+        ".pgpass",
+        ".htpasswd",
+        ".my.cnf",
+        ".git-credentials",
+        "credentials.json",
+        ".credentials.json",
+    }
+)
+_FORBIDDEN_PREFIXES = (".env.", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")
+_FORBIDDEN_SUFFIXES = (
+    ".pem",
+    ".key",
+    ".p8",
+    ".p12",
+    ".pfx",
+    ".jks",
+    ".jceks",
+    ".keystore",
+    ".kdb",
+    ".sth",
+)
+
+_EXT_LANG_KIND: dict[str, tuple[str, str]] = {
+    ".cbl": ("COBOL", "program"),
+    ".cob": ("COBOL", "program"),
+    ".cobol": ("COBOL", "program"),
+    ".cpy": ("COBOL", "copybook"),
+    ".copy": ("COBOL", "copybook"),
+    ".jcl": ("JCL", "job"),
+    ".cntl": ("JCL", "job"),
+    ".prc": ("JCL", "proc"),
+    ".proc": ("JCL", "proc"),
+    ".pli": ("PL/I", "program"),
+    ".pl1": ("PL/I", "program"),
+    ".inc": ("PL/I", "copybook"),
+    ".asm": ("assembler", "program"),
+    ".hlasm": ("assembler", "program"),
+    ".mlc": ("assembler", "program"),
+    ".mac": ("assembler", "copybook"),
+    ".bms": ("definition", "bms"),
+    ".csd": ("definition", "csd"),
+    ".ddl": ("definition", "ddl"),
+    ".sql": ("SQL", "ddl"),
+    ".dbd": ("definition", "dbd"),
+    ".psb": ("definition", "psb"),
+    ".mfs": ("definition", "mfs"),
+    ".rexx": ("REXX", "exec"),
+    ".rex": ("REXX", "exec"),
+    ".cut": ("COBOL", "test"),
+}
+
+# ---- outline patterns ----
+
+_COBOL_DIV_RE = re.compile(
+    r"^\s*(IDENTIFICATION|ID|ENVIRONMENT|DATA|PROCEDURE)\s+DIVISION\b",
+    re.IGNORECASE,
+)
+_COBOL_SEC_RE = re.compile(
+    r"^\s*([A-Z0-9][A-Z0-9-]*)\s+SECTION\s*\.",
+    re.IGNORECASE,
+)
+_COBOL_FD_RE = re.compile(
+    r"^\s*(FD|SD)\s+([A-Z0-9][A-Z0-9-]*)\b",
+    re.IGNORECASE,
+)
+_COBOL_REC_RE = re.compile(
+    r"^\s*01\s+([A-Z0-9][A-Z0-9-]*)\b",
+    re.IGNORECASE,
+)
+_COBOL_PARA_RE = re.compile(
+    r"^ {0,3}([A-Z0-9][A-Z0-9-]*)\s*\.\s*(?:\*>.*)?$",
+    re.IGNORECASE,
+)
+_COBOL_NON_PARAS = frozenset(
+    {
+        "EXIT",
+        "GOBACK",
+        "CONTINUE",
+        "ELSE",
+        "END-IF",
+        "END-PERFORM",
+        "END-EVALUATE",
+        "END-READ",
+        "END-WRITE",
+        "END-REWRITE",
+        "END-DELETE",
+        "END-CALL",
+        "END-EXEC",
+        "END-SEARCH",
+        "END-STRING",
+        "END-UNSTRING",
+        "END-COMPUTE",
+        "END-ADD",
+        "END-SUBTRACT",
+        "END-MULTIPLY",
+        "END-DIVIDE",
+        "EJECT",
+        "SKIP1",
+        "SKIP2",
+        "SKIP3",
+    }
+)
+_COBOL_FORMAT_DIR_RE = re.compile(
+    r"^\s*>>\s*SOURCE\s+(?:FORMAT\s+(?:IS\s+)?)?(FREE|FIXED)\b",
+    re.IGNORECASE,
+)
+_COBOL_FREE_LEAD_RE = re.compile(
+    r"^ {0,5}(?:IDENTIFICATION|ID|ENVIRONMENT|DATA|PROCEDURE|PROGRAM-ID|"
+    r"WORKING-STORAGE|LOCAL-STORAGE|LINKAGE|FILE|FD|SD|COPY|EXEC|"
+    r"MOVE|PERFORM|IF|EVALUATE|CALL|DISPLAY|ACCEPT|RETURN|SEARCH|"
+    r"STRING|UNSTRING|DELETE|DIVIDE|COMPUTE|ADD|SUBTRACT|MULTIPLY|"
+    r"OPEN|CLOSE|READ|WRITE|REWRITE|GOBACK|STOP|EXIT|\*>|\d{2}\s)",
+    re.IGNORECASE,
+)
+_COBOL_COL1_PARA_RE = re.compile(
+    r"^[A-Z0-9][A-Z0-9-]*\.\s*(?:\*>.*)?$",
+    re.IGNORECASE,
+)
+
+_JCL_STMT_RE = re.compile(
+    r"^//([A-Z@#$][A-Z0-9@#$]{0,7})?\s+(JOB|PROC|EXEC)\b(.*)$",
+    re.IGNORECASE,
+)
+_JCL_EXEC_TARGET_RE = re.compile(
+    r"^\s*(?:(?:PGM|PROC)=)?([A-Z@#$][A-Z0-9@#$]{0,7})\b",
+    re.IGNORECASE,
+)
+_PL1_PROC_RE = re.compile(
+    r"^\s*([A-Z@#$][A-Z0-9@#$ _]{0,31}?)\s*:\s*(PROC|PROCEDURE|ENTRY)\b",
+    re.IGNORECASE,
+)
+_ASM_STMT_RE = re.compile(
+    r"^([A-Z@#$][A-Z0-9@#$]{0,62})?\s+(CSECT|DSECT|RSECT|START|ENTRY|MACRO)\b",
+    re.IGNORECASE,
+)
+_ASM_PROTO_RE = re.compile(
+    r"^(?:&[A-Z0-9@#$]+\s+)?([A-Z@#$][A-Z0-9@#$]{0,62})\b",
+    re.IGNORECASE,
+)
+_BMS_RE = re.compile(
+    r"^([A-Z@#$][A-Z0-9@#$]{0,7})\s+(DFHMSD|DFHMDI)\b",
+    re.IGNORECASE,
+)
+_MFS_RE = re.compile(
+    r"^([A-Z@#$][A-Z0-9@#$]{0,7})?\s+(FMT|MSG|DPAGE|LPAGE)\b",
+    re.IGNORECASE,
+)
+_DDL_RE = re.compile(
+    r"\bCREATE\s+(?:UNIQUE\s+)?(TABLE|VIEW|INDEX|DATABASE|TABLESPACE)\s+"
+    r"([A-Z0-9_.\"#@$]+)",
+    re.IGNORECASE,
+)
+_DBD_RE = re.compile(
+    r"\b(DBD|SEGM|PCB|PSBGEN)\b(.*)$",
+    re.IGNORECASE,
+)
+_IMS_NAME_RE = re.compile(
+    r"\b(?:NAME|DBDNAME|PCBNAME|PSBNAME)\s*=\s*\(?([A-Z0-9@#$]+)",
+    re.IGNORECASE,
+)
+_CSD_RE = re.compile(
+    r"\bDEFINE\s+(TRANSACTION|PROGRAM|FILE|MAPSET|TDQUEUE|DB2ENTRY)\s*"
+    r"\(\s*([^)\s]+)\s*\)",
+    re.IGNORECASE,
+)
+_REXX_LABEL_RE = re.compile(r"^\s*([A-Z@#$][A-Z0-9@#$_.]{0,62})\s*:(?!=)", re.I)
+
+# ---- lightweight analysis patterns ----
+
+_COBOL_STR_RE = re.compile(r"'[^']*'|\"[^\"]*\"")
+_COBOL_BRANCH_RE = re.compile(
+    r"(?<![A-Z0-9-])"
+    r"(?:IF|EVALUATE|WHEN|UNTIL|AT\s+END|INVALID\s+KEY|"
+    r"ON\s+SIZE\s+ERROR|ON\s+OVERFLOW|ON\s+EXCEPTION)"
+    r"(?![A-Z0-9-])",
+    re.IGNORECASE,
+)
+_COBOL_PERFORM_RE = re.compile(
+    r"(?<![A-Z0-9-])PERFORM\s+([A-Z0-9][A-Z0-9-]*)"
+    r"(?:\s+(?:THRU|THROUGH)\s+([A-Z0-9][A-Z0-9-]*))?"
+    r"(?:\s+(TIMES)(?![A-Z0-9-]))?",
+    re.IGNORECASE,
+)
+_COBOL_PERFORM_SKIP = frozenset(
+    {"UNTIL", "VARYING", "TIMES", "WITH", "TEST", "EXIT", "END-PERFORM"}
+)
+_COBOL_SELECT_RE = re.compile(
+    r"(?<![A-Z0-9-])SELECT\s+(?:OPTIONAL\s+)?([A-Z0-9][A-Z0-9-]*)(?![A-Z0-9-])",
+    re.IGNORECASE,
+)
+_COBOL_ASSIGN_RE = re.compile(
+    r"(?<![A-Z0-9-])ASSIGN\s+(?:TO\s+)?(?!TO(?![A-Z0-9-]))['\"]?"
+    r"(?:UT-S-|DA-S-|DA-I-|AS-|UR-S-|S-)?([A-Z0-9@#$][A-Z0-9@#$-]*)['\"]?",
+    re.IGNORECASE,
+)
+_JCL_EXEC_PGM_RE = re.compile(
+    r"^//([A-Z@#$][A-Z0-9@#$]{0,7})?\s+EXEC\b(.*)$",
+    re.IGNORECASE,
+)
+_JCL_PGM_PARAM_RE = re.compile(
+    r"\bPGM=([A-Z@#$][A-Z0-9@#$]{0,7})\b",
+    re.IGNORECASE,
+)
+_JCL_DD_RE = re.compile(
+    r"^//(?:[A-Z@#$][A-Z0-9@#$]{0,7}\.)?([A-Z@#$][A-Z0-9@#$]{0,7})\s+DD\b(.*)$",
+    re.IGNORECASE,
+)
+_JCL_ANON_DD_RE = re.compile(r"^//\s+DD\b", re.IGNORECASE)
+_JCL_DSN_RE = re.compile(
+    r"\b(?:DSN|DSNAME)=['\"]?([^,\s'\"]+)",
+    re.IGNORECASE,
+)
+_JCL_SKIP_DDS = frozenset({"SYSIN", "SYSOUT", "STEPLIB", "JOBLIB"})
+
+
+class SourceError(Exception):
+    """Structured error raised when a source file cannot be served."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "bad_request",
+        status: int = 400,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.status = status
+        self.extra: dict[str, Any] = dict(extra or {})
+
+    def payload(self) -> dict[str, Any]:
+        """JSON error body returned to the client."""
+        return {"error": self.message, "code": self.code, **self.extra}
+
+
+class SourceNotModified(Exception):
+    """Raised when ``If-None-Match`` matches the file's current ETag."""
+
+    def __init__(self, etag: str) -> None:
+        super().__init__(etag)
+        self.etag = etag
+
+
+@dataclass(frozen=True)
+class _FileData:
+    raw_bytes: bytes
+    size_bytes: int
+    mtime_ns: int
+    etag: str
+
+
+def _make_etag(mtime_ns: int, size_bytes: int) -> str:
+    return f'W/"{mtime_ns}-{size_bytes}"'
+
+
+def etag_matches(if_none_match: str | None, etag: str) -> bool:
+    """True when HTTP ``If-None-Match`` matches *etag* (weak comparison)."""
+    if not if_none_match:
+        return False
+    target = etag.removeprefix("W/").strip()
+    for part in if_none_match.split(","):
+        token = part.strip()
+        if token == "*" or token.removeprefix("W/").strip() == target:
+            return True
+    return False
+
+
+def normalize_source_path(raw: str) -> str:
+    """Validate and canonicalize a repo-relative POSIX source path."""
+    if not isinstance(raw, str) or not raw.strip():
+        raise SourceError("path is required", code="bad_request", status=400)
+    if "\x00" in raw or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+        raise SourceError("invalid control character in path", code="bad_request")
+    cleaned = raw.strip()
+    if cleaned.startswith(("f:", "m:")):
+        cleaned = cleaned[2:]
+    cleaned = cleaned.replace("\\", "/")
+    if not cleaned or cleaned.startswith("/") or ":" in cleaned:
+        raise SourceError(
+            "path must be relative to the repository", code="bad_request", status=400
+        )
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    if not cleaned or cleaned.endswith("/"):
+        raise SourceError("path must name a file", code="bad_request", status=400)
+    parts = PurePosixPath(cleaned).parts
+    if not parts or ".." in parts:
+        raise SourceError("path traversal is not allowed", code="bad_request")
+    canonical = "/".join(p for p in parts if p != ".")
+    if not canonical:
+        raise SourceError("path must name a file", code="bad_request", status=400)
+    return canonical
+
+
+def resolve_symbol_path(
+    graph: dict[str, Any] | None, symbol: str, kind: str | None = None
+) -> str:
+    """Resolve a short symbol name (and optional kind) to a map file path."""
+    sym = symbol.strip().upper()
+    if not sym:
+        raise SourceError("path or symbol is required", code="bad_request", status=400)
+    kind_norm = (kind or "").strip().lower()
+    seen: set[str] = set()
+    matches: list[str] = []
+    for entry in (graph or {}).get("files") or []:
+        if not isinstance(entry, dict):
+            continue
+        p = entry.get("p")
+        if not isinstance(p, str) or not p or p in seen:
+            continue
+        if kind_norm and str(entry.get("kind") or "").lower() != kind_norm:
+            continue
+        pure = PurePosixPath(p)
+        names = {
+            str(entry.get("name") or "").upper(),
+            pure.stem.upper(),
+            pure.name.upper(),
+        }
+        if sym in names:
+            seen.add(p)
+            matches.append(p)
+    if not matches:
+        raise SourceError(
+            f"symbol {symbol.strip()!r} not found in map",
+            code="not_found",
+            status=404,
+        )
+    if len(matches) > 1:
+        raise SourceError(
+            f"symbol {symbol.strip()!r} matches multiple files",
+            code="ambiguous",
+            status=409,
+            extra={"candidates": sorted(matches)},
+        )
+    return matches[0]
+
+
+def _matches_secret_pattern(rel_lower: str, pattern: str) -> bool:
+    pat = pattern.lower().lstrip("/")
+    if pat.endswith("/**"):
+        prefix = pat[:-3]
+        return (
+            rel_lower == prefix
+            or rel_lower.startswith(prefix + "/")
+            or f"/{prefix}/" in f"/{rel_lower}/"
+        )
+    return rel_lower == pat or rel_lower.endswith("/" + pat)
+
+
+def is_forbidden_path(rel_posix: str) -> bool:
+    """True when *rel_posix* names repo internals, credentials, or secrets."""
+    parts = [p.lower() for p in PurePosixPath(rel_posix).parts]
+    if not parts:
+        return True
+    if any(p in _FORBIDDEN_DIRS for p in parts):
+        return True
+    name = parts[-1]
+    if (
+        name in _FORBIDDEN_NAMES
+        or name.startswith(_FORBIDDEN_PREFIXES)
+        or name.endswith(_FORBIDDEN_SUFFIXES)
+    ):
+        return True
+    rel_lower = "/".join(parts)
+    return any(_matches_secret_pattern(rel_lower, pat) for pat in SECRET_PATHS)
+
+
+def _is_excluded_dir(resolved: Path, exclude_dirs: tuple[Path, ...]) -> bool:
+    for excluded in exclude_dirs:
+        try:
+            ex_root = excluded.resolve()
+        except OSError:
+            continue
+        if resolved == ex_root or is_within_directory(resolved, ex_root):
+            return True
+    return False
+
+
+def resolve_safe_path(
+    repo: Path, raw_path: str, *, exclude_dirs: tuple[Path, ...] = ()
+) -> tuple[str, Path]:
+    """Normalize *raw_path*, check denylist/containment/exclusions, and resolve."""
+    rel_posix = normalize_source_path(raw_path)
+    if is_forbidden_path(rel_posix):
+        raise SourceError(
+            "access to this path is forbidden", code="forbidden", status=403
+        )
+    candidate = repo / PurePosixPath(rel_posix)
+    try:
+        repo_root = repo.resolve()
+        resolved = candidate.resolve()
+        resolved_rel = resolved.relative_to(repo_root).as_posix()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise SourceError(
+            "path resolves outside the repository", code="forbidden", status=403
+        ) from exc
+    if not is_within_directory(resolved, repo_root):
+        raise SourceError(
+            "path resolves outside the repository", code="forbidden", status=403
+        )
+    if is_forbidden_path(resolved_rel) or _is_excluded_dir(resolved, exclude_dirs):
+        raise SourceError(
+            "access to this path is forbidden", code="forbidden", status=403
+        )
+    return rel_posix, resolved
+
+
+def _stat_and_read(
+    repo: Path, rel_posix: str, *, exclude_dirs: tuple[Path, ...] = ()
+) -> _FileData:
+    """Resolve *rel_posix* inside *repo*, verify containment/type/size, and read."""
+    _, resolved = resolve_safe_path(repo, rel_posix, exclude_dirs=exclude_dirs)
+    return _open_regular_bytes(resolved)
+
+
+def _open_regular_bytes(resolved: Path) -> _FileData:
+    try:
+        st = os.stat(resolved)
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise SourceError(
+            "source file not found", code="not_found", status=404
+        ) from exc
+    except PermissionError as exc:
+        raise SourceError("permission denied", code="forbidden", status=403) from exc
+    except OSError as exc:
+        raise SourceError(str(exc), code="not_found", status=404) from exc
+    if stat.S_ISDIR(st.st_mode):
+        raise SourceError(
+            "path is a directory, not a source file", code="not_found", status=404
+        )
+    if not stat.S_ISREG(st.st_mode):
+        raise SourceError("path is not a regular file", code="forbidden", status=403)
+    if st.st_size > MAX_FILE_BYTES:
+        raise SourceError(
+            f"file exceeds {MAX_FILE_BYTES} bytes limit",
+            code="too_large",
+            status=413,
+            extra={"sizeBytes": st.st_size, "maxBytes": MAX_FILE_BYTES},
+        )
+    return _read_fd_bounded(resolved)
+
+
+def _read_fd_bounded(resolved: Path) -> _FileData:
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
+    try:
+        fd = os.open(resolved, flags)
+    except FileNotFoundError as exc:
+        raise SourceError(
+            "source file not found", code="not_found", status=404
+        ) from exc
+    except PermissionError as exc:
+        raise SourceError("permission denied", code="forbidden", status=403) from exc
+    except OSError as exc:
+        raise SourceError(str(exc), code="forbidden", status=403) from exc
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode):
+            raise SourceError(
+                "path is not a regular file", code="forbidden", status=403
+            )
+        if fst.st_size > MAX_FILE_BYTES:
+            raise SourceError(
+                f"file exceeds {MAX_FILE_BYTES} bytes limit",
+                code="too_large",
+                status=413,
+                extra={"sizeBytes": fst.st_size, "maxBytes": MAX_FILE_BYTES},
+            )
+        with os.fdopen(fd, "rb") as fh:
+            fd = -1
+            data = fh.read(MAX_FILE_BYTES + 1)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    if len(data) > MAX_FILE_BYTES:
+        raise SourceError(
+            f"file exceeds {MAX_FILE_BYTES} bytes limit",
+            code="too_large",
+            status=413,
+            extra={"sizeBytes": len(data), "maxBytes": MAX_FILE_BYTES},
+        )
+    return _FileData(
+        raw_bytes=data,
+        size_bytes=len(data),
+        mtime_ns=fst.st_mtime_ns,
+        etag=_make_etag(fst.st_mtime_ns, len(data)),
+    )
+
+
+def _detect_codec(raw: bytes) -> str:
+    """Detect encoding with whole-file fallback matching ``source_io``."""
+    detected = detect_encoding(raw)
+    if detected not in ("utf-8", "ascii", "cp1252"):
+        return detected
+    try:
+        raw.decode("utf-8" if detected == "ascii" else detected)
+        return detected
+    except UnicodeDecodeError:
+        try:
+            raw.decode("cp1252")
+            return "cp1252"
+        except UnicodeDecodeError:
+            return "latin-1"
+
+
+def _is_control_char(ch: str) -> bool:
+    code = ord(ch)
+    if code < 0x20:
+        return ch not in "\t\n\r\f"
+    return code == 0x7F or 0x80 <= code <= 0x9F
+
+
+def _is_binary(raw: bytes, encoding: str) -> bool:
+    """EBCDIC- and UTF-16-safe binary check."""
+    if not raw:
+        return False
+    sample = raw[:_BINARY_SAMPLE_BYTES]
+    if encoding != "utf-16" and b"\x00" in sample:
+        return True
+    decoded = decode_source(sample, encoding=encoding)
+    if len(raw) > _BINARY_SAMPLE_BYTES and decoded:
+        decoded = decoded[:-1]
+    if not decoded:
+        return False
+    bad = sum(1 for ch in decoded if _is_control_char(ch))
+    if encoding in ("utf-8", "utf-8-sig", "utf-16"):
+        bad += decoded.count("\ufffd")
+    return (bad / len(decoded)) > _MAX_CONTROL_RATIO
+
+
+def _file_metadata(
+    rel_posix: str, graph: dict[str, Any] | None
+) -> tuple[str, str, str, bool]:
+    """Return ``(name, language, kind, in_map)`` from *graph* or extension."""
+    files = (graph or {}).get("files") or []
+    for entry in files:
+        if isinstance(entry, dict) and entry.get("p") == rel_posix:
+            stem = PurePosixPath(rel_posix).stem or PurePosixPath(rel_posix).name
+            return (
+                str(entry.get("name") or stem),
+                str(entry.get("l") or "text"),
+                str(entry.get("kind") or ""),
+                True,
+            )
+    pure = PurePosixPath(rel_posix)
+    lang, kind = _EXT_LANG_KIND.get(pure.suffix.lower(), ("text", "file"))
+    return pure.stem or pure.name, lang, kind, False
+
+
+def _slice_centered(
+    all_lines: list[str], line: int
+) -> tuple[list[str], int, int, bool, bool]:
+    """Center a response window around 1-based *line* within line & char caps."""
+    if line < 1:
+        raise SourceError("line must be >= 1", code="bad_request", status=400)
+    total = len(all_lines)
+    if total == 0:
+        return [], 0, 0, False, False
+    c_idx = min(line, total) - 1
+    rem_lines = MAX_RESPONSE_LINES - 1
+    rem_chars = max(0, MAX_RESPONSE_CHARS - len(all_lines[c_idx]))
+    up_lines = rem_lines // 2
+    up_chars = rem_chars // 2
+    lo = c_idx
+    hi = c_idx
+    while lo > 0 and (c_idx - lo) < up_lines:
+        ln_len = len(all_lines[lo - 1])
+        if ln_len > up_chars:
+            break
+        lo -= 1
+        up_chars -= ln_len
+        rem_chars -= ln_len
+        rem_lines -= 1
+    while hi + 1 < total and rem_lines > 0:
+        ln_len = len(all_lines[hi + 1])
+        if ln_len > rem_chars:
+            break
+        hi += 1
+        rem_chars -= ln_len
+        rem_lines -= 1
+    while lo > 0 and rem_lines > 0:
+        ln_len = len(all_lines[lo - 1])
+        if ln_len > rem_chars:
+            break
+        lo -= 1
+        rem_chars -= ln_len
+        rem_lines -= 1
+    chosen = all_lines[lo : hi + 1]
+    start_line = lo + 1
+    actual_end = hi + 1
+    return chosen, start_line, actual_end, len(chosen) < total, actual_end < total
+
+
+def _slice_lines(
+    all_lines: list[str],
+    start: int | None,
+    end: int | None,
+    line: int | None = None,
+) -> tuple[list[str], int, int, bool, bool]:
+    """Slice *all_lines* into ``(lines, start_line, end_line, truncated, has_more)``."""
+    if line is not None and start is None and end is None:
+        return _slice_centered(all_lines, line)
+    total = len(all_lines)
+    start_line = 1 if start is None else start
+    if start_line < 1:
+        raise SourceError("start must be >= 1", code="bad_request", status=400)
+    if end is not None and end < start_line:
+        raise SourceError("end must be >= start", code="bad_request", status=400)
+    if total == 0:
+        return [], 0, 0, False, False
+    if start_line > total:
+        return [], start_line, 0, True, False
+    req_end = total if end is None else end
+    window_end = min(req_end, total, start_line + MAX_RESPONSE_LINES - 1)
+    chosen: list[str] = []
+    chars = 0
+    for text in all_lines[start_line - 1 : window_end]:
+        if chosen and chars + len(text) > MAX_RESPONSE_CHARS:
+            break
+        chosen.append(text)
+        chars += len(text)
+    actual_end = start_line + len(chosen) - 1
+    has_more = actual_end < total
+    truncated = len(chosen) < total
+    return chosen, start_line, actual_end, truncated, has_more
+
+
+# ---- lightweight O(N) outline extraction ----
+
+
+def _is_fixed_cobol_file(lines: list[str]) -> bool:
+    """Detect whether a COBOL file uses fixed-format columns once per file."""
+    fixed_hits = 0
+    free_hits = 0
+    checked = 0
+    for line in lines:
+        if not line.strip():
+            continue
+        m_dir = _COBOL_FORMAT_DIR_RE.match(line)
+        if m_dir:
+            return m_dir.group(1).upper() == "FIXED"
+        if _COBOL_FREE_LEAD_RE.match(line) or _COBOL_COL1_PARA_RE.match(line):
+            free_hits += 1
+        elif len(line) > 6 and line[6] in " */-Dd":
+            seq = line[:6].strip()
+            if not seq or seq.isdigit():
+                fixed_hits += 1
+        checked += 1
+        if checked >= 120:
+            break
+    return not (free_hits > 0 and free_hits >= fixed_hits)
+
+
+def _cobol_code_area(line: str, *, fixed: bool = True) -> str | None:
+    """Code text of a COBOL line (fixed or free format), or None for comments."""
+    stripped = line.lstrip()
+    if not stripped or stripped.startswith("*>"):
+        return None
+    if fixed:
+        if len(line) > 6 and line[6] in "*/" and line[6:8] != "*>":
+            return None
+        return line[7:72].split("*>", 1)[0] if len(line) > 6 else None
+    return line.split("*>", 1)[0]
+
+
+def _cobol_outline(lines: list[str], kind: str) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    section = "data" if kind == "copybook" else ""
+    fixed = _is_fixed_cobol_file(lines)
+    for lineno, raw in enumerate(lines, 1):
+        if len(items) >= MAX_OUTLINE_ITEMS:
+            break
+        code = _cobol_code_area(raw, fixed=fixed)
+        if not code or not code.strip():
+            continue
+        section = _cobol_outline_line(code, lineno, section, items)
+    return items
+
+
+def _cobol_outline_line(
+    code: str, lineno: int, section: str, items: list[dict[str, Any]]
+) -> str:
+    m_div = _COBOL_DIV_RE.match(code)
+    if m_div:
+        div_name = m_div.group(1).upper()
+        items.append(
+            {"name": f"{div_name} DIVISION", "kind": "division", "line": lineno}
+        )
+        return (
+            "proc"
+            if div_name == "PROCEDURE"
+            else ("data" if div_name == "DATA" else "")
+        )
+    m_sec = _COBOL_SEC_RE.match(code)
+    if m_sec:
+        items.append(
+            {"name": f"{m_sec.group(1)} SECTION", "kind": "section", "line": lineno}
+        )
+        return section
+    if section == "data":
+        m_fd = _COBOL_FD_RE.match(code)
+        if m_fd:
+            items.append(
+                {"name": m_fd.group(2), "kind": m_fd.group(1).lower(), "line": lineno}
+            )
+            return section
+        m_rec = _COBOL_REC_RE.match(code)
+        if m_rec and m_rec.group(1).upper() != "FILLER":
+            items.append({"name": m_rec.group(1), "kind": "record", "line": lineno})
+        return section
+    if section == "proc":
+        m_para = _COBOL_PARA_RE.match(code)
+        if m_para and m_para.group(1).upper() not in _COBOL_NON_PARAS:
+            items.append({"name": m_para.group(1), "kind": "paragraph", "line": lineno})
+    return section
+
+
+def _jcl_outline(lines: list[str]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for lineno, line in enumerate(lines, 1):
+        if len(items) >= MAX_OUTLINE_ITEMS:
+            break
+        if not line.startswith("//") or line.startswith("//*"):
+            continue
+        m = _JCL_STMT_RE.match(line)
+        if not m:
+            continue
+        label, op, rest = (m.group(1) or "").strip(), m.group(2).upper(), m.group(3)
+        if op == "EXEC":
+            target_m = _JCL_EXEC_TARGET_RE.search(rest)
+            target = target_m.group(1) if target_m else ""
+            name = label or target or f"STEP@{lineno}"
+            items.append({"name": name, "kind": "step", "line": lineno})
+        elif label:
+            items.append({"name": label, "kind": op.lower(), "line": lineno})
+    return items
+
+
+def _pl1_outline(lines: list[str]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for lineno, line in enumerate(lines, 1):
+        if len(items) >= MAX_OUTLINE_ITEMS:
+            break
+        m = _PL1_PROC_RE.match(line)
+        if m:
+            kind = "entry" if m.group(2).upper() == "ENTRY" else "procedure"
+            items.append({"name": m.group(1).strip(), "kind": kind, "line": lineno})
+    return items
+
+
+def _asm_outline(lines: list[str]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    expect_proto = False
+    for lineno, line in enumerate(lines, 1):
+        if len(items) >= MAX_OUTLINE_ITEMS:
+            break
+        if not line or line.startswith("*") or line.startswith(".*"):
+            continue
+        if expect_proto:
+            expect_proto = False
+            pm = _ASM_PROTO_RE.match(line)
+            if pm:
+                items.append({"name": pm.group(1), "kind": "macro", "line": lineno})
+            continue
+        m = _ASM_STMT_RE.match(line)
+        if not m:
+            continue
+        label, op = (m.group(1) or "").strip(), m.group(2).upper()
+        if op == "MACRO":
+            expect_proto = True
+        elif label:
+            items.append({"name": label, "kind": op.lower(), "line": lineno})
+    return items
+
+
+def _bms_mfs_outline(lines: list[str], kind: str) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    pattern = _MFS_RE if kind == "mfs" else _BMS_RE
+    for lineno, line in enumerate(lines, 1):
+        if len(items) >= MAX_OUTLINE_ITEMS:
+            break
+        if not line or line.startswith("*"):
+            continue
+        m = pattern.match(line)
+        if not m:
+            continue
+        label, op = (m.group(1) or "").strip(), m.group(2).upper()
+        sym_kind = (
+            "mapset" if op == "DFHMSD" else ("map" if op == "DFHMDI" else op.lower())
+        )
+        items.append({"name": label or op, "kind": sym_kind, "line": lineno})
+    return items
+
+
+def _ddl_outline(lines: list[str]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for lineno, line in enumerate(lines, 1):
+        if len(items) >= MAX_OUTLINE_ITEMS:
+            break
+        if line.lstrip().startswith("--"):
+            continue
+        m = _DDL_RE.search(line)
+        if m:
+            items.append(
+                {
+                    "name": m.group(2).rstrip("("),
+                    "kind": m.group(1).lower(),
+                    "line": lineno,
+                }
+            )
+    return items
+
+
+def _ims_def_outline(lines: list[str]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    kind_map = {"DBD": "dbd", "SEGM": "segment", "PCB": "pcb", "PSBGEN": "psb"}
+    for lineno, line in enumerate(lines, 1):
+        if len(items) >= MAX_OUTLINE_ITEMS:
+            break
+        if line.startswith("*"):
+            continue
+        m = _DBD_RE.search(line)
+        if not m:
+            continue
+        op, rest = m.group(1).upper(), m.group(2)
+        nm = _IMS_NAME_RE.search(rest)
+        if nm:
+            items.append({"name": nm.group(1), "kind": kind_map[op], "line": lineno})
+    return items
+
+
+def _csd_outline(lines: list[str]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for lineno, line in enumerate(lines, 1):
+        if len(items) >= MAX_OUTLINE_ITEMS:
+            break
+        if line.lstrip().startswith("*"):
+            continue
+        m = _CSD_RE.search(line)
+        if m:
+            items.append(
+                {"name": m.group(2), "kind": m.group(1).lower(), "line": lineno}
+            )
+    return items
+
+
+def _rexx_outline(lines: list[str]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for lineno, line in enumerate(lines, 1):
+        if len(items) >= MAX_OUTLINE_ITEMS:
+            break
+        m = _REXX_LABEL_RE.match(line)
+        if m:
+            items.append({"name": m.group(1), "kind": "label", "line": lineno})
+    return items
+
+
+def extract_outline(lines: list[str], language: str, kind: str) -> list[dict[str, Any]]:
+    """Fast O(N) line-based symbol outline for *lines*; never raises on syntax issues."""
+    lang = language.lower()
+    k = kind.lower()
+    if lang == "cobol":
+        return _cobol_outline(lines, k)
+    if lang == "jcl" or k in ("job", "proc", "member"):
+        return _jcl_outline(lines)
+    if lang in ("pl/i", "pl1"):
+        return _pl1_outline(lines)
+    if lang in ("assembler", "hlasm", "asm"):
+        return _asm_outline(lines)
+    if k in ("bms", "mfs"):
+        return _bms_mfs_outline(lines, k)
+    if k == "ddl" or lang == "sql":
+        return _ddl_outline(lines)
+    if k in ("dbd", "psb"):
+        return _ims_def_outline(lines)
+    if k == "csd":
+        return _csd_outline(lines)
+    if lang == "rexx":
+        return _rexx_outline(lines)
+    return []
+
+
+# ---- lightweight O(N) source analysis ----
+
+
+def _record_cobol_performs(
+    cleaned: str,
+    lineno: int,
+    caller: str,
+    callers_by_target: dict[str, list[dict[str, Any]]],
+) -> None:
+    for m in _COBOL_PERFORM_RE.finditer(cleaned):
+        target, thru, inline_times = m.group(1), m.group(2), m.group(3)
+        if inline_times and not thru:
+            continue
+        target_key = target.upper()
+        if target_key in _COBOL_PERFORM_SKIP:
+            continue
+        callers_by_target.setdefault(target_key, []).append(
+            {"name": caller, "line": lineno}
+        )
+        if thru:
+            thru_key = thru.upper()
+            if thru_key not in _COBOL_PERFORM_SKIP and thru_key != target_key:
+                callers_by_target.setdefault(thru_key, []).append(
+                    {"name": caller, "line": lineno}
+                )
+
+
+def _scan_cobol_select(
+    code: str,
+    lineno: int,
+    pending_select: str | None,
+    assigns: list[dict[str, Any]],
+) -> str | None:
+    m_sel = _COBOL_SELECT_RE.search(code)
+    if m_sel:
+        pending_select = m_sel.group(1)
+    if pending_select is None:
+        return None
+    m_asgn = _COBOL_ASSIGN_RE.search(code)
+    if m_asgn:
+        assigns.append(
+            {"dd": m_asgn.group(1).upper(), "fileName": pending_select, "line": lineno}
+        )
+        return None
+    return None if "." in code else pending_select
+
+
+def _cobol_proc_line(
+    code: str,
+    lineno: int,
+    current_para: dict[str, Any] | None,
+    current_sec: str,
+    paragraphs: list[dict[str, Any]],
+    callers_by_target: dict[str, list[dict[str, Any]]],
+) -> dict[str, Any] | None:
+    m_para = _COBOL_PARA_RE.match(code)
+    if m_para and m_para.group(1).upper() not in _COBOL_NON_PARAS:
+        entry: dict[str, Any] = {
+            "name": m_para.group(1),
+            "line": lineno,
+            "complexity": 1,
+            "performedBy": [],
+        }
+        paragraphs.append(entry)
+        return entry
+    cleaned = _COBOL_STR_RE.sub(" ", code)
+    if current_para is not None:
+        current_para["complexity"] += len(_COBOL_BRANCH_RE.findall(cleaned))
+    caller = (
+        str(current_para["name"])
+        if current_para is not None
+        else (current_sec or "PROCEDURE DIVISION")
+    )
+    _record_cobol_performs(cleaned, lineno, caller, callers_by_target)
+    return current_para
+
+
+def _cobol_analysis(lines: list[str]) -> dict[str, Any]:
+    fixed = _is_fixed_cobol_file(lines)
+    section = ""
+    pending_select: str | None = None
+    paragraphs: list[dict[str, Any]] = []
+    current_para: dict[str, Any] | None = None
+    current_sec = ""
+    callers_by_target: dict[str, list[dict[str, Any]]] = {}
+    assigns: list[dict[str, Any]] = []
+    for lineno, raw in enumerate(lines, 1):
+        code = _cobol_code_area(raw, fixed=fixed)
+        if not code or not code.strip():
+            continue
+        m_div = _COBOL_DIV_RE.match(code)
+        if m_div:
+            div_name = m_div.group(1).upper()
+            section = (
+                "proc"
+                if div_name == "PROCEDURE"
+                else ("data" if div_name == "DATA" else "")
+            )
+            pending_select = None
+            current_para = None
+            current_sec = ""
+            continue
+        m_sec = _COBOL_SEC_RE.match(code)
+        if m_sec:
+            if section == "proc":
+                current_sec = m_sec.group(1)
+                current_para = None
+            pending_select = None
+            continue
+        if section not in ("data", "proc"):
+            pending_select = _scan_cobol_select(code, lineno, pending_select, assigns)
+        elif section == "proc":
+            current_para = _cobol_proc_line(
+                code, lineno, current_para, current_sec, paragraphs, callers_by_target
+            )
+    for para in paragraphs:
+        para["performedBy"] = callers_by_target.get(str(para["name"]).upper(), [])
+    return {"paragraphs": paragraphs, "assigns": assigns}
+
+
+def _jcl_continuation_dsn(
+    line: str,
+    step: str,
+    pgm: str,
+    pending_dd: tuple[str, int],
+    dds: list[dict[str, Any]],
+) -> tuple[str, int] | None:
+    if (
+        not line.startswith("// ")
+        or _JCL_STMT_RE.match(line)
+        or _JCL_ANON_DD_RE.match(line)
+    ):
+        return None
+    m_dsn = _JCL_DSN_RE.search(line)
+    if m_dsn:
+        dds.append(
+            {
+                "step": step,
+                "pgm": pgm,
+                "dd": pending_dd[0],
+                "dsn": m_dsn.group(1).upper(),
+                "line": pending_dd[1],
+            }
+        )
+        return None
+    return pending_dd
+
+
+def _jcl_analysis(lines: list[str]) -> dict[str, Any]:
+    dds: list[dict[str, Any]] = []
+    step = ""
+    pgm = ""
+    pending_dd: tuple[str, int] | None = None
+    for lineno, line in enumerate(lines, 1):
+        if line.startswith("//*"):
+            continue
+        if not line.startswith("//"):
+            pending_dd = None
+            continue
+        m_exec = _JCL_EXEC_PGM_RE.match(line)
+        if m_exec:
+            pending_dd = None
+            step = (m_exec.group(1) or "").strip().upper()
+            m_pgm = _JCL_PGM_PARAM_RE.search(m_exec.group(2))
+            pgm = m_pgm.group(1).upper() if m_pgm else ""
+            continue
+        m_dd = _JCL_DD_RE.match(line)
+        if m_dd:
+            pending_dd = None
+            dd_name = m_dd.group(1).upper()
+            if dd_name in _JCL_SKIP_DDS:
+                continue
+            m_dsn = _JCL_DSN_RE.search(m_dd.group(2))
+            if m_dsn:
+                dds.append(
+                    {
+                        "step": step,
+                        "pgm": pgm,
+                        "dd": dd_name,
+                        "dsn": m_dsn.group(1).upper(),
+                        "line": lineno,
+                    }
+                )
+            else:
+                pending_dd = (dd_name, lineno)
+            continue
+        if pending_dd is not None:
+            pending_dd = _jcl_continuation_dsn(line, step, pgm, pending_dd, dds)
+    return {"dds": dds}
+
+
+def extract_analysis(lines: list[str], language: str) -> dict[str, Any]:
+    """Lightweight O(N) source analysis for ``/api/source``; never raises."""
+    lang = language.lower()
+    if lang == "cobol":
+        return _cobol_analysis(lines)
+    if lang == "jcl":
+        return _jcl_analysis(lines)
+    return {}
+
+
+def _safe_download_name(basename: str) -> str:
+    cleaned = "".join(
+        ch
+        for ch in basename
+        if 0x20 <= ord(ch) <= 0x7E and ch not in {'"', "\\", "/", ";"}
+    ).strip()
+    return cleaned or "source.txt"
+
+
+def content_disposition_header(basename: str) -> str:
+    """Build an ASCII-safe HTTP ``Content-Disposition`` attachment header.
+
+    Restricts ``filename="..."`` to printable ASCII and appends RFC 5987
+    ``filename*=UTF-8''...`` whenever *basename* contains non-ASCII characters.
+    """
+    ascii_name = _safe_download_name(basename)
+    utf8_name = "".join(
+        ch
+        for ch in basename
+        if ord(ch) >= 0x20 and not (0x7F <= ord(ch) <= 0x9F) and ch not in {"/", "\\"}
+    ).strip()
+    if any(ord(ch) > 0x7E for ch in utf8_name):
+        encoded = quote(utf8_name, safe="!#$&+-.^_`|~", encoding="utf-8")
+        return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{encoded}"
+    return f'attachment; filename="{ascii_name}"'
+
+
+def _resolve_request_path(
+    graph: dict[str, Any] | None,
+    raw_path: str,
+    symbol: str | None = None,
+    kind: str | None = None,
+) -> str:
+    if isinstance(raw_path, str) and raw_path.strip():
+        return normalize_source_path(raw_path)
+    if symbol is not None and symbol.strip():
+        return normalize_source_path(resolve_symbol_path(graph, symbol, kind=kind))
+    return normalize_source_path(raw_path)
+
+
+def _read_decoded(
+    repo: Path,
+    rel_posix: str,
+    *,
+    exclude_dirs: tuple[Path, ...] = (),
+    if_none_match: str | None = None,
+) -> tuple[str, str, _FileData]:
+    """Read, verify non-binary, honor *if_none_match*, and decode to text."""
+    fdata = _stat_and_read(repo, rel_posix, exclude_dirs=exclude_dirs)
+    encoding = _detect_codec(fdata.raw_bytes)
+    if _is_binary(fdata.raw_bytes, encoding):
+        raise SourceError(
+            "binary file cannot be displayed as source",
+            code="binary_file",
+            status=415,
+        )
+    if etag_matches(if_none_match, fdata.etag):
+        raise SourceNotModified(fdata.etag)
+    text = decode_source(fdata.raw_bytes, encoding=encoding, source_label=rel_posix)
+    return text, encoding, fdata
+
+
+def read_source_lines(
+    repo: Path,
+    raw_path: str,
+    *,
+    exclude_dirs: tuple[Path, ...] = (),
+) -> tuple[str, list[str], str]:
+    """Read, validate, decode, and split *raw_path* into ``(rel_posix, lines, encoding)``."""
+    rel_posix = normalize_source_path(raw_path)
+    text, encoding, _fdata = _read_decoded(repo, rel_posix, exclude_dirs=exclude_dirs)
+    return rel_posix, split_source_lines(text), encoding
+
+
+def read_source_view(
+    repo: Path,
+    graph: dict[str, Any] | None,
+    raw_path: str,
+    *,
+    symbol: str | None = None,
+    kind: str | None = None,
+    start: int | None = None,
+    end: int | None = None,
+    line: int | None = None,
+    outline: bool = True,
+    if_none_match: str | None = None,
+    exclude_dirs: tuple[Path, ...] = (),
+) -> dict[str, Any]:
+    """Read and package one repository source file for ``GET /api/source``."""
+    rel_posix = _resolve_request_path(graph, raw_path, symbol=symbol, kind=kind)
+    text, encoding, fdata = _read_decoded(
+        repo, rel_posix, exclude_dirs=exclude_dirs, if_none_match=if_none_match
+    )
+    all_lines = split_source_lines(text)
+    sliced, start_line, end_line, truncated, has_more = _slice_lines(
+        all_lines, start, end, line=line
+    )
+    name, language, file_kind, in_map = _file_metadata(rel_posix, graph)
+    symbols = extract_outline(all_lines, language, file_kind) if outline else []
+    analysis = extract_analysis(all_lines, language)
+    return {
+        "path": rel_posix,
+        "name": name,
+        "language": language,
+        "kind": file_kind,
+        "encoding": encoding,
+        "sizeBytes": fdata.size_bytes,
+        "mtimeMs": fdata.mtime_ns // 1_000_000,
+        "etag": fdata.etag,
+        "totalLines": len(all_lines),
+        "startLine": start_line,
+        "endLine": end_line,
+        "truncated": truncated,
+        "hasMore": has_more,
+        "lines": sliced,
+        "outline": symbols,
+        "analysis": analysis,
+        "inMap": in_map,
+    }
+
+
+def read_source_raw(
+    repo: Path,
+    graph: dict[str, Any] | None,
+    raw_path: str,
+    *,
+    symbol: str | None = None,
+    kind: str | None = None,
+    exclude_dirs: tuple[Path, ...] = (),
+) -> tuple[str, bytes, str]:
+    """Read and decode a source file to UTF-8 bytes: ``(basename, data, etag)``."""
+    rel_posix = _resolve_request_path(graph, raw_path, symbol=symbol, kind=kind)
+    text, _encoding, fdata = _read_decoded(repo, rel_posix, exclude_dirs=exclude_dirs)
+    return PurePosixPath(rel_posix).name, text.encode("utf-8"), fdata.etag
+
+
+def compile_search_pattern(
+    query: str, *, case_sensitive: bool, regex: bool
+) -> re.Pattern[str]:
+    """Validate *query* and compile a literal or regex search pattern."""
+    if not isinstance(query, str) or query == "":
+        raise SourceError("q is required", code="bad_request", status=400)
+    if len(query) > MAX_SEARCH_QUERY_CHARS:
+        raise SourceError(
+            f"q exceeds {MAX_SEARCH_QUERY_CHARS} characters",
+            code="bad_request",
+            status=400,
+        )
+    flags = 0 if case_sensitive else re.IGNORECASE
+    try:
+        return re.compile(query if regex else re.escape(query), flags)
+    except re.error as exc:
+        raise SourceError(
+            f"invalid regex: {exc}", code="bad_request", status=400
+        ) from exc
+
+
+def search_source(
+    repo: Path,
+    raw_path: str,
+    query: str,
+    *,
+    case_sensitive: bool = False,
+    regex: bool = False,
+    exclude_dirs: tuple[Path, ...] = (),
+    timeout_s: float = DEFAULT_SEARCH_TIMEOUT_S,
+) -> dict[str, Any]:
+    """Search all lines of a repository source file for ``GET /api/source/search``."""
+    rel_posix = normalize_source_path(raw_path)
+    pattern = compile_search_pattern(query, case_sensitive=case_sensitive, regex=regex)
+    text, _encoding, _fdata = _read_decoded(repo, rel_posix, exclude_dirs=exclude_dirs)
+    all_lines = split_source_lines(text)
+    matches: list[dict[str, int]] = []
+    truncated = False
+    deadline = time.monotonic() + timeout_s
+    for lineno, line_text in enumerate(all_lines, 1):
+        pos = 0
+        line_len = len(line_text)
+        while pos <= line_len:
+            if time.monotonic() >= deadline:
+                truncated = True
+                break
+            m = pattern.search(line_text, pos)
+            if m is None:
+                break
+            if len(matches) >= MAX_SEARCH_MATCHES:
+                truncated = True
+                break
+            m_start, m_end = m.start(), m.end()
+            matches.append({"line": lineno, "start": m_start, "end": m_end})
+            pos = m_end if m_end > m_start else m_start + 1
+        if truncated:
+            break
+    return {
+        "path": rel_posix,
+        "query": query,
+        "caseSensitive": case_sensitive,
+        "regex": regex,
+        "matches": matches,
+        "totalMatches": len(matches),
+        "truncated": truncated,
+    }

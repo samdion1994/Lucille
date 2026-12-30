@@ -133,8 +133,8 @@ body.zl-shell-active #zl-tip-layer { display: none !important; }
 #tooltip { z-index: 52 !important; }
 #ctxmenu { z-index: 55 !important; }
 #palette { z-index: 60 !important; }
-#modal { z-index: 65 !important; }
-#toast { z-index: 70 !important; }
+#modal { z-index: 1025 !important; }
+#toast { z-index: 1030 !important; }
 body.zl-has-sidebar #toast {
   left: calc(var(--zl-side-w) + (100% - var(--zl-side-w) - var(--pw, 0px)) / 2) !important;
 }

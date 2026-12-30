@@ -40,7 +40,7 @@
 :root[data-theme="light"] .zl-rules li .b.val { color: #0284c7; }
 :root[data-theme="light"] .zl-rules li .b.calc { color: #059669; }
 .zl-rules li.io { opacity: .72; }
-.zl-ropen { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; color: var(--text-3); opacity: .55; text-decoration: none; cursor: pointer; margin-top: 0; }
+.zl-ropen { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: 0; background: none; padding: 0; border-radius: 6px; color: var(--text-3); opacity: .55; text-decoration: none; cursor: pointer; margin-top: 0; }
 .zl-ropen svg.i { width: 13px; height: 13px; }
 .zl-rules li:hover .zl-ropen, .zl-ropen:focus-visible { opacity: 1; color: var(--text); background: rgba(var(--ink), .08); }
 .zl-rcount { font-size: 12px; color: var(--text-3); margin: 6px 0 0; }
@@ -109,12 +109,32 @@
     const targetPath = (r[5] && byName.get(String(r[5]).toUpperCase())) || path;
     const line = r[2] || 1;
     const loc = `${targetPath}${r[2] ? ':' + r[2] : ''}${r[4] ? ' · ' + r[4] : ''}`;
-    const url = targetPath && SC.editorUrl ? SC.editorUrl(targetPath, line) : null;
+    const ctx = `Business Rule · ${isCalc ? 'CALC' : 'CHECK'}${r[4] ? ' · ' + r[4] : ''} · L${line}`;
     const ico = SC.iconI ? SC.iconI('open') : '';
-    const openBtn = url
-      ? `<a class="zl-ropen" href="${hk(url)}" title="Open in editor (${h(loc)})" aria-label="Open in editor (${h(loc)})">${ico}</a>`
-      : targetPath ? `<a class="zl-ropen" data-go="f:${hk(targetPath)}" title="Show in map (${h(loc)})" aria-label="Show in map (${h(loc)})">${ico}</a>` : '';
+    const openBtn = targetPath
+      ? `<button type="button" class="zl-ropen" data-rule-path="${hk(targetPath)}" data-rule-line="${hk(String(line))}" data-rule-ctx="${hk(ctx)}" title="View source (${hk(loc)})" aria-label="View source (${hk(loc)})">${ico}</button>`
+      : '';
     return `<li${cls}><span class="b ${isCalc ? 'calc' : 'val'}">${isCalc ? 'Calc' : 'Check'}</span><span class="t">${h(formatRule(r))}</span>${openBtn}</li>`;
+  };
+  const bindRuleOpen = (root) => {
+    root?.querySelectorAll('.zl-ropen[data-rule-path]').forEach((el) => {
+      if (el.dataset.ruleWired) return;
+      el.dataset.ruleWired = '1';
+      el.addEventListener('click', (ev) => {
+        const target = el.dataset.rulePath;
+        if (!target) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        const line = +el.dataset.ruleLine || 1;
+        if (typeof window.ZL_OPEN_CODE === 'function') {
+          window.ZL_OPEN_CODE(target, { line, context: el.dataset.ruleCtx || '', triggerEl: el });
+        } else {
+          const url = SC.editorUrl ? SC.editorUrl(target, line) : null;
+          if (url) location.href = url;
+          else SC.reveal('f:' + target);
+        }
+      });
+    });
   };
   /** Plain-English validation messages first, then calculations, then other checks (low-level I/O last). */
   const ordered = (list) => [
@@ -148,6 +168,7 @@
         list.length ? `<ul class="zl-rules">${shown.map((r) => item(r, path)).join('')}</ul>${list.length > SHOW ? `<button type="button" class="zl-rmore" data-all="1">Show all ${list.length} rules</button>` : ''}` : '<p class="zl-rcount">Branching logic only; no explicit validation messages or formulas extracted.</p>'}</div>`,
       top: true,
       bind: (el) => {
+        bindRuleOpen(el);
         const btn = el?.querySelector('.zl-rmore');
         if (!btn) return;
         let open = false;
@@ -156,6 +177,7 @@
           open = !open;
           el.querySelector('.zl-rules').innerHTML = (open ? list : shown).map((r) => item(r, path)).join('');
           btn.textContent = open ? 'Show fewer' : `Show all ${list.length} rules`;
+          bindRuleOpen(el);
         });
       },
     };
@@ -184,6 +206,7 @@
       bind: (el) => {
         if (!el) return;
         const wire = (root) => {
+          bindRuleOpen(root);
           root.querySelectorAll('[data-expand]').forEach((btn) => {
             if (btn.dataset.wired) return;
             btn.dataset.wired = '1';
@@ -194,8 +217,10 @@
             btn.addEventListener('click', (ev) => {
               ev.stopPropagation();
               open = !open;
-              btn.closest('.zl-rcard').querySelector('.zl-rules').innerHTML = (open ? list : list.slice(0, PER)).map((r) => item(r, prog)).join('');
+              const card = btn.closest('.zl-rcard');
+              card.querySelector('.zl-rules').innerHTML = (open ? list : list.slice(0, PER)).map((r) => item(r, prog)).join('');
               btn.textContent = open ? 'Show fewer' : `Show all ${list.length} rules`;
+              bindRuleOpen(card);
             });
           });
         };

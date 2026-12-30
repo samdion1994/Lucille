@@ -65,10 +65,16 @@
 .zl-lin-chip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; }
 .zl-lin-chip-lbl { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-3); min-width: 92px; flex: 0 0 auto; }
 .zl-lin-chip-row:not(.expanded) .zl-lin-chip-extra { display: none; }
+.zl-lin-chip-group { display: inline-flex; align-items: center; gap: 2px; }
 .zl-lin-chip { border: 1px solid rgba(var(--ink), .12); background: rgba(var(--ink), .05); color: var(--text-2); border-radius: 7px; padding: 3px 8px; font-family: var(--mono); font-size: 11.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
 .zl-lin-chip:hover { border-color: var(--accent, #babbf1); color: var(--text); }
 .zl-lin-chip.inert { cursor: default; opacity: .82; }
 .zl-lin-chip.inert:hover { border-color: rgba(var(--ink), .12); color: var(--text-2); }
+.zl-lin-code-btn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-3); cursor: pointer; vertical-align: middle; flex: 0 0 auto; transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease; }
+.zl-lin-code-btn:hover, .zl-lin-code-btn:focus-visible { color: var(--accent, #babbf1); background: rgba(var(--ink), .08); border-color: rgba(var(--ink), .16); }
+.zl-lin-code-btn:focus-visible { outline: 2px solid var(--accent, #babbf1); outline-offset: 1px; }
+.zl-lin-code-btn svg { width: 13px; height: 13px; }
+.zl-lin-ref-wrap { display: inline-flex; align-items: center; gap: 4px; }
 .zl-lin-chip-toggle { border: 1px dashed rgba(var(--ink), .22); background: transparent; color: var(--accent, #babbf1); border-radius: 7px; padding: 3px 8px; font-family: var(--mono); font-size: 11px; font-weight: 600; cursor: pointer; }
 .zl-lin-chip-toggle:hover { background: rgba(var(--ink), .07); border-color: var(--accent, #babbf1); }
 .zl-lin-sec { margin-bottom: 20px; }

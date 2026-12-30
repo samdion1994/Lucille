@@ -5,7 +5,91 @@
 // one press shows it again with its cards. Only where `lu floorplan serve` answers the bar.
 (() => {
   const SC = window.Floorplan;
-  if (!SC || !window.FLOORPLAN_SERVER || SC.exported) return;
+  if (!SC) return;
+  let chips = null;
+  function hideChips() { if (chips) chips.hidden = true; }
+
+  function ensureCodeViewerDocked() {
+    const cv = window.ZL_CODE_VIEWER;
+    if (!cv?.isOpen?.()) return;
+    if (window.matchMedia?.('(max-width: 768px)')?.matches) {
+      if (typeof cv.close === 'function') {
+        try { cv.close(false); return; } catch { /* fall through */ }
+      }
+      document.getElementById('zl-code-drawer')?.querySelector('[data-act="close"]')?.click();
+      return;
+    }
+    const drawer = document.getElementById('zl-code-drawer');
+    if (drawer?.classList.contains('is-fullscreen')) {
+      if (typeof cv.setLayout === 'function') {
+        try { cv.setLayout('right'); return; } catch { /* fall through */ }
+      }
+      drawer.querySelector('[data-act="dock-right"]')?.click();
+    }
+  }
+
+  function formatCodePrompt(payload, isMultiline) {
+    const p = payload && typeof payload === 'object' ? payload : {};
+    const path = String(p.path || '').replace(/^f:/, '').trim();
+    const name = String(p.name || path.split('/').pop() || 'code selection').trim();
+    const startLine = Math.max(0, Math.floor(Number(p.startLine) || 0));
+    const rawEnd = Math.floor(Number(p.endLine) || 0);
+    const endLine = rawEnd >= startLine ? rawEnd : startLine;
+    const paragraph = String(p.paragraph || '').trim();
+    const rawSnippet = String(p.snippet || '').replace(/\r\n?/g, '\n').trim();
+    const loc = path || name;
+    const lineRef = startLine > 0
+      ? (endLine > startLine ? ` L${startLine}-L${endLine}` : ` L${startLine}`)
+      : '';
+    const paraRef = paragraph ? ` (${paragraph})` : '';
+    const head = `Explain ${loc}${lineRef}${paraRef}`;
+    if (!rawSnippet) return `${head}?`;
+    const clipped = rawSnippet.slice(0, 1200);
+    if (isMultiline) return `${head}:\n\`\`\`\n${clipped}\n\`\`\``;
+    const flat = clipped.replace(/\s*\n+\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    return flat ? `${head}: ${flat}` : `${head}?`;
+  }
+
+  function prefillMapAsk(payload) {
+    ensureCodeViewerDocked();
+    const p = payload && typeof payload === 'object' ? payload : {};
+    const path = String(p.path || '').replace(/^f:/, '').trim();
+    const label = String(p.name || path.split('/').pop() || 'selection').trim();
+    const askWrap = document.getElementById('ask');
+    if (askWrap) askWrap.hidden = false;
+    const el = document.getElementById('ask-input') || document.getElementById('ask-q');
+    if (!el) return false;
+    hideChips();
+    const sheetEl = document.getElementById('ask-sheet');
+    if (sheetEl && !sheetEl.hidden) sheetEl.hidden = true;
+    if (path && typeof SC.exists === 'function' && SC.exists('f:' + path) && typeof SC.addAskContext === 'function') {
+      try { SC.addAskContext('f:' + path); } catch { /* ignore */ }
+    }
+    const prompt = formatCodePrompt(p, el.tagName === 'TEXTAREA');
+    el.value = prompt;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    if (!el.disabled) {
+      try {
+        el.focus();
+        if (typeof el.setSelectionRange === 'function') {
+          el.setSelectionRange(prompt.length, prompt.length);
+        }
+      } catch { /* ignore */ }
+    }
+    try { el.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); } catch { /* ignore */ }
+    SC.toast?.(el.disabled
+      ? `Prompt prepared for ${label} (live Ask unavailable)`
+      : `Prompt pre-filled for ${label} — press Enter to ask`);
+    return true;
+  }
+
+  window.ZL_FORMAT_CODE_PROMPT = formatCodePrompt;
+  window.ZL_ASK_MAP_SELECTION = prefillMapAsk;
+  if (typeof window.ZL_ASK_CODE_SELECTION !== 'function') {
+    window.ZL_ASK_CODE_SELECTION = prefillMapAsk;
+  }
+
+  if (!window.FLOORPLAN_SERVER || SC.exported) return;
   const G = SC.graph;
   const { h, hk } = SC;
   const KEY = 'zl-answers:' + (G.project?.name || 'map');
@@ -63,7 +147,6 @@
   document.head.appendChild(style);
   const form = document.getElementById('ask-form');
   const input = document.getElementById('ask-input');
-  let chips = null;
   const fillChips = () => {
     chips.innerHTML = starters.map((q, i) => `<button type="button" data-s="${i}">${h(q)}</button>`).join('');
     chips.querySelectorAll('[data-s]').forEach((b) => b.addEventListener('mousedown', (ev) => { ev.preventDefault(); ask(starters[+b.dataset.s]); }));
@@ -80,7 +163,6 @@
     input.addEventListener('input', sync);
     input.addEventListener('blur', () => setTimeout(sync, 0));
   }
-  function hideChips() { if (chips) chips.hidden = true; }
 
   // ---------- kept answers ----------
   const load = () => { try { const v = SC.store.get(KEY, []); return Array.isArray(v) ? v : []; } catch { return []; } };
@@ -97,10 +179,33 @@
     SC.showPanel(`<div class="sec"><div class="ph"><span class="kind">Your answer</span></div><h2 class="pt">${h(a.title)}</h2><p class="pd">${h(a.question)}</p></div>
       <div class="sec">${SC.md(a.answer)}</div>
       ${items.length ? `<div class="sec"><div class="list"><a class="row" data-board><span class="dot" style="background:var(--accent)"></span><span class="rt"><div class="rn">Show its ${items.length} cards on the map</div></span></a></div></div>` : ''}`,
-    (el) => el?.querySelector('[data-board]')?.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      SC.showBoard({ kind: 'Answer', title: a.title, question: a.question, items, steps: (a.steps || []).filter((s) => SC.exists(s.id)) });
-    }));
+    (el) => {
+      el?.querySelector('[data-board]')?.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        SC.showBoard({ kind: 'Answer', title: a.title, question: a.question, items, steps: (a.steps || []).filter((s) => SC.exists(s.id)) });
+      });
+      el?.querySelectorAll('[data-ref]').forEach((chip) => {
+        const ref = chip.dataset.ref;
+        if (!ref) return;
+        const isFile = ref.startsWith('f:');
+        chip.setAttribute('tabindex', '0');
+        chip.setAttribute('role', 'button');
+        chip.setAttribute('title', isFile ? `View source of ${ref.slice(2)}` : `Show ${chip.textContent.trim()} on the map`);
+        const activate = (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (isFile && typeof window.ZL_OPEN_CODE === 'function') {
+            window.ZL_OPEN_CODE(ref.slice(2), { label: chip.textContent.trim(), context: `Your answer · ${a.title || 'Answer'}`, triggerEl: chip });
+          } else if (SC.exists(ref)) {
+            SC.reveal(ref);
+          }
+        };
+        chip.addEventListener('click', activate);
+        chip.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') activate(ev);
+        });
+      });
+    });
   }
 
   SC.addPanelSection('overview', () => {

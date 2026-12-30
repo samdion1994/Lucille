@@ -6,6 +6,7 @@
   if (!L) return;
   const {
     SC,
+    G,
     h,
     hk,
     stores,
@@ -20,6 +21,7 @@
     buildSvgDiagram,
     kindBadge,
     evidenceText,
+    linCodeBtn,
     renderEdgeTable,
     renderBrowse,
   } = L;
@@ -282,12 +284,17 @@
         <h4><span>${breakAtDots(title)}</span><button type="button" class="zl-lin-link" id="zl-lin-edge-close">Close</button></h4>
         <div class="zl-lin-tbl-wrap"><table class="zl-lin-tbl">
           <thead><tr>${g.step ? '<th>From → To</th>' : ''}<th>Program</th><th>Job / Step</th><th>Via</th><th>Evidence</th></tr></thead>
-          <tbody>${g.list.map((e) => `<tr>${fromTo(e)}
-            <td data-label="Program">${e.pf && SC.exists(e.pf) ? `<button type="button" class="zl-lin-link" data-open-ref="${hk(e.pf)}">${h(e.p)}</button>` : `<span class="zl-mono">${h(e.p || '—')}</span>`}</td>
-            <td data-label="Job / Step">${e.jf && SC.exists(e.jf) ? `<button type="button" class="zl-lin-link" data-open-ref="${hk(e.jf)}">${h(e.j + (e.st ? '.' + e.st : ''))}</button>` : `<span class="zl-mono">${h(e.j ? e.j + (e.st ? '.' + e.st : '') : '—')}</span>`}</td>
+          <tbody>${g.list.map((e) => {
+            const pCode = e.pf ? linCodeBtn(e.pf, e.p, { context: `Lineage · ${stores[e.s].name} → ${stores[e.t].name}` }) : '';
+            const jLbl = e.j ? e.j + (e.st ? '.' + e.st : '') : '';
+            const jCode = e.jf ? linCodeBtn(e.jf, jLbl, { query: e.st || '', context: `Lineage · ${jLbl}` }) : '';
+            return `<tr>${fromTo(e)}
+            <td data-label="Program">${e.pf && SC.exists(e.pf) ? `<span class="zl-lin-ref-wrap"><button type="button" class="zl-lin-link" data-open-ref="${hk(e.pf)}">${h(e.p)}</button>${pCode}</span>` : `<span class="zl-lin-ref-wrap"><span class="zl-mono">${h(e.p || '—')}</span>${pCode}</span>`}</td>
+            <td data-label="Job / Step">${e.jf && SC.exists(e.jf) ? `<span class="zl-lin-ref-wrap"><button type="button" class="zl-lin-link" data-open-ref="${hk(e.jf)}">${h(jLbl)}</button>${jCode}</span>` : `<span class="zl-lin-ref-wrap"><span class="zl-mono">${h(jLbl || '—')}</span>${jCode}</span>`}</td>
             <td data-label="Via">${h(VIA_LABELS[e.v] || e.v)}</td>
             <td data-label="Evidence" class="zl-mono">${h(evidenceText(e) || '—')}</td>
-          </tr>`).join('')}</tbody>
+          </tr>`;
+          }).join('')}</tbody>
         </table></div>
       </div>`;
     })();
@@ -298,9 +305,14 @@
       const expanded = !!state.chipsExpanded[groupKey];
       const chips = list.slice(0, MAX_CHIPS).map(([name, ref], i) => {
         const extra = i >= PREVIEW_CHIPS ? ' zl-lin-chip-extra' : '';
-        return ref && SC.exists(ref)
+        const codeBtn = ref ? linCodeBtn(ref, name, { context: `Lineage · ${center.name}` }) : '';
+        const mainChip = ref && SC.exists(ref)
+          ? `<button type="button" class="zl-lin-chip" data-open-ref="${hk(ref)}" title="Open ${hk(name)} on map">${h(name)}</button>`
+          : `<span class="zl-lin-chip inert">${h(name)}</span>`;
+        if (!codeBtn) return ref && SC.exists(ref)
           ? `<button type="button" class="zl-lin-chip${extra}" data-open-ref="${hk(ref)}" title="Open ${hk(name)} on map">${h(name)}</button>`
           : `<span class="zl-lin-chip inert${extra}">${h(name)}</span>`;
+        return `<span class="zl-lin-chip-group${extra}">${mainChip}${codeBtn}</span>`;
       }).join('');
       const rest = list.length - MAX_CHIPS;
       const moreNote = rest > 0 ? `<span class="zl-cell-muted zl-lin-chip-extra" style="font-size:12px">+${rest.toLocaleString()} more in the tables below</span>` : '';
@@ -348,13 +360,77 @@
     }
     state.scrollKey = viewKey;
 
+    const findDbdPath = (dbdName) => {
+      if (!dbdName) return '';
+      const want = String(dbdName).trim().toUpperCase();
+      for (const r of G.devres || []) {
+        if (r && r.kind === 'ims_segment' && String(r.schema?.database || '').toUpperCase() === want) {
+          const p = r.schema?.source || r.file || '';
+          if (p) return p;
+        }
+      }
+      for (const f of G.files || []) {
+        if (!f || !f.p) continue;
+        const stem = String(f.name || f.p.split('/').pop().replace(/\.[^.]+$/, '')).toUpperCase();
+        if (stem === want && (f.kind === 'dbd' || String(f.l || '').toUpperCase() === 'DBD' || /\.dbd$/i.test(f.p))) {
+          return f.p;
+        }
+      }
+      return '';
+    };
+    const findCenterSchema = () => {
+      const upper = String(center.name || '').toUpperCase();
+      const ds = (G.datasets || []).find((d) => d && String(d.name || '').toUpperCase() === upper);
+      const firstLayout = ds?.layouts?.find((l) => l?.source?.path);
+      if (firstLayout?.source?.path) {
+        return {
+          path: firstLayout.source.path,
+          line: firstLayout.source.line || 1,
+          label: firstLayout.source.member || firstLayout.source.path.split('/').pop(),
+          ctx: `Copybook · ${center.name}`,
+          btnLabel: 'View layout',
+        };
+      }
+      const dot = upper.lastIndexOf('.');
+      const segName = dot > 0 ? upper.slice(dot + 1) : upper;
+      const dbdHint = String(center.dbd || (dot > 0 ? upper.slice(0, dot) : '')).toUpperCase();
+      for (const dr of G.devres || []) {
+        if (!dr) continue;
+        const drName = String(dr.name || '').toUpperCase();
+        const isDb2Match = center.kind === 'db2_table' && dr.kind === 'db2_table' && drName === upper;
+        const isImsMatch = (center.kind === 'ims_segment' || center.kind === 'ims_db') && dr.kind === 'ims_segment'
+          && (drName === upper || drName === segName)
+          && (!dbdHint || !dr.schema?.database || String(dr.schema.database).toUpperCase() === dbdHint);
+        if (isDb2Match || isImsMatch) {
+          const p = dr.schema?.source || dr.file || '';
+          if (p) {
+            return {
+              path: p,
+              line: 1,
+              label: dr.name,
+              ctx: `${isDb2Match ? 'DB2 DDL' : 'IMS DBD'} · ${dr.name}`,
+              btnLabel: isDb2Match ? 'View DDL' : 'View DBD',
+            };
+          }
+        }
+      }
+      return null;
+    };
+    const dbdPath = center.dbd ? findDbdPath(center.dbd) : '';
+    const centerSchema = findCenterSchema();
+    const dbdBadgeHtml = center.dbd
+      ? (dbdPath
+        ? `<button type="button" class="zl-lin-chip" data-lin-code="${hk(dbdPath)}" data-lin-label="${hk(center.dbd)}" data-lin-ctx="${hk(`IMS DBD · ${center.dbd}`)}" title="View DBD source (${hk(dbdPath)})">DBD <b>${h(center.dbd)}</b></button>`
+        : `<span class="zl-lin-stat">DBD <b>${h(center.dbd)}</b></span>`)
+      : '';
+
     body.innerHTML = `
       ${trailHtml}
       <div class="zl-lin-hero">
         <div class="zl-lin-hero-title">
           ${kindBadge(center.kind)}
           <h2>${breakAtDots(center.name)}</h2>
-          ${center.dbd ? `<span class="zl-lin-stat">DBD <b>${h(center.dbd)}</b></span>` : ''}
+          ${dbdBadgeHtml}
           ${center.cics_files?.length ? `<span class="zl-lin-stat">CICS <b>${h(center.cics_files.join(', '))}</b></span>` : ''}
         </div>
         <div class="zl-lin-stats">
@@ -363,6 +439,7 @@
           <span class="zl-lin-stat"><b>${progMap.size}</b> program${progMap.size === 1 ? '' : 's'}</span>
           <span class="zl-lin-stat"><b>${jobMap.size}</b> job${jobMap.size === 1 ? '' : 's'}</span>
           ${res.cycles.length ? `<span class="zl-lin-cycle" title="Cycle detected and guarded during traversal">Cycle (${res.cycles.length})</span>` : ''}
+          ${centerSchema ? `<button type="button" class="zl-back-btn" data-lin-code="${hk(centerSchema.path)}" data-lin-line="${hk(String(centerSchema.line || 1))}" data-lin-label="${hk(centerSchema.label)}" data-lin-ctx="${hk(centerSchema.ctx)}" title="View source (${hk(centerSchema.path)})">${h(centerSchema.btnLabel)}</button>` : ''}
           ${center.ref && SC.exists(center.ref) ? `<button type="button" class="zl-back-btn" id="zl-lin-open-map">Show on map →</button>` : ''}
         </div>
       </div>
@@ -508,11 +585,28 @@
       if (state.full) {
         state.full = false;
         document.getElementById('zl-lin-overlay')?.remove();
+        window.ZL_CODE_VIEWER?.syncOverlayLayer?.();
       }
       api.openInMap(ref);
     };
     $$('[data-open-ref]').forEach((el) => {
       el.addEventListener('click', () => openInMap(el.dataset.openRef));
+    });
+    $$('[data-lin-code]').forEach((el) => {
+      el.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const openCode = api?.openCode || window.ZL_OPEN_CODE;
+        if (!openCode) return;
+        const opts = {
+          label: el.dataset.linLabel || '',
+          context: el.dataset.linCtx || '',
+          triggerEl: el,
+        };
+        if (el.dataset.linLine) opts.line = +el.dataset.linLine || 1;
+        if (el.dataset.linQuery) opts.query = el.dataset.linQuery;
+        openCode(el.dataset.linCode, opts);
+      });
     });
     $('#zl-lin-open-map')?.addEventListener('click', () => openInMap(center.ref));
     // Bind zoom controls
@@ -533,6 +627,7 @@
       if (body.isConnected === false) {
         state.full = false;
         document.getElementById('zl-lin-overlay')?.remove();
+        window.ZL_CODE_VIEWER?.syncOverlayLayer?.();
       } else {
         setFull(false);
       }
@@ -544,6 +639,7 @@
       if (on && !wasFull) state.pendingFocus = 'overlay-open';
       else if (!on && wasFull) state.pendingFocus = 'overlay-close';
       redraw();
+      window.ZL_CODE_VIEWER?.syncOverlayLayer?.();
     }
     const frameDiagram = () => {
       if (!scroll || !scroll.clientWidth) return;
@@ -637,6 +733,7 @@
     if (nextView === 'lineage' || !state.full) return;
     state.full = false;
     document.getElementById('zl-lin-overlay')?.remove();
+    window.ZL_CODE_VIEWER?.syncOverlayLayer?.();
   };
   window.ZL_LEAVE_FULL_SCREEN = () => {
     if (!state.full || !leaveFull) return false;

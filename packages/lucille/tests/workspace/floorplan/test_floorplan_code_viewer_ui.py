@@ -1,0 +1,3074 @@
+"""Tests for the integrated Floorplan code viewer UI module (ui/98-code-viewer.js)."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from lucille.workspace.floorplan.graph import build_graph
+from lucille.workspace.floorplan.page import LUCILLE_UI, render_page
+from lucille.workspace.floorplan.scan_data import load_scan
+
+CODE_VIEWER_JS = LUCILLE_UI / "98-code-viewer.js"
+
+_SCRIPT_RE = re.compile(r"<script(?:\s[^>]*)?>(.*?)</script>", re.DOTALL)
+_CSP_RE = re.compile(
+    r'<meta\s+http-equiv="Content-Security-Policy"[^>]+content="([^"]+)"'
+)
+
+
+def _node_run(script: str) -> dict[str, object]:
+    """Execute *script* under Node.js and return the JSON payload printed to stdout."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    proc = subprocess.run(
+        [node, "-"],
+        input=script,
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=20,
+    )
+    assert proc.returncode == 0, (
+        f"node failed ({proc.returncode}):\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    )
+    return json.loads(proc.stdout)
+
+
+def test_code_viewer_bundled_and_csp_hashed(db: Path, repo: Path) -> None:
+    """98-code-viewer.js is auto-bundled into render_page and every script is CSP-hashed."""
+    graph = build_graph(load_scan(db), repo)
+    html = render_page(
+        graph,
+        server={
+            "token": "test-token",
+            "source": True,
+            "graphSha": "sha-1234",
+        },
+    )
+
+    assert "/* ui/98-code-viewer.js */" in html
+    assert "window.ZL_OPEN_CODE" in html
+    assert "window.ZL_CODE_VIEWER" in html
+
+    csp_match = _CSP_RE.search(html)
+    assert csp_match is not None
+    csp = csp_match.group(1)
+    assert "connect-src 'self'" in csp
+
+    script_bodies = _SCRIPT_RE.findall(html)
+    assert any("/* ui/98-code-viewer.js */" in body for body in script_bodies)
+    for body in script_bodies:
+        norm = body.replace("\r\n", "\n").replace("\r", "\n")
+        digest = base64.b64encode(
+            hashlib.sha256(norm.encode("utf-8")).digest()
+        ).decode()
+        assert f"'sha256-{digest}'" in csp
+
+
+def test_code_viewer_static_csp_and_no_forbidden_patterns() -> None:
+    """98-code-viewer.js obeys strict CSP (no inline handlers, eval, or external URLs)."""
+    src = CODE_VIEWER_JS.read_text("utf-8")
+    assert not re.search(r"\bon(?:click|change|input|keydown)\s*=", src, re.IGNORECASE)
+    assert "javascript:" not in src
+    assert "eval(" not in src
+    assert "new Function" not in src
+    assert not re.search(r"https?://", src)
+    assert "</script" not in src.lower()
+
+
+def test_code_viewer_js_syntax_valid() -> None:
+    """98-code-viewer.js parses cleanly with `node --check`."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    proc = subprocess.run(
+        [node, "--check", str(CODE_VIEWER_JS)],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=15,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+_HARNESS_PRELUDE = r"""
+const fs = require('fs');
+const vm = require('vm');
+
+const observers = [];
+class MockMutationObserver {
+  constructor(cb) { this.cb = cb; this.target = null; }
+  observe(target, opts) { this.target = target; this.opts = opts; observers.push(this); }
+  disconnect() { this.target = null; }
+}
+function notifyChildMutation(parent, added, removed) {
+  for (const obs of observers) {
+    if (obs.target === parent) {
+      obs.cb([{ type: 'childList', target: parent, addedNodes: added, removedNodes: removed }]);
+    }
+  }
+}
+
+function makeEl(tag) {
+  const attrs = new Map();
+  const classes = new Set();
+  const listeners = new Map();
+  const children = [];
+  const styleMap = new Map();
+  const el = {
+    tagName: String(tag || 'DIV').toUpperCase(),
+    id: '',
+    hidden: false,
+    tabIndex: 0,
+    value: '',
+    textContent: '',
+    _innerHTML: '',
+    dataset: {},
+    isConnected: true,
+    offsetParent: {},
+    clientHeight: 600,
+    scrollTop: 0,
+    scrollLeft: 0,
+    children,
+    style: {
+      setProperty(k, v) { styleMap.set(k, v); },
+      removeProperty(k) { styleMap.delete(k); },
+      getPropertyValue(k) { return styleMap.get(k) || ''; },
+    },
+    classList: {
+      add(...cs) { cs.forEach((c) => classes.add(c)); },
+      remove(...cs) { cs.forEach((c) => classes.delete(c)); },
+      toggle(c, force) {
+        if (force === undefined) {
+          if (classes.has(c)) { classes.delete(c); return false; }
+          classes.add(c); return true;
+        }
+        if (force) classes.add(c); else classes.delete(c);
+        return Boolean(force);
+      },
+      contains(c) { return classes.has(c); },
+    },
+    setAttribute(k, v) {
+      attrs.set(k, String(v));
+      if (k === 'id') { el.id = String(v); byId.set(el.id, el); }
+    },
+    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+    removeAttribute(k) { attrs.delete(k); },
+    appendChild(c) {
+      children.push(c);
+      c.parentNode = el;
+      if (c.id) byId.set(c.id, c);
+      notifyChildMutation(el, [c], []);
+      return c;
+    },
+    removeChild(c) {
+      const idx = children.indexOf(c);
+      if (idx >= 0) children.splice(idx, 1);
+      if (c.id && byId.get(c.id) === c) byId.delete(c.id);
+      c.parentNode = null;
+      notifyChildMutation(el, [], [c]);
+      return c;
+    },
+    remove() { if (el.parentNode) el.parentNode.removeChild(el); },
+    insertBefore(c) { children.push(c); c.parentNode = el; return c; },
+    _listeners: listeners,
+    addEventListener(ev, fn) {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+    click() {
+      el._clicked = (el._clicked || 0) + 1;
+      const ev = { target: el, preventDefault() {}, stopPropagation() {} };
+      for (const fn of (listeners.get('click') || [])) fn(ev);
+    },
+    focus() { document.activeElement = el; el._focused = (el._focused || 0) + 1; },
+    select() {},
+    scrollTo(opts) { el.scrollTop = opts && typeof opts.top === 'number' ? opts.top : 0; },
+    getBoundingClientRect() { return { width: 680, height: 600, top: 40, bottom: 200 }; },
+    contains(other) { return other === el || children.some((c) => c === other || (c.contains && c.contains(other))); },
+    closest() { return null; },
+    querySelector(sel) {
+      const mRole = sel.match(/^\[data-role="([^"]+)"\]$/);
+      if (mRole) {
+        if (!el._roles) el._roles = new Map();
+        if (!el._roles.has(mRole[1])) {
+          const child = makeEl(mRole[1].includes('input') || mRole[1].includes('filter') ? 'input' : 'div');
+          el.appendChild(child);
+          el._roles.set(mRole[1], child);
+        }
+        return el._roles.get(mRole[1]);
+      }
+      const mAct = sel.match(/^\[data-act="([^"]+)"\]$/);
+      if (mAct) {
+        if (!el._acts) el._acts = new Map();
+        if (!el._acts.has(mAct[1])) {
+          const child = makeEl('button');
+          child.dataset.act = mAct[1];
+          el.appendChild(child);
+          el._acts.set(mAct[1], child);
+        }
+        return el._acts.get(mAct[1]);
+      }
+      return null;
+    },
+    querySelectorAll() { return []; },
+    insertAdjacentHTML() {},
+    get innerHTML() { return el._innerHTML; },
+    set innerHTML(v) { el._innerHTML = String(v); },
+  };
+  return el;
+}
+
+const byId = new Map();
+const head = makeEl('head');
+const body = makeEl('body');
+const documentElement = makeEl('html');
+const document = {
+  head,
+  body,
+  documentElement,
+  activeElement: body,
+  createElement(tag) { return makeEl(tag); },
+  getElementById(id) { return byId.get(id) || null; },
+  addEventListener() {},
+};
+
+const panelSections = { item: [] };
+const scListeners = new Map();
+const toasts = [];
+const storeMem = new Map();
+const graph = {
+  meta: { root: '/repo' },
+  files: [
+    { p: 'cbl/ORDMAIN.cbl', name: 'ORDMAIN', l: 'COBOL', kind: 'program', loc: 120, s: [['1000-MAIN', 'function', 42]] },
+    { p: 'cbl/ORDCALC.cbl', name: 'ORDCALC', l: 'COBOL', kind: 'program', loc: 80 },
+    { p: 'cpy/ORDREC.cpy', name: 'ORDREC', l: 'COBOL', kind: 'copybook', loc: 25 },
+    { p: 'jcl/ORDJOB.jcl', name: 'ORDJOB', l: 'JCL', kind: 'job', loc: 40 },
+    { p: 'jcl/ORDPROC.proc', name: 'ORDPROC', l: 'JCL', kind: 'proc', loc: 30 },
+  ],
+  routes: [{ f: 'cbl/ORDMAIN.cbl', l: 15, m: 'TRAN', p: 'ORD1', name: 'Order entry' }],
+  datasets: [
+    {
+      name: 'PROD.ORDERS',
+      layouts: [{ source: { path: 'cpy/ORDREC.cpy', line: 10, text: '       01  ORD-REC.\n           05  ORD-ID PIC 9(5).', more: true } }],
+    },
+  ],
+  devres: [
+    {
+      name: 'ORDERS_TBL',
+      file: 'ddl/ORDERS.sql',
+      schema: { source: 'ddl/ORDERS.sql', text: 'CREATE TABLE ORDERS (ID INT PRIMARY KEY);' },
+    },
+  ],
+  code: {
+    'cbl/ORDMAIN.cbl': {
+      calls: [['ORDCALC', [55], 'cbl/ORDCALC.cbl']],
+      copies: [['ORDREC', [12], 'cpy/ORDREC.cpy']],
+      data: [['PROD.ORDERS', 'dataset', 'write', [70]]],
+      complexity: { max: 8, total: 14, procedures: 3, worst: '1000-MAIN' },
+    },
+  },
+  rules: {
+    'cbl/ORDMAIN.cbl': {
+      rules: [['Order total must be positive', 'validation', 62, 'message', '1000-MAIN', null]],
+    },
+  },
+};
+
+const SC = {
+  graph,
+  state: { chipEls: new Map() },
+  store: {
+    get(k, d) { return storeMem.has(k) ? storeMem.get(k) : d; },
+    set(k, v) { storeMem.set(k, v); },
+  },
+  editorUrl(p, line) { return `vscode://file/repo/${p}:${line || 1}`; },
+  copy() { return Promise.resolve(true); },
+  toast(msg) { toasts.push(String(msg || '')); },
+  closeMenus() {},
+  on(ev, fn) {
+    if (!scListeners.has(ev)) scListeners.set(ev, []);
+    scListeners.get(ev).push(fn);
+  },
+  info(id) {
+    if (id.startsWith('f:')) {
+      const f = graph.files.find((x) => x.p === id.slice(2));
+      return f ? { type: 'file', name: f.name, f, path: f.p } : { type: 'unknown' };
+    }
+    if (id.startsWith('r:')) {
+      const r = graph.routes[+id.slice(2)];
+      return r ? { type: 'route', name: r.name, r, f: graph.files[0] } : { type: 'unknown' };
+    }
+    if (id.startsWith('s:')) {
+      return { type: 'symbol', name: '1000-MAIN', f: graph.files[0], s: ['1000-MAIN', 'function', 42] };
+    }
+    return { type: 'node', name: 'Batch' };
+  },
+  addPanelSection(where, fn) { (panelSections[where] ||= []).push(fn); },
+};
+
+const windowListeners = new Map();
+const window = {
+  Floorplan: SC,
+  innerWidth: 1280,
+  innerHeight: 800,
+  matchMedia() { return { matches: false }; },
+  addEventListener(ev, fn) {
+    if (!windowListeners.has(ev)) windowListeners.set(ev, []);
+    windowListeners.get(ev).push(fn);
+  },
+};
+
+const sandbox = {
+  window,
+  document,
+  MutationObserver: MockMutationObserver,
+  AbortController,
+  Blob: typeof Blob !== 'undefined' ? Blob : function MockBlob(parts) { this.parts = parts; },
+  URL: {
+    createObjectURL() { return 'blob:mock-url'; },
+    revokeObjectURL() {},
+  },
+  requestAnimationFrame(fn) { fn(); return 1; },
+  cancelAnimationFrame() {},
+  setTimeout,
+  clearTimeout,
+  Map,
+  Set,
+  WeakSet,
+  RegExp,
+  Promise,
+  Error,
+  Object,
+  Array,
+  Number,
+  String,
+  Boolean,
+  Math,
+  encodeURIComponent,
+  decodeURIComponent,
+  console,
+};
+
+const src = fs.readFileSync(CODE_PATH, 'utf8');
+vm.runInNewContext(src, sandbox);
+"""
+
+
+def test_code_viewer_pure_helpers_tokenizer_and_xrefs() -> None:
+    """Syntax highlighter, cross-refs, find marks, path normalization, and offline lookup work cleanly."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+const api = window.ZL_CODE_VIEWER;
+const inn = api._internal;
+
+// 1. Path normalization
+const normPaths = [
+  inn.normalizePath('f:cbl/ORDMAIN.cbl'),
+  inn.normalizePath('./cbl\\ORDMAIN.cbl'),
+  inn.normalizePath('m:cpy/ORDREC.cpy'),
+];
+
+// 2. Language detection
+const langs = [
+  inn.detectLang('COBOL', 'program', 'cbl/A.cbl'),
+  inn.detectLang('JCL', 'job', 'jcl/B.jcl'),
+  inn.detectLang('PL/I', 'program', 'pli/C.pli'),
+  inn.detectLang('assembler', 'program', 'asm/D.asm'),
+  inn.detectLang('definition', 'bms', 'bms/E.bms'),
+  inn.detectLang('definition', 'ddl', 'ddl/F.sql'),
+  inn.detectLang('definition', 'csd', 'csd/G.csd'),
+  inn.detectLang('definition', 'dbd', 'ims/H.dbd'),
+  inn.detectLang('REXX', 'exec', 'rexx/I.rexx'),
+];
+
+// 3. Syntax highlighting + XSS escaping across languages
+const cobolHtml = api.highlightText(
+  "000100* COMMENT <script>alert(1)</script>\n" +
+  "000200 PROCEDURE DIVISION.\n" +
+  "000300 1000-MAIN.\n" +
+  "000400     EXEC CICS LINK PROGRAM('ORDCALC') END-EXEC.\n" +
+  "000500     MOVE 'OK & <GOOD>' TO WS-FLAG.                               ID000005",
+  'COBOL'
+);
+const jclHtml = api.highlightText(
+  "//* DAILY ORDER JOB\n//STEP010  EXEC PGM=ORDMAIN,PARM='PROD'\n//OUT      DD   DSN=&HLQ..ORDERS,DISP=SHR",
+  'JCL'
+);
+const sqlHtml = api.highlightText(
+  "-- comment\nCREATE TABLE ORDERS (ID INTEGER NOT NULL);",
+  'SQL'
+);
+
+// 4. Cross-references (balanced quotes, no self-link, COBOL & JCL)
+const cobolCallLine = "           CALL 'ORDCALC' USING 'LITERAL'.";
+const cobolCallSpans = inn.findCrossRefSpans(cobolCallLine, 'COBOL', 'cbl/ORDMAIN.cbl');
+const cobolCallHtml = inn.highlightLine(cobolCallLine, 'COBOL', 'cbl/ORDMAIN.cbl');
+const cobolCopySpans = inn.findCrossRefSpans("       COPY ORDREC.", 'COBOL', 'cbl/ORDMAIN.cbl');
+const cobolSelfSpans = inn.findCrossRefSpans("           CALL 'ORDMAIN'.", 'COBOL', 'cbl/ORDMAIN.cbl');
+const jclPgmSpans = inn.findCrossRefSpans("//STEP010  EXEC PGM=ORDMAIN", 'JCL', 'jcl/ORDJOB.jcl');
+const jclProcSpans = inn.findCrossRefSpans("//STEP020  EXEC PROC=ORDPROC", 'JCL', 'jcl/ORDJOB.jcl');
+
+// 5. Find marks across tag boundaries & HTML entities
+const rawJcl = "//STEP010  EXEC PGM=ORDMAIN";
+const hiJcl = inn.highlightLine(rawJcl, 'JCL', 'jcl/ORDJOB.jcl');
+const markedJcl = inn.applyFindMarks(hiJcl, rawJcl, 'pgm=ordmain', false, 16);
+
+const rawEsc = "IF A < B & C > D";
+const hiEsc = inn.highlightLine(rawEsc, 'COBOL', '');
+const markedEsc = inn.applyFindMarks(hiEsc, rawEsc, '< B &', false, 5);
+
+// 6. Query locator (prefers word boundary over substring)
+const located = inn.locateQueryInLines(
+  ['05 ORD-ID-EXT PIC X.', '05 ORD-ID PIC 9(5).', 'MOVE ORD-ID TO OUT.'],
+  10,
+  'ORD-ID'
+);
+
+// 7. Embedded excerpt lookup
+const exDataset = inn.findEmbeddedExcerpt('cpy/ORDREC.cpy', {});
+const exDevres = inn.findEmbeddedExcerpt('ddl/ORDERS.sql', {});
+const exOpt = inn.findEmbeddedExcerpt('cbl/ORDMAIN.cbl', { embeddedText: 'MOVE 1 TO X.', embeddedLine: 50 });
+const exMiss = inn.findEmbeddedExcerpt('cbl/ORDCALC.cbl', {});
+
+// 8. Map panel section registration
+const secFile = panelSections.item[0]('f:cbl/ORDMAIN.cbl');
+const secRoute = panelSections.item[0]('r:0');
+const secSym = panelSections.item[0]('s:cbl/ORDMAIN.cbl#0');
+const secNode = panelSections.item[0]('n:batch');
+
+console.log(JSON.stringify({
+  exports: Object.keys(api).sort(),
+  hasGlobalOpen: typeof window.ZL_OPEN_CODE === 'function',
+  normPaths,
+  langs,
+  cobolHtml,
+  jclHtml,
+  sqlHtml,
+  cobolCallSpans,
+  cobolCallHtml,
+  cobolCopySpans,
+  cobolSelfSpans,
+  jclPgmSpans,
+  jclProcSpans,
+  markedJcl,
+  markedEsc,
+  located,
+  exDataset,
+  exDevres,
+  exOpt,
+  exMiss,
+  secFileTop: Boolean(secFile && secFile.top),
+  secRouteHtml: secRoute ? secRoute.html : '',
+  secSymHtml: secSym ? secSym.html : '',
+  secNode,
+}));
+"""
+    )
+    out = _node_run(script)
+
+    assert out["hasGlobalOpen"] is True
+    assert set(out["exports"]) >= {
+        "open",
+        "close",
+        "isOpen",
+        "handleKeydown",
+        "clearCache",
+        "highlightText",
+    }
+    assert out["normPaths"] == [
+        "cbl/ORDMAIN.cbl",
+        "cbl/ORDMAIN.cbl",
+        "cpy/ORDREC.cpy",
+    ]
+    assert out["langs"] == [
+        "COBOL",
+        "JCL",
+        "PL/I",
+        "HLASM",
+        "BMS",
+        "SQL",
+        "CSD",
+        "DBD",
+        "REXX",
+    ]
+
+    cobol_html = str(out["cobolHtml"])
+    assert "<script>" not in cobol_html
+    assert "&lt;script&gt;" in cobol_html
+    assert 'class="zl-cv-seq"' in cobol_html
+    assert 'class="zl-tok-comment"' in cobol_html
+    assert 'class="zl-tok-heading"' in cobol_html
+    assert 'class="zl-tok-label"' in cobol_html
+    assert 'class="zl-tok-exec"' in cobol_html
+    assert 'class="zl-tok-keyword"' in cobol_html
+    assert 'class="zl-tok-string"' in cobol_html
+    assert 'class="zl-cv-id"' in cobol_html
+
+    jcl_html = str(out["jclHtml"])
+    assert 'class="zl-tok-comment"' in jcl_html
+    assert 'class="zl-tok-label"' in jcl_html
+    assert 'class="zl-tok-keyword"' in jcl_html
+    assert 'class="zl-tok-type"' in jcl_html
+    assert 'class="zl-tok-var"' in jcl_html
+
+    sql_html = str(out["sqlHtml"])
+    assert 'class="zl-tok-keyword"' in sql_html
+    assert 'class="zl-tok-type"' in sql_html
+
+    # Balanced-quote cross-refs: 'ORDCALC' is wrapped cleanly and 'LITERAL' stays a string token
+    assert len(out["cobolCallSpans"]) == 1
+    assert out["cobolCallSpans"][0]["path"] == "cbl/ORDCALC.cbl"
+    assert 'data-xref-path="cbl/ORDCALC.cbl"' in str(out["cobolCallHtml"])
+    assert '<span class="zl-tok-string">&#39;LITERAL&#39;</span>' in str(
+        out["cobolCallHtml"]
+    ) or "<span class=\"zl-tok-string\">'LITERAL'</span>" in str(out["cobolCallHtml"])
+    assert len(out["cobolCopySpans"]) == 1
+    assert out["cobolCopySpans"][0]["path"] == "cpy/ORDREC.cpy"
+    assert out["cobolSelfSpans"] == []
+    assert out["jclPgmSpans"][0]["path"] == "cbl/ORDMAIN.cbl"
+    assert out["jclProcSpans"][0]["path"] == "jcl/ORDPROC.proc"
+
+    # Cross-tag find marks preserve button/span tags and mark all matched pieces
+    marked_jcl = str(out["markedJcl"])
+    assert '<mark class="zl-cv-mark is-cur">PGM</mark>' in marked_jcl
+    assert '<mark class="zl-cv-mark is-cur">=</mark>' in marked_jcl
+    assert '<mark class="zl-cv-mark is-cur">ORDMAIN</mark>' in marked_jcl
+    assert 'data-xref-path="cbl/ORDMAIN.cbl"' in marked_jcl
+
+    marked_esc = str(out["markedEsc"])
+    assert '<mark class="zl-cv-mark is-cur">&lt; B &amp;</mark>' in marked_esc
+
+    # Word-boundary match lines (11, 12) come before substring-only line (10)
+    assert out["located"] == [11, 12]
+
+    # Embedded excerpt fallback
+    assert out["exDataset"]["startLine"] == 10
+    assert "ORD-REC" in out["exDataset"]["text"]
+    assert "CREATE TABLE ORDERS" in out["exDevres"]["text"]
+    assert out["exOpt"]["startLine"] == 50
+    assert out["exMiss"] is None
+
+    # Map panel sections
+    assert out["secFileTop"] is True
+    assert "L15" in str(out["secRouteHtml"])
+    assert "L42" in str(out["secSymHtml"])
+    assert out["secNode"] is None
+
+
+def test_code_viewer_open_close_and_escape_hierarchy() -> None:
+    """Opening offline excerpt/summary, Escape hierarchy, and focus restoration work cleanly."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+const trigger = makeEl('button');
+document.activeElement = trigger;
+
+// Open file with embedded dataset layout excerpt (static mode: no FLOORPLAN_SERVER)
+window.ZL_OPEN_CODE('f:cpy/ORDREC.cpy', { line: 10, triggerEl: trigger, context: 'Layout · PROD.ORDERS' });
+const openAfterExcerpt = window.ZL_CODE_VIEWER.isOpen();
+
+// Trigger Ctrl+F to open find bar, then Escape closes find bar (viewer stays open)
+const mkEv = (key, extra = {}) => ({
+  key,
+  ctrlKey: false,
+  metaKey: false,
+  altKey: false,
+  shiftKey: false,
+  preventDefault() { this._prevented = true; },
+  stopPropagation() { this._stopped = true; },
+  stopImmediatePropagation() { this._imm = true; },
+  ...extra,
+});
+
+const evFind = mkEv('f', { ctrlKey: true });
+const consumedFind = window.ZL_CODE_VIEWER.handleKeydown(evFind);
+
+const evEsc1 = mkEv('Escape');
+const consumedEsc1 = window.ZL_CODE_VIEWER.handleKeydown(evEsc1);
+const openAfterEsc1 = window.ZL_CODE_VIEWER.isOpen();
+
+// Second Escape closes drawer and restores focus to trigger
+const evEsc2 = mkEv('Escape');
+const consumedEsc2 = window.ZL_CODE_VIEWER.handleKeydown(evEsc2);
+const openAfterEsc2 = window.ZL_CODE_VIEWER.isOpen();
+const restoredFocus = document.activeElement === trigger;
+
+// Open file without excerpt -> renders offline metadata summary without throwing
+window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl');
+const openSummary = window.ZL_CODE_VIEWER.isOpen();
+window.ZL_CODE_VIEWER.close(false);
+const openAfterClose = window.ZL_CODE_VIEWER.isOpen();
+
+console.log(JSON.stringify({
+  openAfterExcerpt,
+  consumedFind,
+  consumedEsc1,
+  openAfterEsc1,
+  consumedEsc2,
+  openAfterEsc2,
+  restoredFocus,
+  openSummary,
+  openAfterClose,
+}));
+"""
+    )
+    out = _node_run(script)
+    assert out == {
+        "openAfterExcerpt": True,
+        "consumedFind": True,
+        "consumedEsc1": True,
+        "openAfterEsc1": True,
+        "consumedEsc2": True,
+        "openAfterEsc2": False,
+        "restoredFocus": True,
+        "openSummary": True,
+        "openAfterClose": False,
+    }
+
+
+def test_code_viewer_highlight_text_definition_lang_hints() -> None:
+    """highlightText recognizes DBD, BMS, MFS, CSD, PSB, and DDL passed as langHint."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+const api = window.ZL_CODE_VIEWER;
+console.log(JSON.stringify({
+  dbd: api.highlightText("CUSTDBD  DBD NAME=CUSTDB,ACCESS=HDAM\n         SEGM NAME=CUSTOMER,BYTES=100", 'DBD'),
+  bms: api.highlightText("ORDMAP   DFHMSD TYPE=MAP,LANG=COBOL", 'BMS'),
+  mfs: api.highlightText("FMT1     FMT\n         DFLD 'HELLO'", 'MFS'),
+  csd: api.highlightText("DEFINE TRANSACTION(ORD1) GROUP(SHOP) PROGRAM(ORDMAIN)", 'CSD'),
+  psb: api.highlightText("         PCB TYPE=DB,DBDNAME=CUSTDB", 'PSB'),
+  ddl: api.highlightText("CREATE TABLE CUST (ID INTEGER NOT NULL);", 'DDL'),
+}));
+"""
+    )
+    out = _node_run(script)
+    assert 'class="zl-tok-exec"' in str(out["dbd"])
+    assert 'class="zl-tok-type"' in str(out["dbd"])
+    assert 'class="zl-tok-exec"' in str(out["bms"])
+    assert 'class="zl-tok-exec"' in str(out["mfs"])
+    assert 'class="zl-tok-keyword"' in str(out["csd"])
+    assert 'class="zl-tok-exec"' in str(out["csd"])
+    assert 'class="zl-tok-exec"' in str(out["psb"])
+    assert 'class="zl-tok-keyword"' in str(out["ddl"])
+    assert 'class="zl-tok-type"' in str(out["ddl"])
+
+
+def test_code_viewer_find_and_goto_enter_not_blocked_in_capture() -> None:
+    """Enter/Shift+Enter reach Find and Go-to-line inputs while still isolating map hotkeys."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+window.ZL_OPEN_CODE('f:cpy/ORDREC.cpy', {
+  embeddedText: '       01  ORD-REC.\n           05  ORD-ID PIC 9(5).\n           05  ORD-NAME PIC X(20).',
+  embeddedLine: 10,
+});
+
+const drawer = document.getElementById('zl-code-drawer');
+const findInput = drawer.querySelector('[data-role="find-input"]');
+const findStat = drawer.querySelector('[data-role="find-stat"]');
+const gotoBar = drawer.querySelector('[data-role="goto-bar"]');
+const gotoInput = drawer.querySelector('[data-role="goto-input"]');
+const viewport = drawer.querySelector('[data-role="viewport"]');
+
+function dispatchKey(target, key, extra = {}) {
+  const ev = {
+    key,
+    target,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    _stopped: false,
+    _imm: false,
+    _prevented: false,
+    preventDefault() { this._prevented = true; },
+    stopPropagation() { this._stopped = true; },
+    stopImmediatePropagation() { this._stopped = true; this._imm = true; },
+    ...extra,
+  };
+  // 1. Capture phase on window (mirrors 95-stitch-shell.js + 98-code-viewer.js)
+  const consumed = window.ZL_CODE_VIEWER.handleKeydown(ev);
+  if (ev._stopped) return { consumed, reachedTarget: false, bubbledToWindow: false };
+  // 2. Target phase on focused input
+  let reachedTarget = false;
+  for (const fn of (target._listeners.get('keydown') || [])) {
+    reachedTarget = true;
+    fn(ev);
+  }
+  if (ev._stopped) return { consumed, reachedTarget, bubbledToWindow: false };
+  // 3. Bubble phase on drawer
+  for (const fn of (drawer._listeners.get('keydown') || [])) {
+    fn(ev);
+  }
+  return { consumed, reachedTarget, bubbledToWindow: !ev._stopped };
+}
+
+// Open Find with Ctrl+F, type query with 3 matches ("ORD") and fire input event
+dispatchKey(viewport, 'f', { ctrlKey: true });
+findInput.value = 'ORD';
+for (const fn of (findInput._listeners.get('input') || [])) fn({});
+
+setTimeout(() => {
+  const statBefore = findStat.textContent;
+  const enterFind = dispatchKey(findInput, 'Enter');
+  const statAfterEnter = findStat.textContent;
+  const shiftEnterFind = dispatchKey(findInput, 'Enter', { shiftKey: true });
+  const statAfterShiftEnter = findStat.textContent;
+
+  // Open Go-to-line with Ctrl+G, enter "12", press Enter
+  dispatchKey(findInput, 'g', { ctrlKey: true });
+  const gotoOpenBefore = !gotoBar.hidden;
+  gotoInput.value = '12';
+  const enterGoto = dispatchKey(gotoInput, 'Enter');
+  const gotoOpenAfter = !gotoBar.hidden;
+
+  console.log(JSON.stringify({
+    statBefore,
+    enterFind,
+    statAfterEnter,
+    shiftEnterFind,
+    statAfterShiftEnter,
+    gotoOpenBefore,
+    enterGoto,
+    gotoOpenAfter,
+  }));
+}, 100);
+"""
+    )
+    out = _node_run(script)
+    assert out["statBefore"] == "1 / 3"
+    assert out["enterFind"] == {
+        "consumed": True,
+        "reachedTarget": True,
+        "bubbledToWindow": False,
+    }
+    assert out["statAfterEnter"] == "2 / 3"
+    assert out["shiftEnterFind"] == {
+        "consumed": True,
+        "reachedTarget": True,
+        "bubbledToWindow": False,
+    }
+    assert out["statAfterShiftEnter"] == "1 / 3"
+    assert out["gotoOpenBefore"] is True
+    assert out["enterGoto"] == {
+        "consumed": True,
+        "reachedTarget": True,
+        "bubbledToWindow": False,
+    }
+    assert out["gotoOpenAfter"] is False
+
+
+def test_code_viewer_free_format_cobol_and_extension_alignment() -> None:
+    """File-level fixed/free COBOL detection preserves col-1 labels & verbs and aligns extensions."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+const api = window.ZL_CODE_VIEWER;
+const inn = api._internal;
+
+const freeLines = [
+  'IDENTIFICATION DIVISION.',
+  'PROGRAM-ID. FREEPROG.',
+  'PROCEDURE DIVISION.',
+  'UPDATE-ACCOUNT.',
+  'ACCEPT WS-INPUT.',
+  'RETURN SORT-FILE.',
+  'SEARCH ALL TBL.',
+  'STRING A DELIMITED BY SIZE INTO B.',
+  'DELETE CUST-FILE.',
+  'DIVIDE A BY B GIVING C.',
+  '        MOVE 1 TO WS-DEEP.',
+  'GOBACK.',
+];
+const fixedLines = [
+  '000100 IDENTIFICATION DIVISION.',
+  '000200* FIXED COMMENT',
+  '000300 PROCEDURE DIVISION.',
+  '000400 1000-MAIN.',
+  '000500     MOVE 1 TO WS-A.',
+];
+const directiveFree = [
+  '      >>SOURCE FORMAT IS FREE',
+  '000100 PROCEDURE DIVISION.',
+];
+
+const freeHtml = api.highlightText(freeLines.join('\n'), 'COBOL');
+const singleUpdate = api.highlightText('UPDATE-ACCOUNT.', 'COBOL');
+const singleAccept = api.highlightText('ACCEPT WS-INPUT.', 'COBOL');
+
+console.log(JSON.stringify({
+  detectFree: inn.detectFixedCobolFile(freeLines),
+  detectFixed: inn.detectFixedCobolFile(fixedLines),
+  detectDirectiveFree: inn.detectFixedCobolFile(directiveFree),
+  freeHasSeq: freeHtml.includes('zl-cv-seq'),
+  freeHasUpdateLabel: freeHtml.includes('<span class="zl-tok-label">UPDATE-ACCOUNT.</span>'),
+  freeHasAcceptKw: freeHtml.includes('<span class="zl-tok-keyword">ACCEPT</span>'),
+  singleUpdateHasSeq: singleUpdate.includes('zl-cv-seq'),
+  singleAcceptHasSeq: singleAccept.includes('zl-cv-seq'),
+  exts: {
+    cntl: inn.detectLang('', '', 'jcl/RUN.cntl'),
+    mlc: inn.detectLang('', '', 'asm/UTIL.mlc'),
+    copy: inn.detectLang('', '', 'cpy/REC.copy'),
+    inc: inn.detectLang('', '', 'pli/COMMON.inc'),
+    cut: inn.detectLang('', '', 'tests/ORDMAIN.cut'),
+  },
+}));
+"""
+    )
+    out = _node_run(script)
+    assert out["detectFree"] is False
+    assert out["detectFixed"] is True
+    assert out["detectDirectiveFree"] is False
+    assert out["freeHasSeq"] is False
+    assert out["freeHasUpdateLabel"] is True
+    assert out["freeHasAcceptKw"] is True
+    assert out["singleUpdateHasSeq"] is False
+    assert out["singleAcceptHasSeq"] is False
+    assert out["exts"] == {
+        "cntl": "JCL",
+        "mlc": "HLASM",
+        "copy": "COBOL",
+        "inc": "PL/I",
+        "cut": "COBOL",
+    }
+
+
+def test_code_viewer_comment_safe_and_expanded_xrefs() -> None:
+    """Inline comments never become xref buttons, and SQL INCLUDE/CSD/PSB/HLASM xrefs resolve."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+graph.files.push(
+  { p: 'bms/ORDMAP.bms', name: 'ORDMAP', l: 'definition', kind: 'bms', loc: 30 },
+  { p: 'ims/CUSTDB.dbd', name: 'CUSTDB', l: 'definition', kind: 'dbd', loc: 25 },
+  { p: 'csd/SHOP.csd', name: 'SHOP', l: 'definition', kind: 'csd', loc: 20 },
+  { p: 'ims/ORDPSB.psb', name: 'ORDPSB', l: 'definition', kind: 'psb', loc: 15 },
+  { p: 'asm/ORDASM.asm', name: 'ORDASM', l: 'assembler', kind: 'program', loc: 50 },
+  { p: 'pli/ORDPLI.pli', name: 'ORDPLI', l: 'PL/I', kind: 'program', loc: 40 },
+);
+window.ZL_CODE_VIEWER.clearCache();
+const inn = window.ZL_CODE_VIEWER._internal;
+
+console.log(JSON.stringify({
+  cobolCommentIgnored: inn.findCrossRefSpans("           MOVE 1 TO X *> CALL 'ORDCALC' COPY ORDREC", 'COBOL', 'cbl/ORDMAIN.cbl'),
+  cobolSqlInc: inn.findCrossRefSpans('           EXEC SQL INCLUDE ORDREC END-EXEC.', 'COBOL', 'cbl/ORDMAIN.cbl'),
+  pliCommentIgnored: inn.findCrossRefSpans('  /* CALL ORDCALC; %INCLUDE ORDREC; */ X = 1;', 'PL/I', 'pli/ORDPLI.pli'),
+  pliSqlInc: inn.findCrossRefSpans('  EXEC SQL INCLUDE ORDREC;', 'PL/I', 'pli/ORDPLI.pli'),
+  hlasmCallAndTrail: inn.findCrossRefSpans('         CALL ORDCALC   CALL ORDMAIN COPY ORDREC', 'HLASM', 'asm/ORDASM.asm'),
+  hlasmLink: inn.findCrossRefSpans('LBL1     LINK EP=ORDCALC   LINK EP=ORDMAIN', 'HLASM', 'asm/ORDASM.asm'),
+  hlasmXctl: inn.findCrossRefSpans('         XCTL EP=ORDCALC   XCTL EP=ORDMAIN', 'HLASM', 'asm/ORDASM.asm'),
+  hlasmFullComment: inn.findCrossRefSpans('*        CALL ORDCALC', 'HLASM', 'asm/ORDASM.asm'),
+  csdProgMapset: inn.findCrossRefSpans('DEFINE TRANSACTION(ORD1) PROGRAM(ORDMAIN) MAPSET(ORDMAP)', 'CSD', 'csd/SHOP.csd'),
+  psbDbd: inn.findCrossRefSpans('         PCB TYPE=DB,DBDNAME=CUSTDB   DBDNAME=ORDMAIN', 'PSB', 'ims/ORDPSB.psb'),
+  jclTrail: inn.findCrossRefSpans('//STEP010  EXEC PGM=ORDMAIN   COMMENT PGM=ORDCALC', 'JCL', 'jcl/ORDJOB.jcl'),
+}));
+"""
+    )
+    out = _node_run(script)
+    assert out["cobolCommentIgnored"] == []
+    assert [s["path"] for s in out["cobolSqlInc"]] == ["cpy/ORDREC.cpy"]
+    assert out["pliCommentIgnored"] == []
+    assert [s["path"] for s in out["pliSqlInc"]] == ["cpy/ORDREC.cpy"]
+    assert [s["path"] for s in out["hlasmCallAndTrail"]] == ["cbl/ORDCALC.cbl"]
+    assert [s["path"] for s in out["hlasmLink"]] == ["cbl/ORDCALC.cbl"]
+    assert [s["path"] for s in out["hlasmXctl"]] == ["cbl/ORDCALC.cbl"]
+    assert out["hlasmFullComment"] == []
+    assert [s["path"] for s in out["csdProgMapset"]] == [
+        "cbl/ORDMAIN.cbl",
+        "bms/ORDMAP.bms",
+    ]
+    assert [s["path"] for s in out["psbDbd"]] == ["ims/CUSTDB.dbd"]
+    assert [s["path"] for s in out["jclTrail"]] == ["cbl/ORDMAIN.cbl"]
+
+
+def test_code_viewer_live_fetch_abort_line_centering_304_reload_and_search() -> None:
+    """Live fetch uses ?line=N, guards stale catch/abort, handles 304/200/404 reload, ?format=raw, and /api/source/search."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+window.FLOORPLAN_SERVER = { token: 'tok-xyz', source: true, graphSha: 'sha-1' };
+
+const calls = [];
+let reloadMode = '304';
+let searchMode = 'ok';
+let rejectStaleFirst = null;
+
+sandbox.fetch = (url, opts = {}) => {
+  calls.push({ url, headers: opts.headers || {} });
+  if (url.includes('STALE_ERR.cbl')) {
+    return new Promise((_, rej) => { rejectStaleFirst = () => rej(new Error('late network error')); });
+  }
+  if (url.includes('format=raw')) {
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('RAW SOURCE TEXT\n') });
+  }
+  if (url.startsWith('/api/source/search?')) {
+    if (searchMode === 'bad_regex') {
+      return Promise.resolve({ ok: false, status: 400, json: () => Promise.resolve({ error: 'invalid regex', code: 'bad_regex' }) });
+    }
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({
+        path: 'cbl/BIG.cbl',
+        query: 'TOTAL',
+        caseSensitive: false,
+        regex: false,
+        matches: [{ line: 4200, start: 11, end: 16 }, { line: 9500, start: 11, end: 16 }],
+        totalMatches: 2,
+        truncated: true,
+      }),
+    });
+  }
+  if (url.includes('path=cbl%2FBIG.cbl') && url.includes('line=9500')) {
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({
+        path: 'cbl/BIG.cbl', name: 'BIG', language: 'COBOL', kind: 'program', inMap: false,
+        etag: 'W/"10-99"', mtimeMs: 1000, totalLines: 12000, startLine: 9498, endLine: 9501,
+        hasMore: true, truncated: true,
+        lines: ['       MOVE 1 TO A.', '       MOVE 2 TO B.', '       ADD TOTAL TO GRAND.', '       GOBACK.'],
+        outline: [],
+      }),
+    });
+  }
+  if (url.includes('path=cbl%2FBIG.cbl') && url.includes('line=4200')) {
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({
+        path: 'cbl/BIG.cbl', name: 'BIG', language: 'COBOL', kind: 'program', inMap: false,
+        etag: 'W/"10-99"', mtimeMs: 1000, totalLines: 12000, startLine: 4199, endLine: 4201,
+        hasMore: true, truncated: true,
+        lines: ['       MOVE 0 TO X.', '       ADD TOTAL TO SUM.', '       MOVE 1 TO Y.'],
+        outline: [],
+      }),
+    });
+  }
+  if (url.includes('path=cbl%2FBIG.cbl') && opts.headers && opts.headers['If-None-Match']) {
+    if (reloadMode === '304') {
+      return Promise.resolve({ ok: false, status: 304 });
+    }
+    if (reloadMode === '200') {
+      return Promise.resolve({
+        ok: true, status: 200,
+        json: () => Promise.resolve({
+          path: 'cbl/BIG.cbl', name: 'BIG', language: 'COBOL', kind: 'program', inMap: false,
+          etag: 'W/"11-101"', mtimeMs: 2000, totalLines: 12000, startLine: 4199, endLine: 4201,
+          hasMore: true, truncated: true,
+          lines: ['       MOVE 0 TO X.', '       ADD TOTAL TO UPDATED.', '       MOVE 1 TO Y.'],
+          outline: [],
+        }),
+      });
+    }
+    return Promise.resolve({
+      ok: false, status: 404,
+      json: () => Promise.resolve({ error: 'Not found', code: 'not_found' }),
+    });
+  }
+  return Promise.resolve({
+    ok: true, status: 200,
+    json: () => Promise.resolve({
+      path: 'cbl/ORDMAIN.cbl', name: 'ORDMAIN', language: 'COBOL', kind: 'program', inMap: true,
+      etag: 'W/"1-2"', mtimeMs: 100, totalLines: 2, startLine: 1, endLine: 2, hasMore: false, truncated: false,
+      lines: ['       MOVE 1 TO A.', '       GOBACK.'], outline: [],
+    }),
+  });
+};
+
+const drawer = document.getElementById('zl-code-drawer');
+const badges = drawer.querySelector('[data-role="badges"]');
+const viewport = drawer.querySelector('[data-role="viewport"]');
+const findInput = drawer.querySelector('[data-role="find-input"]');
+const findStat = drawer.querySelector('[data-role="find-stat"]');
+const refreshListeners = windowListeners.get('zl-refresh') || [];
+
+(async () => {
+  // 1. Open STALE_ERR, then immediately switch to BIG.cbl at line 4200
+  window.ZL_OPEN_CODE('cbl/STALE_ERR.cbl');
+  const clearedMidLoad = window.ZL_CODE_VIEWER._internal.getState().lines.length === 0;
+  window.ZL_OPEN_CODE('cbl/BIG.cbl', { line: 4200 });
+  // Trigger stale rejection from first request -> must be ignored!
+  if (rejectStaleFirst) rejectStaleFirst();
+  await new Promise((r) => setTimeout(r, 20));
+
+  const stateAfterBig = window.ZL_CODE_VIEWER._internal.getState();
+  const usedLineParam = calls.some((c) => c.url.includes('path=cbl%2FBIG.cbl') && c.url.includes('line=4200') && !c.url.includes('start='));
+  const hasOutsideMapBadge = badges.innerHTML.includes('Outside map');
+
+  // 2. zl-refresh 'running' must NOT refetch; 'idle' sends If-None-Match & 304 is a no-op
+  const callsBeforeRunning = calls.length;
+  refreshListeners.forEach((fn) => fn({ detail: { state: 'running' } }));
+  const callsAfterRunning = calls.length;
+
+  viewport.scrollTop = 240;
+  reloadMode = '304';
+  refreshListeners.forEach((fn) => fn({ detail: { state: 'idle' } }));
+  await new Promise((r) => setTimeout(r, 20));
+  const sentIfNoneMatch = calls[calls.length - 1].headers['If-None-Match'];
+  const etagAfter304 = window.ZL_CODE_VIEWER._internal.getState().etag;
+
+  // 3. zl-refresh 'idle' with 200 reloads in place & preserves scrollTop + toasts
+  reloadMode = '200';
+  refreshListeners.forEach((fn) => fn({ detail: { state: 'idle' } }));
+  await new Promise((r) => setTimeout(r, 20));
+  const stateAfter200 = window.ZL_CODE_VIEWER._internal.getState();
+  const scrollPreserved = viewport.scrollTop === 240;
+  const reloadedToast = toasts.some((t) => t.includes('Reloaded BIG'));
+
+  // 4. Live truncated file Find uses /api/source/search and jumps across windows on stepFind
+  window.ZL_CODE_VIEWER.handleKeydown({
+    key: 'f', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false,
+    preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {},
+  });
+  findInput.value = 'TOTAL';
+  (findInput._listeners.get('input') || []).forEach((fn) => fn({}));
+  await new Promise((r) => setTimeout(r, 100));
+  const statRemote = findStat.textContent;
+  // Step to match #2 on line 9500 -> triggers ?line=9500 fetch
+  (findInput._listeners.get('keydown') || []).forEach((fn) => fn({ key: 'Enter', shiftKey: false, preventDefault() {} }));
+  await new Promise((r) => setTimeout(r, 30));
+  const jumpedTo9500 = window.ZL_CODE_VIEWER._internal.getState().startLine === 9498;
+
+  // 5. Download button hits ?format=raw
+  const dlBtn = drawer.querySelector('[data-act="download"]');
+  (drawer._listeners.get('click') || []).forEach((fn) => fn({
+    target: { closest: (sel) => (sel === '[data-act]' ? dlBtn : null) },
+  }));
+  await new Promise((r) => setTimeout(r, 20));
+  const downloadedRaw = calls.some((c) => c.url.includes('format=raw'));
+
+  // 6. Reload 404 renders File not found on disk
+  reloadMode = '404';
+  refreshListeners.forEach((fn) => fn({ detail: { state: 'idle' } }));
+  await new Promise((r) => setTimeout(r, 20));
+  const notFoundRendered = viewport.innerHTML.includes('File not found on disk');
+
+  console.log(JSON.stringify({
+    clearedMidLoad,
+    usedLineParam,
+    hasOutsideMapBadge,
+    staleErrorIgnored: stateAfterBig.error === null && stateAfterBig.path === 'cbl/BIG.cbl',
+    runningSkipped: callsAfterRunning === callsBeforeRunning,
+    sentIfNoneMatch,
+    etagAfter304,
+    etagAfter200: stateAfter200.etag,
+    updatedLineAfter200: stateAfter200.lines[1],
+    scrollPreserved,
+    reloadedToast,
+    statRemote,
+    jumpedTo9500,
+    downloadedRaw,
+    notFoundRendered,
+  }));
+})();
+"""
+    )
+    out = _node_run(script)
+    assert out["clearedMidLoad"] is True
+    assert out["usedLineParam"] is True
+    assert out["hasOutsideMapBadge"] is True
+    assert out["staleErrorIgnored"] is True
+    assert out["runningSkipped"] is True
+    assert out["sentIfNoneMatch"] == 'W/"10-99"'
+    assert out["etagAfter304"] == 'W/"10-99"'
+    assert out["etagAfter200"] == 'W/"11-101"'
+    assert "UPDATED" in str(out["updatedLineAfter200"])
+    assert out["scrollPreserved"] is True
+    assert out["reloadedToast"] is True
+    assert out["statRemote"] == "1 / 2+"
+    assert out["jumpedTo9500"] is True
+    assert out["downloadedRaw"] is True
+    assert out["notFoundRendered"] is True
+
+
+def test_code_viewer_regex_find_inplace_stepping_and_mutual_exclusion() -> None:
+    """Regex find handles valid/invalid/zero-length patterns, in-place .is-cur stepping avoids viewport rebuild, and Find/Goto are mutually exclusive."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+window.ZL_OPEN_CODE('f:cpy/ORDREC.cpy', {
+  embeddedText: '       01  ORD-REC.\n           05  ORD-100 PIC 9(5).\n           05  ORD-200 PIC X(20).',
+  embeddedLine: 10,
+});
+
+const drawer = document.getElementById('zl-code-drawer');
+const findBar = drawer.querySelector('[data-role="find-bar"]');
+const findInput = drawer.querySelector('[data-role="find-input"]');
+const findStat = drawer.querySelector('[data-role="find-stat"]');
+const gotoBar = drawer.querySelector('[data-role="goto-bar"]');
+const regexBtn = drawer.querySelector('[data-act="find-regex"]');
+const viewport = drawer.querySelector('[data-role="viewport"]');
+
+const mkKey = (key, extra = {}) => ({
+  key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+  preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {},
+  ...extra,
+});
+
+// Open Find -> toggle regex -> match ORD-\d+ (2 matches)
+window.ZL_CODE_VIEWER.handleKeydown(mkKey('f', { ctrlKey: true }));
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (sel) => (sel === '[data-act]' ? regexBtn : null) },
+}));
+findInput.value = 'ORD-\\d+';
+(findInput._listeners.get('input') || []).forEach((fn) => fn({}));
+
+setTimeout(() => {
+  const regexStat = findStat.textContent;
+
+  // Instrument viewport to verify in-place stepping toggles .is-cur WITHOUT rewriting viewport.innerHTML
+  const mark1 = makeEl('mark');
+  mark1.classList.add('zl-cv-mark', 'is-cur');
+  const mark2 = makeEl('mark');
+  mark2.classList.add('zl-cv-mark');
+  const row11 = makeEl('div');
+  row11.offsetTop = 20;
+  row11.querySelectorAll = () => [mark1];
+  const row12 = makeEl('div');
+  row12.offsetTop = 40;
+  row12.querySelectorAll = () => [mark2];
+
+  let viewportRewrites = 0;
+  const origInner = viewport.innerHTML;
+  Object.defineProperty(viewport, 'innerHTML', {
+    get() { return origInner; },
+    set() { viewportRewrites += 1; },
+    configurable: true,
+  });
+  viewport.querySelector = (sel) => {
+    if (sel === '.zl-cv-row[data-line="11"]') return row11;
+    if (sel === '.zl-cv-row[data-line="12"]') return row12;
+    return null;
+  };
+  viewport.querySelectorAll = (sel) => (sel === 'mark.zl-cv-mark.is-cur' ? [mark1] : []);
+
+  (findInput._listeners.get('keydown') || []).forEach((fn) => fn(mkKey('Enter')));
+  const inPlaceWorked = viewportRewrites === 0 && !mark1.classList.contains('is-cur') && mark2.classList.contains('is-cur');
+
+  // Restore viewport.innerHTML setter for remaining checks
+  delete viewport.innerHTML;
+  viewport.querySelector = () => null;
+  viewport.querySelectorAll = () => [];
+
+  // Zero-length regex guard (e.g. '^' must not hang)
+  const zeroHtml = window.ZL_CODE_VIEWER._internal.applyFindMarks('<span>ABC</span>', 'ABC', '^', false, 0, true);
+
+  // Invalid regex sets error state
+  findInput.value = '[unclosed';
+  (findInput._listeners.get('input') || []).forEach((fn) => fn({}));
+
+  setTimeout(() => {
+    const invalidStat = findStat.textContent;
+    const inputInvalid = findInput.classList.contains('is-invalid');
+
+    // Opening Go-to-line closes Find (mutually exclusive)
+    window.ZL_CODE_VIEWER.handleKeydown(mkKey('g', { ctrlKey: true }));
+    const gotoOpenedAndFindClosed = !gotoBar.hidden && findBar.hidden;
+
+    // Opening Find closes Go-to-line
+    window.ZL_CODE_VIEWER.handleKeydown(mkKey('f', { ctrlKey: true }));
+    const findOpenedAndGotoClosed = !findBar.hidden && gotoBar.hidden;
+
+    console.log(JSON.stringify({
+      regexStat,
+      inPlaceWorked,
+      zeroHtml,
+      invalidStat,
+      inputInvalid,
+      gotoOpenedAndFindClosed,
+      findOpenedAndGotoClosed,
+    }));
+  }, 100);
+}, 100);
+"""
+    )
+    out = _node_run(script)
+    assert out["regexStat"] == "1 / 2"
+    assert out["inPlaceWorked"] is True
+    assert out["zeroHtml"] == "<span>ABC</span>"
+    assert out["invalidStat"] == "Invalid regex"
+    assert out["inputInvalid"] is True
+    assert out["gotoOpenedAndFindClosed"] is True
+    assert out["findOpenedAndGotoClosed"] is True
+
+
+def test_code_viewer_gutter_annotations_rules_copybooks_and_health() -> None:
+    """Gutter annotations index program rules, copybook rules, and active health findings while skipping dismissed issues."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+graph.rules['cbl/ORDMAIN.cbl'].rules.push(
+  ['Tax calculation in copybook', 'calculation', 11, 'code', '2000-TAX', 'ORDREC']
+);
+graph.health = {
+  issues: [
+    {
+      id: 'sec-key', severity: 'high', kind: 'secret', title: 'Hardcoded token',
+      detail: 'Remove secret from source', locations: [{ file: 'cbl/ORDMAIN.cbl', line: 10 }],
+    },
+    {
+      id: 'dismissed-one', severity: 'medium', kind: 'unused', title: 'Ignored warning',
+      detail: 'Dismissed', locations: [{ file: 'cbl/ORDMAIN.cbl', line: 10 }],
+    },
+  ],
+  dismissed: [{ id: 'dismissed-one', severity: 'medium' }],
+};
+window.ZL_CODE_VIEWER.clearCache();
+const inn = window.ZL_CODE_VIEWER._internal;
+
+const mainAnn = inn.buildLineAnnotations('cbl/ORDMAIN.cbl');
+const cpyAnn = inn.buildLineAnnotations('cpy/ORDREC.cpy');
+
+window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl', {
+  embeddedText: '       MOVE 1 TO A.\n       MOVE 2 TO B.',
+  embeddedLine: 10,
+});
+const drawer = document.getElementById('zl-code-drawer');
+const badges = drawer.querySelector('[data-role="badges"]');
+const viewport = drawer.querySelector('[data-role="viewport"]');
+const annCard = drawer.querySelector('[data-role="ann-card"]');
+
+// Click gutter annotation button on line 10 -> opens floating annotation card
+const fakeAnnBtn = makeEl('button');
+fakeAnnBtn.dataset.annLine = '10';
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (sel) => (sel === '[data-ann-line]' ? fakeAnnBtn : null) },
+}));
+const cardOpen = !annCard.hidden && annCard.innerHTML.includes('Hardcoded token');
+
+// Escape closes annotation card while keeping drawer open
+window.ZL_CODE_VIEWER.handleKeydown({
+  key: 'Escape', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+  preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {},
+});
+const cardClosedAfterEsc = annCard.hidden && window.ZL_CODE_VIEWER.isOpen();
+
+console.log(JSON.stringify({
+  mainRuleCount: mainAnn.ruleCount,
+  mainIssueCount: mainAnn.issueCount,
+  cpyRuleCount: cpyAnn.ruleCount,
+  cpyRuleFromProg: cpyAnn.byLine.get(11)?.rules[0]?.fromProgram || '',
+  hasRulePill: badges.innerHTML.includes('data-act="cycle-rule"'),
+  hasIssuePill: badges.innerHTML.includes('data-act="cycle-issue"'),
+  hasGutterBtn: viewport.innerHTML.includes('data-ann-line="10"'),
+  cardOpen,
+  cardClosedAfterEsc,
+}));
+"""
+    )
+    out = _node_run(script)
+    assert out["mainRuleCount"] == 1
+    assert out["mainIssueCount"] == 1
+    assert out["cpyRuleCount"] == 1
+    assert out["cpyRuleFromProg"] == "cbl/ORDMAIN.cbl"
+    assert out["hasRulePill"] is True
+    assert out["hasIssuePill"] is True
+    assert out["hasGutterBtn"] is True
+    assert out["cardOpen"] is True
+    assert out["cardClosedAfterEsc"] is True
+
+
+def test_code_viewer_relations_tabs_history_wrap_and_quick_switcher() -> None:
+    """Relations tab covers all 7 groups, Alt+Z persists word wrap, Ctrl+P quick switches files, and xref pushes history at exact line."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+graph.links = [
+  { a: 'jcl/ORDJOB.jcl'.replace(/^/, 'f:'), b: 'f:cbl/ORDMAIN.cbl', k: 'call', w: 1 },
+  { a: 'f:cbl/ORDMAIN.cbl', b: 'f:cpy/ORDREC.cpy', k: 'import', w: 1 },
+];
+graph.screens = [{ name: 'Order Screen', file: 'bms/ORDMAP.bms', program: 'ORDMAIN', tags: ['BMS'] }];
+graph.flows = [{ id: 'job.ORDJOB', title: 'Nightly Orders', about: 'jcl/ORDJOB.jcl', steps: [{ ref: 'f:cbl/ORDMAIN.cbl' }] }];
+window.ZL_CODE_VIEWER.clearCache();
+
+const inn = window.ZL_CODE_VIEWER._internal;
+const relMain = inn.buildFileRelations('cbl/ORDMAIN.cbl');
+const relCpy = inn.buildFileRelations('cpy/ORDREC.cpy');
+
+window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl', {
+  embeddedText: '       MOVE 1 TO A.\n       CALL \'ORDCALC\'.\n       GOBACK.',
+  embeddedLine: 54,
+});
+const drawer = document.getElementById('zl-code-drawer');
+const viewport = drawer.querySelector('[data-role="viewport"]');
+const outlineList = drawer.querySelector('[data-role="outline-list"]');
+const switcher = drawer.querySelector('[data-role="switcher"]');
+const switcherInput = drawer.querySelector('[data-role="switcher-input"]');
+const copyPathLbl = drawer.querySelector('[data-role="copy-path-lbl"]');
+
+// Switch side pane open and to 'relations' tab
+const outlineBtn = drawer.querySelector('[data-act="outline"]');
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (sel) => (sel === '[data-act]' ? outlineBtn : null) },
+}));
+const relTab = makeEl('button');
+relTab.dataset.sideTab = 'relations';
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (sel) => (sel === '[data-side-tab]' ? relTab : null) },
+}));
+const relHtml = outlineList.innerHTML;
+
+// Select lines 54..56 -> dynamic citation label "Copy ref L54–L56"
+const ln54 = makeEl('button'); ln54.dataset.ln = '54';
+const ln56 = makeEl('button'); ln56.dataset.ln = '56';
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  shiftKey: false, target: { closest: (sel) => (sel === '[data-ln]' ? ln54 : null) },
+}));
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  shiftKey: true, target: { closest: (sel) => (sel === '[data-ln]' ? ln56 : null) },
+}));
+const dynamicCiteLbl = copyPathLbl.textContent;
+
+// Toggle word-wrap with Alt+Z -> persisted in cv-wrap
+const mkKey = (key, extra = {}) => ({
+  key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+  preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {},
+  ...extra,
+});
+window.ZL_CODE_VIEWER.handleKeydown(mkKey('z', { altKey: true }));
+const wrapOn = storeMem.get('cv-wrap') === true;
+
+// Click xref on line 55 -> pushes history preserving line 55 on ORDMAIN so Alt+Left returns to L55
+const fakeRow55 = makeEl('div'); fakeRow55.dataset.line = '55';
+const fakeXref = makeEl('button'); fakeXref.dataset.xrefPath = 'cbl/ORDCALC.cbl';
+fakeXref.closest = (sel) => (sel === '.zl-cv-row' ? fakeRow55 : null);
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (sel) => (sel === '[data-xref-path]' ? fakeXref : null) },
+}));
+const jumpedToCalc = inn.getState().path === 'cbl/ORDCALC.cbl';
+window.ZL_CODE_VIEWER.handleKeydown(mkKey('ArrowLeft', { altKey: true }));
+const backState = inn.getState();
+
+// Ctrl+P when focused in drawer opens Quick File Switcher; filter 'ORDPROC' & Enter opens it
+document.activeElement = viewport;
+window.ZL_CODE_VIEWER.handleKeydown(mkKey('p', { ctrlKey: true }));
+const switcherOpened = !switcher.hidden;
+switcherInput.value = 'ORDPROC';
+(switcherInput._listeners.get('input') || []).forEach((fn) => fn({}));
+(switcherInput._listeners.get('keydown') || []).forEach((fn) => fn(mkKey('Enter')));
+const switchedPath = inn.getState().path;
+const switcherClosed = switcher.hidden;
+
+console.log(JSON.stringify({
+  mainRelKeys: relMain.sections.map((s) => s.key),
+  cpyRelKeys: relCpy.sections.map((s) => s.key),
+  relHasLineChip: relHtml.includes('data-jump-line="55"'),
+  relHasXrefLink: relHtml.includes('data-xref-path="cbl/ORDCALC.cbl"'),
+  dynamicCiteLbl,
+  wrapOn,
+  jumpedToCalc,
+  backPath: backState.path,
+  backLine: backState.hlStart,
+  switcherOpened,
+  switchedPath,
+  switcherClosed,
+}));
+"""
+    )
+    out = _node_run(script)
+    assert out["mainRelKeys"] == [
+        "calls",
+        "calledBy",
+        "copies",
+        "data",
+        "screens",
+        "jobs",
+    ]
+    assert out["cpyRelKeys"] == ["includedBy"]
+    assert out["relHasLineChip"] is True
+    assert out["relHasXrefLink"] is True
+    assert out["dynamicCiteLbl"] == "Copy ref L54–L56"
+    assert out["wrapOn"] is True
+    assert out["jumpedToCalc"] is True
+    assert out["backPath"] == "cbl/ORDMAIN.cbl"
+    assert out["backLine"] == 55
+    assert out["switcherOpened"] is True
+    assert out["switchedPath"] == "jcl/ORDPROC.proc"
+    assert out["switcherClosed"] is True
+
+
+def test_code_viewer_shell_layout_classes_overlay_sync_and_a11y_tabs() -> None:
+    """Body layout classes, CSS vars, #zl-lin-overlay MutationObserver/syncOverlayLayer, and non-nested role=tab structure work cleanly."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+const drawer = document.getElementById('zl-code-drawer');
+const tabsEl = drawer.querySelector('[data-role="tabs"]');
+
+// Open two files so tab strip renders
+window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl');
+window.ZL_OPEN_CODE('cpy/ORDREC.cpy');
+
+const rightOpen = document.body.classList.contains('zl-cv-open-right');
+const curW = document.documentElement.style.getPropertyValue('--zl-cv-cur-w');
+const ariaLabel = drawer.getAttribute('aria-label');
+
+// A11y tab structure: role="presentation" wraps sibling button[role="tab"] and button.zl-cv-tab-x (no nested button inside role="tab")
+const tabsHtml = tabsEl.innerHTML;
+const hasPresentation = tabsHtml.includes('role="presentation"');
+const hasTabBtn = tabsHtml.includes('<button type="button" class="zl-cv-tab-btn" role="tab"');
+const noNestedCloseInsideTab = !/<button[^>]*role="tab"[^>]*>(?:(?!<\/button>)[\s\S])*?zl-cv-tab-x/.test(tabsHtml);
+
+// Switch to dock-bottom
+const botBtn = drawer.querySelector('[data-act="dock-bottom"]');
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (sel) => (sel === '[data-act]' ? botBtn : null) },
+}));
+const bottomOpen = document.body.classList.contains('zl-cv-open-bottom') && !document.body.classList.contains('zl-cv-open-right');
+const curH = document.documentElement.style.getPropertyValue('--zl-cv-cur-h');
+const curWCleared = document.documentElement.style.getPropertyValue('--zl-cv-cur-w') === '';
+
+// Appending #zl-lin-overlay to body automatically raises drawer via MutationObserver
+const overlay = document.createElement('div');
+overlay.id = 'zl-lin-overlay';
+document.body.appendChild(overlay);
+const aboveOnAdd = drawer.classList.contains('zl-cv-above-overlay');
+
+// Removing #zl-lin-overlay clears zl-cv-above-overlay
+document.body.removeChild(overlay);
+const aboveOnRemove = drawer.classList.contains('zl-cv-above-overlay');
+
+// Explicit syncOverlayLayer() API works directly too
+byId.set('zl-lin-overlay', overlay);
+window.ZL_CODE_VIEWER.syncOverlayLayer();
+const aboveOnManualSync = drawer.classList.contains('zl-cv-above-overlay');
+byId.delete('zl-lin-overlay');
+window.ZL_CODE_VIEWER.syncOverlayLayer();
+
+// Closing clears body classes & CSS vars
+window.ZL_CODE_VIEWER.close(false);
+const clearedOnClose = !document.body.classList.contains('zl-cv-open-right')
+  && !document.body.classList.contains('zl-cv-open-bottom')
+  && document.documentElement.style.getPropertyValue('--zl-cv-cur-w') === ''
+  && document.documentElement.style.getPropertyValue('--zl-cv-cur-h') === '';
+
+console.log(JSON.stringify({
+  rightOpen,
+  curW,
+  ariaLabel,
+  hasPresentation,
+  hasTabBtn,
+  noNestedCloseInsideTab,
+  bottomOpen,
+  curH,
+  curWCleared,
+  aboveOnAdd,
+  aboveOnRemove,
+  aboveOnManualSync,
+  clearedOnClose,
+}));
+"""
+    )
+    out = _node_run(script)
+    assert out["rightOpen"] is True
+    assert str(out["curW"]).endswith("px")
+    assert out["ariaLabel"] == "Source code viewer: ORDREC"
+    assert out["hasPresentation"] is True
+    assert out["hasTabBtn"] is True
+    assert out["noNestedCloseInsideTab"] is True
+    assert out["bottomOpen"] is True
+    assert str(out["curH"]).endswith("px")
+    assert out["curWCleared"] is True
+    assert out["aboveOnAdd"] is True
+    assert out["aboveOnRemove"] is False
+    assert out["aboveOnManualSync"] is True
+    assert out["clearedOnClose"] is True
+
+
+def test_code_viewer_map_panel_and_ask_sheet_hooks() -> None:
+    """SC.on('panel') intercepts vscode:// links, linkifies .hc-w, adds Exports/Files involved source buttons, and hooks #ask-sheet refs."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+const inn = window.ZL_CODE_VIEWER._internal;
+
+// 1. resolveEditorHref handles vscode://file/repo/...
+const resolvedHref = inn.resolveEditorHref('vscode://file/repo/cbl/ORDMAIN.cbl:42');
+
+// 2. Build mock #panel with vscode:// link, .hc-w health locations, Exports L42 row, Files involved row, and answerPanel ref chip
+const vscodeA = makeEl('a');
+vscodeA.setAttribute('href', 'vscode://file/repo/cbl/ORDMAIN.cbl:42');
+
+const hcW = makeEl('div');
+hcW.innerHTML = 'cbl/ORDMAIN.cbl:62<br>+2 more';
+
+const exportRow = makeEl('a');
+const rcEl = makeEl('span'); rcEl.textContent = 'function · L42';
+const rnEl = makeEl('div'); rnEl.textContent = '1000-MAIN';
+exportRow.querySelector = (s) => (s === '.rc' ? rcEl : s === '.rn' ? rnEl : null);
+const exportH3 = makeEl('h3'); exportH3.textContent = 'Exports 1';
+const exportSec = makeEl('div');
+exportSec.querySelector = (s) => (s === 'h3' ? exportH3 : null);
+exportSec.querySelectorAll = (s) => (s === '.row' ? [exportRow] : []);
+
+const edgeRow = makeEl('a'); edgeRow.dataset.go = 'f:cbl/ORDCALC.cbl';
+const edgeH3 = makeEl('h3'); edgeH3.textContent = 'Files involved 1';
+const edgeSec = makeEl('div');
+edgeSec.querySelector = (s) => (s === 'h3' ? edgeH3 : null);
+edgeSec.querySelectorAll = (s) => (s === '.row[data-go]' ? [edgeRow] : []);
+
+const ansChip = makeEl('span'); ansChip.dataset.ref = 'f:cpy/ORDREC.cpy';
+
+const panelEl = makeEl('aside');
+panelEl.id = 'panel';
+panelEl.querySelectorAll = (sel) => {
+  if (sel.includes('vscode://')) return [vscodeA];
+  if (sel === '.hc-w') return [hcW];
+  if (sel === '.sec') return [exportSec, edgeSec];
+  if (sel.includes('[data-ref]')) return [ansChip];
+  return [];
+};
+
+inn.enhancePanel(panelEl, { selected: 'f:cbl/ORDMAIN.cbl' });
+
+// Click intercepted vscode:// link -> opens code viewer at cbl/ORDMAIN.cbl:42
+let prevented = false;
+(panelEl._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-cv-path]' ? vscodeA : null) },
+  preventDefault() { prevented = true; },
+  stopPropagation() {},
+}));
+const openedFromVscode = inn.getState();
+
+// 3. #ask-sheet [data-ref="f:..."] gets inline source button
+const sheetChip = makeEl('span'); sheetChip.dataset.ref = 'f:cbl/ORDCALC.cbl';
+const askSheet = makeEl('div');
+askSheet.querySelectorAll = (s) => (s === '[data-ref]' ? [sheetChip] : []);
+inn.enhanceAskSheet(askSheet);
+
+console.log(JSON.stringify({
+  resolvedHref,
+  vscodeHookedPath: vscodeA.dataset.cvPath,
+  vscodeHookedLine: vscodeA.dataset.cvLine,
+  prevented,
+  openedPath: openedFromVscode.path,
+  openedLine: openedFromVscode.hlStart,
+  hcWLinkified: hcW.innerHTML.includes('data-cv-path="cbl/ORDMAIN.cbl"') && hcW.innerHTML.includes('data-cv-line="62"') && hcW.innerHTML.includes('+2 more'),
+  exportBtnLine: exportRow.children[0]?.dataset?.cvLine || '',
+  edgeBtnPath: edgeRow.children[0]?.dataset?.cvPath || '',
+  ansChipPath: ansChip.dataset.cvPath || '',
+  askSheetBtnPath: sheetChip.children[0]?.dataset?.cvPath || '',
+}));
+"""
+    )
+    out = _node_run(script)
+    assert out["resolvedHref"] == {"path": "cbl/ORDMAIN.cbl", "line": 42}
+    assert out["vscodeHookedPath"] == "cbl/ORDMAIN.cbl"
+    assert out["vscodeHookedLine"] == "42"
+    assert out["prevented"] is True
+    assert out["openedPath"] == "cbl/ORDMAIN.cbl"
+    assert out["openedLine"] == 42
+    assert out["hcWLinkified"] is True
+    assert out["exportBtnLine"] == "42"
+    assert out["edgeBtnPath"] == "cbl/ORDCALC.cbl"
+    assert out["ansChipPath"] == "cpy/ORDREC.cpy"
+    assert out["askSheetBtnPath"] == "cbl/ORDCALC.cbl"
+
+
+def test_code_viewer_live_reload_includes_appended_lines() -> None:
+    """Reloading a non-truncated file requests up to start+4999 so newly appended lines are never cut off."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+window.FLOORPLAN_SERVER = { token: 'tok-xyz', source: true, graphSha: 'sha-1' };
+
+const reqUrls = [];
+let diskLines = Array.from({ length: 60 }, (_, i) => `       MOVE ${i + 1} TO WS-X.`);
+let etag = 'W/"1-60"';
+
+sandbox.fetch = (url) => {
+  reqUrls.push(url);
+  const mStart = url.match(/[?&]start=(\d+)/);
+  const mEnd = url.match(/[?&]end=(\d+)/);
+  const start = mStart ? parseInt(mStart[1], 10) : 1;
+  const end = mEnd ? parseInt(mEnd[1], 10) : 5000;
+  const slice = diskLines.slice(start - 1, end);
+  const actualEnd = start + slice.length - 1;
+  return Promise.resolve({
+    ok: true,
+    status: 200,
+    json: () => Promise.resolve({
+      path: 'cbl/ORDMAIN.cbl',
+      name: 'ORDMAIN',
+      language: 'COBOL',
+      kind: 'program',
+      inMap: true,
+      etag,
+      mtimeMs: 1000,
+      totalLines: diskLines.length,
+      startLine: start,
+      endLine: actualEnd,
+      hasMore: actualEnd < diskLines.length,
+      truncated: actualEnd < diskLines.length,
+      lines: slice,
+      outline: [],
+    }),
+  });
+};
+
+const drawer = document.getElementById('zl-code-drawer');
+const reloadBtn = drawer.querySelector('[data-act="reload"]');
+
+(async () => {
+  window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl');
+  await new Promise((r) => setTimeout(r, 20));
+  const before = window.ZL_CODE_VIEWER._internal.getState();
+
+  // Append line 61 on disk and trigger manual Reload
+  diskLines.push('       DISPLAY "APPENDED LINE 61".');
+  etag = 'W/"2-61"';
+  (drawer._listeners.get('click') || []).forEach((fn) => fn({
+    target: { closest: (sel) => (sel === '[data-act]' ? reloadBtn : null) },
+  }));
+  await new Promise((r) => setTimeout(r, 20));
+  const after = window.ZL_CODE_VIEWER._internal.getState();
+
+  console.log(JSON.stringify({
+    beforeCount: before.lines.length,
+    reloadUrl: reqUrls[reqUrls.length - 1],
+    afterCount: after.lines.length,
+    afterEndLine: after.endLine,
+    afterHasMore: after.hasMore,
+    lastLine: after.lines[after.lines.length - 1],
+  }));
+})();
+"""
+    )
+    out = _node_run(script)
+    assert out["beforeCount"] == 60
+    assert "end=5000" in str(out["reloadUrl"])
+    assert out["afterCount"] == 61
+    assert out["afterEndLine"] == 61
+    assert out["afterHasMore"] is False
+    assert "APPENDED LINE 61" in str(out["lastLine"])
+
+
+def test_code_viewer_sequence_only_cobol_lines() -> None:
+    """Fixed-format COBOL lines of length <= 6 render as zl-cv-seq instead of yellow numeric tokens."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+const api = window.ZL_CODE_VIEWER;
+const inn = api._internal;
+
+const seqOnly6 = inn.highlightLine('007800', 'COBOL', 'cbl/ORDMAIN.cbl', true);
+const seqPadded = inn.highlightLine('  0078', 'COBOL', 'cbl/ORDMAIN.cbl', true);
+const seqSpaces = inn.highlightLine('      ', 'COBOL', 'cbl/ORDMAIN.cbl', true);
+const freeShort = inn.highlightLine('007800', 'COBOL', 'cbl/ORDMAIN.cbl', false);
+
+const multiFixed = api.highlightText(
+  [
+    '000100 IDENTIFICATION DIVISION.',
+    '000200',
+    '000300 PROCEDURE DIVISION.',
+    '007800',
+    '007900     MOVE 1 TO WS-A.',
+  ].join('\n'),
+  'COBOL'
+);
+
+console.log(JSON.stringify({
+  seqOnly6,
+  seqPadded,
+  seqSpaces,
+  freeShort,
+  multiFixedLines: multiFixed.split('\n'),
+}));
+"""
+    )
+    out = _node_run(script)
+    assert out["seqOnly6"] == '<span class="zl-cv-seq">007800</span>'
+    assert "zl-tok-number" not in str(out["seqOnly6"])
+    assert out["seqPadded"] == '<span class="zl-cv-seq">  0078</span>'
+    assert "zl-tok-number" not in str(out["seqPadded"])
+    assert out["seqSpaces"] == '<span class="zl-cv-seq">      </span>'
+    assert "zl-tok-number" in str(out["freeShort"])
+    fixed_lines = out["multiFixedLines"]
+    assert fixed_lines[1] == '<span class="zl-cv-seq">000200</span>'
+    assert fixed_lines[3] == '<span class="zl-cv-seq">007800</span>'
+
+
+def test_code_viewer_deep_link_hash_sync_restore_and_copy_link() -> None:
+    """Hash deep-linking syncs code/line/end via replaceState without clobbering Stitch/Map params, restores on ready/hashchange, and supports Copy link."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+const replaceCalls = [];
+const copied = [];
+SC.copy = (txt) => { copied.push(txt); return Promise.resolve(true); };
+
+window.location = {
+  href: 'http://localhost:8765/#view=programs',
+  origin: 'http://localhost:8765',
+  pathname: '/',
+  search: '',
+  hash: '#view=programs',
+};
+window.history = {
+  state: null,
+  replaceState(_st, _title, url) {
+    replaceCalls.push(String(url));
+    const s = String(url);
+    const idx = s.indexOf('#');
+    window.location.hash = idx >= 0 ? s.slice(idx) : '';
+    window.location.href = 'http://localhost:8765/' + window.location.hash;
+  },
+};
+
+const drawer = document.getElementById('zl-code-drawer');
+const copyLinkBtn = drawer.querySelector('[data-act="copy-link"]');
+
+// 1. Open file at line 10 -> updates hash preserving view=programs
+window.ZL_OPEN_CODE('cpy/ORDREC.cpy', { line: 10 });
+const hashAfterOpen = window.location.hash;
+const deepLinkAfterOpen = window.ZL_CODE_VIEWER.getDeepLink();
+
+// 2. Select range L10..L11 -> updates hash with &line=10&end=11
+const ln10 = makeEl('button'); ln10.dataset.ln = '10';
+const ln11 = makeEl('button'); ln11.dataset.ln = '11';
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  shiftKey: false, target: { closest: (s) => (s === '[data-ln]' ? ln10 : null) },
+}));
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  shiftKey: true, target: { closest: (s) => (s === '[data-ln]' ? ln11 : null) },
+}));
+const hashAfterSelect = window.location.hash;
+
+// 3. Copy link button copies exact deep link
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-act]' ? copyLinkBtn : null) },
+}));
+const copiedLink = copied[copied.length - 1] || '';
+
+// 4. Close removes code/line/end while preserving #view=programs
+window.ZL_CODE_VIEWER.close(false);
+const hashAfterClose = window.location.hash;
+
+// 5. Map hash params (#v=1&s=f:...) are preserved too
+window.location.hash = '#v=1&s=f%3Acbl%2FORDMAIN.cbl';
+window.location.href = 'http://localhost:8765/' + window.location.hash;
+window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl', { line: 42 });
+const mapHashOpen = window.location.hash;
+window.ZL_CODE_VIEWER.close(false);
+const mapHashClose = window.location.hash;
+
+// 6. Auto-open on SC 'ready' and on 'hashchange'
+window.location.hash = '#view=domains&code=cpy/ORDREC.cpy&line=10&end=11';
+window.location.href = 'http://localhost:8765/' + window.location.hash;
+(scListeners.get('ready') || []).forEach((fn) => fn());
+const stateAfterReady = window.ZL_CODE_VIEWER._internal.getState();
+
+window.location.hash = '#view=domains&code=cbl/ORDCALC.cbl&line=5';
+window.location.href = 'http://localhost:8765/' + window.location.hash;
+(windowListeners.get('hashchange') || []).forEach((fn) => fn());
+const stateAfterHashChange = window.ZL_CODE_VIEWER._internal.getState();
+
+console.log(JSON.stringify({
+  hasGetDeepLink: typeof window.ZL_CODE_VIEWER.getDeepLink === 'function',
+  hashAfterOpen,
+  deepLinkAfterOpen,
+  hashAfterSelect,
+  copiedLink,
+  hashAfterClose,
+  mapHashOpen,
+  mapHashClose,
+  readyPath: stateAfterReady.path,
+  readyHlStart: stateAfterReady.hlStart,
+  readyHlEnd: stateAfterReady.hlEnd,
+  hashChangePath: stateAfterHashChange.path,
+  hashChangeLine: stateAfterHashChange.hlStart,
+  replaceCount: replaceCalls.length,
+}));
+"""
+    )
+    out = _node_run(script)
+    assert out["hasGetDeepLink"] is True
+    assert out["hashAfterOpen"] == "#view=programs&code=cpy/ORDREC.cpy&line=10"
+    assert out["deepLinkAfterOpen"] == (
+        "http://localhost:8765/#view=programs&code=cpy/ORDREC.cpy&line=10"
+    )
+    assert out["hashAfterSelect"] == "#view=programs&code=cpy/ORDREC.cpy&line=10&end=11"
+    assert out["copiedLink"] == (
+        "http://localhost:8765/#view=programs&code=cpy/ORDREC.cpy&line=10&end=11"
+    )
+    assert out["hashAfterClose"] == "#view=programs"
+    assert "v=1" in str(out["mapHashOpen"])
+    assert "code=cbl/ORDMAIN.cbl&line=42" in str(out["mapHashOpen"])
+    assert "code=" not in str(out["mapHashClose"])
+    assert "v=1" in str(out["mapHashClose"])
+    assert out["readyPath"] == "cpy/ORDREC.cpy"
+    assert out["readyHlStart"] == 10
+    assert out["readyHlEnd"] == 11
+    assert out["hashChangePath"] == "cbl/ORDCALC.cbl"
+    assert out["hashChangeLine"] == 5
+    assert int(out["replaceCount"]) >= 4
+
+
+def test_code_viewer_font_zoom_and_virtualization_row_height() -> None:
+    """A-/A+ controls clamp to 11..18px, persist cv-fs, update --zl-cv-fs/--zl-cv-lh, and drive virtualization heights."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+const drawer = document.getElementById('zl-code-drawer');
+const viewport = drawer.querySelector('[data-role="viewport"]');
+const incBtn = drawer.querySelector('[data-act="font-inc"]');
+const decBtn = drawer.querySelector('[data-act="font-dec"]');
+const inn = window.ZL_CODE_VIEWER._internal;
+
+const initFs = drawer.style.getPropertyValue('--zl-cv-fs');
+const initLh = drawer.style.getPropertyValue('--zl-cv-lh');
+
+// Open a 700-line file (triggers virtualization path > 600 lines)
+const bigLines = Array.from({ length: 700 }, (_, i) => `       MOVE ${i + 1} TO WS-X.`).join('\n');
+window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl', { embeddedText: bigLines, embeddedLine: 1, line: 350 });
+
+// Click A+ 3 times (13 -> 16px, lh = Math.round(16 * 1.54) = 25px)
+for (let i = 0; i < 3; i++) {
+  (drawer._listeners.get('click') || []).forEach((fn) => fn({
+    target: { closest: (s) => (s === '[data-act]' ? incBtn : null) },
+  }));
+}
+const fsAt16 = drawer.style.getPropertyValue('--zl-cv-fs');
+const lhAt16 = drawer.style.getPropertyValue('--zl-cv-lh');
+const stored16 = storeMem.get('cv-fs');
+
+// Re-render at line 350 to verify spacer uses 25px row height (winStart=199 -> 199*25=4975px)
+window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl', { embeddedText: bigLines, embeddedLine: 1, line: 350 });
+const hasUpdatedSpacer = viewport.innerHTML.includes(`height:${199 * 25}px`);
+
+// Clamp upper bound at 18px and lower bound at 11px
+inn.setFontSize(25);
+const maxFs = inn.getState().fontSize;
+const maxLh = inn.getLineHeightPx();
+inn.setFontSize(5);
+const minFs = inn.getState().fontSize;
+const minLh = inn.getLineHeightPx();
+
+// Click A- at minimum stays clamped at 11px
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-act]' ? decBtn : null) },
+}));
+const clampedMin = storeMem.get('cv-fs');
+
+console.log(JSON.stringify({
+  initFs,
+  initLh,
+  fsAt16,
+  lhAt16,
+  stored16,
+  hasUpdatedSpacer,
+  maxFs,
+  maxLh,
+  minFs,
+  minLh,
+  clampedMin,
+}));
+"""
+    )
+    out = _node_run(script)
+    assert out == {
+        "initFs": "13px",
+        "initLh": "20px",
+        "fsAt16": "16px",
+        "lhAt16": "25px",
+        "stored16": 16,
+        "hasUpdatedSpacer": True,
+        "maxFs": 18,
+        "maxLh": 28,
+        "minFs": 11,
+        "minLh": 17,
+        "clampedMin": 11,
+    }
+
+
+def test_code_viewer_inline_copy_include_peek() -> None:
+    """COPY/INCLUDE lines render Peek chips, expand inline cards with REPLACING notes, preserve scroll, and support offline excerpts."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+const inn = window.ZL_CODE_VIEWER._internal;
+const drawer = document.getElementById('zl-code-drawer');
+const viewport = drawer.querySelector('[data-role="viewport"]');
+
+// 1. Pure detection across COBOL COPY, REPLACING, EXEC SQL INCLUDE, PL/I %INCLUDE
+const detCopy = inn.detectIncludeOnLine("       COPY ORDREC REPLACING ==:T:== BY ==WS-==.", 'COBOL', 'cbl/ORDMAIN.cbl', true);
+const detSql = inn.detectIncludeOnLine("       EXEC SQL INCLUDE ORDREC END-EXEC.", 'COBOL', 'cbl/ORDMAIN.cbl', true);
+const detPli = inn.detectIncludeOnLine("  %INCLUDE ORDREC;", 'PL/I', 'pli/A.pli', false);
+
+// 2. Offline mode peek uses embedded dataset excerpt for cpy/ORDREC.cpy and preserves scrollTop
+window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl', {
+  embeddedText: [
+    '000100 WORKING-STORAGE SECTION.',
+    '000200 COPY ORDREC REPLACING ==:T:== BY ==WS-==.',
+    '000300 PROCEDURE DIVISION.',
+  ].join('\n'),
+  embeddedLine: 1,
+});
+const hasPeekBtn = viewport.innerHTML.includes('data-peek-line="2"');
+viewport.scrollTop = 180;
+const fakePeekBtn = makeEl('button');
+fakePeekBtn.dataset.peekLine = '2';
+fakePeekBtn.dataset.peekMember = 'ORDREC';
+fakePeekBtn.dataset.peekPath = 'cpy/ORDREC.cpy';
+fakePeekBtn.dataset.peekRep = '==:T:== BY ==WS-==.';
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-peek-line]' ? fakePeekBtn : null) },
+}));
+const scrollPreservedOffline = viewport.scrollTop === 180;
+const offlinePeekHtml = viewport.innerHTML;
+
+// Clicking Open in split inside peek opens cpy/ORDREC.cpy in split pane
+const fakeSplitBtn = makeEl('button');
+fakeSplitBtn.dataset.peekSplit = 'cpy/ORDREC.cpy';
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-peek-split]' ? fakeSplitBtn : null) },
+}));
+const splitPathFromPeek = inn.getState().split.path;
+
+// Closing peek removes card
+const fakeCloseBtn = makeEl('button');
+fakeCloseBtn.dataset.peekClose = '2';
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-peek-close]' ? fakeCloseBtn : null) },
+}));
+const peekClosed = !viewport.innerHTML.includes('data-peek-for="2"');
+
+// 3. Live mode peek fetches ?symbol=UNINDEXED&kind=copybook when not in G.files and caches it
+window.FLOORPLAN_SERVER = { token: 'tok-1', source: true, graphSha: 'sha-1' };
+const fetchUrls = [];
+sandbox.fetch = (url) => {
+  fetchUrls.push(url);
+  if (url.includes('symbol=EXTCPY')) {
+    return Promise.resolve({
+      ok: true, status: 200,
+      json: () => Promise.resolve({
+        path: 'cpy/EXTCPY.cpy', name: 'EXTCPY', language: 'COBOL', kind: 'copybook',
+        totalLines: 2, startLine: 1, endLine: 2, hasMore: false, truncated: false,
+        lines: ['       01 EXT-REC.', '          05 EXT-AMT PIC 9(7).'],
+      }),
+    });
+  }
+  return Promise.resolve({
+    ok: true, status: 200,
+    json: () => Promise.resolve({
+      path: 'cbl/ORDMAIN.cbl', name: 'ORDMAIN', language: 'COBOL', kind: 'program',
+      totalLines: 2, startLine: 1, endLine: 2, hasMore: false, truncated: false,
+      lines: ['000100 WORKING-STORAGE SECTION.', '000200 COPY EXTCPY.'],
+      outline: [],
+    }),
+  });
+};
+
+(async () => {
+  window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl');
+  await new Promise((r) => setTimeout(r, 20));
+  inn.togglePeek(2, 'EXTCPY', '', false, '');
+  await new Promise((r) => setTimeout(r, 20));
+  const livePeekHtml = viewport.innerHTML;
+  const symbolFetchCount = fetchUrls.filter((u) => u.includes('symbol=EXTCPY&kind=copybook')).length;
+  // Toggle off and back on -> served from LRU cache (no extra network fetch)
+  inn.togglePeek(2, 'EXTCPY', '', false, '');
+  inn.togglePeek(2, 'EXTCPY', '', false, '');
+  const symbolFetchCountAfterCache = fetchUrls.filter((u) => u.includes('symbol=EXTCPY&kind=copybook')).length;
+
+  console.log(JSON.stringify({
+    detCopy,
+    detSqlMember: detSql && detSql.member,
+    detPliMember: detPli && detPli.member,
+    hasPeekBtn,
+    scrollPreservedOffline,
+    hasReplacingBadge: offlinePeekHtml.includes('REPLACING:'),
+    hasOfflineCopybookCode: offlinePeekHtml.includes('ORD-REC'),
+    hasOpenFullBtn: offlinePeekHtml.includes('data-peek-open="cpy/ORDREC.cpy"'),
+    splitPathFromPeek,
+    peekClosed,
+    livePeekHasExtAmt: livePeekHtml.includes('EXT-AMT'),
+    symbolFetchCount,
+    symbolFetchCountAfterCache,
+  }));
+})();
+"""
+    )
+    out = _node_run(script)
+    assert out["detCopy"]["member"] == "ORDREC"
+    assert out["detCopy"]["hasReplacing"] is True
+    assert out["detSqlMember"] == "ORDREC"
+    assert out["detPliMember"] == "ORDREC"
+    assert out["hasPeekBtn"] is True
+    assert out["scrollPreservedOffline"] is True
+    assert out["hasReplacingBadge"] is True
+    assert out["hasOfflineCopybookCode"] is True
+    assert out["hasOpenFullBtn"] is True
+    assert out["splitPathFromPeek"] == "cpy/ORDREC.cpy"
+    assert out["peekClosed"] is True
+    assert out["livePeekHasExtAmt"] is True
+    assert out["symbolFetchCount"] == 1
+    assert out["symbolFetchCountAfterCache"] == 1
+
+
+def test_code_viewer_dual_pane_split_view() -> None:
+    """Alt+S opens split picker prioritizing Copybooks/Screens/Callees/Jobs, opens secondary file, swaps panes, and closes cleanly."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+graph.files.push({ p: 'bms/ORDMAP.bms', name: 'ORDMAP', l: 'definition', kind: 'bms', loc: 20 });
+graph.screens = [{ name: 'Order Screen', file: 'bms/ORDMAP.bms', program: 'ORDMAIN', tags: ['BMS'] }];
+graph.flows = [{ id: 'job.ORDJOB', title: 'ORDJOB', about: 'jcl/ORDJOB.jcl', steps: [{ ref: 'f:cbl/ORDMAIN.cbl' }] }];
+window.ZL_CODE_VIEWER.clearCache();
+
+const drawer = document.getElementById('zl-code-drawer');
+const splitPane = drawer.querySelector('[data-role="split-pane"]');
+const splitPicker = drawer.querySelector('[data-role="split-picker"]');
+const splitPickerList = drawer.querySelector('[data-role="split-picker-list"]');
+const splitViewport = drawer.querySelector('[data-role="split-viewport"]');
+const inn = window.ZL_CODE_VIEWER._internal;
+
+window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl', {
+  embeddedText: '       MOVE 1 TO WS-A.\n       GOBACK.',
+  embeddedLine: 1,
+});
+
+// Press Alt+S -> opens split pane & picker
+const consumedAltS = window.ZL_CODE_VIEWER.handleKeydown({
+  key: 's', ctrlKey: false, metaKey: false, altKey: true, shiftKey: false,
+  preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {},
+});
+const splitOpen = !splitPane.hidden && drawer.classList.contains('has-split');
+const pickerOpen = !splitPicker.hidden;
+const suggestions = inn.buildSplitSuggestions('');
+const firstFourTags = suggestions.slice(0, 4).map((x) => x.tag);
+
+// Pick cpy/ORDREC.cpy from split picker -> renders offline embedded excerpt in secondary pane
+const pickBtn = makeEl('button');
+pickBtn.dataset.splitPickPath = 'cpy/ORDREC.cpy';
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-split-pick-path]' ? pickBtn : null) },
+}));
+const splitLoadedHtml = splitViewport.innerHTML;
+const splitPath = inn.getState().split.path;
+
+// Swap split pane with primary pane
+const swapBtn = drawer.querySelector('[data-act="split-swap"]');
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-act]' ? swapBtn : null) },
+}));
+const afterSwapPrimary = inn.getState().path;
+const afterSwapSplit = inn.getState().split.path;
+
+// Close split pane
+const closeBtn = drawer.querySelector('[data-act="split-close"]');
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-act]' ? closeBtn : null) },
+}));
+const splitClosed = splitPane.hidden && !drawer.classList.contains('has-split');
+
+console.log(JSON.stringify({
+  consumedAltS,
+  splitOpen,
+  pickerOpen,
+  pickerHasSuggestions: splitPickerList.innerHTML.includes('data-split-pick-path="cpy/ORDREC.cpy"'),
+  firstFourTags,
+  splitPath,
+  splitHasCode: splitLoadedHtml.includes('ORD-REC'),
+  afterSwapPrimary,
+  afterSwapSplit,
+  splitClosed,
+}));
+"""
+    )
+    out = _node_run(script)
+    assert out["consumedAltS"] is True
+    assert out["splitOpen"] is True
+    assert out["pickerOpen"] is True
+    assert out["pickerHasSuggestions"] is True
+    assert out["firstFourTags"] == ["Copybook", "Screen", "Callee", "JCL Job"]
+    assert out["splitPath"] == "cpy/ORDREC.cpy"
+    assert out["splitHasCode"] is True
+    assert out["afterSwapPrimary"] == "cpy/ORDREC.cpy"
+    assert out["afterSwapSplit"] == "cbl/ORDMAIN.cbl"
+    assert out["splitClosed"] is True
+
+
+def test_code_viewer_paragraph_callers_and_complexity_lenses() -> None:
+    """Paragraph lenses show callers & complexity from analysis.paragraphs (and G.code fallback), and popover jumps to PERFORM sites."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+window.FLOORPLAN_SERVER = { token: 'tok-1', source: true, graphSha: 'sha-1' };
+sandbox.fetch = () => Promise.resolve({
+  ok: true, status: 200,
+  json: () => Promise.resolve({
+    path: 'cbl/ORDMAIN.cbl', name: 'ORDMAIN', language: 'COBOL', kind: 'program',
+    totalLines: 75, startLine: 1, endLine: 75, hasMore: false, truncated: false,
+    lines: Array.from({ length: 75 }, (_, i) => {
+      if (i === 9) return '001000 1000-MAIN.';
+      if (i === 19) return '002000 2000-PROCESS-ORDERS.';
+      if (i === 39) return '004000 3000-CALC-TAX.';
+      if (i === 66) return '006700     PERFORM 3000-CALC-TAX.';
+      return `00${String(i + 1).padStart(4, '0')}     CONTINUE.`;
+    }),
+    outline: [
+      { name: '1000-MAIN', kind: 'paragraph', line: 10 },
+      { name: '2000-PROCESS-ORDERS', kind: 'paragraph', line: 20 },
+      { name: '3000-CALC-TAX', kind: 'paragraph', line: 40 },
+    ],
+    analysis: {
+      paragraphs: [
+        { name: '1000-MAIN', line: 10, complexity: 3, performedBy: [] },
+        {
+          name: '3000-CALC-TAX', line: 40, complexity: 6,
+          performedBy: [
+            { name: '2000-PROCESS-ORDERS', line: 67 },
+            { name: '1000-MAIN', line: 15 },
+          ],
+        },
+      ],
+      assigns: [],
+    },
+  }),
+});
+
+const drawer = document.getElementById('zl-code-drawer');
+const viewport = drawer.querySelector('[data-role="viewport"]');
+const popover = drawer.querySelector('[data-role="popover"]');
+
+(async () => {
+  window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl');
+  await new Promise((r) => setTimeout(r, 20));
+  const html = viewport.innerHTML;
+
+  // Click '2 callers · cx 6' pill on line 40 -> opens anchored popover listing PERFORM sites
+  const lensBtn = makeEl('button');
+  lensBtn.dataset.paraLens = '40';
+  (drawer._listeners.get('click') || []).forEach((fn) => fn({
+    target: { closest: (s) => (s === '[data-para-lens]' ? lensBtn : null) },
+  }));
+  const popOpen = !popover.hidden;
+  const popHtml = popover.innerHTML;
+
+  // Click caller 2000-PROCESS-ORDERS · L67 -> jumps to line 67 and closes popover
+  const callerBtn = makeEl('button');
+  callerBtn.dataset.popJumpLine = '67';
+  (drawer._listeners.get('click') || []).forEach((fn) => fn({
+    target: { closest: (s) => (s === '[data-pop-jump-line]' ? callerBtn : null) },
+  }));
+  const jumpedLine = window.ZL_CODE_VIEWER._internal.getState().hlStart;
+  const popClosedAfterJump = popover.hidden;
+
+  console.log(JSON.stringify({
+    hasZeroCallersLens: html.includes('0 callers · cx 3'),
+    hasTwoCallersLens: html.includes('2 callers · cx 6'),
+    popOpen,
+    popHasCaller: popHtml.includes('2000-PROCESS-ORDERS') && popHtml.includes('L67'),
+    jumpedLine,
+    popClosedAfterJump,
+  }));
+})();
+"""
+    )
+    out = _node_run(script)
+    assert out == {
+        "hasZeroCallersLens": True,
+        "hasTwoCallersLens": True,
+        "popOpen": True,
+        "popHasCaller": True,
+        "jumpedLine": 67,
+        "popClosedAfterJump": True,
+    }
+
+
+def test_code_viewer_bidirectional_jcl_dd_and_cobol_assign_bindings() -> None:
+    """JCL DD lines jump to COBOL ASSIGN TO lines, and COBOL ASSIGN TO lines jump to single or multi-job JCL DD lines."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+graph.files.push(
+  { p: 'jcl/NIGHTORD.jcl', name: 'NIGHTORD', l: 'JCL', kind: 'job', loc: 30 },
+  { p: 'jcl/WEEKORD.jcl', name: 'WEEKORD', l: 'JCL', kind: 'job', loc: 30 },
+);
+graph.links = [
+  { a: 'f:jcl/NIGHTORD.jcl', b: 'f:cbl/ORDMAIN.cbl', k: 'call', w: 1 },
+  { a: 'f:jcl/WEEKORD.jcl', b: 'f:cbl/ORDMAIN.cbl', k: 'call', w: 1 },
+];
+graph.crud = {
+  members: [
+    { ref: 'f:jcl/NIGHTORD.jcl', name: 'NIGHTORD', kind: 'job' },
+    { ref: 'f:jcl/WEEKORD.jcl', name: 'WEEKORD', kind: 'job' },
+  ],
+  stores: [
+    { name: 'PROD.ORDERS', kind: 'dataset' },
+    { name: 'PROD.AUDIT', kind: 'dataset' },
+  ],
+  disp: [
+    [0, 0, [['STEP010', 'ORDMAST', 'SHR', 'SHR,KEEP,KEEP', 12]]],
+    [1, 0, [['STEP020', 'ORDMAST', 'OLD', 'OLD,KEEP,KEEP', 18]]],
+    [0, 1, [['STEP010', 'ORDAUD', 'MOD', 'MOD,CATLG,DELETE', 13]]],
+  ],
+};
+window.ZL_CODE_VIEWER.clearCache();
+
+window.FLOORPLAN_SERVER = { token: 'tok-1', source: true, graphSha: 'sha-1' };
+sandbox.fetch = (url) => {
+  if (url.includes('NIGHTORD.jcl')) {
+    return Promise.resolve({
+      ok: true, status: 200,
+      json: () => Promise.resolve({
+        path: 'jcl/NIGHTORD.jcl', name: 'NIGHTORD', language: 'JCL', kind: 'job',
+        totalLines: 14, startLine: 1, endLine: 14, hasMore: false, truncated: false,
+        lines: [
+          '//NIGHTORD JOB (ACCT),CLASS=A',
+          '//STEP010  EXEC PGM=ORDMAIN',
+          ...Array.from({ length: 9 }, () => '//* spacer'),
+          '//ORDMAST  DD DSN=PROD.ORDERS,DISP=SHR',
+          '//ORDAUD   DD DSN=PROD.AUDIT,DISP=MOD',
+          '//',
+        ],
+        outline: [],
+        analysis: {
+          dds: [
+            { step: 'STEP010', pgm: 'ORDMAIN', dd: 'ORDMAST', dsn: 'PROD.ORDERS', line: 12 },
+            { step: 'STEP010', pgm: 'ORDMAIN', dd: 'ORDAUD', dsn: 'PROD.AUDIT', line: 13 },
+          ],
+        },
+      }),
+    });
+  }
+  if (url.includes('WEEKORD.jcl')) {
+    return Promise.resolve({
+      ok: true, status: 200,
+      json: () => Promise.resolve({
+        path: 'jcl/WEEKORD.jcl', name: 'WEEKORD', language: 'JCL', kind: 'job',
+        totalLines: 20, startLine: 1, endLine: 20, hasMore: false, truncated: false,
+        lines: Array.from({ length: 20 }, (_, i) => (i === 17 ? '//ORDMAST  DD DSN=PROD.ORDERS,DISP=OLD' : '//* line')),
+        outline: [],
+        analysis: { dds: [{ step: 'STEP020', pgm: 'ORDMAIN', dd: 'ORDMAST', dsn: 'PROD.ORDERS', line: 18 }] },
+      }),
+    });
+  }
+  return Promise.resolve({
+    ok: true, status: 200,
+    json: () => Promise.resolve({
+      path: 'cbl/ORDMAIN.cbl', name: 'ORDMAIN', language: 'COBOL', kind: 'program',
+      totalLines: 12, startLine: 1, endLine: 12, hasMore: false, truncated: false,
+      lines: [
+        '000100 IDENTIFICATION DIVISION.',
+        '000200* ORDMAST COMMENT LINE',
+        '000300 ENVIRONMENT DIVISION.',
+        '000400 INPUT-OUTPUT SECTION.',
+        '000500 FILE-CONTROL.',
+        '000600     SELECT ORD-FILE ASSIGN TO UT-S-ORDMAST.',
+        '000700     SELECT AUD-FILE ASSIGN TO ORDAUD.',
+        '000800 PROCEDURE DIVISION.',
+      ],
+      outline: [],
+      analysis: {
+        paragraphs: [],
+        assigns: [
+          { dd: 'ORDMAST', fileName: 'ORD-FILE', line: 6 },
+          { dd: 'ORDAUD', fileName: 'AUD-FILE', line: 7 },
+        ],
+      },
+    }),
+  });
+};
+
+const drawer = document.getElementById('zl-code-drawer');
+const viewport = drawer.querySelector('[data-role="viewport"]');
+const popover = drawer.querySelector('[data-role="popover"]');
+
+(async () => {
+  // 1. Open JCL file -> renders → ORDMAIN · ASSIGN TO ORDMAST chip
+  window.ZL_OPEN_CODE('jcl/NIGHTORD.jcl');
+  await new Promise((r) => setTimeout(r, 20));
+  const jclHtml = viewport.innerHTML;
+
+  // Click JCL->COBOL binding chip -> jumps to ORDMAIN at exact ASSIGN TO line (L6, not comment L2!)
+  const bindBtn = makeEl('button');
+  bindBtn.dataset.bindTarget = 'cbl/ORDMAIN.cbl';
+  bindBtn.dataset.bindDd = 'ORDMAST';
+  bindBtn.dataset.bindCtx = 'ASSIGN TO ORDMAST';
+  (drawer._listeners.get('click') || []).forEach((fn) => fn({
+    target: { closest: (s) => (s === '[data-bind-target]' ? bindBtn : null) },
+  }));
+  await new Promise((r) => setTimeout(r, 20));
+  const cobolState = window.ZL_CODE_VIEWER._internal.getState();
+  const cobolHtml = viewport.innerHTML;
+
+  // 2. Click multi-binding chip on L6 (ORDMAST bound by NIGHTORD + WEEKORD) -> opens popover
+  const multiBtn = makeEl('button');
+  multiBtn.dataset.cobolBindLine = '6';
+  (drawer._listeners.get('click') || []).forEach((fn) => fn({
+    target: { closest: (s) => (s === '[data-cobol-bind-line]' ? multiBtn : null) },
+  }));
+  const multiPopOpen = !popover.hidden;
+  const multiPopHtml = popover.innerHTML;
+
+  // Click WEEKORD.STEP020 in popover -> opens WEEKORD.jcl at L18
+  const popOpenBtn = makeEl('button');
+  popOpenBtn.dataset.popOpenPath = 'jcl/WEEKORD.jcl';
+  popOpenBtn.dataset.popOpenLine = '18';
+  popOpenBtn.dataset.popOpenDd = 'ORDMAST';
+  (drawer._listeners.get('click') || []).forEach((fn) => fn({
+    target: { closest: (s) => (s === '[data-pop-open-path]' ? popOpenBtn : null) },
+  }));
+  await new Promise((r) => setTimeout(r, 20));
+  const weekState = window.ZL_CODE_VIEWER._internal.getState();
+
+  // 3. Re-open ORDMAIN and click single-binding chip on L7 (ORDAUD -> NIGHTORD.STEP010 L13 directly)
+  window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl');
+  await new Promise((r) => setTimeout(r, 20));
+  const singleBtn = makeEl('button');
+  singleBtn.dataset.cobolBindLine = '7';
+  (drawer._listeners.get('click') || []).forEach((fn) => fn({
+    target: { closest: (s) => (s === '[data-cobol-bind-line]' ? singleBtn : null) },
+  }));
+  await new Promise((r) => setTimeout(r, 20));
+  const nightState = window.ZL_CODE_VIEWER._internal.getState();
+
+  console.log(JSON.stringify({
+    jclHasChip: jclHtml.includes('→ ORDMAIN · ASSIGN TO ORDMAST'),
+    cobolPath: cobolState.path,
+    cobolAssignLine: cobolState.hlStart,
+    cobolHasMultiChip: cobolHtml.includes('← NIGHTORD.STEP010 +1'),
+    cobolHasSingleChip: cobolHtml.includes('← NIGHTORD.STEP010'),
+    multiPopOpen,
+    multiPopHasBothJobs: multiPopHtml.includes('NIGHTORD.STEP010') && multiPopHtml.includes('WEEKORD.STEP020'),
+    weekPath: weekState.path,
+    weekLine: weekState.hlStart,
+    nightPath: nightState.path,
+    nightLine: nightState.hlStart,
+  }));
+})();
+"""
+    )
+    out = _node_run(script)
+    assert out == {
+        "jclHasChip": True,
+        "cobolPath": "cbl/ORDMAIN.cbl",
+        "cobolAssignLine": 6,
+        "cobolHasMultiChip": True,
+        "cobolHasSingleChip": True,
+        "multiPopOpen": True,
+        "multiPopHasBothJobs": True,
+        "weekPath": "jcl/WEEKORD.jcl",
+        "weekLine": 18,
+        "nightPath": "jcl/NIGHTORD.jcl",
+        "nightLine": 13,
+    }
+
+
+def test_code_viewer_git_diff_gutter_and_inline_removed_lines() -> None:
+    """When FLOORPLAN_SERVER.sourceGit is true, git diff gutter bars and toggleable inline removed lines render cleanly."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+window.FLOORPLAN_SERVER = { token: 'tok-1', source: true, sourceGit: true, graphSha: 'sha-1' };
+const gitCalls = [];
+sandbox.fetch = (url) => {
+  if (url.startsWith('/api/source/git?')) {
+    gitCalls.push(url);
+    return Promise.resolve({
+      ok: true, status: 200,
+      json: () => Promise.resolve({
+        available: true,
+        path: 'cbl/ORDMAIN.cbl',
+        base: 'HEAD',
+        status: 'modified',
+        added: [2],
+        modified: [3],
+        deletedAfter: [4],
+        hunks: [
+          {
+            oldStart: 2, oldCount: 1, newStart: 3, newCount: 1,
+            oldLines: ['       MOVE OLD-VAL TO WS-A.'],
+            newLines: ['       MOVE NEW-VAL TO WS-A.'],
+          },
+          {
+            oldStart: 4, oldCount: 1, newStart: 4, newCount: 0,
+            oldLines: ['       DISPLAY "REMOVED".'],
+            newLines: [],
+          },
+        ],
+      }),
+    });
+  }
+  return Promise.resolve({
+    ok: true, status: 200,
+    json: () => Promise.resolve({
+      path: 'cbl/ORDMAIN.cbl', name: 'ORDMAIN', language: 'COBOL', kind: 'program',
+      totalLines: 5, startLine: 1, endLine: 5, hasMore: false, truncated: false,
+      lines: [
+        '       PROCEDURE DIVISION.',
+        '       MOVE 1 TO WS-NEW.',
+        '       MOVE NEW-VAL TO WS-A.',
+        '       PERFORM 2000-END.',
+        '       GOBACK.',
+      ],
+      outline: [],
+    }),
+  });
+};
+
+const drawer = document.getElementById('zl-code-drawer');
+const badges = drawer.querySelector('[data-role="badges"]');
+const viewport = drawer.querySelector('[data-role="viewport"]');
+
+(async () => {
+  window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl');
+  await new Promise((r) => setTimeout(r, 30));
+
+  const htmlCollapsed = viewport.innerHTML;
+  const badgeHtml = badges.innerHTML;
+
+  // Click header Diff toggle pill -> expands inline removed (-) lines
+  viewport.scrollTop = 90;
+  const diffBtn = makeEl('button');
+  diffBtn.dataset.act = 'toggle-diff';
+  (drawer._listeners.get('click') || []).forEach((fn) => fn({
+    target: { closest: (s) => (s === '[data-act]' ? diffBtn : null) },
+  }));
+  const htmlExpanded = viewport.innerHTML;
+  const scrollKept = viewport.scrollTop === 90;
+
+  // Toggle again -> collapses removed lines
+  (drawer._listeners.get('click') || []).forEach((fn) => fn({
+    target: { closest: (s) => (s === '[data-act]' ? diffBtn : null) },
+  }));
+  const htmlRecollapsed = viewport.innerHTML;
+
+  console.log(JSON.stringify({
+    gitCallCount: gitCalls.length,
+    hasAddedBar: htmlCollapsed.includes('is-git-added'),
+    hasModifiedBar: htmlCollapsed.includes('is-git-modified'),
+    hasDeletedAfterBar: htmlCollapsed.includes('is-git-deleted-after'),
+    hasDiffPill: badgeHtml.includes('data-act="toggle-diff"') && badgeHtml.includes('+1 ~1 -2'),
+    removedHiddenInitially: !htmlCollapsed.includes('MOVE OLD-VAL TO WS-A.'),
+    removedShownWhenExpanded: htmlExpanded.includes('MOVE OLD-VAL TO WS-A.') && htmlExpanded.includes('DISPLAY &quot;REMOVED&quot;.') || htmlExpanded.includes('DISPLAY "REMOVED".'),
+    scrollKept,
+    removedHiddenAgain: !htmlRecollapsed.includes('MOVE OLD-VAL TO WS-A.'),
+  }));
+})();
+"""
+    )
+    out = _node_run(script)
+    assert out == {
+        "gitCallCount": 1,
+        "hasAddedBar": True,
+        "hasModifiedBar": True,
+        "hasDeletedAfterBar": True,
+        "hasDiffPill": True,
+        "removedHiddenInitially": True,
+        "removedShownWhenExpanded": True,
+        "scrollKept": True,
+        "removedHiddenAgain": True,
+    }
+
+
+def test_code_viewer_ask_mock_search_repo_bridges_and_compact_mobile_footer() -> None:
+    """Ask, Mock (header + inline boundary pills), Search repo (button + Ctrl+Shift+F), and compact mobile footer work cleanly."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+const askCalls = [];
+const mockCalls = [];
+const searchCalls = [];
+window.ZL_ASK_CODE_SELECTION = (payload) => askCalls.push(payload);
+window.ZL_OPEN_MOCK_FOR_PROGRAM = (path, opts) => mockCalls.push({ path, ...opts });
+window.ZL_OPEN_CODE_SEARCH = (q, opts) => searchCalls.push({ q, hasTrigger: Boolean(opts && opts.triggerEl) });
+
+window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl', {
+  embeddedText: [
+    '000100 PROCEDURE DIVISION.',
+    '000200 1000-MAIN.',
+    "000300     CALL 'ORDCALC' USING ORD-REC.",
+    '000400     EXEC CICS LINK PROGRAM(\'ORDCALC\') END-EXEC.',
+    '000500     EXEC SQL SELECT 1 INTO :WS-X FROM ORDERS END-EXEC.',
+    '000600     GOBACK.',
+  ].join('\n'),
+  embeddedLine: 60,
+  analysis: {
+    paragraphs: [{ name: '1000-MAIN', line: 61, complexity: 2, performedBy: [] }],
+    assigns: [],
+  },
+});
+
+const drawer = document.getElementById('zl-code-drawer');
+const viewport = drawer.querySelector('[data-role="viewport"]');
+const askLbl = drawer.querySelector('[data-role="ask-lbl"]');
+const askBtn = drawer.querySelector('[data-act="ask"]');
+const mockBtn = drawer.querySelector('[data-act="mock-prog"]');
+const searchBtn = drawer.querySelector('[data-act="search-repo"]');
+const moreBtn = drawer.querySelector('[data-act="ftr-more"]');
+const moreMenu = drawer.querySelector('[data-role="ftr-more-menu"]');
+
+// 1. Select lines 62..64 -> Ask button shows "Ask L62–L64" and sends exact payload
+const ln62 = makeEl('button'); ln62.dataset.ln = '62';
+const ln64 = makeEl('button'); ln64.dataset.ln = '64';
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  shiftKey: false, target: { closest: (s) => (s === '[data-ln]' ? ln62 : null) },
+}));
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  shiftKey: true, target: { closest: (s) => (s === '[data-ln]' ? ln64 : null) },
+}));
+const askBtnLabelSelected = askLbl.textContent;
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-act]' ? askBtn : null) },
+}));
+
+// 2. Header Mock button visible for COBOL program + inline Mock pills on CALL/CICS/SQL lines
+const mockVisibleForProg = !mockBtn.hidden;
+const vpHtml = viewport.innerHTML;
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-act]' ? mockBtn : null) },
+}));
+const inlineMockPill = makeEl('button');
+inlineMockPill.dataset.mockLine = '62';
+inlineMockPill.dataset.mockBoundary = 'CALL';
+inlineMockPill.dataset.mockTarget = 'ORDCALC';
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-mock-line]' ? inlineMockPill : null) },
+}));
+
+// 3. Header Search repo button & Ctrl+Shift+F (does NOT collide with Ctrl+F)
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-act]' ? searchBtn : null) },
+}));
+const consumedCtrlShiftF = window.ZL_CODE_VIEWER.handleKeydown({
+  key: 'F', ctrlKey: true, metaKey: false, altKey: false, shiftKey: true,
+  preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {},
+});
+
+// 4. Mobile footer More menu toggle + compact CSS rules present
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-act]' ? moreBtn : null) },
+}));
+const moreMenuOpened = !moreMenu.hidden;
+const styleText = head.children.map((c) => c.textContent || '').join('\n');
+
+// 5. Mock button hidden when viewing a copybook
+window.ZL_OPEN_CODE('cpy/ORDREC.cpy');
+const mockHiddenForCopybook = mockBtn.hidden;
+
+console.log(JSON.stringify({
+  askBtnLabelSelected,
+  askCall: askCalls[0],
+  mockVisibleForProg,
+  hasCallMockPill: vpHtml.includes('data-mock-boundary="CALL"') && vpHtml.includes('data-mock-target="ORDCALC"'),
+  hasCicsMockPill: vpHtml.includes('data-mock-boundary="CICS"'),
+  hasSqlMockPill: vpHtml.includes('data-mock-boundary="SQL"'),
+  mockHeaderCall: mockCalls[0],
+  mockInlineCall: mockCalls[1],
+  searchCallCount: searchCalls.length,
+  consumedCtrlShiftF,
+  moreMenuOpened,
+  hasCompactMobileFooterCss: styleText.includes('min-height: 36px') && styleText.includes('padding: 4px 8px') && styleText.includes('.zl-cv-lbl-short'),
+  mockHiddenForCopybook,
+}));
+"""
+    )
+    out = _node_run(script)
+    assert out["askBtnLabelSelected"] == "Ask L62–L64"
+    assert out["askCall"]["path"] == "cbl/ORDMAIN.cbl"
+    assert out["askCall"]["name"] == "ORDMAIN"
+    assert out["askCall"]["startLine"] == 62
+    assert out["askCall"]["endLine"] == 64
+    assert out["askCall"]["paragraph"] == "1000-MAIN"
+    assert "CALL 'ORDCALC'" in str(out["askCall"]["snippet"])
+    assert out["mockVisibleForProg"] is True
+    assert out["hasCallMockPill"] is True
+    assert out["hasCicsMockPill"] is True
+    assert out["hasSqlMockPill"] is True
+    assert out["mockHeaderCall"]["path"] == "cbl/ORDMAIN.cbl"
+    assert out["mockInlineCall"] == {
+        "path": "cbl/ORDMAIN.cbl",
+        "name": "ORDMAIN",
+        "line": 62,
+        "target": "ORDCALC",
+        "boundary": "CALL",
+    }
+    assert out["searchCallCount"] == 2
+    assert out["consumedCtrlShiftF"] is True
+    assert out["moreMenuOpened"] is True
+    assert out["hasCompactMobileFooterCss"] is True
+    assert out["mockHiddenForCopybook"] is True
+
+
+def test_code_viewer_peek_and_split_cache_isolation() -> None:
+    """Peek (end=200&outline=0) and Split (end=2000&outline=0) never poison primary sourceCache."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+window.FLOORPLAN_SERVER = { token: 'tok-1', source: true, graphSha: 'sha-cache' };
+const fetchedUrls = [];
+sandbox.fetch = (url) => {
+  fetchedUrls.push(url);
+  if (url.includes('ORDREC.cpy')) {
+    const isPeek = url.includes('end=200') && url.includes('outline=0');
+    const isSplit = url.includes('end=2000') && url.includes('outline=0');
+    if (isPeek) {
+      return Promise.resolve({
+        ok: true, status: 200,
+        json: () => Promise.resolve({
+          path: 'cpy/ORDREC.cpy', name: 'ORDREC', language: 'COBOL', kind: 'copybook',
+          totalLines: 320, startLine: 1, endLine: 200, hasMore: true, truncated: true,
+          lines: Array.from({ length: 200 }, (_, i) => `       05  F-${i + 1} PIC X.`),
+          outline: [],
+        }),
+      });
+    }
+    if (isSplit) {
+      return Promise.resolve({
+        ok: true, status: 200,
+        json: () => Promise.resolve({
+          path: 'cpy/ORDREC.cpy', name: 'ORDREC', language: 'COBOL', kind: 'copybook',
+          totalLines: 320, startLine: 1, endLine: 320, hasMore: false, truncated: false,
+          lines: Array.from({ length: 320 }, (_, i) => `       05  F-${i + 1} PIC X.`),
+          outline: [],
+        }),
+      });
+    }
+    return Promise.resolve({
+      ok: true, status: 200,
+      json: () => Promise.resolve({
+        path: 'cpy/ORDREC.cpy', name: 'ORDREC', language: 'COBOL', kind: 'copybook',
+        totalLines: 320, startLine: 1, endLine: 320, hasMore: false, truncated: false,
+        lines: Array.from({ length: 320 }, (_, i) => `       05  F-${i + 1} PIC X.`),
+        outline: [{ name: 'ORD-REC', kind: 'record', line: 1 }],
+      }),
+    });
+  }
+  if (url.includes('ORDCALC.cbl')) {
+    const isOutlineOff = url.includes('outline=0');
+    return Promise.resolve({
+      ok: true, status: 200,
+      json: () => Promise.resolve({
+        path: 'cbl/ORDCALC.cbl', name: 'ORDCALC', language: 'COBOL', kind: 'program',
+        totalLines: 2500, startLine: 1, endLine: isOutlineOff ? 2000 : 2500,
+        hasMore: isOutlineOff, truncated: false,
+        lines: Array.from({ length: isOutlineOff ? 2000 : 2500 }, (_, i) => `       MOVE ${i + 1} TO WS-X.`),
+        outline: isOutlineOff ? [] : [{ name: '9000-CALC', kind: 'paragraph', line: 50 }],
+      }),
+    });
+  }
+  return Promise.resolve({
+    ok: true, status: 200,
+    json: () => Promise.resolve({
+      path: 'cbl/ORDMAIN.cbl', name: 'ORDMAIN', language: 'COBOL', kind: 'program',
+      totalLines: 5, startLine: 1, endLine: 5, hasMore: false, truncated: false,
+      lines: [
+        '       DATA DIVISION.',
+        '       COPY ORDREC.',
+        '       PROCEDURE DIVISION.',
+        "       CALL 'ORDCALC'.",
+        '       GOBACK.',
+      ],
+      outline: [{ name: '1000-MAIN', kind: 'paragraph', line: 3 }],
+    }),
+  });
+};
+
+(async () => {
+  // 1. Open ORDMAIN, peek ORDREC (fetches end=200&outline=0 into peekCache)
+  window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl');
+  await new Promise((r) => setTimeout(r, 20));
+  window.ZL_CODE_VIEWER._internal.togglePeek(2, 'ORDREC', 'cpy/ORDREC.cpy', false, '');
+  await new Promise((r) => setTimeout(r, 20));
+
+  // 2. Click "Open full file" -> must fetch full 320 lines with outline=1 (not cached 200-line peek!)
+  window.ZL_OPEN_CODE('cpy/ORDREC.cpy');
+  await new Promise((r) => setTimeout(r, 20));
+  const afterFullOpen = window.ZL_CODE_VIEWER._internal.getState();
+
+  // 3. Open ORDCALC in split view (fetches end=2000&outline=0 into splitCache)
+  window.ZL_CODE_VIEWER.openSplit('cbl/ORDCALC.cbl');
+  await new Promise((r) => setTimeout(r, 20));
+
+  // 4. Swap with primary -> must fetch ORDCALC with outline=1 instead of reusing split's outline=0 payload
+  window.ZL_CODE_VIEWER._internal.swapSplitWithPrimary();
+  await new Promise((r) => setTimeout(r, 20));
+  const afterSwap = window.ZL_CODE_VIEWER._internal.getState();
+
+  console.log(JSON.stringify({
+    fetchedUrls,
+    fullOpenLineCount: afterFullOpen.lines.length,
+    fullOpenOutlineNames: afterFullOpen.outline.map((s) => s.name),
+    swapPrimaryPath: afterSwap.path,
+    swapPrimaryLineCount: afterSwap.lines.length,
+    swapPrimaryOutlineNames: afterSwap.outline.map((s) => s.name),
+  }));
+})();
+"""
+    )
+    out = _node_run(script)
+    urls = out["fetchedUrls"]
+    assert isinstance(urls, list)
+    assert any("ORDREC.cpy" in u and "end=200&outline=0" in u for u in urls)
+    assert any("ORDREC.cpy" in u and "end=5000&outline=1" in u for u in urls)
+    assert out["fullOpenLineCount"] == 320
+    assert out["fullOpenOutlineNames"] == ["ORD-REC"]
+    assert any("ORDCALC.cbl" in u and "outline=0" in u for u in urls)
+    assert any("ORDCALC.cbl" in u and "outline=1" in u for u in urls)
+    assert out["swapPrimaryPath"] == "cbl/ORDCALC.cbl"
+    assert out["swapPrimaryLineCount"] == 2500
+    assert out["swapPrimaryOutlineNames"] == ["9000-CALC"]
+
+
+def test_code_viewer_yields_keydown_when_code_search_open() -> None:
+    """handleKeydown yields immediately when #zl-code-search / ZL_CODE_SEARCH is open."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+window.ZL_OPEN_CODE('cpy/ORDREC.cpy', {
+  embeddedText: '       01  ORD-REC.\n           05  ORD-ID PIC 9(5).',
+  embeddedLine: 1,
+});
+const drawer = document.getElementById('zl-code-drawer');
+// Put viewer in fullscreen (modal mode) so Tab focus-trap and Escape would normally intercept
+const fsBtn = makeEl('button');
+fsBtn.dataset.act = 'fullscreen';
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-act]' ? fsBtn : null) },
+}));
+
+let searchOpen = true;
+window.ZL_CODE_SEARCH = { isOpen: () => searchOpen };
+
+const mkEv = (key, extra = {}) => ({
+  key,
+  ctrlKey: false,
+  metaKey: false,
+  altKey: false,
+  shiftKey: false,
+  preventDefault() { this._prevented = true; },
+  stopPropagation() { this._stopped = true; },
+  stopImmediatePropagation() { this._imm = true; },
+  ...extra,
+});
+
+const keys = [
+  ['ctrlF', mkEv('f', { ctrlKey: true })],
+  ['ctrlG', mkEv('g', { ctrlKey: true })],
+  ['altS', mkEv('s', { altKey: true })],
+  ['altZ', mkEv('z', { altKey: true })],
+  ['altLeft', mkEv('ArrowLeft', { altKey: true })],
+  ['esc', mkEv('Escape')],
+  ['tab', mkEv('Tab')],
+];
+
+const resultsWhileSearchOpen = {};
+for (const [name, ev] of keys) {
+  resultsWhileSearchOpen[name] = window.ZL_CODE_VIEWER.handleKeydown(ev);
+}
+const viewerStillOpen = window.ZL_CODE_VIEWER.isOpen();
+const findStillClosed = !window.ZL_CODE_VIEWER._internal.getState().findOpen;
+
+// Once workspace code search closes, Ctrl+F works on code viewer again
+searchOpen = false;
+const ctrlFAfterClose = window.ZL_CODE_VIEWER.handleKeydown(mkEv('f', { ctrlKey: true }));
+const findOpenedAfterClose = window.ZL_CODE_VIEWER._internal.getState().findOpen;
+
+console.log(JSON.stringify({
+  resultsWhileSearchOpen,
+  viewerStillOpen,
+  findStillClosed,
+  ctrlFAfterClose,
+  findOpenedAfterClose,
+}));
+"""
+    )
+    out = _node_run(script)
+    assert out["resultsWhileSearchOpen"] == {
+        "ctrlF": False,
+        "ctrlG": False,
+        "altS": False,
+        "altZ": False,
+        "altLeft": False,
+        "esc": False,
+        "tab": False,
+    }
+    assert out["viewerStillOpen"] is True
+    assert out["findStillClosed"] is True
+    assert out["ctrlFAfterClose"] is True
+    assert out["findOpenedAfterClose"] is True
+
+
+def test_code_viewer_git_top_of_file_deletion_and_back_hash_and_health_dismissal() -> (
+    None
+):
+    """Top-of-file deletedAfter:[0] styles line 1 with .is-git-deleted-before, Back closes without touching hash, and live health dismissals invalidate annCache."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+// 1. Setup location + history for Back hashchange test
+const replaceCalls = [];
+window.location = {
+  href: 'http://127.0.0.1:8765/#view=programs',
+  origin: 'http://127.0.0.1:8765',
+  pathname: '/',
+  search: '',
+  hash: '#view=programs',
+};
+window.history = {
+  state: null,
+  replaceState(_s, _t, url) {
+    replaceCalls.push(url);
+    const idx = String(url).indexOf('#');
+    window.location.hash = idx >= 0 ? String(url).slice(idx) : '';
+    window.location.href = 'http://127.0.0.1:8765/' + window.location.hash;
+  },
+};
+
+// 2. Setup live health issue + dynamic SC.healthDismissed toggle
+const dismissedIds = new Set();
+graph.health = {
+  issues: [
+    {
+      id: 'ISS-TOP-1',
+      severity: 'high',
+      title: 'Missing error handler',
+      detail: 'Add ON ERROR',
+      kind: 'error_handling',
+      locations: [{ file: 'cbl/ORDMAIN.cbl', line: 2 }],
+    },
+  ],
+  dismissed: [],
+};
+SC.healthDismissed = (iss) => Boolean(iss && dismissedIds.has(iss.id));
+window.ZL_CODE_VIEWER.clearCache();
+
+// 3. Setup live source + git diff with deletedAfter: [0] (lines deleted before line 1)
+window.FLOORPLAN_SERVER = { token: 'tok-1', source: true, sourceGit: true, graphSha: 'sha-top' };
+sandbox.fetch = (url) => {
+  if (url.startsWith('/api/source/git?')) {
+    return Promise.resolve({
+      ok: true, status: 200,
+      json: () => Promise.resolve({
+        available: true,
+        path: 'cbl/ORDMAIN.cbl',
+        base: 'HEAD',
+        status: 'modified',
+        added: [],
+        modified: [],
+        deletedAfter: [0],
+        hunks: [
+          {
+            oldStart: 1, oldCount: 2, newStart: 0, newCount: 0,
+            oldLines: ['       * OLD HEADER 1', '       * OLD HEADER 2'],
+            newLines: [],
+          },
+        ],
+      }),
+    });
+  }
+  return Promise.resolve({
+    ok: true, status: 200,
+    json: () => Promise.resolve({
+      path: 'cbl/ORDMAIN.cbl', name: 'ORDMAIN', language: 'COBOL', kind: 'program',
+      totalLines: 3, startLine: 1, endLine: 3, hasMore: false, truncated: false,
+      lines: [
+        '       IDENTIFICATION DIVISION.',
+        '       PROGRAM-ID. ORDMAIN.',
+        '       GOBACK.',
+      ],
+      outline: [],
+    }),
+  });
+};
+
+const drawer = document.getElementById('zl-code-drawer');
+const viewport = drawer.querySelector('[data-role="viewport"]');
+const styleText = head.children.map((c) => c.textContent || '').join('\n');
+
+(async () => {
+  window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl', { line: 2, query: 'ORDMAIN', caseSensitive: true, regex: true });
+  await new Promise((r) => setTimeout(r, 30));
+
+  const html = viewport.innerHTML;
+  const line1Tag = (html.match(/<div class="[^"]*" data-line="1">/) || [''])[0];
+  const st = window.ZL_CODE_VIEWER._internal.getState();
+
+  // Health annotations before & after live dismissal (without changing graph or graphSha)
+  const annBefore = window.ZL_CODE_VIEWER._internal.buildLineAnnotations('cbl/ORDMAIN.cbl');
+  dismissedIds.add('ISS-TOP-1');
+  const annAfter = window.ZL_CODE_VIEWER._internal.buildLineAnnotations('cbl/ORDMAIN.cbl');
+
+  // Browser Back removes code= from hash -> hashchange closes viewer WITHOUT calling replaceState
+  const replaceCountBeforeBack = replaceCalls.length;
+  window.location.hash = '#view=programs';
+  (windowListeners.get('hashchange') || []).forEach((fn) => fn());
+  const openAfterBack = window.ZL_CODE_VIEWER.isOpen();
+  const replaceCountAfterBack = replaceCalls.length;
+
+  console.log(JSON.stringify({
+    line1HasDelBefore: line1Tag.includes('is-git-deleted-before'),
+    line1HasDelAfter: line1Tag.includes('is-git-deleted-after'),
+    cssHasTopEdgeRule: styleText.includes('.zl-cv-row.is-git-deleted-before .zl-cv-git-bar::before') && styleText.includes('top: 0;'),
+    prefilledFind: { query: st.findQuery, caseSensitive: st.findCase, regex: st.findRegex },
+    issueCountBefore: annBefore.issueCount,
+    issueCountAfter: annAfter.issueCount,
+    openAfterBack,
+    replaceCalledDuringBackClose: replaceCountAfterBack > replaceCountBeforeBack,
+  }));
+})();
+"""
+    )
+    out = _node_run(script)
+    assert out == {
+        "line1HasDelBefore": True,
+        "line1HasDelAfter": False,
+        "cssHasTopEdgeRule": True,
+        "prefilledFind": {"query": "ORDMAIN", "caseSensitive": True, "regex": True},
+        "issueCountBefore": 1,
+        "issueCountAfter": 0,
+        "openAfterBack": False,
+        "replaceCalledDuringBackClose": False,
+    }
+
+
+def test_code_viewer_progressive_hydration_scroll_compensation_and_visible_line() -> (
+    None
+):
+    """Upward chunk hydration compensates scrollHeight delta, and reload/diff toggle hydrate around the currently visible line."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+const rafQueue = [];
+sandbox.requestAnimationFrame = (fn) => {
+  rafQueue.push(fn);
+  return rafQueue.length;
+};
+
+// Build a 1000-line file and mock viewport slots + scrollHeight growth on prepend
+const drawer = document.getElementById('zl-code-drawer');
+const viewport = drawer.querySelector('[data-role="viewport"]');
+let mockScrollHeight = 20000;
+Object.defineProperty(viewport, 'scrollHeight', {
+  get() { return mockScrollHeight; },
+  configurable: true,
+});
+
+const aboveSlot = makeEl('div');
+const bodySlot = makeEl('div');
+const belowSlot = makeEl('div');
+bodySlot.insertAdjacentHTML = (pos, html) => {
+  if (pos === 'afterbegin') {
+    // Simulate wrapped lines / inline diff above adding +140px beyond nominal line height
+    mockScrollHeight += 140;
+    bodySlot._innerHTML = html + bodySlot._innerHTML;
+  } else {
+    bodySlot._innerHTML += html;
+  }
+};
+const origViewportQs = viewport.querySelector.bind(viewport);
+viewport.querySelector = (sel) => {
+  if (sel === '[data-slot="above"]') return aboveSlot;
+  if (sel === '[data-slot="body"]') return bodySlot;
+  if (sel === '[data-slot="below"]') return belowSlot;
+  return origViewportQs(sel);
+};
+
+window.FLOORPLAN_SERVER = { token: 'tok-1', source: true, sourceGit: false, graphSha: 'sha-hyd' };
+const bigLines = Array.from({ length: 1000 }, (_, i) => `       MOVE ${i + 1} TO WS-VAL.`);
+sandbox.fetch = () => Promise.resolve({
+  ok: true, status: 200,
+  json: () => Promise.resolve({
+    path: 'cbl/ORDMAIN.cbl', name: 'ORDMAIN', language: 'COBOL', kind: 'program',
+    totalLines: 1000, startLine: 1, endLine: 1000, hasMore: false, truncated: false,
+    lines: bigLines,
+    outline: [],
+  }),
+});
+
+(async () => {
+  // 1. Open near line 800 so winStart=649, winEnd=1000 (hi === total -> first rAF prepends upward!)
+  window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl', { line: 800 });
+  await new Promise((r) => setTimeout(r, 20));
+  viewport.scrollTop = 15800;
+  // Drain queued rAF callbacks (skip initial focus rAF, run hydration step)
+  const stepFns = rafQueue.splice(0, rafQueue.length);
+  for (const fn of stepFns) fn();
+  const scrollAfterFirstPrepend = viewport.scrollTop;
+
+  // 2. Now open at line 1, scroll down to line ~850 (scrollTop = 17000 with lh=20), and trigger live reload
+  window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl', { line: 1 });
+  await new Promise((r) => setTimeout(r, 20));
+  rafQueue.length = 0;
+  viewport.scrollTop = 17000;
+  const reloadBtn = makeEl('button');
+  reloadBtn.dataset.act = 'reload';
+  (drawer._listeners.get('click') || []).forEach((fn) => fn({
+    target: { closest: (s) => (s === '[data-act]' ? reloadBtn : null) },
+  }));
+  await new Promise((r) => setTimeout(r, 20));
+  const reloadBodyHtml = viewport.innerHTML;
+  const reloadScrollTop = viewport.scrollTop;
+
+  // 3. Toggle inline diff while scrolled at 17000 -> also hydrates immediately around line ~850
+  rafQueue.length = 0;
+  const diffBtn = makeEl('button');
+  diffBtn.dataset.act = 'toggle-diff';
+  (drawer._listeners.get('click') || []).forEach((fn) => fn({
+    target: { closest: (s) => (s === '[data-act]' ? diffBtn : null) },
+  }));
+  const diffBodyHtml = viewport.innerHTML;
+  const diffScrollTop = viewport.scrollTop;
+
+  console.log(JSON.stringify({
+    scrollAfterFirstPrepend,
+    reloadHydratedLine850: reloadBodyHtml.includes('data-line="850"'),
+    reloadScrollTop,
+    diffHydratedLine850: diffBodyHtml.includes('data-line="850"'),
+    diffScrollTop,
+  }));
+})();
+"""
+    )
+    out = _node_run(script)
+    assert out == {
+        "scrollAfterFirstPrepend": 15940,
+        "reloadHydratedLine850": True,
+        "reloadScrollTop": 17000,
+        "diffHydratedLine850": True,
+        "diffScrollTop": 17000,
+    }

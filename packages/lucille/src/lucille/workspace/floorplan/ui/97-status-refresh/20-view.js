@@ -76,6 +76,8 @@
     return `${label}…`;
   }
 
+  const ICON_CODE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="width:13px;height:13px;"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>';
+
   function renderFileRows(entry) {
     const files = entry.files || {};
     const rows = [
@@ -94,15 +96,18 @@
     } else {
       html += `<ul class="zl-st-file-list">${rows.map((r) => {
         const canOpen = r.kind !== 'del' && FILE_SET.has(r.path);
+        const codeBtn = r.kind !== 'del'
+          ? `<button type="button" class="zl-icon-btn" style="width:24px;height:24px;flex-shrink:0;" data-code-file="${hk(r.path)}" data-code-ctx="${hk(`Refresh · ${r.label}`)}" title="View source of ${hk(r.path)}" aria-label="View source of ${hk(r.path)}">${ICON_CODE}</button>`
+          : '';
         if (canOpen) {
-          return `<li class="zl-st-file-row has-btn"><button type="button" class="zl-st-file-btn" data-open-file="${hk(r.path)}" title="Open ${hk(r.path)} on map">
+          return `<li class="zl-st-file-row has-btn" style="display:flex;align-items:center;gap:6px;"><button type="button" class="zl-st-file-btn" style="flex:1 1 auto;min-width:0;" data-open-file="${hk(r.path)}" title="Open ${hk(r.path)} on map">
             <span class="zl-st-file-tag ${r.kind}">${r.label}</span>
             <span>${h(r.path)}</span>
-          </button></li>`;
+          </button>${codeBtn}</li>`;
         }
-        return `<li class="zl-st-file-row">
-          <span class="zl-st-file-tag ${r.kind}">${r.label}</span>
-          <span>${h(r.path)}</span>
+        return `<li class="zl-st-file-row" style="display:flex;align-items:center;gap:6px;">
+          <span style="display:inline-flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0;"><span class="zl-st-file-tag ${r.kind}">${r.label}</span><span>${h(r.path)}</span></span>
+          ${codeBtn}
         </li>`;
       }).join('')}</ul>`;
       if (entry.truncated) {
@@ -197,6 +202,9 @@
     const inEntry = det ? `details[data-hist-id="${cssEscape(det.dataset.histId)}"] ` : '';
     if (el.dataset?.openFile !== undefined) {
       return `${inEntry}[data-open-file="${cssEscape(el.dataset.openFile)}"]`;
+    }
+    if (el.dataset?.codeFile !== undefined) {
+      return `${inEntry}[data-code-file="${cssEscape(el.dataset.codeFile)}"]`;
     }
     if (det && el.tagName === 'SUMMARY') {
       return `details[data-hist-id="${cssEscape(det.dataset.histId)}"] > summary`;
@@ -367,6 +375,15 @@
       btn.addEventListener('click', () => {
         const path = btn.dataset.openFile;
         if (path && api?.openInMap) api.openInMap('f:' + path);
+      });
+    });
+    main.querySelectorAll('[data-code-file]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const path = btn.dataset.codeFile;
+        const openCode = api?.openCode || window.ZL_OPEN_CODE;
+        if (path && openCode) openCode(path, { context: btn.dataset.codeCtx || 'Recent refresh', triggerEl: btn });
       });
     });
   }

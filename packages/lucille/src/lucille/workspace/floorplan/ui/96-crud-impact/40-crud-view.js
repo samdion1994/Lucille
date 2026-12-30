@@ -15,8 +15,10 @@
     filteredModel,
     stepLabel,
     breakDots,
+    procPathFor,
     procTagHtml,
     renderCellTd,
+    codeBtnHtml,
     progHtml,
     csv,
   } = C;
@@ -152,12 +154,18 @@
         const groupCls = idx === 0 ? ' class="zl-crud-group-start"' : '';
         const kindTag = g.kind === 'proc' ? 'PROC' : (g.kind === 'job' ? 'job' : '');
         const jobTd = idx === 0
-          ? `<th class="zl-crud-job-cell zl-crud-pin-job" rowspan="${g.rows.length}" scope="rowgroup"><button type="button" class="zl-crud-btn" data-member="${g.member}" title="${SC.hk(g.ref.slice(2))}: click for the impact of a change">${h(g.name)}${kindTag ? `<span class="zl-crud-kind-tag">${kindTag}</span>` : ''}</button></th>`
+          ? `<th class="zl-crud-job-cell zl-crud-pin-job" rowspan="${g.rows.length}" scope="rowgroup"><button type="button" class="zl-crud-btn" data-member="${g.member}" title="${SC.hk(g.ref.slice(2))}: click for the impact of a change">${h(g.name)}${kindTag ? `<span class="zl-crud-kind-tag">${kindTag}</span>` : ''}</button>${codeBtnHtml(g.ref, g.name, `CRUD · ${g.name}`)}</th>`
           : '';
         const span = spans[idx];
         const rs = span > 1 ? ` rowspan="${span}"` : '';
+        const procPath = r.proc ? procPathFor(r.proc) : '';
+        const procCell = r.proc
+          ? (procPath
+            ? `<button type="button" class="zl-crud-btn" data-crud-code="${SC.hk(procPath)}" data-crud-label="${SC.hk(r.proc)}" data-crud-ctx="${SC.hk(`PROC · ${r.proc}`)}" title="View PROC ${SC.hk(procPath)}" aria-label="View PROC ${SC.hk(r.proc)}">${h(r.proc)}</button>`
+            : h(r.proc))
+          : '<span class="zl-cell-muted">—</span>';
         const stepTds = span
-          ? `<th class="zl-crud-step-cell zl-crud-pin-proc"${rs} title="${SC.hk(r.proc ? `PROC ${r.proc}` : 'no PROC')}">${r.proc ? h(r.proc) : '<span class="zl-cell-muted">—</span>'}</th>`
+          ? `<th class="zl-crud-step-cell zl-crud-pin-proc"${rs} title="${SC.hk(r.proc ? `PROC ${r.proc}` : 'no PROC')}">${procCell}</th>`
             + `<th class="zl-crud-step-cell zl-crud-pin-step" scope="row"${rs} title="${SC.hk(stepLabel(r) || '—')}">${h(stepLabel(r) || '—')}</th>`
             + `<th class="zl-crud-prog-cell zl-crud-pin-prog"${rs}>${progHtml(r)}</th>`
           : '';
@@ -193,7 +201,7 @@
     const pageStores = visibleStores.slice(pg.start, pg.end);
     const groupHead = shownGroups.map((g) => {
       const kindTag = g.kind === 'proc' ? 'PROC' : (g.kind === 'job' ? 'job' : '');
-      return `<th class="zl-crud-group-col" colspan="${g.rows.length}" scope="colgroup"><button type="button" class="zl-crud-btn" data-member="${g.member}" title="${SC.hk(g.ref.slice(2))}: click for the impact of a change">${h(g.name)}${kindTag ? `<span class="zl-crud-kind-tag">${kindTag}</span>` : ''}</button></th>`;
+      return `<th class="zl-crud-group-col" colspan="${g.rows.length}" scope="colgroup"><button type="button" class="zl-crud-btn" data-member="${g.member}" title="${SC.hk(g.ref.slice(2))}: click for the impact of a change">${h(g.name)}${kindTag ? `<span class="zl-crud-kind-tag">${kindTag}</span>` : ''}</button>${codeBtnHtml(g.ref, g.name, `CRUD · ${g.name}`)}</th>`;
     }).join('');
     const stepHead = shownCols.map(({ row }, i) => `<th class="zl-crud-col zl-crud-step-col" scope="col" data-col="r${i}"><span class="zl-crud-step-tag">${h(stepLabel(row) || '—')}</span>${procTagHtml(row)}${progHtml(row)}${row.dd ? `<span class="zl-crud-step-tag">DD ${h(row.dd)}</span>` : ''}${grip(`c:r${i}`)}</th>`).join('');
     const body = pageStores.map((s) => {
@@ -311,6 +319,18 @@
       wrap.querySelectorAll('[data-member]').forEach((el) => el.addEventListener('click', () => setImpactTarget(crud.members[+el.dataset.member].ref)));
       wrap.querySelectorAll('[data-store]').forEach((el) => el.addEventListener('click', () => setImpactTarget(+el.dataset.store)));
       wrap.querySelectorAll('[data-prog]').forEach((el) => el.addEventListener('click', () => setImpactTarget(el.dataset.prog)));
+      wrap.querySelectorAll('[data-crud-code]').forEach((el) => el.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const openCode = api?.openCode || window.ZL_OPEN_CODE;
+        if (!openCode) return;
+        const rawLines = String(el.dataset.crudLines || '').split(',').map((n) => parseInt(n, 10)).filter((n) => Number.isFinite(n) && n > 0);
+        const opts = { context: el.dataset.crudCtx || '', label: el.dataset.crudLabel || '', triggerEl: el };
+        if (rawLines.length > 1) { opts.lines = rawLines; opts.line = rawLines[0]; }
+        else if (rawLines.length === 1) opts.line = rawLines[0];
+        if (el.dataset.crudQuery) opts.query = el.dataset.crudQuery;
+        openCode(el.dataset.crudCode, opts);
+      }));
     }
     const firstPage = () => { crudState.rowPage = 1; crudState.colPage = 1; };
     // a search still waiting for the pause in typing is taken before a pill

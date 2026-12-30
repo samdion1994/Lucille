@@ -54,7 +54,7 @@ from typing import Any, Literal, TypeGuard
 from urllib.parse import parse_qs, urlsplit
 
 from lucille.core.db import DB_ERRORS
-from lucille.workspace.floorplan import datasets, mocks, saved
+from lucille.workspace.floorplan import datasets, mocks, saved, source, source_extra
 from lucille.workspace.floorplan.agents import (
     ENGINES,
     TITLES,
@@ -286,6 +286,9 @@ class MapServer:
             "model": self.model,
             "change": False,
             "editor": None,
+            "source": True,
+            "sourceGrep": True,
+            "sourceGit": True,
         }
 
     def _agent_for(self, engine: str) -> tuple[Agent | None, str | None]:
@@ -548,6 +551,108 @@ class MapServer:
             return run(self.repo, graph, body)
         except mocks.MockError as exc:
             return {"error": str(exc)}
+
+    def source(
+        self,
+        path: str,
+        *,
+        symbol: str | None = None,
+        kind: str | None = None,
+        start: int | None = None,
+        end: int | None = None,
+        line: int | None = None,
+        outline: bool = True,
+        if_none_match: str | None = None,
+    ) -> dict[str, Any]:
+        """Read one repository source file for ``GET /api/source``."""
+        with self.lock:
+            graph = self.graph
+        return source.read_source_view(
+            self.repo,
+            graph,
+            path,
+            symbol=symbol,
+            kind=kind,
+            start=start,
+            end=end,
+            line=line,
+            outline=outline,
+            if_none_match=if_none_match,
+            exclude_dirs=(self.out,),
+        )
+
+    def source_raw(
+        self,
+        path: str,
+        *,
+        symbol: str | None = None,
+        kind: str | None = None,
+    ) -> tuple[str, bytes, str]:
+        """Read full decoded UTF-8 bytes for ``GET /api/source?format=raw``."""
+        with self.lock:
+            graph = self.graph
+        return source.read_source_raw(
+            self.repo,
+            graph,
+            path,
+            symbol=symbol,
+            kind=kind,
+            exclude_dirs=(self.out,),
+        )
+
+    def source_search(
+        self,
+        path: str,
+        query: str,
+        *,
+        case_sensitive: bool = False,
+        regex: bool = False,
+    ) -> dict[str, Any]:
+        """Search all lines of a source file for ``GET /api/source/search``."""
+        return source.search_source(
+            self.repo,
+            path,
+            query,
+            case_sensitive=case_sensitive,
+            regex=regex,
+            exclude_dirs=(self.out,),
+        )
+
+    def source_grep(
+        self,
+        query: str,
+        *,
+        case_sensitive: bool = False,
+        use_regex: bool = False,
+        lang: str = "",
+        domain: str = "",
+        limit: int = 200,
+        file_limit: int = 500,
+    ) -> dict[str, Any]:
+        """Search across mapped workspace source files for ``GET /api/source/grep``."""
+        with self.lock:
+            graph = self.graph
+        return source_extra.grep_workspace_sources(
+            self.repo,
+            graph,
+            query,
+            case_sensitive=case_sensitive,
+            use_regex=use_regex,
+            lang=lang,
+            domain=domain,
+            limit=limit,
+            file_limit=file_limit,
+            exclude_dirs=(self.out,),
+        )
+
+    def source_git(self, path: str, *, base: str = "HEAD") -> dict[str, Any]:
+        """Read git diff gutter info for one file for ``GET /api/source/git``."""
+        return source_extra.read_source_git_diff(
+            self.repo,
+            path,
+            base=base,
+            exclude_dirs=(self.out,),
+        )
 
     def export(self, body: dict[str, Any]) -> tuple[str, str]:
         """A read-only copy of the map: (file name, page)."""
@@ -1041,8 +1146,14 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _json(self, value: Any, status: int = 200) -> None:
-        self._send(status, json.dumps(value).encode())
+    def _json(self, value: Any, status: int = 200, **headers: str) -> None:
+        self._send(status, json.dumps(value).encode(), **headers)
+
+    def _not_modified(self, etag: str) -> None:
+        self.send_response(304)
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
 
     def _body(self, limit: int) -> dict[str, Any] | None:
         """The request's JSON object ({} for anything else); None, with the
@@ -1321,6 +1432,135 @@ class Handler(BaseHTTPRequestHandler):
         result = lineage_of(graph, store, direction=direction, max_depth=min(depth, 20))
         self._json(result, status=404 if "error" in result else 200)
 
+    def source(self) -> None:
+        params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        raw_path = (params.get("path") or [""])[0]
+        raw_symbol = (params.get("symbol") or [""])[0] or None
+        raw_kind = (params.get("kind") or [""])[0] or None
+        try:
+            fmt = _parse_source_format(params)
+            if fmt == "raw":
+                filename, body, etag = self.server.map.source_raw(
+                    raw_path, symbol=raw_symbol, kind=raw_kind
+                )
+                self._send(
+                    200,
+                    body,
+                    "text/plain; charset=utf-8",
+                    Content_Disposition=source.content_disposition_header(filename),
+                    X_Content_Type_Options="nosniff",
+                    ETag=etag,
+                )
+                return
+            start = _parse_source_line(params, "start")
+            end = _parse_source_line(params, "end")
+            line = _parse_source_line(params, "line")
+            want_outline = _parse_source_flag(params, "outline", default=True)
+            if_none_match = self.headers.get("If-None-Match")
+            payload = self.server.map.source(
+                raw_path,
+                symbol=raw_symbol,
+                kind=raw_kind,
+                start=start,
+                end=end,
+                line=line,
+                outline=want_outline,
+                if_none_match=if_none_match,
+            )
+        except source.SourceNotModified as exc:
+            self._not_modified(exc.etag)
+            return
+        except source.SourceError as exc:
+            self._json(exc.payload(), status=exc.status)
+            return
+        self._json(payload, status=200, ETag=str(payload["etag"]))
+
+    def source_search(self) -> None:
+        params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        raw_path = (params.get("path") or [""])[0]
+        raw_q = (params.get("q") or [""])[0]
+        try:
+            case_sensitive = _parse_source_flag(params, "case", default=False)
+            use_regex = _parse_source_flag(params, "regex", default=False)
+            payload = self.server.map.source_search(
+                raw_path, raw_q, case_sensitive=case_sensitive, regex=use_regex
+            )
+        except source.SourceError as exc:
+            self._json(exc.payload(), status=exc.status)
+            return
+        self._json(payload, status=200)
+
+    def source_grep(self) -> None:
+        params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        raw_q = (params.get("q") or [""])[0]
+        lang = (params.get("lang") or [""])[0]
+        domain = (params.get("domain") or [""])[0]
+        try:
+            case_sensitive = _parse_source_flag(params, "case", default=False)
+            use_regex = _parse_source_flag(params, "regex", default=False)
+            limit = _parse_source_line(params, "limit") or 200
+            file_limit = _parse_source_line(params, "fileLimit") or 500
+            payload = self.server.map.source_grep(
+                raw_q,
+                case_sensitive=case_sensitive,
+                use_regex=use_regex,
+                lang=lang,
+                domain=domain,
+                limit=limit,
+                file_limit=file_limit,
+            )
+        except source.SourceError as exc:
+            self._json(exc.payload(), status=exc.status)
+            return
+        self._json(payload, status=200)
+
+    def source_git(self) -> None:
+        params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        raw_path = (params.get("path") or [""])[0]
+        base = (params.get("base") or [""])[0].strip() or "HEAD"
+        try:
+            payload = self.server.map.source_git(raw_path, base=base)
+        except source.SourceError as exc:
+            self._json(exc.payload(), status=exc.status)
+            return
+        self._json(payload, status=200)
+
+
+def _parse_source_line(params: dict[str, list[str]], name: str) -> int | None:
+    raw = (params.get(name) or [""])[0].strip()
+    if not raw:
+        return None
+    if not (raw.isascii() and raw.isdigit()):
+        raise source.SourceError(
+            f"{name} must be a positive integer", code="bad_request", status=400
+        )
+    value = int(raw)
+    if value < 1:
+        raise source.SourceError(f"{name} must be >= 1", code="bad_request", status=400)
+    return value
+
+
+def _parse_source_flag(
+    params: dict[str, list[str]], name: str, *, default: bool
+) -> bool:
+    raw = (params.get(name) or [""])[0].strip()
+    if not raw:
+        return default
+    if raw in ("0", "1"):
+        return raw == "1"
+    raise source.SourceError(f"{name} must be 0 or 1", code="bad_request", status=400)
+
+
+def _parse_source_format(params: dict[str, list[str]]) -> str:
+    raw = (params.get("format") or [""])[0].strip().lower()
+    if raw in ("", "json"):
+        return "json"
+    if raw == "raw":
+        return "raw"
+    raise source.SourceError(
+        "format must be json or raw", code="bad_request", status=400
+    )
+
 
 #: Seconds a write to one tab's event stream may take before it is dropped.
 _TAB_WRITE_TIMEOUT = 10.0
@@ -1330,6 +1570,10 @@ _ROUTES: dict[tuple[str, str], Callable[[Handler], None]] = {
     ("GET", "/api/status"): Handler.status,
     ("GET", "/api/health"): Handler.health,
     ("GET", "/api/lineage"): Handler.lineage,
+    ("GET", "/api/source"): Handler.source,
+    ("GET", "/api/source/search"): Handler.source_search,
+    ("GET", "/api/source/grep"): Handler.source_grep,
+    ("GET", "/api/source/git"): Handler.source_git,
     ("GET", "/api/flows"): Handler.flows,
     ("POST", "/api/flows"): Handler.flows,
     ("DELETE", "/api/flows"): Handler.flows,

@@ -14,6 +14,7 @@
     bindSearchBox,
     updateSortHeaders,
     bindRowActivation,
+    openCode,
   } = S;
 
   // ---------- View: Batch ----------
@@ -134,6 +135,9 @@
         const inspectBtn = fInfo
           ? `<button type="button" class="zl-icon-btn" data-batch-inspect="${i}" title="${hk('Inspect ' + r.job)}" aria-label="${hk('Inspect ' + r.job)}">${ICONS.search}</button>`
           : `<button type="button" class="zl-icon-btn" disabled title="Job details unavailable" aria-label="Job details unavailable">${ICONS.search}</button>`;
+        const codeBtn = r.file
+          ? `<button type="button" class="zl-icon-btn" data-batch-code="${i}" title="${hk('View source of ' + r.file)}" aria-label="${hk('View source of ' + r.job)}">${ICONS.code}</button>`
+          : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable" aria-label="Source path unavailable">${ICONS.code}</button>`;
         return `
         <div class="zl-row" tabindex="0" role="button" data-flow="${hk(r.id)}" title="${hk(r.job)} — ${r.steps} steps, ${r.programs} programs">
           <div class="zl-col-2"><span class="zl-badge zl-badge-trunc" title="${hk(r.job)}">${h(r.job)}</span></div>
@@ -146,6 +150,7 @@
             <div class="zl-icon-actions">
               <button type="button" class="zl-icon-btn" data-batch-map="${i}" title="Trace flow in map" aria-label="Trace flow in map">${ICONS.map}</button>
               ${inspectBtn}
+              ${codeBtn}
             </div>
           </div>
         </div>
@@ -157,6 +162,13 @@
           ev.stopPropagation();
           const r = slice[+btn.dataset.batchMap];
           if (r) S.playInMap(r.id);
+        });
+      });
+      body.querySelectorAll('[data-batch-code]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const r = slice[+btn.dataset.batchCode];
+          if (r && r.file) openCode(r.file, { label: r.job, context: `Batch · ${r.job}`, triggerEl: btn });
         });
       });
       body.querySelectorAll('[data-batch-inspect]').forEach((btn) => {

@@ -297,8 +297,25 @@
     return row.jobTag && row.step ? `${row.jobTag}.${row.step}` : row.step;
   }
 
+  const CODE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>';
+
+  const procPathByName = new Map();
+  for (const f of G.files || []) {
+    if (!f || !f.p) continue;
+    const isProc = f.kind === 'proc' || /\.proc$/i.test(f.p);
+    if (!isProc) continue;
+    const nm = String(f.name || f.p.split('/').pop().replace(/\.[^.]+$/, '')).toUpperCase();
+    if (nm && !procPathByName.has(nm)) procPathByName.set(nm, f.p);
+  }
+  const procPathFor = (name) => (name ? procPathByName.get(String(name).trim().toUpperCase()) || '' : '');
+
   function procTagHtml(row) {
-    return row.proc ? `<span class="zl-crud-step-tag zl-crud-proc-tag" title="PROC ${SC.hk(row.proc)}">PROC ${h(row.proc)}</span>` : '';
+    if (!row.proc) return '';
+    const pPath = procPathFor(row.proc);
+    if (pPath) {
+      return `<button type="button" class="zl-crud-step-tag zl-crud-proc-tag zl-crud-btn" data-crud-code="${SC.hk(pPath)}" data-crud-label="${SC.hk(row.proc)}" data-crud-ctx="${SC.hk(`PROC · ${row.proc}`)}" title="View PROC ${SC.hk(pPath)}" aria-label="View PROC ${SC.hk(row.proc)}">PROC ${h(row.proc)}</button>`;
+    }
+    return `<span class="zl-crud-step-tag zl-crud-proc-tag" title="PROC ${SC.hk(row.proc)}">PROC ${h(row.proc)}</span>`;
   }
 
   function cellTooltip(group, row, store, cell) {
@@ -356,13 +373,42 @@
     const store = crud.stores[storeIdx];
     const riskCls = cell.risk === 'red' ? ' zl-crud-risk-red' : (cell.risk === 'yellow' ? ' zl-crud-risk-yellow' : '');
     const title = cellTooltip(group, row, store, cell);
-    return `<td class="zl-crud-cell${riskCls}" title="${SC.hk(title)}">${cellInnerHtml(cell)}</td>`;
+    const dispLines = (cell.disps || []).map((d) => d.line).filter((n) => Number.isFinite(n) && n > 0);
+    const progLines = (cell.lines || []).filter((n) => Number.isFinite(n) && n > 0);
+    let targetPath = '';
+    let targetLines = [];
+    let fallbackQuery = '';
+    if (dispLines.length && group.ref && group.ref.startsWith('f:')) {
+      targetPath = group.ref.slice(2);
+      targetLines = [...new Set(dispLines)];
+    } else if (progLines.length && (row.program_ref || group.ref || '').startsWith('f:')) {
+      targetPath = (row.program_ref || group.ref).slice(2);
+      targetLines = [...new Set(progLines)];
+    } else if ((row.program_ref || group.ref || '').startsWith('f:')) {
+      targetPath = (row.program_ref || group.ref).slice(2);
+      fallbackQuery = row.dd || store.name || '';
+    }
+    const inner = cellInnerHtml(cell);
+    if (targetPath && (targetLines.length || fallbackQuery) && inner) {
+      const ctx = `CRUD · ${cellPlainText(cell) || 'Access'} · ${store.name}`;
+      const linesAttr = targetLines.length ? ` data-crud-lines="${SC.hk(targetLines.join(','))}"` : '';
+      const queryAttr = !targetLines.length && fallbackQuery ? ` data-crud-query="${SC.hk(fallbackQuery)}"` : '';
+      const ariaLoc = targetLines.length ? `at line ${targetLines[0]}` : `searching ${fallbackQuery}`;
+      return `<td class="zl-crud-cell${riskCls}" title="${SC.hk(title)}"><button type="button" class="zl-crud-cell-btn" data-crud-code="${SC.hk(targetPath)}"${linesAttr}${queryAttr} data-crud-ctx="${SC.hk(ctx)}" aria-label="${SC.hk(`View source for ${group.name} accessing ${store.name} ${ariaLoc}`)}">${inner}</button></td>`;
+    }
+    return `<td class="zl-crud-cell${riskCls}" title="${SC.hk(title)}">${inner}</td>`;
+  }
+
+  function codeBtnHtml(ref, label, ctx) {
+    if (!ref || !String(ref).startsWith('f:')) return '';
+    const p = String(ref).slice(2);
+    return `<button type="button" class="zl-crud-code-btn" data-crud-code="${SC.hk(p)}" data-crud-label="${SC.hk(label)}" data-crud-ctx="${SC.hk(ctx || label)}" title="View source of ${SC.hk(p)}" aria-label="View source of ${SC.hk(label)}">${CODE_ICON}</button>`;
   }
 
   function progHtml(row) {
     if (!row.program) return '<span class="zl-cell-muted">—</span>';
     if (row.program_ref) {
-      return `<button type="button" class="zl-crud-btn" data-prog="${SC.hk(row.program_ref)}" title="${SC.hk(row.program_ref.slice(2))}: click for the impact of a change">${h(row.program)}</button>`;
+      return `<button type="button" class="zl-crud-btn" data-prog="${SC.hk(row.program_ref)}" title="${SC.hk(row.program_ref.slice(2))}: click for the impact of a change">${h(row.program)}</button>${codeBtnHtml(row.program_ref, row.program, `CRUD · ${row.program}`)}`;
     }
     return `<span class="zl-crud-prog-util" title="Utility / external program">${h(row.program)}</span>`;
   }
@@ -429,6 +475,7 @@
   }
 
   Object.assign(C, {
+    CODE_ICON,
     storeTypeLabel,
     typeBadgeHtml,
     headers,
@@ -441,10 +488,12 @@
     cellPlainText,
     stepLabel,
     breakDots,
+    procPathFor,
     procTagHtml,
     cellTooltip,
     cellInnerHtml,
     renderCellTd,
+    codeBtnHtml,
     progHtml,
     csv,
   });

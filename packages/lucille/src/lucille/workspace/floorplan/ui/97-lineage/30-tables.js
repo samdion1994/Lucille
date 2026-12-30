@@ -43,6 +43,15 @@
     return list.length > 1 ? `${base} +${list.length - 1}` : base;
   }
 
+  const CODE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>';
+  function linCodeBtn(ref, label, opts = {}) {
+    if (!ref || !String(ref).startsWith('f:')) return '';
+    const p = String(ref).slice(2);
+    const qAttr = opts.query ? ` data-lin-query="${hk(opts.query)}"` : '';
+    const ctxAttr = opts.context ? ` data-lin-ctx="${hk(opts.context)}"` : '';
+    return `<button type="button" class="zl-lin-code-btn" data-lin-code="${hk(p)}" data-lin-label="${hk(label || p)}"${qAttr}${ctxAttr} title="View source of ${hk(label || p)}" aria-label="View source of ${hk(label || p)}">${CODE_ICON}</button>`;
+  }
+
   function renderEdgeTable(title, items, emptyText, api, pagerId, page) {
     if (!items.length) {
       return `<section class="zl-lin-sec"><h3>${h(title)} <span class="zl-cell-muted" style="font-weight:400">(0)</span></h3><div class="zl-lin-note">${h(emptyText)}</div></section>`;
@@ -57,16 +66,18 @@
     const rows = sorted.slice(pg.start, pg.end).map(({ edge: e, hop }) => {
       const src = stores[e.s];
       const dst = stores[e.t];
+      const progCode = e.pf ? linCodeBtn(e.pf, e.p, { context: `Lineage · ${src.name} → ${dst.name}` }) : '';
       const progCell = e.p
         ? (e.pf && SC.exists(e.pf)
-          ? `<button type="button" class="zl-lin-link" data-open-ref="${hk(e.pf)}" title="Open ${hk(e.p)} on map">${h(e.p)}</button>`
-          : `<span class="zl-mono">${h(e.p)}</span>`)
+          ? `<span class="zl-lin-ref-wrap"><button type="button" class="zl-lin-link" data-open-ref="${hk(e.pf)}" title="Open ${hk(e.p)} on map">${h(e.p)}</button>${progCode}</span>`
+          : `<span class="zl-lin-ref-wrap"><span class="zl-mono">${h(e.p)}</span>${progCode}</span>`)
         : '<span class="zl-cell-muted">—</span>';
       const jobText = e.j ? `${e.j}${e.st ? '.' + e.st : ''}` : '';
+      const jobCode = e.jf ? linCodeBtn(e.jf, jobText, { query: e.st || '', context: `Lineage · ${jobText}` }) : '';
       const jobCell = jobText
         ? (e.jf && SC.exists(e.jf)
-          ? `<button type="button" class="zl-lin-link" data-open-ref="${hk(e.jf)}" title="Open job ${hk(e.j)} on map">${h(jobText)}</button>`
-          : `<span class="zl-mono">${h(jobText)}</span>`)
+          ? `<span class="zl-lin-ref-wrap"><button type="button" class="zl-lin-link" data-open-ref="${hk(e.jf)}" title="Open job ${hk(e.j)} on map">${h(jobText)}</button>${jobCode}</span>`
+          : `<span class="zl-lin-ref-wrap"><span class="zl-mono">${h(jobText)}</span>${jobCode}</span>`)
         : '<span class="zl-cell-muted">—</span>';
       const ev = evidenceText(e);
       return `<tr>
@@ -154,6 +165,7 @@
     kindBadge,
     evidenceText,
     pairLabel,
+    linCodeBtn,
     renderEdgeTable,
     renderBrowse,
   });

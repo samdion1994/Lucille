@@ -111,12 +111,21 @@
     const word = (e) => [EDGE_WORD[e.kind] || e.kind, e.label].filter(Boolean).join(' · ');
     const up = reachOf(n.id, 'up').nodes.size - 1, down = reachOf(n.id, 'down').nodes.size - 1;
     const notes = [...ins, ...outs].filter((e) => e.note).map((e) => `<p class="why">${h(e.note)}</p>`).join('');
-    const chips = (n.chips || []).length ? `<div class="sec"><h3>Steps run <span class="c">${n.chips.length + (n.more || 0)}</span></h3><div class="list">${n.chips.map((c) => `<a class="row" data-zgo="${h(c.ref)}"><span class="rt"><div class="rn">${h(c.label)}</div><div class="rd">${h(c.calls.length ? 'calls ' + c.calls.join(', ') : 'program')}</div></span></a>`).join('')}</div></div>` : '';
+    const CODE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>';
+    const chips = (n.chips || []).length ? `<div class="sec"><h3>Steps run <span class="c">${n.chips.length + (n.more || 0)}</span></h3><div class="list">${n.chips.map((c) => {
+      const base = `<a class="row" data-zgo="${h(c.ref)}"><span class="rt"><div class="rn">${h(c.label)}</div><div class="rd">${h(c.calls.length ? 'calls ' + c.calls.join(', ') : 'program')}</div></span></a>`;
+      if (c.ref && String(c.ref).startsWith('f:')) {
+        const p = String(c.ref).slice(2);
+        return `<div class="step-row">${base}<button type="button" class="step-code-btn" data-zcode="${h(p)}" data-zlabel="${h(c.label)}" title="View source of ${h(p)}" aria-label="View source of ${h(c.label)}">${CODE_ICON}</button></div>`;
+      }
+      return base;
+    }).join('')}</div></div>` : '';
     const members = (n.members || []).length ? `<div class="sec"><h3>In this group <span class="c">${n.members.length}</span></h3><div class="chips">${n.members.map((m) => `<span class="chip">${h(m)}</span>`).join('')}</div></div>` : '';
     const list = (title, es, end) => es.length ? `<div class="sec"><h3>${title} <span class="c">${es.length}</span></h3><div class="list">${es.map((e) => row(e[end], word(e))).join('')}</div></div>` : '';
     const copyRows = copies.length ? `<div class="sec"><h3>${n.type === 'copybook' ? 'Copied by' : 'Copybooks'} <span class="c">${copies.length}</span></h3><div class="list">${copies.map((e) => row(e.from === n.id ? e.to : e.from)).join('')}</div></div>` : '';
+    const codeBtn = n.ref && String(n.ref).startsWith('f:') ? `<button type="button" data-zcode="${h(n.ref.slice(2))}" data-zlabel="${h(n.label)}">View source</button>` : '';
     return `<div class="zl-pass"><div class="sec"><div class="ph"><span class="kind">${h(KIND_WORD[n.type] || n.type)}${n.tag && n.tag !== KIND_WORD[n.type] ? ' · ' + h(n.tag) : ''}</span></div><h2 class="pt">${h(n.label)}</h2>${n.sub ? `<p class="pd">${h(n.sub)}</p>` : ''}${notes}
-      <div class="acts"><button type="button" data-reach="up" aria-pressed="${reach === 'up'}">Upstream ${up}</button><button type="button" data-reach="down" aria-pressed="${reach === 'down'}">Downstream ${down}</button>${n.ref ? `<button type="button" data-zgo="${h(n.ref)}">Show it on the map</button>` : ''}<button type="button" data-zf="">Overview</button></div></div>
+      <div class="acts"><button type="button" data-reach="up" aria-pressed="${reach === 'up'}">Upstream ${up}</button><button type="button" data-reach="down" aria-pressed="${reach === 'down'}">Downstream ${down}</button>${codeBtn}${n.ref ? `<button type="button" data-zgo="${h(n.ref)}">Show it on the map</button>` : ''}<button type="button" data-zf="">Overview</button></div></div>
       ${chips}${members}${list('Comes from', ins, 'from')}${list('Goes to', outs, 'to')}${copyRows}</div>`;
   }
   function overview() {
@@ -148,6 +157,7 @@
     p?.querySelectorAll('[data-zf]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); focus(a.dataset.zf || null); }));
     p?.querySelectorAll('[data-reach]').forEach((b) => b.addEventListener('click', (ev) => { ev.stopPropagation(); focus(focused, reach === b.dataset.reach ? null : b.dataset.reach); }));
     p?.querySelectorAll('[data-zgo]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); ctxRef.toMap?.(a.dataset.zgo); }));
+    p?.querySelectorAll('[data-zcode]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); window.ZL_OPEN_CODE?.(b.dataset.zcode, { label: b.dataset.zlabel || '', triggerEl: b }); }));
   }
 
   // ---------- zoom ----------

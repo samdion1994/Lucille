@@ -19,6 +19,9 @@
     bindRowActivation,
     copyText,
     openInMap,
+    openCode,
+    highlightInlineCode,
+    resourceSourceInfo,
   } = S;
 
   // ---------- View: Resources & Resource Detail ----------
@@ -55,10 +58,21 @@
     let recIdx = 0;
     let viewIdx = 0;
 
+    const psbPathByName = new Map();
+    for (const f of files) {
+      if (!f || !f.p) continue;
+      const isPsb = f.kind === 'psb' || String(f.l || '').toUpperCase() === 'PSB' || /\.psb$/i.test(f.p);
+      if (!isPsb) continue;
+      const stem = String(f.name || f.p.split('/').pop().replace(/\.[^.]+$/, '')).toUpperCase();
+      if (stem && !psbPathByName.has(stem)) psbPathByName.set(stem, f.p);
+    }
+
     function draw() {
+      const resSrc = resourceSourceInfo(item, layoutIdx);
       let bodyHtml = '';
       if (layouts.length) {
         const l = layouts[layoutIdx] || layouts[0];
+        const copyPath = l.source?.path || '';
         const records = l.records || [];
         const rec = records[recIdx] || records[0];
         const v = rec?.views?.[viewIdx] || rec?.views?.[0];
@@ -94,23 +108,29 @@
                 ${fields.map((f) => {
                   const offNum = Number(f.off ?? 0);
                   const offTxt = Number.isFinite(offNum) ? offNum + 1 : (f.off ?? '—');
+                  const fLabel = `${h(f.n || 'FILLER')}${f.sub ? h(`(${f.sub.join(',')})`) : ''}`;
+                  const canJump = Boolean(copyPath && f.n && !f.filler);
+                  const fieldCell = canJump
+                    ? `<button type="button" class="zl-sym-btn" data-res-sym-path="${hk(copyPath)}" data-res-sym-query="${hk(f.n)}" data-res-sym-ctx="${hk(`Copybook field · ${f.n}`)}" data-res-embed="copybook" title="Find ${hk(f.n)} in ${hk(copyPath)}"><span class="zl-sw" style="background:${fieldColor(f)}"></span>${fLabel}</button>`
+                    : `<span class="zl-sw" style="background:${fieldColor(f)}"></span>${fLabel}`;
                   return `
                   <div class="zl-row zl-row-static ${f.filler ? 'zl-filler' : ''}">
                     <div class="zl-col-1 zl-mono zl-cell-muted">${h(offTxt)}</div>
                     <div class="zl-col-1 zl-mono zl-cell-muted">${h(f.len ?? '—')}</div>
                     <div class="zl-col-1 zl-mono zl-cell-muted">${h(f.lv ?? '—')}</div>
-                    <div class="zl-col-5 zl-mono zl-cell-title zl-trunc" title="${hk(f.q || f.n || 'FILLER')}"><span class="zl-sw" style="background:${fieldColor(f)}"></span>${h(f.n || 'FILLER')}${f.sub ? h(`(${f.sub.join(',')})`) : ''}</div>
+                    <div class="zl-col-5 zl-mono zl-cell-title zl-trunc" title="${hk(f.q || f.n || 'FILLER')}">${fieldCell}</div>
                     <div class="zl-col-4 zl-mono zl-cell-muted zl-trunc">${h([f.pic ? 'PIC ' + f.pic : '', f.use || '', f.cat || ''].filter(Boolean).join(' · '))}</div>
                   </div>
                 `;
                 }).join('')}
               </div>
             </div>
-            ${l.source?.text ? `<div class="zl-detail-sec"><div class="zl-code-hdr"><h2>Copybook Source (${h(l.source.path || '')})</h2><button type="button" class="zl-copy-btn" data-copy-code>Copy</button></div><pre class="zl-code-block">${h(l.source.text)}</pre></div>` : ''}
+            ${l.source?.text ? `<div class="zl-detail-sec"><div class="zl-code-hdr"><h2>Copybook Source (${h(l.source.path || '')})</h2><div class="zl-code-hdr-actions">${l.source.path ? `<button type="button" class="zl-copy-btn" data-res-open-code="${hk(l.source.path)}" data-res-open-line="${hk(String(l.source.line || 1))}" data-res-open-ctx="${hk('Copybook · ' + (l.source.member || (l.source.path || '').split('/').pop()))}" data-res-embed="copybook">Open full source</button>` : ''}<button type="button" class="zl-copy-btn" data-copy-code>Copy</button></div></div><pre class="zl-code-block">${highlightInlineCode(l.source.text, 'COBOL')}</pre></div>` : ''}
           </div>
         `;
       } else if (schema && schema.kind === 'db2') {
         const cols = schema.columns || [];
+        const ddlPath = schema.source || dev?.file || '';
         bodyHtml += `
           <div class="zl-detail-sec">
             <h2>DB2 Columns (${cols.length})</h2>
@@ -126,7 +146,7 @@
                 ${cols.map((c) => `
                   <div class="zl-row zl-row-static">
                     <div class="zl-col-1 zl-mono zl-cell-muted">${h(c.pos ?? '—')}</div>
-                    <div class="zl-col-4 zl-mono zl-cell-title">${h(c.n)}</div>
+                    <div class="zl-col-4 zl-mono zl-cell-title">${ddlPath && c.n ? `<button type="button" class="zl-sym-btn" data-res-sym-path="${hk(ddlPath)}" data-res-sym-query="${hk(c.n)}" data-res-sym-ctx="${hk(`DB2 column · ${item.name}.${c.n}`)}" data-res-embed="schema" title="Find ${hk(c.n)} in ${hk(ddlPath)}">${h(c.n)}</button>` : h(c.n)}</div>
                     <div class="zl-col-3 zl-mono zl-cell-muted">${h(c.type)}</div>
                     <div class="zl-col-2 zl-mono zl-cell-muted">${c.nullable ? 'YES' : 'NOT NULL'}</div>
                     <div class="zl-col-2 zl-right">${c.pk ? '<span class="zl-badge blue">PK</span>' : '<span class="zl-cell-muted">—</span>'}</div>
@@ -135,11 +155,12 @@
               </div>
             </div>
           </div>
-          ${schema.text ? `<div class="zl-detail-sec"><div class="zl-code-hdr"><h2>DDL (${h(schema.source || '')})</h2><button type="button" class="zl-copy-btn" data-copy-code>Copy</button></div><pre class="zl-code-block">${h(schema.text)}</pre></div>` : ''}
+          ${schema.text ? `<div class="zl-detail-sec"><div class="zl-code-hdr"><h2>DDL (${h(ddlPath)})</h2><div class="zl-code-hdr-actions">${ddlPath ? `<button type="button" class="zl-copy-btn" data-res-open-code="${hk(ddlPath)}" data-res-open-line="1" data-res-open-ctx="${hk('DB2 DDL · ' + item.name)}" data-res-embed="schema">Open full source</button>` : ''}<button type="button" class="zl-copy-btn" data-copy-code>Copy</button></div></div><pre class="zl-code-block">${highlightInlineCode(schema.text, 'SQL')}</pre></div>` : ''}
         `;
       } else if (schema && schema.kind === 'ims') {
         const fields = schema.fields || [];
         const psbs = schema.psbs || [];
+        const dbdPath = schema.source || dev?.file || '';
         bodyHtml += `
           <div class="zl-detail-sec">
             <h2>IMS Segment Fields (${h(schema.database || '')}${schema.parent ? ` · parent ${h(schema.parent)}` : ''} · ${h(schema.bytes || 0)} bytes)</h2>
@@ -159,7 +180,7 @@
                   <div class="zl-row zl-row-static">
                     <div class="zl-col-2 zl-mono zl-cell-muted">${h(offTxt)}</div>
                     <div class="zl-col-2 zl-mono zl-cell-muted">${h(f.len ?? '—')}</div>
-                    <div class="zl-col-4 zl-mono zl-cell-title">${h(f.n)}</div>
+                    <div class="zl-col-4 zl-mono zl-cell-title">${dbdPath && f.n ? `<button type="button" class="zl-sym-btn" data-res-sym-path="${hk(dbdPath)}" data-res-sym-query="${hk(f.n)}" data-res-sym-ctx="${hk(`IMS field · ${item.name}.${f.n}`)}" data-res-embed="schema" title="Find ${hk(f.n)} in ${hk(dbdPath)}">${h(f.n)}</button>` : h(f.n)}</div>
                     <div class="zl-col-2 zl-mono zl-cell-muted">${h(f.type || '')}</div>
                     <div class="zl-col-2 zl-right">${f.key ? `<span class="zl-badge green">${f.unique ? 'SEQ U' : 'KEY'}</span>` : '<span class="zl-cell-muted">—</span>'}</div>
                   </div>
@@ -179,19 +200,26 @@
                   <div class="zl-col-2 zl-right">PROCOPT</div>
                 </div>
                 <div class="zl-table-body">
-                  ${psbs.map((p) => `
+                  ${psbs.map((p) => {
+                    const psbPath = p.psb ? psbPathByName.get(String(p.psb).toUpperCase()) || '' : '';
+                    const psbTarget = psbPath || dbdPath;
+                    const psbCell = psbTarget && p.psb
+                      ? `<button type="button" class="zl-sym-btn" data-res-sym-path="${hk(psbTarget)}" data-res-sym-query="${hk(psbPath ? item.name : p.psb)}" data-res-sym-ctx="${hk(`IMS PSB · ${p.psb}`)}"${psbPath ? '' : ' data-res-embed="schema"'} title="View ${hk(p.psb)} in ${hk(psbTarget)}">${h(p.psb)}</button>`
+                      : h(p.psb);
+                    return `
                     <div class="zl-row zl-row-static">
-                      <div class="zl-col-3 zl-mono zl-cell-title">${h(p.psb)}</div>
+                      <div class="zl-col-3 zl-mono zl-cell-title">${psbCell}</div>
                       <div class="zl-col-3 zl-mono zl-cell-muted">${h(p.dbd)}</div>
                       <div class="zl-col-4 zl-mono zl-cell-muted zl-trunc" title="${hk((p.fields || []).join(', '))}">${h((p.fields || []).join(', ') || 'All')}</div>
                       <div class="zl-col-2 zl-right zl-mono"><span class="zl-badge">${h(p.procopt || '—')}</span></div>
                     </div>
-                  `).join('')}
+                  `;
+                  }).join('')}
                 </div>
               </div>
             </div>
           ` : ''}
-          ${schema.text ? `<div class="zl-detail-sec"><div class="zl-code-hdr"><h2>DBD Source (${h(schema.source || '')})</h2><button type="button" class="zl-copy-btn" data-copy-code>Copy</button></div><pre class="zl-code-block">${h(schema.text)}</pre></div>` : ''}
+          ${schema.text ? `<div class="zl-detail-sec"><div class="zl-code-hdr"><h2>DBD Source (${h(dbdPath)})</h2><div class="zl-code-hdr-actions">${dbdPath ? `<button type="button" class="zl-copy-btn" data-res-open-code="${hk(dbdPath)}" data-res-open-line="1" data-res-open-ctx="${hk('IMS DBD · ' + item.name)}" data-res-embed="schema">Open full source</button>` : ''}<button type="button" class="zl-copy-btn" data-copy-code>Copy</button></div></div><pre class="zl-code-block">${highlightInlineCode(schema.text, 'DBD')}</pre></div>` : ''}
         `;
       } else {
         bodyHtml += '<div class="zl-empty">No copybook layout, DDL, or DBD was recorded for this resource in the scan.</div>';
@@ -244,7 +272,7 @@
               ${userRows.map((u) => `
                 <div class="zl-row ${u.canOpen ? 'zl-res-ref' : 'zl-row-static'}" ${u.canOpen ? `tabindex="0" role="button" data-ref="${hk('f:' + u.p)}" data-path="${hk(u.p)}" title="Click to open ${hk(u.p)} ${u.onMap ? 'in the map' : 'details'}"` : ''}>
                   <div class="zl-col-8 zl-mono zl-cell-title zl-trunc" title="${hk(u.p)}">${h(u.p)}</div>
-                  <div class="zl-col-4 zl-right"><span class="zl-badge ${u.badge.cls}">${h(u.badge.text)}</span></div>
+                  <div class="zl-col-4 zl-right" style="display:flex;align-items:center;justify-content:flex-end;gap:6px;"><span class="zl-badge ${u.badge.cls}">${h(u.badge.text)}</span><button type="button" class="zl-inline-code-btn" data-res-user-code="${hk(u.p)}" data-res-user-ctx="${hk(`Resource · ${item.name} · ${u.badge.text}`)}" title="View source of ${hk(u.p)}" aria-label="View source of ${hk(u.p)}">${ICONS.code}</button></div>
                   ${u.canOpen ? '<span class="zl-row-arrow">→</span>' : ''}
                 </div>
               `).join('')}
@@ -258,6 +286,7 @@
           <div class="zl-detail-actions">
             <button type="button" class="zl-back-btn" id="zl-res-back">← Back to Resources</button>
             <div class="zl-detail-actions-right">
+              ${resSrc?.path ? `<button type="button" class="zl-back-btn zl-code-btn-primary" id="zl-res-source" aria-label="View source of ${hk(resSrc.label)}">${ICONS.code}<span>View source</span></button>` : ''}
               <button type="button" class="zl-back-btn" id="zl-res-lineage">Data lineage →</button>
               ${item.id && SC.exists(item.id) ? `<button type="button" class="zl-back-btn" id="zl-res-map">Open in map →</button>` : ''}
             </div>
@@ -277,6 +306,17 @@
       `;
 
       document.getElementById('zl-res-back').addEventListener('click', renderResources);
+      document.getElementById('zl-res-source')?.addEventListener('click', (ev) => {
+        if (!resSrc?.path) return;
+        openCode(resSrc.path, {
+          line: resSrc.line || 1,
+          label: resSrc.label || item.name,
+          context: resSrc.ctx || '',
+          embeddedText: resSrc.embeddedText || '',
+          embeddedLine: resSrc.embeddedLine || 1,
+          triggerEl: ev.currentTarget,
+        });
+      });
       document.getElementById('zl-res-lineage')?.addEventListener('click', () => window.ZL_OPEN_LINEAGE?.(lineageName(item), lineageKind(item)));
       document.getElementById('zl-res-map')?.addEventListener('click', () => openInMap(item.id));
       main.querySelectorAll('[data-lidx]').forEach((b) => b.addEventListener('click', () => { layoutIdx = +b.dataset.lidx; recIdx = 0; viewIdx = 0; draw(); }));
@@ -285,6 +325,45 @@
       main.querySelectorAll('[data-copy-code]').forEach((b) => b.addEventListener('click', () => {
         const pre = b.closest('.zl-detail-sec')?.querySelector('pre.zl-code-block');
         if (pre) copyText(pre.textContent, b);
+      }));
+      main.querySelectorAll('[data-res-open-code]').forEach((b) => b.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const lCur = layouts[layoutIdx] || layouts[0];
+        const embedKind = b.dataset.resEmbed;
+        const embeddedText = embedKind === 'copybook' ? (lCur?.source?.text || '') : (schema?.text || '');
+        const embeddedLine = embedKind === 'copybook' ? (lCur?.source?.line || 1) : 1;
+        openCode(b.dataset.resOpenCode, {
+          line: +b.dataset.resOpenLine || 1,
+          context: b.dataset.resOpenCtx || '',
+          embeddedText,
+          embeddedLine,
+          triggerEl: b,
+        });
+      }));
+      main.querySelectorAll('[data-res-sym-path]').forEach((b) => b.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const lCur = layouts[layoutIdx] || layouts[0];
+        const embedKind = b.dataset.resEmbed;
+        const opts = {
+          query: b.dataset.resSymQuery || '',
+          context: b.dataset.resSymCtx || '',
+          triggerEl: b,
+        };
+        if (embedKind === 'copybook' && lCur?.source?.text) {
+          opts.embeddedText = lCur.source.text;
+          opts.embeddedLine = lCur.source.line || 1;
+        } else if (embedKind === 'schema' && schema?.text) {
+          opts.embeddedText = schema.text;
+          opts.embeddedLine = 1;
+        }
+        openCode(b.dataset.resSymPath, opts);
+      }));
+      main.querySelectorAll('[data-res-user-code]').forEach((b) => b.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openCode(b.dataset.resUserCode, { context: b.dataset.resUserCtx || '', triggerEl: b });
       }));
       bindRowActivation(main, '.zl-res-ref', (el) => {
         const ref = el.dataset.ref;
@@ -397,6 +476,10 @@
         const flaskTip = hasLayout
           ? 'Generate test data from layout'
           : 'No COBOL record layout for this resource';
+        const src = resourceSourceInfo(r);
+        const codeBtn = src?.path
+          ? `<button type="button" class="zl-icon-btn" data-res-code="${i}" title="${hk('View source of ' + src.path)}" aria-label="${hk('View source of ' + r.name)}">${ICONS.code}</button>`
+          : `<button type="button" class="zl-icon-btn" disabled title="No source file recorded for this resource" aria-label="Source file unavailable">${ICONS.code}</button>`;
         return `
         <div class="zl-row" tabindex="0" role="button" data-ridx="${i}" title="Click to inspect ${hk(r.name)} (${hk(r.badge)}) fields &amp; usage">
           <div class="zl-mono zl-cell-title zl-trunc" title="${hk(r.name)}">${h(r.name)}</div>
@@ -408,6 +491,7 @@
               <button type="button" class="zl-icon-btn" data-res-inspect="${i}" title="Inspect fields &amp; usage" aria-label="Inspect fields &amp; usage">${ICONS.search}</button>
               <button type="button" class="zl-icon-btn" data-res-lineage="${i}" title="View data lineage" aria-label="View data lineage">${ICONS.lineage}</button>
               <button type="button" class="zl-icon-btn" ${hasLayout ? '' : 'disabled'} data-res-data="${i}" title="${hk(flaskTip)}" aria-label="${hk(flaskTip)}">${ICONS.flask}</button>
+              ${codeBtn}
             </div>
           </div>
         </div>
@@ -433,6 +517,23 @@
           ev.stopPropagation();
           const it = slice[+btn.dataset.resData];
           if (it && (it.dataset?.layouts || []).length) S.renderResourceTestData?.(it);
+        });
+      });
+      body.querySelectorAll('[data-res-code]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const it = slice[+btn.dataset.resCode];
+          const src = resourceSourceInfo(it);
+          if (src?.path) {
+            openCode(src.path, {
+              line: src.line || 1,
+              label: src.label || it.name,
+              context: src.ctx || '',
+              embeddedText: src.embeddedText || '',
+              embeddedLine: src.embeddedLine || 1,
+              triggerEl: btn,
+            });
+          }
         });
       });
       countEl.textContent = total ? `Showing ${start + 1}–${Math.min(start + PAGE_SIZE, total)} of ${total} resources` : '0 resources';

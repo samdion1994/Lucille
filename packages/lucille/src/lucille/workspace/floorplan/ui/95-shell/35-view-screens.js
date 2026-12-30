@@ -17,7 +17,7 @@
     bindSearchBox,
     updateSortHeaders,
     bindRowActivation,
-    editorHref,
+    openCode,
   } = S;
 
   // ---------- View: Screens ----------
@@ -127,9 +127,8 @@
         const scrBtn = hasScreen
           ? `<button type="button" class="zl-icon-btn" data-scr-view="${i}" title="Preview 3270 screen" aria-label="Preview 3270 screen">${ICONS.screens}</button>`
           : '';
-        const vsUrl = editorHref(r.file);
-        const vsBtn = vsUrl
-          ? `<a class="zl-icon-btn" href="${hk(vsUrl)}" data-scr-vs="${i}" title="${hk('Open ' + r.file + ' in VS Code')}" aria-label="${hk('Open ' + r.file + ' in VS Code')}">${ICONS.code}</a>`
+        const codeBtn = r.file
+          ? `<button type="button" class="zl-icon-btn" data-scr-code="${i}" title="${hk('View source of ' + r.file)}" aria-label="${hk('View source of ' + (r.prog || r.name))}">${ICONS.code}</button>`
           : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable" aria-label="Source path unavailable">${ICONS.code}</button>`;
         return `
         <div class="zl-row" tabindex="0" role="button" data-sidx="${i}" title="${hk(r.name)} (${hk(r.prog || r.file)}) — Click to ${hasScreen ? 'preview screen' : r.journey ? 'follow journey' : r.hasBehind ? 'inspect flow' : 'open in map'}">
@@ -144,7 +143,7 @@
             <div class="zl-icon-actions">
               <button type="button" class="zl-icon-btn" data-scr-map="${i}" title="${hk(mapTip)}" aria-label="${hk(mapTip)}">${ICONS.map}</button>
               ${scrBtn}
-              ${vsBtn}
+              ${codeBtn}
             </div>
           </div>
         </div>
@@ -176,9 +175,11 @@
           S.renderScreenDetail?.(it, items, renderScreens);
         });
       });
-      body.querySelectorAll('[data-scr-vs]').forEach((lnk) => {
-        lnk.addEventListener('click', (ev) => {
+      body.querySelectorAll('[data-scr-code]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
           ev.stopPropagation();
+          const it = slice[+btn.dataset.scrCode];
+          if (it && it.file) openCode(it.file, { label: it.prog || it.name, context: `Screen · ${it.name}`, triggerEl: btn });
         });
       });
       countEl.textContent = total ? `Showing ${start + 1}–${Math.min(start + PAGE_SIZE, total)} of ${total} screens` : '0 screens';

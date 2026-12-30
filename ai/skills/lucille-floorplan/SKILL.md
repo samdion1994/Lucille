@@ -139,9 +139,16 @@ clears the highlights.
 ## Asking questions on the map
 
 `lu floorplan serve .` serves the built map on 127.0.0.1 (port 4378 or
-the next free one) and opens it. Served, the map's Ask bar answers questions
-and draws requested flows through the Claude Code CLI or the GitHub Copilot
-CLI on the person's own account, read-only (`--engine copilot` picks Copilot;
+the next free one) and opens it. Served, the map includes an integrated
+read-only code viewer (syntax highlighting, EBCDIC decoding, symbol outlines,
+clickable cross-references, whole-file and workspace-wide search, dual-pane
+split view, inline `COPY`/`INCLUDE` peek, COBOL paragraph caller and complexity
+lenses, bidirectional JCL `DD` ↔ COBOL `ASSIGN TO` jumps, git diff gutter and
+inline removed lines, shareable deep links, Ask and Mock workflow bridges, and
+live reload on edits; static HTML copies show embedded excerpts, indexed search,
+and metadata summaries instead) and an Ask
+bar that answers questions and draws requested flows through the Claude Code
+CLI or the GitHub Copilot CLI on the person's own account, read-only (`--engine copilot` picks Copilot;
 by default Claude Code answers when installed, else Copilot); flows saved there and Health issues marked "not a
 problem" go into `.lucille/floorplan/custom-flows.json` and
 `.lucille/floorplan/health-dismissed.json`, which the next build keeps. Open tabs

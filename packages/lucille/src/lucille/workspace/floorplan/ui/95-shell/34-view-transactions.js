@@ -17,6 +17,7 @@
     bindSearchBox,
     updateSortHeaders,
     bindRowActivation,
+    openCode,
   } = S;
 
   // ---------- View: Transaction ----------
@@ -150,6 +151,9 @@
         const inspectBtn = fInfo
           ? `<button type="button" class="zl-icon-btn" data-tx-inspect="${i}" title="${hk('Inspect ' + (r.prog || r.file))}" aria-label="${hk('Inspect ' + (r.prog || r.file))}">${ICONS.search}</button>`
           : `<button type="button" class="zl-icon-btn" disabled title="Program details unavailable" aria-label="Program details unavailable">${ICONS.search}</button>`;
+        const codeBtn = r.file
+          ? `<button type="button" class="zl-icon-btn" data-tx-code="${i}" title="${hk('View source of ' + r.file)}" aria-label="${hk('View source of ' + (r.prog || r.code))}">${ICONS.code}</button>`
+          : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable" aria-label="Source path unavailable">${ICONS.code}</button>`;
         return `
         <div class="zl-row" tabindex="0" role="button" data-flow="${hk(r.flowId)}" data-file="${hk(r.file)}" title="${hk(r.code)} (${hk(r.prog || r.file)}) — Click to ${r.flowId ? 'trace flow' : 'open in map'}">
           <div class="zl-col-2 zl-tx-code"><span class="zl-badge zl-badge-trunc" title="${hk(r.code)}">${h(r.code)}</span></div>
@@ -165,6 +169,7 @@
             <div class="zl-icon-actions">
               <button type="button" class="zl-icon-btn" data-tx-map="${i}" title="${hk(mapTip)}" aria-label="${hk(mapTip)}">${ICONS.map}</button>
               ${inspectBtn}
+              ${codeBtn}
             </div>
           </div>
         </div>
@@ -181,6 +186,13 @@
           if (!r) return;
           if (r.flowId) S.playInMap(r.flowId);
           else S.openInMap('f:' + r.file);
+        });
+      });
+      body.querySelectorAll('[data-tx-code]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const r = slice[+btn.dataset.txCode];
+          if (r && r.file) openCode(r.file, { label: r.prog || r.code, context: `Transaction · ${r.code}`, triggerEl: btn });
         });
       });
       body.querySelectorAll('[data-tx-inspect]').forEach((btn) => {

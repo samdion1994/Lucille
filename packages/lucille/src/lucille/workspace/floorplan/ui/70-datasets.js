@@ -56,8 +56,27 @@
 .ds-cmd { display: flex; gap: 6px; align-items: flex-start; }
 .ds-cmd code { flex: 1; font-family: var(--mono); font-size: 11px; background: rgba(var(--ink), .05); border-radius: 10px; padding: 8px 10px; word-break: break-all; color: var(--text-2); }
 .ds-out { margin-top: 10px; }
+.ds-frow { display: flex; align-items: center; gap: 4px; }
+.ds-frow > .row { flex: 1 1 auto; min-width: 0; }
+.ds-code-ico { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-3); cursor: pointer; flex: none; }
+.ds-code-ico:hover, .ds-code-ico:focus-visible { color: var(--accent, var(--frappe-lavender, #babbf1)); background: rgba(var(--ink), .08); border-color: rgba(var(--ink), .16); }
+.ds-code-ico:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: 1px; }
+.ds-code-ico svg { width: 13px; height: 13px; }
+.ds-inline-btn { border: 0; background: none; padding: 0 2px; border-radius: 4px; font-family: var(--mono); font-size: inherit; color: var(--accent, var(--frappe-lavender, #babbf1)); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.ds-inline-btn:hover { background: rgba(var(--ink), .07); }
+.ds-inline-btn:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: 1px; }
 `;
   document.head.appendChild(style);
+
+  const CODE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>';
+  const highlightCode = (text, lang) => {
+    if (typeof window.ZL_CODE_VIEWER?.highlightText === 'function') {
+      try {
+        return window.ZL_CODE_VIEWER.highlightText(String(text ?? ''), lang || '');
+      } catch { /* fall back to escaped text */ }
+    }
+    return h(text ?? '');
+  };
 
   // ---------- data ----------
   const byName = new Map(datasets.map((d) => [d.name, d]));
@@ -73,9 +92,15 @@
   const colorFor = (f) => f.filler ? '#8a8a8a' : (f.use && /COMP|BINARY|PACKED/i.test(f.use) ? (/3|PACKED/i.test(f.use) ? '#b8578f' : '#c07a2c') : (CAT[f.cat] || '#6b8fb3'));
   const typeOf = (f) => [f.pic ? 'PIC ' + f.pic : '', f.use || ''].filter(Boolean).join(' ') || (f.cat || '');
   const fileName = (p) => p.split('/').pop();
-  const fileRow = (p, extra = '') => SC.exists('f:' + p)
-    ? `<a class="row" data-sel="${hk('f:' + p)}"><span class="dot" style="background:${SC.colorOf(SC.info('f:' + p))}"></span><span class="rt"><div class="rn">${h(fileName(p))}</div><div class="rp">${h(p)}</div></span>${extra ? `<span class="rc">${h(extra)}</span>` : ''}</a>`
-    : `<div class="row" style="cursor:default"><span class="dot" style="background:var(--text-4)"></span><span class="rt"><div class="rn">${h(fileName(p))}</div><div class="rp">${h(p)}</div></span></div>`;
+  const fileRow = (p, extra = '') => {
+    const base = SC.exists('f:' + p)
+      ? `<a class="row" data-sel="${hk('f:' + p)}"><span class="dot" style="background:${SC.colorOf(SC.info('f:' + p))}"></span><span class="rt"><div class="rn">${h(fileName(p))}</div><div class="rp">${h(p)}</div></span>${extra ? `<span class="rc">${h(extra)}</span>` : ''}</a>`
+      : `<div class="row" style="cursor:default"><span class="dot" style="background:var(--text-4)"></span><span class="rt"><div class="rn">${h(fileName(p))}</div><div class="rp">${h(p)}</div></span></div>`;
+    const codeBtn = p
+      ? `<button type="button" class="ds-code-ico" data-ds-code="${hk(p)}" data-ds-line="1" data-ds-ctx="${hk(extra ? `${fileName(p)} · ${extra}` : fileName(p))}" title="View source of ${hk(p)}" aria-label="View source of ${hk(fileName(p))}">${CODE_ICON}</button>`
+      : '';
+    return codeBtn ? `<div class="ds-frow">${base}${codeBtn}</div>` : base;
+  };
 
   // ---------- the dataset panel ----------
   const view = { d: null, layout: 0, record: 0, view: 0, out: null, busy: false };
@@ -107,7 +132,8 @@
     const s = l.source;
     const title = s.member ? `Copybook ${s.member}` : `Record written in the program (FD ${l.fd})`;
     const open = SC.exists('f:' + s.path) ? `<a class="row" data-sel="${hk('f:' + s.path)}"><span class="dot" style="background:var(--n-library)"></span><span class="rt"><div class="rn">${h(fileName(s.path))}</div><div class="rp">${h(s.path)}${s.member ? '' : ` · line ${s.line}`}</div></span><span class="rc">Show on map</span></a>` : '';
-    return `<div class="sec"><h3>${h(title)}</h3><div class="list">${open}</div><pre class="ds-src">${h(s.text)}${s.more ? `\n… ${s.more} more lines` : ''}</pre></div>`;
+    const viewBtn = s.path ? `<button type="button" class="btn soft" style="height:26px;padding:0 10px;font-size:11.5px;margin-left:auto" data-ds-code="${hk(s.path)}" data-ds-line="${hk(String(s.line || 1))}" data-ds-ctx="${hk(title)}" data-ds-embed="1" title="Open full source of ${hk(s.path)}">View full source</button>` : '';
+    return `<div class="sec"><h3 style="display:flex;align-items:center;gap:8px">${h(title)}${viewBtn}</h3><div class="list">${open}</div><pre class="ds-src">${highlightCode(s.text, 'COBOL')}${s.more ? `\n… ${s.more} more lines` : ''}</pre></div>`;
   }
 
   function csvTable(csv) {
@@ -140,13 +166,16 @@
   }
 
   function gdgSummaryLine(gdg) {
-    const parts = ['Generation data group'];
-    if (gdg.limit != null) parts.push(`LIMIT ${gdg.limit}`);
-    if (gdg.scratch) parts.push('SCRATCH');
-    else if (gdg.scratch === false) parts.push('NOSCRATCH');
-    if (gdg.empty) parts.push('EMPTY');
-    if (gdg.defined_in) parts.push(`defined in ${fileName(gdg.defined_in).replace(/\.[^.]+$/, '')}`);
-    return `<p class="pd">${h(parts.join(' · '))}</p>`;
+    const parts = [h('Generation data group')];
+    if (gdg.limit != null) parts.push(h(`LIMIT ${gdg.limit}`));
+    if (gdg.scratch) parts.push(h('SCRATCH'));
+    else if (gdg.scratch === false) parts.push(h('NOSCRATCH'));
+    if (gdg.empty) parts.push(h('EMPTY'));
+    if (gdg.defined_in) {
+      const lbl = fileName(gdg.defined_in).replace(/\.[^.]+$/, '');
+      parts.push(`defined in <button type="button" class="ds-inline-btn" data-ds-code="${hk(gdg.defined_in)}" data-ds-line="1" data-ds-ctx="${hk('GDG definition · ' + lbl)}" title="View source of ${hk(gdg.defined_in)}" aria-label="View source of ${hk(gdg.defined_in)}">${h(lbl)}</button>`);
+    }
+    return `<p class="pd">${parts.join(' · ')}</p>`;
   }
 
   function gdgUsers(uses) {
@@ -231,7 +260,7 @@
   }
 
   function bind(el) {
-    const on = (sel, fn) => el.querySelectorAll(sel).forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); fn(b); }));
+    const on = (sel, fn) => el.querySelectorAll(sel).forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); fn(b); }));
     on('[data-ds-lay]', (b) => { readForm(el); Object.assign(view, { layout: +b.dataset.dsLay, record: 0, view: 0, out: null }); render(); });
     on('[data-ds-rec]', (b) => { readForm(el); Object.assign(view, { record: +b.dataset.dsRec, view: 0, out: null }); render(); });
     on('[data-ds-view]', (b) => { readForm(el); view.view = +b.dataset.dsView; view.out = null; render(); });
@@ -240,6 +269,21 @@
     on('[data-ds-copy]', (b) => SC.copy(b.previousElementSibling.textContent).then((ok) => { if (ok) b.textContent = 'Copied'; }));
     on('[data-ds]', (b) => showDataset(byName.get(b.dataset.ds)));
     on('[data-ds-lineage]', (b) => window.ZL_OPEN_LINEAGE?.(b.dataset.dsLineage, 'dataset'));
+    on('[data-ds-code]', (b) => {
+      const useEmbed = b.dataset.dsEmbed === '1';
+      const l = useEmbed ? view.d?.layouts?.[view.layout] : null;
+      const line = +b.dataset.dsLine || 1;
+      const opts = {
+        line,
+        context: b.dataset.dsCtx || '',
+        triggerEl: b,
+      };
+      if (useEmbed && l?.source?.text) {
+        opts.embeddedText = l.source.text;
+        opts.embeddedLine = l.source.line || 1;
+      }
+      window.ZL_OPEN_CODE?.(b.dataset.dsCode, opts);
+    });
   }
 
   // ---------- header menu ----------
@@ -361,10 +405,12 @@
       const bar = cols.map((c) => `<span style="flex:${c.len || 4} 0 0;background:${sqlColor(c.type)}" title="${h(`${c.n}  ${c.type}${c.pk ? ' · PRIMARY KEY' : ''}${c.nullable ? '' : ' · NOT NULL'}`)}">${(c.len || 4) * 260 / total > 26 ? h(c.n) : ''}</span>`).join('');
       const rows = cols.map((c) => `<tr><td>${c.pos}</td><td class="n"><span class="ds-sw" style="background:${sqlColor(c.type)}"></span>${h(c.n)}</td><td>${h(c.type)}</td><td>${c.pk ? 'PK' : c.nullable ? 'NULL' : 'NOT NULL'}</td></tr>`).join('');
       const pkNote = (sc.pk || []).length ? ` · PK: ${sc.pk.join(', ')}` : '';
+      const ddlPath = sc.source || r.file || '';
+      const ddlBtn = ddlPath ? `<button type="button" class="btn soft" style="height:26px;padding:0 10px;font-size:11.5px;margin-left:auto" data-devres-code="${hk(ddlPath)}" data-devres-ctx="${hk('DB2 DDL · ' + r.name)}" title="Open full DDL source">View full source</button>` : '';
       return `<div class="sec"><h3>Table format <span class="c">${cols.length} columns${h(pkNote)}</span></h3>
         <div class="ds-bar">${bar}</div>
         <div class="ds-wrap"><table class="ds-t"><thead><tr><th>#</th><th>Column</th><th>Type</th><th>Key / Null</th></tr></thead><tbody>${rows}</tbody></table></div></div>`
-        + (sc.text ? `<div class="sec"><h3>DDL definition</h3><pre class="ds-src">${h(sc.text)}</pre></div>` : '');
+        + (sc.text || ddlPath ? `<div class="sec"><h3 style="display:flex;align-items:center;gap:8px">DDL definition${ddlBtn}</h3>${sc.text ? `<pre class="ds-src">${highlightCode(sc.text, 'SQL')}</pre>` : ''}</div>` : '');
     }
     if (sc.kind === 'ims') {
       const totalBytes = sc.bytes || (sc.fields || []).reduce((m, f) => Math.max(m, (f.off || 0) + (f.len || 0)), 0) || 1;
@@ -383,11 +429,13 @@
       const psbs = (sc.psbs || []).length
         ? `<div class="sec"><h3>PSB views <span class="c">${sc.psbs.length}</span></h3><div class="ds-wrap"><table class="ds-t"><thead><tr><th>PSB</th><th>PROCOPT</th><th>Sensitive fields</th></tr></thead><tbody>${sc.psbs.map((p) => `<tr><td class="n">${h(p.psb)}</td><td>${h(p.procopt || '—')}</td><td>${p.fields.length ? h(p.fields.map((x) => x.n).join(', ')) : 'All fields'}</td></tr>`).join('')}</tbody></table></div></div>`
         : '';
+      const dbdPath = sc.source || r.file || '';
+      const dbdBtn = dbdPath ? `<button type="button" class="btn soft" style="height:26px;padding:0 10px;font-size:11.5px;margin-left:auto" data-devres-code="${hk(dbdPath)}" data-devres-ctx="${hk('IMS DBD · ' + r.name)}" title="Open full DBD source">View full source</button>` : '';
       return `<div class="sec"><h3>Segment format <span class="c">${totalBytes} bytes${h(parentInfo)}</span></h3>
         <div class="ds-bar">${bar}</div><div class="ds-scale"><span>1</span><span>${totalBytes}</span></div>
         <div class="ds-wrap"><table class="ds-t"><thead><tr><th>Pos</th><th>Len</th><th>Field</th><th>Type</th></tr></thead><tbody>${rows}</tbody></table></div></div>`
         + psbs
-        + (sc.text ? `<div class="sec"><h3>DBD definition</h3><pre class="ds-src">${h(sc.text)}</pre></div>` : '');
+        + (sc.text || dbdPath ? `<div class="sec"><h3 style="display:flex;align-items:center;gap:8px">DBD definition${dbdBtn}</h3>${sc.text ? `<pre class="ds-src">${highlightCode(sc.text, 'DBD')}</pre>` : ''}</div>` : '');
     }
     return '';
   }
@@ -398,8 +446,23 @@
   SC.addPanelSection('item', (id) => {
     if (typeof id !== 'string') return null;
     if (devresById.has(id)) {
-      const html = devresSchemaHTML(devresById.get(id));
-      return html ? { html, top: true } : null;
+      const dr = devresById.get(id);
+      const html = devresSchemaHTML(dr);
+      return html ? {
+        html,
+        top: true,
+        bind: (el) => el?.querySelectorAll('[data-devres-code]').forEach((b) => b.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          window.ZL_OPEN_CODE?.(b.dataset.devresCode, {
+            line: 1,
+            context: b.dataset.devresCtx || '',
+            embeddedText: dr?.schema?.text || '',
+            embeddedLine: 1,
+            triggerEl: b,
+          });
+        })),
+      } : null;
     }
     let list = [];
     const node = id.startsWith('n:') ? G.nodes.find((n) => 'n:' + n.id === id) : null;

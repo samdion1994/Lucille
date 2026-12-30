@@ -474,11 +474,146 @@
   padding: 1px 5px;
   border-radius: 4px;
 }
+.zl-home-answer-body .ref {
+  cursor: pointer;
+}
+.zl-home-answer-body .ref:hover,
+.zl-home-answer-body .ref:focus-visible {
+  text-decoration: underline;
+  outline-offset: 2px;
+}
 .zl-home-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 14px;
+}
+.zl-home-chip-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+/* Mock Tests Target Card (Selected from Code Viewer) */
+.zl-mock-target-card {
+  margin-top: 20px;
+  padding: 18px 20px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--frappe-lavender) 52%, var(--hair-2));
+  background: color-mix(in srgb, var(--frappe-lavender) 8%, var(--frappe-mantle));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.zl-mock-target-hdr {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.zl-mock-target-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(186, 187, 241, 0.16);
+  border: 1px solid rgba(186, 187, 241, 0.35);
+  color: var(--frappe-lavender);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  margin-bottom: 8px;
+}
+.zl-mock-target-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--frappe-text);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.zl-mock-target-path {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--frappe-subtext0);
+  margin-top: 3px;
+  word-break: break-all;
+}
+.zl-mock-target-dismiss {
+  border: 1px solid var(--hair-2);
+  background: transparent;
+  color: var(--frappe-subtext1);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.zl-mock-target-dismiss:hover {
+  color: var(--frappe-text);
+  border-color: var(--frappe-lavender);
+  background: var(--frappe-surface0);
+}
+.zl-mock-cli-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.zl-mock-cli-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(35, 38, 52, 0.55);
+  border: 1px solid var(--hair);
+}
+.zl-mock-cli-row code {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--frappe-text);
+  overflow-wrap: anywhere;
+  min-width: 0;
+  flex: 1;
+}
+.zl-mock-target-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.zl-mock-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--frappe-lavender);
+  background: var(--frappe-lavender);
+  color: var(--on-text);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+.zl-mock-primary-btn:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+.zl-mock-primary-btn svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.zl-mock-row-selected {
+  background: color-mix(in srgb, var(--frappe-lavender) 12%, transparent) !important;
+  box-shadow: inset 3px 0 0 var(--frappe-lavender);
 }
 
 /* Metrics 2x2 Grid */
