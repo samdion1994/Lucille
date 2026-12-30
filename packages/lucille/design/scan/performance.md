@@ -336,3 +336,22 @@ tried first and broke the same-stat content-change tests).
 Re-profiled the same way: **32.02s (−21%)**; the remaining cost is
 serial scope-table writes (`synced`, `_keep_graph_parts`,
 `ScopeDatabase.write`) and `FactsStore.facts` stamp validation.
+
+## `reach --all-paths` re-analyzes everything (profiling, no change yet)
+
+`results.fill`'s `reach --all-paths LUCILLE-SCAN-FILL . --store-only`
+against a `--no-results` scan DB (`file_results` empty, `file_facts`
+present): 20.6s unprofiled. The parent spends ~1.6s (`FactsCache.holds`,
+`_rows`); the rest is 16 isolated workers running `store_reports` →
+`scan_one` per file, which parses and runs the lineage analyzers
+(`FieldFlowAnalyzer`, `XrefAnalyzer`, `DynamicCallAnalyzer`) and stores
+the report. Stored `file_facts` are not consulted: only `file_results`
+rows are. A serial probe of `store_reports(..., workers=1)` on the
+100 largest programs puts parse at ~48% and analyzers at ~36% (the
+probe passed no `copybook_paths`, so expansion is understated). The
+win, if any, is structural: serve the lineage reports from the
+`file_facts` the scan already derived, without a second parse — needs
+an equivalence design first, since `scan_one`'s analyzer settings
+differ from scan extraction's. Concurrent fill already beats
+sequential (reach and `change-scope` finish together in ~37s), so
+staggering the two is not the lever.
