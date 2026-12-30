@@ -299,3 +299,22 @@ Not built. The other two Tier 3 suggestions were not pursued either:
 Postgres parallel reads cannot be validated without a Postgres server,
 and typed detail columns are a schema migration with no measured
 bottleneck behind them.
+
+## `_copybook_directories` memoized by search order
+
+`_derivation_stamps` listed every copybook base's subdirectories (a
+stat per entry) for every program, although programs in one directory
+search the same order (`runner._copybook_dirs`). Timed over the real
+`examples` bases: 21 ms per call × 1,166 programs = 24.6 s serial.
+`_copybook_directories` now memoizes by its `copybook_dirs` tuple for
+the worker's lifetime (directory stamps stay mtime-keyed in
+`facts_stamp`). One unprofiled
+`scan_bench.py examples --jobs 1 --repeat 1 --warmup 0 --scenarios
+full` each, current tree vs parent (`483d2dc1`) in a worktree, same
+`--work` folder:
+
+| Stage | Memoized | parent `483d2dc1` |
+|---|---|---|
+| wall | 271.29s | 290.93s |
+| extract | 207.62s | 227.76s |
+| write | 42.83s | 42.63s |
