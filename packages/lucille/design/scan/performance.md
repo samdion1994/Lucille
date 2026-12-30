@@ -318,3 +318,21 @@ full` each, current tree vs parent (`483d2dc1`) in a worktree, same
 | wall | 271.29s | 290.93s |
 | extract | 207.62s | 227.76s |
 | write | 42.83s | 42.63s |
+
+## `change-scope` fingerprint validation cached per chain
+
+Profiling `results.fill`'s `change-scope` against a scan DB with the
+scope tables emptied (stored `file_facts` present): serial, profiled,
+40.52s. Stored facts are used (no re-parse), but every stamp's
+preprocessor folding re-ran `preprocessors.fingerprint`, which
+re-stamps (re-reads and hashes) the config and every hook file —
+~10s of the profile in `stamp`/`_stamp`/`_fingerprint_chain`.
+`_facts_cache._with_preprocessors` now caches the fingerprint by
+`(directory, preprocessors.chain_key(directory))`, a stat-only
+description of the chain — the same mtime-based envelope the digest
+cache already trades in. `preprocessors._stamp` and `fingerprint`
+themselves still re-read content (a metadata-keyed `_stamp` cache was
+tried first and broke the same-stat content-change tests).
+Re-profiled the same way: **32.02s (−21%)**; the remaining cost is
+serial scope-table writes (`synced`, `_keep_graph_parts`,
+`ScopeDatabase.write`) and `FactsStore.facts` stamp validation.
