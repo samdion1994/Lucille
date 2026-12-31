@@ -1441,7 +1441,7 @@ def _emit_step_relations(
     step: _StepSpec,
     ins: list[_StoreRef],
     io: _StepIO,
-    emitted_batch: set[tuple[str, str, str, str, int]],
+    emitted_batch: dict[tuple[str, str, str, str], set[int]],
 ) -> list[DataRelation]:
     outs, reachable = io.outs, io.reachable
     if not ins or not outs:
@@ -1484,8 +1484,9 @@ def _emit_step_relations(
                 detail=detail,
             )
             relations.append(rel)
-            for pid in reachable:
-                emitted_batch.add((src.name, src.kind, dst.name, dst.kind, pid))
+            emitted_batch.setdefault(
+                (src.name, src.kind, dst.name, dst.kind), set()
+            ).update(reachable)
     if evidence is not None:
         evidence.finish()
     return relations
@@ -1585,12 +1586,14 @@ def _derive_batch_relations(
     ctx: _Context,
 ) -> tuple[
     list[DataRelation],
-    set[tuple[str, str, str, str, int]],
+    dict[tuple[str, str, str, str], set[int]],
     set[int],
     dict[tuple[int, str], set[int]],
 ]:
     relations: list[DataRelation] = []
-    emitted_batch: set[tuple[str, str, str, str, int]] = set()
+    # edge -> the programs a batch step emitted it for: one set per edge
+    # instead of one 5-tuple per (edge, program), which was 1.5M tuples
+    emitted_batch: dict[tuple[str, str, str, str], set[int]] = {}
     batch_progs: set[int] = set()
     # Each application step's reachable program set, for the field-flow
     # evidence patch in ``derive_relations`` (utility-only steps check
@@ -1623,7 +1626,7 @@ def _emit_program_relations(
     scope: set[int],
     is_online: bool,
     extra: dict[str, Any],
-    emitted_batch: set[tuple[str, str, str, str, int]],
+    emitted_batch: dict[tuple[str, str, str, str], set[int]],
 ) -> list[DataRelation]:
     ins: list[_StoreRef] = []
     outs: list[_StoreRef] = []
@@ -1641,9 +1644,8 @@ def _emit_program_relations(
                 continue
             if len(out) >= MAX_STEP_EDGES:
                 return out
-            if (
-                not is_online
-                and (src.name, src.kind, dst.name, dst.kind, info.id) in emitted_batch
+            if not is_online and info.id in emitted_batch.get(
+                (src.name, src.kind, dst.name, dst.kind), ()
             ):
                 continue
             field_ev = ctx.has_field_evidence(scope, src, dst)
@@ -1667,7 +1669,7 @@ def _emit_program_relations(
 
 def _derive_program_relations(
     ctx: _Context,
-    emitted_batch: set[tuple[str, str, str, str, int]],
+    emitted_batch: dict[tuple[str, str, str, str], set[int]],
     batch_progs: set[int],
 ) -> list[DataRelation]:
     called_progs = {tgt for targets in ctx.calls.values() for tgt in targets}

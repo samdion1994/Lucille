@@ -46,6 +46,7 @@ Schema 12 stores directed store-to-store edges in `data_relations(source_name, s
 * Derived once per scan: during `store.write_database` (after carried flows) when no results are stored, or atomically inside `results.write_tables` once new `field_flows` are written when results are stored (rolling back flows if relation derivation fails).
 * `relations._relation_rows` serializes each distinct `detail` dict once per write: a million relations share a couple of thousand detail dicts (empty for most, a few keys for the rest), so `json.dumps` runs a couple of thousand times instead of a million. The cyclic collector stays on for the write: turning it off around `derive_relations` measured faster in isolation but slower end to end (the million `DataRelation`s and row tuples pile up and the collector then runs during the insert).
 * `_emit_step_relations` gathers a step's COBOL `SORT` pairs once (`_sort_pairs_for`) and checks field evidence through `_FieldEvidence`, which resolves the step's program set and field pairs once instead of rebuilding them for every input/output pair.
+* `emitted_batch` (the edges a batch step already emitted, which `_emit_program_relations` skips) is a `dict[edge, set[program_id]]`, not a set of `(edge, program_id)` 5-tuples: the examples corpus emitted 1,535,661 keys over 162,151 edges, and one set per edge builds in half the time (0.23s vs 0.50s) and allocates 162k objects instead of 1.5M.
 
 ## Cohesive key-linked testdata (`src/lucille/scan/testdata/`)
 
