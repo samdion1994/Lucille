@@ -791,3 +791,27 @@ after the per-lookup memo), alternating A/B gives 0.318–0.328s vs
 fingerprints are identical. The tests that simulate a symlink swap now
 patch `os.path.realpath` instead (`test_scan_context_memo.py`,
 `test_scan_shadowed_members.py`).
+
+## reach --store-only: honour LUCILLE_COPYBOOK_ORDER=nearest in the guard
+
+`store_lineage_from_facts` serves `reach --store-only` from the scan's
+`file_facts` instead of re-parsing, but only for a file whose COPYs resolve
+to the same members under the run's search order as under the extraction's
+nearest-first order (`_resolves_the_same`). `lu scan`'s fill sets
+`LUCILLE_COPYBOOK_ORDER=nearest`, so the run ranks namesakes by nearness
+too — yet the guard compared against the raw `--copybook-path` order, which
+is path-sorted. Every program whose COPY resolved to a namesake in a nearer
+folder than the first listed one was therefore left to be re-parsed.
+
+The guard now re-sorts the run's folders nearest-first when that variable is
+set. On the examples corpus (1,000 programs, `LUCILLE_COPYBOOK_ORDER=nearest`):
+
+| | synthesized | `store_lineage_from_facts` |
+|---|---|---|
+| parent | 962 / 1,000 | 3.55–3.97s |
+| branch | **995 / 1,000** | 3.79–4.14s |
+
+The 5 left are 3 real stem ambiguities (a `.bms` and a `.cpy` share a stem)
+and 2 files whose stamps lie outside the root. The extra 33 files no longer
+reach the isolated re-parse workers: `reach --all-paths --store-only` on the
+same database went 8.24–8.93s → 6.48–6.58s.
