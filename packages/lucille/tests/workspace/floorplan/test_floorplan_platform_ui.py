@@ -34,6 +34,7 @@ MODIFIED_JS_FILES = [
     LUCILLE_UI / "99c-cobol-intel.js",
 ]
 INTEL_CSS = LUCILLE_UI / "99c-cobol-intel.css"
+SEQ_CSS = LUCILLE_UI / "99b-sequence-view.css"
 VIEWS_CSS = SHELL_DIR / "styles" / "40-views-specific.css"
 
 _INLINE_HANDLER_RE = re.compile(
@@ -494,6 +495,19 @@ def test_css_hidden_safety() -> None:
     assert ".zl-spec-backdrop[hidden]" in views_css
     assert ".zl-mock-case-body[hidden]" in views_css
     assert ".zl-mock-raw-output[hidden]" in views_css
+
+
+def test_sequence_prod_hint_svg_css() -> None:
+    """Live sequence SVG prod-hint pill defines dark and light fill/stroke rules."""
+    seq_css = SEQ_CSS.read_text(encoding="utf-8")
+    assert ".zl-seq-prod-hint-bg {" in seq_css
+    assert ".zl-seq-prod-hint-txt {" in seq_css
+    assert ':root[data-theme="light"] .zl-seq-prod-hint-bg {' in seq_css
+    assert ':root[data-theme="light"] .zl-seq-prod-hint-txt {' in seq_css
+    bg_block = seq_css.split(".zl-seq-prod-hint-bg {", 1)[1].split("}", 1)[0]
+    txt_block = seq_css.split(".zl-seq-prod-hint-txt {", 1)[1].split("}", 1)[0]
+    assert "fill:" in bg_block and "stroke:" in bg_block
+    assert "fill:" in txt_block
 
 
 def test_mock_runner_live_suites_run_and_fallback() -> None:

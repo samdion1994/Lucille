@@ -430,6 +430,18 @@
   fill: #fde68a;
   font-weight: 600;
 }
+.zl-seq-prod-hint-bg {
+  fill: var(--frappe-mantle, var(--surface, #292c3c));
+  stroke: var(--frappe-teal, #81c8be);
+  stroke-width: 1;
+}
+.zl-seq-prod-hint-txt {
+  fill: var(--frappe-teal, #81c8be);
+  font-family: var(--mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 9.5px;
+  font-weight: 600;
+  pointer-events: none;
+}
 
 .zl-seq-num-bg {
   fill: var(--frappe-surface0, #414559);
@@ -661,6 +673,11 @@
   stroke: #b45309;
 }
 :root[data-theme="light"] .zl-seq-kind-dynamic .zl-seq-pill-txt { fill: #92400e; }
+:root[data-theme="light"] .zl-seq-prod-hint-bg {
+  fill: #f8fafc;
+  stroke: #0f766e;
+}
+:root[data-theme="light"] .zl-seq-prod-hint-txt { fill: #0f766e; }
 :root[data-theme="light"] .zl-seq-kind-dynamic .zl-seq-num-bg {
   fill: #fef3c7;
   stroke: #b45309;
