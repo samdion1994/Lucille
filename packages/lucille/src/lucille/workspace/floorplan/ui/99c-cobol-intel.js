@@ -137,6 +137,30 @@
     };
   }
 
+  function getViewerMeta() {
+    const cv = typeof window !== 'undefined' ? window.ZL_CODE_VIEWER : null;
+    if (!cv) return null;
+    let raw = null;
+    if (typeof cv.getMeta === 'function') raw = cv.getMeta();
+    else if (typeof cv.getState === 'function') raw = cv.getState();
+    else if (cv._internal && typeof cv._internal.getState === 'function') raw = cv._internal.getState();
+    if (!raw || typeof raw !== 'object') return null;
+    const split = raw.split && typeof raw.split === 'object' ? raw.split : null;
+    return {
+      open: Boolean(raw.open),
+      path: normalizePath(raw.path || ''),
+      name: String(raw.name || baseName(raw.path || '')),
+      language: String(raw.language || ''),
+      kind: String(raw.kind || ''),
+      startLine: Number(raw.startLine) || 1,
+      endLine: Number(raw.endLine) || 0,
+      splitOpen: Boolean(raw.splitOpen !== undefined ? raw.splitOpen : split?.open),
+      splitPath: normalizePath(raw.splitPath !== undefined ? raw.splitPath : (split?.path || '')),
+      splitLanguage: String(raw.splitLanguage !== undefined ? raw.splitLanguage : (split?.language || '')),
+      splitStartLine: Number(raw.splitStartLine !== undefined ? raw.splitStartLine : split?.startLine) || 1,
+    };
+  }
+
   function findFilePathByName(name) {
     const up = String(name || '').trim().toUpperCase();
     if (!up) return '';
@@ -486,7 +510,9 @@
               path: normalizePath(payload.path || normPath),
               language: String(payload.language || 'COBOL'),
               symbols: normalizeSymbolMap(payload.symbols),
-              copybooksLoaded: Number(payload.copybooksLoaded) || 0,
+              copybooksLoaded: Array.isArray(payload.copybooksLoaded)
+                ? payload.copybooksLoaded.length
+                : (Number(payload.copybooksLoaded) || 0),
               count: Number(payload.count) || Object.keys(payload.symbols).length,
               source: 'live',
             };
@@ -762,33 +788,48 @@
     }, HOVER_LEAVE_GRACE_MS);
   }
 
-  function resolvePaneContext(target) {
+  function getCachedSymbolsForPane(path, isSplit, startLine) {
+    ensureCacheFresh();
+    const normPath = normalizePath(path);
+    if (!normPath) return null;
+    const cached = lruGet(state.symbolCache, normPath);
+    if (cached) return cached;
     const vs = getViewerState();
-    if (!vs || !vs.open) return null;
+    if (!vs) return null;
+    const lines = isSplit && vs.splitPath === normPath
+      ? vs.splitLines
+      : (vs.path === normPath ? vs.lines : null);
+    if (Array.isArray(lines) && lines.length) {
+      const extracted = extractClientSymbols(lines, normPath, startLine);
+      lruSet(state.symbolCache, normPath, extracted, MAX_SYMBOL_CACHE);
+      return extracted;
+    }
+    return null;
+  }
+
+  function resolvePaneContext(target) {
+    const vm = getViewerMeta();
+    if (!vm || !vm.open) return null;
     const inSplit = Boolean(target && typeof target.closest === 'function' && target.closest('.zl-cv-split-viewport'));
     if (inSplit) {
-      if (!isCobolLanguage(vs.splitLanguage, vs.splitPath)) return null;
+      if (!isCobolLanguage(vm.splitLanguage, vm.splitPath)) return null;
       return {
-        path: vs.splitPath,
-        language: vs.splitLanguage || 'COBOL',
-        lines: vs.splitLines,
-        startLine: vs.splitStartLine,
+        path: vm.splitPath,
+        language: vm.splitLanguage || 'COBOL',
+        startLine: vm.splitStartLine,
         isSplit: true,
-        primaryPath: vs.path,
-        primaryLines: vs.lines,
-        primaryStartLine: vs.startLine,
+        primaryPath: vm.path,
+        primaryStartLine: vm.startLine,
       };
     }
-    if (!isCobolLanguage(vs.language, vs.path)) return null;
+    if (!isCobolLanguage(vm.language, vm.path)) return null;
     return {
-      path: vs.path,
-      language: vs.language || 'COBOL',
-      lines: vs.lines,
-      startLine: vs.startLine,
+      path: vm.path,
+      language: vm.language || 'COBOL',
+      startLine: vm.startLine,
       isSplit: false,
-      primaryPath: vs.path,
-      primaryLines: vs.lines,
-      primaryStartLine: vs.startLine,
+      primaryPath: vm.path,
+      primaryStartLine: vm.startLine,
     };
   }
 
@@ -810,21 +851,26 @@
     const pane = resolvePaneContext(codeEl);
     if (!pane || !pane.path) return;
 
-    const cachedEntry = getCachedSymbolsSync(pane.path, pane.lines, pane.startLine);
-    const primaryEntry = pane.isSplit && pane.primaryPath
-      ? getCachedSymbolsSync(pane.primaryPath, pane.primaryLines, pane.primaryStartLine)
+    const cachedEntry = getCachedSymbolsForPane(pane.path, pane.isSplit, pane.startLine);
+    const primaryEntry = pane.isSplit && pane.primaryPath && pane.primaryPath !== pane.path
+      ? getCachedSymbolsForPane(pane.primaryPath, false, pane.primaryStartLine)
       : null;
-    const combinedSymbols = {
-      ...(primaryEntry?.symbols || {}),
-      ...(cachedEntry?.symbols || {}),
-    };
+
+    let symbolMap;
+    if (!pane.isSplit || !primaryEntry?.symbols) {
+      symbolMap = cachedEntry?.symbols || null;
+    } else if (!cachedEntry?.symbols) {
+      symbolMap = primaryEntry.symbols;
+    } else {
+      symbolMap = { ...primaryEntry.symbols, ...cachedEntry.symbols };
+    }
 
     // Trigger background live load if live server enabled and only client symbols loaded so far
     if (getServer()?.sourceSymbols === true && (!cachedEntry || cachedEntry.source !== 'live')) {
-      loadSymbolsForPath(pane.path, pane.lines, pane.startLine);
+      loadSymbolsForPath(pane.path);
     }
 
-    const word = extractTokenFromEvent(e, combinedSymbols);
+    const word = extractTokenFromEvent(e, symbolMap);
     if (!word || COBOL_KEYWORDS.has(word)) {
       if (state.hoverTimer) {
         clearTimeout(state.hoverTimer);
@@ -835,7 +881,7 @@
       return;
     }
 
-    const sym = combinedSymbols[word];
+    const sym = symbolMap ? symbolMap[word] : null;
     if (!sym) {
       if (state.hoverTimer) {
         clearTimeout(state.hoverTimer);
@@ -859,7 +905,7 @@
         : { left: 40, top: 80, bottom: 100 });
 
     if (immediate) {
-      showTooltipForSymbol(sym, pane.path, rect, combinedSymbols);
+      showTooltipForSymbol(sym, pane.path, rect, symbolMap);
       return;
     }
 
@@ -876,9 +922,11 @@
       state.hoverTimer = null;
       state.pendingHoverKey = '';
       // Re-resolve in case live symbols finished loading during the 180ms dwell
-      const freshEntry = getCachedSymbolsSync(pane.path, pane.lines, pane.startLine);
+      const freshEntry = getCachedSymbolsForPane(pane.path, pane.isSplit, pane.startLine);
       const freshSym = freshEntry?.symbols?.[word] || sym;
-      const freshMap = freshEntry?.symbols || combinedSymbols;
+      const freshMap = (!pane.isSplit || !primaryEntry?.symbols)
+        ? (freshEntry?.symbols || symbolMap)
+        : { ...primaryEntry.symbols, ...(freshEntry?.symbols || {}) };
       showTooltipForSymbol(freshSym, pane.path, rect, freshMap);
     }, HOVER_DWELL_MS);
   }
@@ -911,7 +959,7 @@
       if (state.tipOpen) scheduleLeaveHide();
     });
     drawer.addEventListener('scroll', () => {
-      if (state.tipOpen) hideTooltip();
+      hideTooltip();
     }, true);
     drawer.addEventListener('click', (e) => {
       if (!e || !e.altKey) return;
@@ -919,8 +967,13 @@
       if (!codeEl) return;
       const pane = resolvePaneContext(codeEl);
       if (!pane) return;
-      const entry = getCachedSymbolsSync(pane.path, pane.lines, pane.startLine);
-      const syms = entry?.symbols || {};
+      const entry = getCachedSymbolsForPane(pane.path, pane.isSplit, pane.startLine);
+      const primaryEntry = pane.isSplit && pane.primaryPath && pane.primaryPath !== pane.path
+        ? getCachedSymbolsForPane(pane.primaryPath, false, pane.primaryStartLine)
+        : null;
+      const syms = (!pane.isSplit || !primaryEntry?.symbols)
+        ? (entry?.symbols || {})
+        : { ...primaryEntry.symbols, ...(entry?.symbols || {}) };
       const word = extractTokenFromEvent(e, syms);
       if (word && syms[word]) {
         e.preventDefault?.();
@@ -964,7 +1017,9 @@
         line: Number(p.line) || 0,
         complexity: cx,
         performedBy: Array.isArray(p.performedBy)
-          ? p.performedBy.map((x) => String(x || '').trim().toUpperCase()).filter(Boolean)
+          ? p.performedBy
+            .map((x) => String(typeof x === 'object' && x !== null ? (x.name || '') : (x || '')).trim().toUpperCase())
+            .filter(Boolean)
           : [],
         performs,
         fallthrough: p.fallthrough ? String(p.fallthrough).trim().toUpperCase() : null,
@@ -1492,6 +1547,11 @@
       setViewerFlowHighlights([]);
       return;
     }
+    const vm = getViewerMeta();
+    if (!vm || !vm.open || !state.dfPath || vm.path !== state.dfPath) {
+      setViewerFlowHighlights([]);
+      return;
+    }
     const visible = getFilteredDataFlowEvents();
     setViewerFlowHighlights(visible.map((ev) => ({ line: ev.line, role: ev.role })));
   }
@@ -1831,6 +1891,10 @@
           }
         }
       });
+
+      elPtModal.addEventListener('keydown', (e) => {
+        if (state.paraOpen) e.stopPropagation?.();
+      });
     }
 
     // 3. Field-Level Data Flow Modal
@@ -1931,6 +1995,9 @@
           if (state.dfPath && typeof window.ZL_OPEN_CODE === 'function') {
             window.ZL_OPEN_CODE(state.dfPath, { line: lineNo });
           }
+          if (typeof window !== 'undefined' && Number(window.innerWidth) > 0 && window.innerWidth <= 768) {
+            closeDataFlow(false);
+          }
         } else if (act === 'df-def-jump') {
           const p = normalizePath(btn.dataset?.path || btn.getAttribute?.('data-path') || state.dfPath);
           const lineNo = Number(btn.dataset?.line || btn.getAttribute?.('data-line')) || 1;
@@ -1939,12 +2006,19 @@
           } else if (p && typeof window.ZL_OPEN_CODE === 'function') {
             window.ZL_OPEN_CODE(p, { line: lineNo });
           }
+          if (typeof window !== 'undefined' && Number(window.innerWidth) > 0 && window.innerWidth <= 768) {
+            closeDataFlow(false);
+          }
         } else if (act === 'df-boundary') {
           const idx = Number(btn.dataset?.bidx ?? btn.getAttribute?.('data-bidx'));
           const b = state.dfData?.boundaries?.[idx];
           if (!b) return;
           handleBoundaryClick(b);
         }
+      });
+
+      elDfModal.addEventListener('keydown', (e) => {
+        if (state.dfOpen) e.stopPropagation?.();
       });
     }
 
@@ -2087,7 +2161,16 @@
     const nodes = dialogEl.querySelectorAll(
       'button:not([disabled]), select:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
     );
-    return [...nodes].filter((el) => !el.hidden && !el.disabled);
+    return [...nodes].filter((el) => {
+      if (el.hidden || el.disabled) return false;
+      if (typeof el.closest === 'function' && el.closest('[hidden]')) return false;
+      let cur = el.parentNode;
+      while (cur && cur !== dialogEl) {
+        if (cur.hidden) return false;
+        cur = cur.parentNode;
+      }
+      return true;
+    });
   }
 
   function handleKeydown(e) {
@@ -2136,6 +2219,28 @@
       return true;
     }
 
+    if (state.dfOpen || state.paraOpen) {
+      const modalEl = state.dfOpen ? elDfModal : elPtModal;
+      const active = typeof document !== 'undefined' ? document.activeElement : null;
+      const target = e.target || null;
+      const insideModal = Boolean(
+        modalEl && (
+          (active && typeof modalEl.contains === 'function' && modalEl.contains(active))
+          || (target && typeof modalEl.contains === 'function' && modalEl.contains(target))
+        ),
+      );
+      const mod = Boolean(e.ctrlKey || e.metaKey);
+      if (insideModal && !mod && !e.altKey) {
+        const k = String(key || '');
+        const isSingleOrNavKey = k.length === 1
+          || k === 'Backspace' || k === 'ArrowLeft' || k === 'ArrowRight';
+        if (isSingleOrNavKey) {
+          handledEvents.add(e);
+          return true;
+        }
+      }
+    }
+
     return false;
   }
 
@@ -2144,14 +2249,20 @@
     bindCodeDrawerListeners();
     hideTooltip();
     const detail = ev && ev.detail ? ev.detail : {};
-    const vs = getViewerState();
-    const path = normalizePath(detail.path || vs?.path || '');
-    const lang = String(detail.language || vs?.language || '');
-    if (path && isCobolLanguage(lang, path)) {
+    const vm = getViewerMeta();
+    const loadedPath = normalizePath(detail.path || vm?.path || '');
+    const lang = String(detail.language || vm?.language || '');
+    if (state.dfOpen && loadedPath && state.dfPath && loadedPath !== state.dfPath) {
+      closeDataFlow(false);
+    }
+    if (loadedPath && isCobolLanguage(lang, loadedPath)) {
       if (getServer()?.sourceSymbols === true) {
-        loadSymbolsForPath(path, vs?.lines || null, vs?.startLine || 1);
-      } else if (vs && vs.path === path && vs.lines.length) {
-        getCachedSymbolsSync(path, vs.lines, vs.startLine);
+        loadSymbolsForPath(loadedPath);
+      } else {
+        const vs = getViewerState();
+        if (vs && vs.path === loadedPath && vs.lines.length) {
+          getCachedSymbolsSync(loadedPath, vs.lines, vs.startLine);
+        }
       }
     }
   }

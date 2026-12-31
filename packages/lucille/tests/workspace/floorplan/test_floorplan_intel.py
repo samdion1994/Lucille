@@ -130,6 +130,7 @@ def test_cobol_paragraph_performs_goto_and_fallthrough() -> None:
         {"target": "9000-ERR", "thru": "", "line": 16, "kind": "goto"},
         {"target": "9000-ERR", "thru": "", "line": 18, "kind": "goto"},
         {"target": "2000-WORK", "thru": "", "line": 19, "kind": "goto"},
+        {"target": "3000-END", "thru": "", "line": 19, "kind": "goto"},
     ]
     assert paras["1000-INIT"]["fallthrough"] == "1000-EXIT"
     assert paras["1000-EXIT"]["fallthrough"] == "2000-WORK"
@@ -158,6 +159,92 @@ def test_cobol_paragraph_performs_goto_and_fallthrough() -> None:
     # Last paragraph has fallthrough None; GO TO DEPENDING skipped
     assert paras["9000-ERR"]["performs"] == []
     assert paras["9000-ERR"]["fallthrough"] is None
+
+
+def test_cobol_structured_if_evaluate_goback_and_period_cond_fallthrough() -> None:
+    lines = [
+        "       IDENTIFICATION DIVISION.",
+        "       PROGRAM-ID. STRUCTFT.",
+        "       PROCEDURE DIVISION.",
+        "       1000-IF-ENDIF-GOBACK.",
+        "           IF WS-X = 1",
+        "               DISPLAY 'A'",
+        "           ELSE",
+        "               DISPLAY 'B'",
+        "           END-IF",
+        "           GOBACK.",
+        "       2000-EVAL-END-STOP.",
+        "           EVALUATE WS-X",
+        "               WHEN 1",
+        "                   DISPLAY 'ONE'",
+        "               WHEN OTHER",
+        "                   DISPLAY 'OTHER'",
+        "           END-EVALUATE",
+        "           STOP RUN.",
+        "       3000-ONELINE-ENDIF-EXIT.",
+        "           IF WS-X = 1 DISPLAY 'A' END-IF EXIT PROGRAM.",
+        "       4000-COND-GOBACK.",
+        "           IF WS-X = 1 GOBACK.",
+        "       5000-AT-END-MULTILINE.",
+        "           READ IN-FILE AT END",
+        "               GOBACK.",
+        "       6000-AT-END-ONELINE.",
+        "           READ IN-FILE AT END GOBACK.",
+        "       7000-NEXT-PARA.",
+        "           DISPLAY 'DONE'.",
+    ]
+    ana = source.extract_analysis(lines, "COBOL")
+    paras = {p["name"]: p for p in ana["paragraphs"]}
+
+    assert paras["1000-IF-ENDIF-GOBACK"]["fallthrough"] is None
+    assert paras["2000-EVAL-END-STOP"]["fallthrough"] is None
+    assert paras["3000-ONELINE-ENDIF-EXIT"]["fallthrough"] is None
+    assert paras["4000-COND-GOBACK"]["fallthrough"] == "5000-AT-END-MULTILINE"
+    assert paras["5000-AT-END-MULTILINE"]["fallthrough"] == "6000-AT-END-ONELINE"
+    assert paras["6000-AT-END-ONELINE"]["fallthrough"] == "7000-NEXT-PARA"
+    assert paras["7000-NEXT-PARA"]["fallthrough"] is None
+
+
+def test_cobol_goto_depending_on_multi_target_and_fallthrough() -> None:
+    lines = [
+        "       IDENTIFICATION DIVISION.",
+        "       PROGRAM-ID. GOTODEP.",
+        "       PROCEDURE DIVISION.",
+        "       0000-DISPATCH.",
+        "           GO TO PARA-A PARA-B PARA-C DEPENDING ON WS-IDX.",
+        "       1000-COMMA.",
+        "           GO TO PARA-A, PARA-B DEPENDING WS-IDX.",
+        "       2000-MIXED.",
+        "           IF X = 1 GO TO P3 END-IF GO TO P1 P2 DEPENDING ON I.",
+        "       PARA-A.",
+        "           GOBACK.",
+        "       PARA-B.",
+        "           GOBACK.",
+        "       PARA-C.",
+        "           GOBACK.",
+    ]
+    ana = source.extract_analysis(lines, "COBOL")
+    paras = {p["name"]: p for p in ana["paragraphs"]}
+
+    assert paras["0000-DISPATCH"]["performs"] == [
+        {"target": "PARA-A", "thru": "", "line": 5, "kind": "goto"},
+        {"target": "PARA-B", "thru": "", "line": 5, "kind": "goto"},
+        {"target": "PARA-C", "thru": "", "line": 5, "kind": "goto"},
+    ]
+    assert paras["0000-DISPATCH"]["fallthrough"] == "1000-COMMA"
+
+    assert paras["1000-COMMA"]["performs"] == [
+        {"target": "PARA-A", "thru": "", "line": 7, "kind": "goto"},
+        {"target": "PARA-B", "thru": "", "line": 7, "kind": "goto"},
+    ]
+    assert paras["1000-COMMA"]["fallthrough"] == "2000-MIXED"
+
+    assert paras["2000-MIXED"]["performs"] == [
+        {"target": "P3", "thru": "", "line": 9, "kind": "goto"},
+        {"target": "P1", "thru": "", "line": 9, "kind": "goto"},
+        {"target": "P2", "thru": "", "line": 9, "kind": "goto"},
+    ]
+    assert paras["2000-MIXED"]["fallthrough"] == "PARA-A"
 
 
 # ---- COBOL & JCL Dynamic / Runtime-Only Indirection Callouts ----
@@ -355,6 +442,28 @@ def test_jcl_dynamics_extraction() -> None:
             "target": "IDCAMS",
             "line": 12,
             "detail": "Utility driven by SYSIN/SYSTSIN runtime control cards",
+        },
+    ]
+
+
+def test_jcl_nested_cond_captured_intact() -> None:
+    lines = [
+        "//NIGHTLY  JOB (ACCT),'TEST',COND=((4,LT),(8,EQ))",
+        "//STEP010  EXEC PGM=PAYRUN,COND=((4,LT,STEP000),(8,EQ),ONLY)",
+    ]
+    ana = source.extract_analysis(lines, "JCL")
+    assert ana["dynamics"] == [
+        {
+            "kind": "jcl_cond",
+            "target": "COND=((4,LT),(8,EQ))",
+            "line": 1,
+            "detail": "Conditional JCL execution (COND=/IF)",
+        },
+        {
+            "kind": "jcl_cond",
+            "target": "COND=((4,LT,STEP000),(8,EQ),ONLY)",
+            "line": 2,
+            "detail": "Conditional JCL execution (COND=/IF)",
         },
     ]
 
@@ -882,6 +991,159 @@ def test_trace_cobol_field_flow_sql_insert_into_is_read(tmp_path: Path) -> None:
     assert any(
         b["kind"] == "sql" and b["target"] == "ORDERS" for b in res["boundaries"]
     )
+
+
+def test_trace_cobol_field_flow_hyphenated_verb_prefix_and_sql_into(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "cbl").mkdir()
+    (tmp_path / "cbl" / "HYPHEN.cbl").write_text(
+        "\n".join(
+            [
+                "       IDENTIFICATION DIVISION.",
+                "       PROGRAM-ID. HYPHEN.",
+                "       DATA DIVISION.",
+                "       WORKING-STORAGE SECTION.",
+                "       01  WS-IN                 PIC X(10).",
+                "       01  OPEN-DATE             PIC X(10).",
+                "       01  ADD-AMT               PIC 9(5).",
+                "       01  SET-FLAG              PIC X(1).",
+                "       01  FROM-DATE             PIC X(10).",
+                "       01  WS-AMT                PIC 9(5).",
+                "       PROCEDURE DIVISION.",
+                "       1000-MAIN.",
+                "           MOVE WS-IN TO",
+                "               OPEN-DATE.",
+                "           MOVE WS-IN TO",
+                "               ADD-AMT.",
+                "           MOVE WS-IN TO",
+                "               SET-FLAG.",
+                "           EXEC SQL",
+                "               SELECT A, B INTO :FROM-DATE, :WS-AMT",
+                "               FROM ORDERS",
+                "           END-EXEC.",
+                "           GOBACK.",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    for field_name, expected_line in (
+        ("OPEN-DATE", 14),
+        ("ADD-AMT", 16),
+        ("SET-FLAG", 18),
+    ):
+        flow = source_extra.trace_cobol_field_flow(
+            tmp_path, None, "cbl/HYPHEN.cbl", field_name
+        )
+        assert len(flow["events"]) == 1
+        ev = flow["events"][0]
+        assert ev["line"] == expected_line
+        assert ev["role"] == "write"
+        assert ev["op"] == "MOVE"
+
+    for sql_field in ("FROM-DATE", "WS-AMT"):
+        flow = source_extra.trace_cobol_field_flow(
+            tmp_path, None, "cbl/HYPHEN.cbl", sql_field
+        )
+        assert len(flow["events"]) == 1
+        ev = flow["events"][0]
+        assert ev["line"] == 20
+        assert ev["role"] == "write"
+        assert ev["op"] == "SQL INTO"
+
+
+def test_trace_cobol_field_flow_same_line_if_call_no_spurious_boundary(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "cbl").mkdir()
+    (tmp_path / "cbl" / "TAXCALC.cbl").write_text(
+        "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. TAXCALC.\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "cbl" / "IFCALL.cbl").write_text(
+        "\n".join(
+            [
+                "       IDENTIFICATION DIVISION.",
+                "       PROGRAM-ID. IFCALL.",
+                "       DATA DIVISION.",
+                "       WORKING-STORAGE SECTION.",
+                "       01  WS-FLAG               PIC X.",
+                "       01  WS-OTHER              PIC 9(5).",
+                "       PROCEDURE DIVISION.",
+                "       1000-MAIN.",
+                "           IF WS-FLAG = 'Y' CALL 'TAXCALC' USING WS-OTHER.",
+                "           GOBACK.",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    graph = {
+        "files": [
+            {"p": "cbl/IFCALL.cbl", "name": "IFCALL", "l": "COBOL", "kind": "program"},
+            {
+                "p": "cbl/TAXCALC.cbl",
+                "name": "TAXCALC",
+                "l": "COBOL",
+                "kind": "program",
+            },
+        ]
+    }
+    flag_flow = source_extra.trace_cobol_field_flow(
+        tmp_path, graph, "cbl/IFCALL.cbl", "WS-FLAG"
+    )
+    assert len(flag_flow["events"]) == 1
+    assert flag_flow["events"][0]["role"] == "cond"
+    assert flag_flow["events"][0]["op"] == "IF"
+    assert not any(b["kind"] == "call" for b in flag_flow["boundaries"])
+
+    other_flow = source_extra.trace_cobol_field_flow(
+        tmp_path, graph, "cbl/IFCALL.cbl", "WS-OTHER"
+    )
+    assert len(other_flow["events"]) == 1
+    assert other_flow["events"][0]["role"] == "pass"
+    assert other_flow["events"][0]["op"] == "CALL"
+    assert any(
+        b["kind"] == "call" and b["target"] == "TAXCALC"
+        for b in other_flow["boundaries"]
+    )
+
+
+def test_trace_cobol_field_flow_reads_source_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "cbl").mkdir()
+    (tmp_path / "cbl" / "ONCE.cbl").write_text(
+        "\n".join(
+            [
+                "       IDENTIFICATION DIVISION.",
+                "       PROGRAM-ID. ONCE.",
+                "       DATA DIVISION.",
+                "       WORKING-STORAGE SECTION.",
+                "       01  WS-VAL                PIC 9(4).",
+                "       PROCEDURE DIVISION.",
+                "       1000-MAIN.",
+                "           MOVE 1 TO WS-VAL.",
+                "           GOBACK.",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    read_calls: list[str] = []
+    real_read = source.read_source_lines
+
+    def _spy(
+        repo: Path, raw_path: str, *, exclude_dirs: tuple[Path, ...] = ()
+    ) -> tuple[str, list[str], str]:
+        read_calls.append(raw_path)
+        return real_read(repo, raw_path, exclude_dirs=exclude_dirs)
+
+    monkeypatch.setattr(source, "read_source_lines", _spy)
+    flow = source_extra.trace_cobol_field_flow(tmp_path, None, "cbl/ONCE.cbl", "WS-VAL")
+    assert len(flow["events"]) == 1
+    assert read_calls == ["cbl/ONCE.cbl"]
 
 
 def test_trace_cobol_field_flow_validation_and_truncation(

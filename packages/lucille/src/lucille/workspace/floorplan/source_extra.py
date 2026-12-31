@@ -1060,7 +1060,7 @@ _DF_VERB_START_RE = re.compile(
     r"^\s*(?:MOVE|COMPUTE|ADD|SUBTRACT|MULTIPLY|DIVIDE|SET|STRING|UNSTRING|"
     r"ACCEPT|INITIALIZE|READ|WRITE|REWRITE|DELETE|CALL|IF|ELSE|END-IF|"
     r"EVALUATE|WHEN|END-EVALUATE|PERFORM|END-PERFORM|DISPLAY|INSPECT|"
-    r"SEARCH|OPEN|CLOSE|GOBACK|STOP|EXIT|GO|CONTINUE)\b",
+    r"SEARCH|OPEN|CLOSE|GOBACK|STOP|EXIT|GO|CONTINUE)(?![A-Z0-9-])",
     re.IGNORECASE,
 )
 _DF_STMT_VERB_RE = re.compile(
@@ -1083,7 +1083,8 @@ _DF_CICS_INTO_RE = re.compile(
 )
 _DF_SQL_INTO_RE = re.compile(
     r"(?<![A-Z0-9-])INTO\s+(?=:[A-Z])(.*?)"
-    r"(?:(?<![A-Z0-9-])(?:FROM|WHERE|ORDER|GROUP|HAVING|FOR|WITH|VALUES|END-EXEC)\b|$)",
+    r"(?:(?<![A-Z0-9-])"
+    r"(?:FROM|WHERE|ORDER|GROUP|HAVING|FOR|WITH|VALUES|END-EXEC)(?![A-Z0-9-])|$)",
     re.IGNORECASE | re.DOTALL,
 )
 _DF_SQL_TBL_RE = re.compile(
@@ -1195,14 +1196,13 @@ def _read_copybook_safe(
     return cpy_rel, cpy_lines
 
 
-def read_source_symbols(
+def _read_source_symbols_with_lines(
     repo: Path,
     graph: dict[str, Any] | None,
     raw_path: str,
     *,
     exclude_dirs: tuple[Path, ...] = (),
-) -> dict[str, Any]:
-    """Extract COBOL data-item symbols and resolved copybook definitions."""
+) -> tuple[dict[str, Any], list[str]]:
     rel_posix, _resolved = source.resolve_safe_path(
         repo, raw_path, exclude_dirs=exclude_dirs
     )
@@ -1211,13 +1211,16 @@ def read_source_symbols(
     )
     _name, language, _kind, _in_map = source.file_metadata(rel_posix, graph)
     if language.lower() != "cobol":
-        return {
-            "path": rel_posix,
-            "language": language,
-            "symbols": {},
-            "copybooksLoaded": [],
-            "count": 0,
-        }
+        return (
+            {
+                "path": rel_posix,
+                "language": language,
+                "symbols": {},
+                "copybooksLoaded": [],
+                "count": 0,
+            },
+            lines,
+        )
     extracted = source.extract_cobol_data_items(lines, rel_posix)
     symbols: dict[str, dict[str, Any]] = dict(extracted["symbols"])
     copy_idx, all_idx = _build_graph_file_index(graph)
@@ -1230,13 +1233,30 @@ def read_source_symbols(
         all_idx,
         exclude_dirs,
     )
-    return {
-        "path": rel_posix,
-        "language": language,
-        "symbols": symbols,
-        "copybooksLoaded": loaded,
-        "count": len(symbols),
-    }
+    return (
+        {
+            "path": rel_posix,
+            "language": language,
+            "symbols": symbols,
+            "copybooksLoaded": loaded,
+            "count": len(symbols),
+        },
+        lines,
+    )
+
+
+def read_source_symbols(
+    repo: Path,
+    graph: dict[str, Any] | None,
+    raw_path: str,
+    *,
+    exclude_dirs: tuple[Path, ...] = (),
+) -> dict[str, Any]:
+    """Extract COBOL data-item symbols and resolved copybook definitions."""
+    payload, _lines = _read_source_symbols_with_lines(
+        repo, graph, raw_path, exclude_dirs=exclude_dirs
+    )
+    return payload
 
 
 def _collect_related_names(
@@ -1554,6 +1574,8 @@ def _record_stmt_boundaries(
     all_idx: dict[str, str],
     boundaries: list[dict[str, Any]],
     seen_bounds: set[tuple[str, str, int]],
+    *,
+    has_pass: bool = False,
 ) -> None:
     first_line = stmt.rows[0][0]
     if stmt.exec_kind == "SQL":
@@ -1575,6 +1597,8 @@ def _record_stmt_boundaries(
                         "label": f"EXEC SQL ({tbl})",
                     }
                 )
+        return
+    if not has_pass:
         return
     raw_joined = " ".join(r[1] for r in stmt.rows)
     m_call = _DF_CALL_LIT_RE.search(raw_joined)
@@ -1646,11 +1670,10 @@ def trace_cobol_field_flow(
             "field must be a valid COBOL identifier", code="bad_request", status=400
         )
     target = field_name.strip().upper()
-    sym_payload = read_source_symbols(repo, graph, raw_path, exclude_dirs=exclude_dirs)
-    rel_posix = str(sym_payload["path"])
-    _rel, lines, _enc = source.read_source_lines(
-        repo, rel_posix, exclude_dirs=exclude_dirs
+    sym_payload, lines = _read_source_symbols_with_lines(
+        repo, graph, raw_path, exclude_dirs=exclude_dirs
     )
+    rel_posix = str(sym_payload["path"])
     symbols: dict[str, dict[str, Any]] = sym_payload["symbols"]
     definition = symbols.get(target)
     related_names = _collect_related_names(target, definition, symbols)
@@ -1678,6 +1701,7 @@ def trace_cobol_field_flow(
             all_idx,
             boundaries,
             seen_bounds,
+            has_pass=any(ev["role"] == "pass" for ev in stmt_events),
         )
         for ev in stmt_events:
             if len(events) >= MAX_DATAFLOW_EVENTS:

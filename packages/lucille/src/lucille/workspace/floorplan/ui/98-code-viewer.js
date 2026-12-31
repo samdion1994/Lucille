@@ -7112,6 +7112,22 @@ mark.zl-cv-mark.is-cur {
     };
   }
 
+  function getPublicMeta() {
+    return {
+      open: Boolean(state.open),
+      path: state.path,
+      name: state.label,
+      language: state.lang,
+      kind: state.kind,
+      startLine: state.startLine,
+      endLine: state.endLine,
+      splitOpen: Boolean(state.split.open),
+      splitPath: state.split.path,
+      splitLanguage: state.split.lang,
+      splitStartLine: state.split.startLine,
+    };
+  }
+
   // ---------- Offline Metadata Summary & Error Views ----------
   function renderOfflineSummary(path) {
     cancelPendingChunks();
@@ -8108,6 +8124,7 @@ mark.zl-cv-mark.is-cur {
     closeMoreMenu();
     closeSwitcher(false);
     clearContractState(false);
+    window.ZL_COBOL_INTEL?.close?.(false);
     if (state.split.open) closeSplit();
     state.loading = false;
     state.open = false;
@@ -9281,6 +9298,7 @@ mark.zl-cv-mark.is-cur {
     close,
     isOpen,
     getState: getPublicState,
+    getMeta: getPublicMeta,
     setFlowHighlights,
     handleKeydown,
     clearCache,

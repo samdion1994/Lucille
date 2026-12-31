@@ -4934,3 +4934,63 @@ const clickDrawer = (selMap) => {
     # 0 dynamics -> pill and Runtime ego section omitted
     assert 'data-act="next-dyn"' not in str(out["zeroBadgesHtml"])
     assert "is-dynamics" not in str(out["zeroEgoHtml"])
+
+
+def test_code_viewer_get_meta_lightweight_and_close_cleans_up_cobol_intel() -> None:
+    """M3 & M4: getMeta() omits lines/splitLines, and close() notifies ZL_COBOL_INTEL.close(false)."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+const intelCloseCalls = [];
+window.ZL_COBOL_INTEL = {
+  close(restoreFocus) { intelCloseCalls.push(restoreFocus); },
+};
+
+window.ZL_OPEN_CODE('f:cpy/ORDREC.cpy', {
+  embeddedText: '       01  ORD-REC.\n           05  ORD-ID PIC 9(5).',
+  embeddedLine: 10,
+});
+
+const api = window.ZL_CODE_VIEWER;
+const metaOpen = api.getMeta();
+const stateOpen = api.getState();
+
+api.close(true);
+const metaClosed = api.getMeta();
+
+console.log(JSON.stringify({
+  hasGetMeta: typeof api.getMeta === 'function',
+  metaOpen,
+  metaKeys: Object.keys(metaOpen).sort(),
+  stateLinesLen: stateOpen.lines.length,
+  intelCloseCalls,
+  metaClosedOpen: metaClosed.open,
+}));
+"""
+    )
+    out = _node_run(script)
+
+    assert out["hasGetMeta"] is True
+    assert out["stateLinesLen"] == 2
+    assert "lines" not in out["metaOpen"]
+    assert "splitLines" not in out["metaOpen"]
+    assert out["metaKeys"] == [
+        "endLine",
+        "kind",
+        "language",
+        "name",
+        "open",
+        "path",
+        "splitLanguage",
+        "splitOpen",
+        "splitPath",
+        "splitStartLine",
+        "startLine",
+    ]
+    assert out["metaOpen"]["open"] is True
+    assert out["metaOpen"]["path"] == "cpy/ORDREC.cpy"
+    assert out["metaOpen"]["language"] == "COBOL"
+    assert out["metaOpen"]["startLine"] == 10
+    assert out["intelCloseCalls"] == [False]
+    assert out["metaClosedOpen"] is False

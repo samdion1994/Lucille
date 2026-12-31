@@ -241,7 +241,37 @@ _COBOL_GOTO_RE = re.compile(
     re.IGNORECASE,
 )
 _COBOL_GOTO_SKIP = frozenset({"DEPENDING", "MORE-LABELS"})
-_COBOL_GOTO_DEP_RE = re.compile(r"(?<![A-Z0-9-])DEPENDING(?![A-Z0-9-])", re.IGNORECASE)
+_COBOL_GOTO_DEP_TAIL_RE = re.compile(
+    r"^([A-Z0-9,\s-]+?)(?<![A-Z0-9-])DEPENDING(?![A-Z0-9-])",
+    re.IGNORECASE,
+)
+_COBOL_GOTO_TOK_RE = re.compile(r"[A-Z0-9][A-Z0-9-]*", re.IGNORECASE)
+_COBOL_GOTO_TAIL_STOP = _COBOL_NON_PARAS | frozenset(
+    {
+        "GO",
+        "TO",
+        "IF",
+        "EVALUATE",
+        "WHEN",
+        "PERFORM",
+        "MOVE",
+        "CALL",
+        "DISPLAY",
+        "STOP",
+        "READ",
+        "WRITE",
+        "OPEN",
+        "CLOSE",
+        "COMPUTE",
+        "ADD",
+        "SUBTRACT",
+        "MULTIPLY",
+        "DIVIDE",
+        "SET",
+        "EXEC",
+        "MORE-LABELS",
+    }
+)
 _COBOL_TERMINAL_RE = re.compile(
     r"(?<![A-Z0-9-])(?:GOBACK|STOP\s+RUN|EXIT\s+PROGRAM)(?![A-Z0-9-])",
     re.IGNORECASE,
@@ -254,9 +284,9 @@ _COBOL_COND_CLOSE_RE = re.compile(
     r"(?<![A-Z0-9-])(?:END-IF|END-EVALUATE)(?![A-Z0-9-])",
     re.IGNORECASE,
 )
-_COBOL_COND_LEAD_RE = re.compile(
+_COBOL_PERIOD_COND_RE = re.compile(
     r"(?<![A-Z0-9-])"
-    r"(?:IF|EVALUATE|WHEN|ELSE|AT\s+END|INVALID\s+KEY|"
+    r"(?:AT\s+END|INVALID\s+KEY|"
     r"ON\s+SIZE\s+ERROR|ON\s+OVERFLOW|ON\s+EXCEPTION)"
     r"(?![A-Z0-9-])",
     re.IGNORECASE,
@@ -376,7 +406,7 @@ _JCL_IF_RE = re.compile(
     re.IGNORECASE,
 )
 _JCL_COND_RE = re.compile(
-    r"\bCOND=(\([^)]*(?:\([^)]*\)[^)]*)*\)|[A-Z]+)",
+    r"\bCOND=(\([^()]*(?:\([^()]*\)[^()]*)*\)|[A-Z]+)",
     re.IGNORECASE,
 )
 _JCL_SYM_PARAM_RE = re.compile(
@@ -1193,12 +1223,28 @@ def extract_outline(lines: list[str], language: str, kind: str) -> list[dict[str
 # ---- lightweight O(N) source analysis ----
 
 
+def _goto_depending_targets(cleaned: str, m: re.Match[str]) -> list[str] | None:
+    tail_m = _COBOL_GOTO_DEP_TAIL_RE.match(cleaned[m.end() :])
+    if not tail_m:
+        return None
+    extra = [tok.upper() for tok in _COBOL_GOTO_TOK_RE.findall(tail_m.group(1))]
+    if any(tok in _COBOL_GOTO_TAIL_STOP for tok in extra):
+        return None
+    return extra
+
+
 def _collect_cobol_gotos(
     cleaned: str, lineno: int, edges: list[tuple[int, dict[str, Any]]]
 ) -> None:
     for m in _COBOL_GOTO_RE.finditer(cleaned):
-        gt = m.group(1).upper()
-        if gt not in _COBOL_GOTO_SKIP:
+        first = m.group(1).upper()
+        if first in _COBOL_GOTO_SKIP:
+            continue
+        targets = [first]
+        dep_extra = _goto_depending_targets(cleaned, m)
+        if dep_extra:
+            targets.extend(dep_extra)
+        for gt in targets:
             edges.append(
                 (m.start(), {"target": gt, "thru": "", "line": lineno, "kind": "goto"})
             )
@@ -1293,7 +1339,7 @@ class _CobolAnalysisState:
     proc_using_line: int | None = None
     current_para: dict[str, Any] | None = None
     current_sec: str = ""
-    para_cond_sentence: bool = False
+    para_period_cond: bool = False
     para_if_depth: int = 0
     para_terminal: list[bool] = field(default_factory=list)
     exec_kind: str = ""
@@ -1510,34 +1556,45 @@ def _record_cobol_file_ops(
     _record_cobol_open_ops(cleaned, lineno, file_ops)
 
 
+def _find_para_terminal(cleaned: str) -> re.Match[str] | None:
+    term_m = _COBOL_TERMINAL_RE.search(cleaned)
+    goto_m = _COBOL_GOTO_RE.search(cleaned)
+    if goto_m and (
+        goto_m.group(1).upper() in _COBOL_GOTO_SKIP
+        or _goto_depending_targets(cleaned, goto_m) is not None
+    ):
+        goto_m = None
+    candidates = [m for m in (term_m, goto_m) if m is not None]
+    return max(candidates, key=lambda m: m.start()) if candidates else None
+
+
 def _update_para_terminal(cleaned: str, state: _CobolAnalysisState) -> None:
     if not state.para_terminal:
         return
-    term_m = _COBOL_TERMINAL_RE.search(cleaned)
-    goto_m = (
-        None if _COBOL_GOTO_DEP_RE.search(cleaned) else _COBOL_GOTO_RE.search(cleaned)
-    )
-    if goto_m and goto_m.group(1).upper() in _COBOL_GOTO_SKIP:
-        goto_m = None
-    best = term_m or goto_m
-    if term_m and goto_m and goto_m.start() < term_m.start():
-        best = goto_m
-    cond_lead = _COBOL_COND_LEAD_RE.search(cleaned)
-    is_cond = (
-        state.para_cond_sentence
-        or state.para_if_depth > 0
-        or (
-            cond_lead is not None and (best is None or cond_lead.start() < best.start())
+    best = _find_para_terminal(cleaned)
+    if best is None:
+        state.para_terminal[-1] = False
+    else:
+        prefix = cleaned[: best.start()]
+        depth_at_best = max(
+            0,
+            state.para_if_depth
+            + len(_COBOL_COND_OPEN_RE.findall(prefix))
+            - len(_COBOL_COND_CLOSE_RE.findall(prefix)),
         )
-    )
-    state.para_terminal[-1] = best is not None and not is_cond
+        is_cond = (
+            state.para_period_cond
+            or depth_at_best > 0
+            or bool(_COBOL_PERIOD_COND_RE.search(prefix))
+        )
+        state.para_terminal[-1] = not is_cond
     opens = len(_COBOL_COND_OPEN_RE.findall(cleaned))
     closes = len(_COBOL_COND_CLOSE_RE.findall(cleaned))
     state.para_if_depth = max(0, state.para_if_depth + opens - closes)
-    if cond_lead is not None:
-        state.para_cond_sentence = True
+    if _COBOL_PERIOD_COND_RE.search(cleaned):
+        state.para_period_cond = True
     if _COBOL_PERIOD_END_RE.search(cleaned):
-        state.para_cond_sentence = False
+        state.para_period_cond = False
         state.para_if_depth = 0
 
 
@@ -1553,7 +1610,7 @@ def _cobol_handle_division(
     state.pending_proc_using = False
     state.current_para = None
     state.current_sec = ""
-    state.para_cond_sentence = False
+    state.para_period_cond = False
     state.para_if_depth = 0
     if div_name == "PROCEDURE":
         if state.proc_line is None:
@@ -1573,7 +1630,7 @@ def _cobol_handle_section(
     if state.section == "proc":
         state.current_sec = m_sec.group(1)
         state.current_para = None
-        state.para_cond_sentence = False
+        state.para_period_cond = False
         state.para_if_depth = 0
     elif sec_name == "LINKAGE" and state.linkage_line is None:
         state.linkage_line = lineno
@@ -1602,7 +1659,7 @@ def _cobol_proc_line(code: str, lineno: int, state: _CobolAnalysisState) -> None
             state.paragraphs.append(entry)
             state.para_terminal.append(False)
             state.current_para = entry
-            state.para_cond_sentence = False
+            state.para_period_cond = False
             state.para_if_depth = 0
             state.pending_proc_using = False
             return

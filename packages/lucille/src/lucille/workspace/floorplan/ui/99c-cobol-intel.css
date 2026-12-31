@@ -711,7 +711,8 @@
   background: rgba(140, 170, 238, .14);
   color: var(--frappe-blue, #8caaee);
 }
-.zl-df-bchip[data-bkind="fd"] {
+.zl-df-bchip[data-bkind="fd"],
+.zl-df-bchip[data-bkind="file"] {
   border-color: rgba(239, 159, 118, .44);
   background: rgba(239, 159, 118, .14);
   color: var(--frappe-peach, #ef9f76);
@@ -1075,7 +1076,8 @@
 :root[data-theme="light"] .zl-df-bchip[data-bkind="copybook"] { color: #4338ca; border-color: rgba(67, 56, 202, .36); }
 :root[data-theme="light"] .zl-df-bchip[data-bkind="sql"] { color: #a16207; border-color: rgba(161, 98, 7, .36); }
 :root[data-theme="light"] .zl-df-bchip[data-bkind="linkage"] { color: #1e40af; border-color: rgba(30, 64, 175, .36); }
-:root[data-theme="light"] .zl-df-bchip[data-bkind="fd"] { color: #b45309; border-color: rgba(180, 83, 9, .36); }
+:root[data-theme="light"] .zl-df-bchip[data-bkind="fd"],
+:root[data-theme="light"] .zl-df-bchip[data-bkind="file"] { color: #b45309; border-color: rgba(180, 83, 9, .36); }
 :root[data-theme="light"] .zl-df-fpill {
   background: #f1f5f9;
   color: #334155;

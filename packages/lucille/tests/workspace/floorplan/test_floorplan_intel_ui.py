@@ -152,6 +152,8 @@ def test_cobol_intel_static_csp_and_no_forbidden_patterns() -> None:
     assert "</style" not in css.lower()
     assert "z-index: 1024" in css
     assert "z-index: 1016" in css
+    assert '.zl-df-bchip[data-bkind="file"]' in css
+    assert ':root[data-theme="light"] .zl-df-bchip[data-bkind="file"]' in css
 
 
 def test_cobol_intel_js_syntax_valid() -> None:
@@ -339,13 +341,27 @@ function makeEl(tag, initialAttrs) {
   };
 
   function hydrateButtons(parent, htmlStr) {
-    const btnRe = /<button\s+([^>]*)>([\s\S]*?)<\/button>/g;
+    const stack = [parent];
+    const tokenRe = /<ul\b([^>]*)>|<\/ul>|<button\s+([^>]*)>([\s\S]*?)<\/button>/gi;
     let m;
-    while ((m = btnRe.exec(htmlStr)) !== null) {
-      const parsed = parseAttrs(m[1]);
-      const b = makeEl('button', parsed);
-      b.textContent = m[2].replace(/<[^>]+>/g, '');
-      parent.appendChild(b);
+    while ((m = tokenRe.exec(htmlStr)) !== null) {
+      if (m[0].toLowerCase().startsWith('<ul')) {
+        const parsed = parseAttrs(m[1]);
+        const ul = makeEl('ul', parsed);
+        if (/\bhidden\b/i.test(m[1])) {
+          ul.hidden = true;
+          ul.setAttribute('hidden', '');
+        }
+        stack[stack.length - 1].appendChild(ul);
+        stack.push(ul);
+      } else if (m[0].toLowerCase() === '</ul>') {
+        if (stack.length > 1) stack.pop();
+      } else {
+        const parsed = parseAttrs(m[2]);
+        const b = makeEl('button', parsed);
+        b.textContent = m[3].replace(/<[^>]+>/g, '');
+        stack[stack.length - 1].appendChild(b);
+      }
     }
   }
 
@@ -683,7 +699,7 @@ def test_paragraph_call_tree_hierarchy_thru_goto_cycles_and_filter() -> None:
             "name": "1000-INIT",
             "line": 102,
             "complexity": 2,
-            "performedBy": ["0000-MAIN"],
+            "performedBy": [{"name": "0000-MAIN", "line": 86}],
             "performs": [],
             "fallthrough": None,
         },
@@ -691,7 +707,10 @@ def test_paragraph_call_tree_hierarchy_thru_goto_cycles_and_filter() -> None:
             "name": "2000-PROCESS",
             "line": 120,
             "complexity": 14,
-            "performedBy": ["0000-MAIN", "2100-SUB"],
+            "performedBy": [
+                {"name": "0000-MAIN", "line": 88},
+                {"name": "2100-SUB", "line": 158},
+            ],
             "performs": [
                 {"target": "2100-SUB", "thru": None, "line": 126, "kind": "perform"},
                 {"target": "9999-ABEND", "thru": None, "line": 135, "kind": "goto"},
@@ -702,7 +721,7 @@ def test_paragraph_call_tree_hierarchy_thru_goto_cycles_and_filter() -> None:
             "name": "2100-SUB",
             "line": 150,
             "complexity": 7,
-            "performedBy": ["2000-PROCESS"],
+            "performedBy": [{"name": "2000-PROCESS", "line": 126}],
             "performs": [
                 {
                     "target": "2000-PROCESS",
@@ -717,7 +736,7 @@ def test_paragraph_call_tree_hierarchy_thru_goto_cycles_and_filter() -> None:
             "name": "9999-ABEND",
             "line": 210,
             "complexity": 1,
-            "performedBy": ["2000-PROCESS"],
+            "performedBy": [{"name": "2000-PROCESS", "line": 135}],
             "performs": [],
             "fallthrough": None,
         },
@@ -753,8 +772,8 @@ def test_paragraph_call_tree_hierarchy_thru_goto_cycles_and_filter() -> None:
 
         // All-cyclic graph (zero uncalled roots) falls back to first paragraph
         const cyclicTree = window.ZL_COBOL_INTEL._internal.buildParagraphCallTree([
-          { name: 'A-LOOP', line: 10, complexity: 2, performedBy: ['B-LOOP'], performs: [{ target: 'B-LOOP', thru: null, line: 12, kind: 'perform' }] },
-          { name: 'B-LOOP', line: 20, complexity: 2, performedBy: ['A-LOOP'], performs: [{ target: 'A-LOOP', thru: null, line: 22, kind: 'perform' }] },
+          { name: 'A-LOOP', line: 10, complexity: 2, performedBy: [{ name: 'B-LOOP', line: 22 }], performs: [{ target: 'B-LOOP', thru: null, line: 12, kind: 'perform' }] },
+          { name: 'B-LOOP', line: 20, complexity: 2, performedBy: [{ name: 'A-LOOP', line: 12 }], performs: [{ target: 'A-LOOP', thru: null, line: 22, kind: 'perform' }] },
         ]);
 
         console.log(JSON.stringify({
@@ -1207,3 +1226,410 @@ def test_refresh_cache_invalidation_and_keyboard_escape_tab_focus_trap() -> None
     assert res["escTipHandled"] is True
     assert res["tipOpenAfterEsc"] is False
     assert res["escIdleHandled"] is False
+
+
+def test_b2_self_recursive_root_with_object_performed_by() -> None:
+    """B2: Self-recursive root with {name, line} performedBy stays in roots alongside another root."""
+    res = _run_intel_harness(
+        r"""
+        const tree = window.ZL_COBOL_INTEL._internal.buildParagraphCallTree([
+          {
+            name: '0000-SELF-REC',
+            line: 10,
+            complexity: 4,
+            performedBy: [{ name: '0000-SELF-REC', line: 14 }],
+            performs: [
+              { target: '1000-CHILD', thru: null, line: 12, kind: 'perform' },
+              { target: '0000-SELF-REC', thru: null, line: 14, kind: 'perform' },
+            ],
+            fallthrough: null,
+          },
+          {
+            name: '1000-CHILD',
+            line: 30,
+            complexity: 2,
+            performedBy: [{ name: '0000-SELF-REC', line: 12 }],
+            performs: [],
+            fallthrough: null,
+          },
+          {
+            name: '9000-OTHER-ROOT',
+            line: 50,
+            complexity: 1,
+            performedBy: [],
+            performs: [],
+            fallthrough: null,
+          },
+        ]);
+
+        // Legacy string[] performedBy remains supported as well
+        const legacyTree = window.ZL_COBOL_INTEL._internal.buildParagraphCallTree([
+          { name: 'MAIN-STR', line: 1, complexity: 1, performedBy: ['MAIN-STR'], performs: [{ target: 'MAIN-STR', thru: null, line: 3, kind: 'perform' }] },
+          { name: 'AUX-STR', line: 10, complexity: 1, performedBy: [], performs: [] },
+        ]);
+
+        console.log(JSON.stringify({
+          rootNames: tree.roots.map((r) => r.name),
+          selfRecChildren: tree.roots[0]?.children?.map((c) => ({ name: c.name, recursive: c.recursive })),
+          legacyRoots: legacyTree.roots.map((r) => r.name),
+        }));
+        """,
+    )
+
+    assert res["rootNames"] == ["0000-SELF-REC", "9000-OTHER-ROOT"]
+    assert res["selfRecChildren"] == [
+        {"name": "1000-CHILD", "recursive": False},
+        {"name": "0000-SELF-REC", "recursive": True},
+    ]
+    assert res["legacyRoots"] == ["MAIN-STR", "AUX-STR"]
+
+
+def test_m2_modal_focus_trap_skips_collapsed_and_isolates_hotkeys() -> None:
+    """M2: Tab skips collapsed tree children; modals stop bubble keydown & consume single-key hotkeys."""
+    paragraphs = [
+        {
+            "name": "0000-MAIN",
+            "line": 10,
+            "complexity": 2,
+            "performedBy": [],
+            "performs": [
+                {
+                    "target": "1000-HIDDEN-CHILD",
+                    "thru": None,
+                    "line": 12,
+                    "kind": "perform",
+                },
+            ],
+            "fallthrough": None,
+        },
+        {
+            "name": "1000-HIDDEN-CHILD",
+            "line": 20,
+            "complexity": 1,
+            "performedBy": [{"name": "0000-MAIN", "line": 12}],
+            "performs": [],
+            "fallthrough": None,
+        },
+    ]
+    lines = [
+        "       DATA DIVISION.",
+        "       WORKING-STORAGE SECTION.",
+        "       01  WS-A PIC X(4).",
+        "       01  WS-B PIC X(4).",
+        "       PROCEDURE DIVISION.",
+        "       0000-MAIN.",
+        "           MOVE WS-A TO WS-B.",
+    ]
+    res = _run_intel_harness(
+        r"""
+        const CI = window.ZL_COBOL_INTEL;
+        const bodyKeyEvents = [];
+        document.body.addEventListener('keydown', (e) => {
+          bodyKeyEvents.push(e.key);
+        });
+
+        // 1. Open Paragraph Tree, collapse all -> child button inside <ul hidden> must NOT enter Tab cycle
+        CI.openParaTree({ paragraphs: VIEWER_STATE.analysis.paragraphs });
+        const ptModal = document.getElementById('zl-para-tree-modal');
+        ptModal.querySelector('button[data-act="pt-collapse-all"]').click();
+
+        const visitedParas = [];
+        const closeBtn = ptModal.querySelector('button[data-act="pt-close"]');
+        closeBtn.focus();
+        for (let i = 0; i < 12; i += 1) {
+          const ev = { key: 'Tab', shiftKey: false, preventDefault() {}, stopImmediatePropagation() {} };
+          CI.handleKeydown(ev);
+          const p = document.activeElement?.dataset?.para;
+          if (p) visitedParas.push(p);
+        }
+
+        // Single-key '/' while focused on a button inside Para Tree modal returns true without preventDefault
+        closeBtn.focus();
+        const slashPt = { key: '/', target: closeBtn, ctrlKey: false, metaKey: false, altKey: false, preventDefault() { this.pd = true; }, stopImmediatePropagation() {} };
+        const slashPtHandled = CI.handleKeydown(slashPt);
+        const ctrlKPt = { key: 'k', target: closeBtn, ctrlKey: true, metaKey: false, altKey: false, preventDefault() { this.pd = true; }, stopImmediatePropagation() {} };
+        const ctrlKPtHandled = CI.handleKeydown(ctrlKPt);
+
+        // Bubble-phase keydown on Para Tree filter stops at #zl-para-tree-modal (never reaches body)
+        const ptFilter = ptModal.querySelector('[data-role="pt-filter"]');
+        const ptBubbleEv = ptFilter.dispatch('keydown', { key: '/' });
+
+        // 2. Open Data Flow -> Enter in input triggers trace AND stops before document.body
+        await CI.openDataFlow('WS-A');
+        const dfModal = document.getElementById('zl-dataflow-modal');
+        const dfInput = dfModal.querySelector('[data-role="df-field-input"]');
+        dfInput.value = 'WS-B';
+        const dfEnterEv = dfInput.dispatch('keydown', { key: 'Enter' });
+        await new Promise((r) => setTimeout(r, 20));
+        const fieldAfterEnter = CI._internal.getState().dfField;
+
+        // Single-key '/' on Data Flow close button returns true without preventDefault
+        const dfClose = dfModal.querySelector('button[data-act="df-close"]');
+        dfClose.focus();
+        const slashDf = { key: '/', target: dfClose, ctrlKey: false, metaKey: false, altKey: false, preventDefault() { this.pd = true; }, stopImmediatePropagation() {} };
+        const slashDfHandled = CI.handleKeydown(slashDf);
+        const dfSlashBubble = dfClose.dispatch('keydown', { key: '/' });
+
+        console.log(JSON.stringify({
+          visitedParas,
+          slashPtHandled,
+          slashPtPrevented: Boolean(slashPt.pd),
+          ctrlKPtHandled,
+          ptBubbleStopped: Boolean(ptBubbleEv._stopped),
+          dfEnterStopped: Boolean(dfEnterEv._stopped),
+          fieldAfterEnter,
+          slashDfHandled,
+          slashDfPrevented: Boolean(slashDf.pd),
+          dfSlashBubbleStopped: Boolean(dfSlashBubble._stopped),
+          bodyKeyEvents,
+        }));
+        """,
+        viewer_state={
+            "open": True,
+            "path": "cbl/ORDMAIN.cbl",
+            "name": "ORDMAIN.cbl",
+            "language": "COBOL",
+            "lines": lines,
+            "startLine": 1,
+            "analysis": {"paragraphs": paragraphs},
+        },
+    )
+
+    assert "0000-MAIN" in res["visitedParas"]
+    assert "1000-HIDDEN-CHILD" not in res["visitedParas"]
+    assert res["slashPtHandled"] is True
+    assert res["slashPtPrevented"] is False
+    assert res["ctrlKPtHandled"] is False
+    assert res["ptBubbleStopped"] is True
+    assert res["dfEnterStopped"] is True
+    assert res["fieldAfterEnter"] == "WS-B"
+    assert res["slashDfHandled"] is True
+    assert res["slashDfPrevented"] is False
+    assert res["dfSlashBubbleStopped"] is True
+    assert res["bodyKeyEvents"] == []
+
+
+def test_m3_cross_file_highlight_guard_file_switch_close_and_mobile_jump() -> None:
+    """M3: Guard highlights on file mismatch, close Data Flow on file switch, close on mobile jump."""
+    lines = [
+        "       DATA DIVISION.",
+        "       WORKING-STORAGE SECTION.",
+        "       01  WS-AMT PIC 9(5).",
+        "       PROCEDURE DIVISION.",
+        "       1000-MAIN.",
+        "           MOVE 1 TO WS-AMT.",
+        "           DISPLAY WS-AMT.",
+    ]
+    res = _run_intel_harness(
+        r"""
+        const CI = window.ZL_COBOL_INTEL;
+        await CI.openDataFlow('WS-AMT');
+        const hlSameFile = flowHighlightCalls[flowHighlightCalls.length - 1];
+
+        // 1. Simulate viewer now showing a different file -> clicking a role filter must NOT pollute highlights
+        VIEWER_STATE = { ...VIEWER_STATE, path: 'cbl/OTHER.cbl', name: 'OTHER.cbl' };
+        const dfModal = document.getElementById('zl-dataflow-modal');
+        const scroll = dfModal.querySelector('[data-role="df-scroll"]');
+        scroll.querySelector('button[data-act="df-filter"][data-role-filter="write"]').click();
+        const hlMismatchedFile = flowHighlightCalls[flowHighlightCalls.length - 1];
+
+        // 2. zl-code-loaded for a different file closes Data Flow cleanly
+        window.dispatchEvent(new CustomEvent('zl-code-loaded', {
+          detail: { path: 'cbl/OTHER.cbl', language: 'COBOL' },
+        }));
+        const openAfterFileSwitch = CI._internal.getState().dfOpen;
+
+        // 3. Desktop (1280px): df-jump keeps Data Flow open
+        VIEWER_STATE = { ...VIEWER_STATE, path: 'cbl/ORDMAIN.cbl', name: 'ORDMAIN.cbl' };
+        window.innerWidth = 1280;
+        await CI.openDataFlow('WS-AMT');
+        scroll.querySelector('button[data-act="df-jump"]').click();
+        const openAfterDesktopJump = CI._internal.getState().dfOpen;
+
+        // 4. Mobile (<= 768px): df-jump and df-def-jump close Data Flow after jumping
+        window.innerWidth = 640;
+        scroll.querySelector('button[data-act="df-jump"]').click();
+        const openAfterMobileJump = CI._internal.getState().dfOpen;
+
+        await CI.openDataFlow('WS-AMT');
+        scroll.querySelector('button[data-act="df-def-jump"]').click();
+        const openAfterMobileDefJump = CI._internal.getState().dfOpen;
+
+        console.log(JSON.stringify({
+          hlSameFile,
+          hlMismatchedFile,
+          openAfterFileSwitch,
+          openAfterDesktopJump,
+          openAfterMobileJump,
+          openAfterMobileDefJump,
+          openCodeCalls,
+        }));
+        """,
+        viewer_state={
+            "open": True,
+            "path": "cbl/ORDMAIN.cbl",
+            "name": "ORDMAIN.cbl",
+            "language": "COBOL",
+            "lines": lines,
+            "startLine": 1,
+        },
+    )
+
+    assert len(res["hlSameFile"]) == 2
+    assert res["hlMismatchedFile"] == []
+    assert res["openAfterFileSwitch"] is False
+    assert res["openAfterDesktopJump"] is True
+    assert res["openAfterMobileJump"] is False
+    assert res["openAfterMobileDefJump"] is False
+    assert len(res["openCodeCalls"]) == 3
+
+
+def test_m4_mousemove_uses_get_meta_without_get_state_cloning() -> None:
+    """M4: Hover mousemove uses getMeta() and avoids calling getState() once symbols are cached."""
+    cobol_lines = [
+        "       DATA DIVISION.",
+        "       WORKING-STORAGE SECTION.",
+        "       01  WS-PRICE PIC 9(5)V99.",
+        "       PROCEDURE DIVISION.",
+        "       1000-MAIN.",
+        "           DISPLAY WS-PRICE.",
+    ]
+    res = _run_intel_harness(
+        r"""
+        let getMetaCalls = 0;
+        let getStateCalls = 0;
+        window.ZL_CODE_VIEWER = {
+          getMeta() {
+            getMetaCalls += 1;
+            const { lines, splitLines, analysis, ...meta } = VIEWER_STATE;
+            return meta;
+          },
+          getState() {
+            getStateCalls += 1;
+            return VIEWER_STATE;
+          },
+          setFlowHighlights(events) { flowHighlightCalls.push(events); },
+          openSplit(path, opts) { openSplitCalls.push({ path, opts }); },
+        };
+
+        // Prime symbol cache via zl-code-loaded
+        window.dispatchEvent(new CustomEvent('zl-code-loaded', {
+          detail: { path: 'cbl/ORDMAIN.cbl', language: 'COBOL' },
+        }));
+        getMetaCalls = 0;
+        getStateCalls = 0;
+
+        const codeSpan = makeEl('span', { class: 'zl-cv-code' });
+        const tokSpan = makeEl('span', { class: 'zl-tok-var' });
+        tokSpan.textContent = 'WS-PRICE';
+        codeSpan.appendChild(tokSpan);
+        mainViewport.appendChild(codeSpan);
+
+        for (let i = 0; i < 8; i += 1) {
+          tokSpan.dispatch('mousemove', { clientX: 120 + i, clientY: 160 });
+        }
+        await new Promise((r) => setTimeout(r, 220));
+        const tipSym = window.ZL_COBOL_INTEL._internal.getState().tipSymbol;
+
+        console.log(JSON.stringify({ getMetaCalls, getStateCalls, tipSym }));
+        """,
+        viewer_state={
+            "open": True,
+            "path": "cbl/ORDMAIN.cbl",
+            "name": "ORDMAIN.cbl",
+            "language": "COBOL",
+            "lines": cobol_lines,
+            "startLine": 1,
+        },
+    )
+
+    assert res["getMetaCalls"] >= 8
+    assert res["getStateCalls"] == 0
+    assert res["tipSym"] == "WS-PRICE"
+
+
+def test_m2_copybooks_loaded_array_and_m3_scroll_cancels_pending_hover_timer() -> None:
+    """m2: copybooksLoaded parses string[] lengths; m3: scroll cancels queued hover timers."""
+    mock_fetch = r"""
+    (url) => {
+      if (url.includes('/api/source/symbols') && url.includes('ARR')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            path: 'cbl/ARR.cbl',
+            language: 'COBOL',
+            symbols: {
+              'WS-ARR': { name: 'WS-ARR', level: '05', pic: 'X(4)', section: 'WORKING-STORAGE', path: 'cbl/ARR.cbl', line: 5, conditions: [] },
+            },
+            copybooksLoaded: ['CUSTREC.cpy', 'ORDCOM.cpy'],
+            count: 1,
+          }),
+        });
+      }
+      if (url.includes('/api/source/symbols') && url.includes('NUM')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            path: 'cbl/NUM.cbl',
+            language: 'COBOL',
+            symbols: {
+              'WS-NUM': { name: 'WS-NUM', level: '05', pic: '9(4)', section: 'WORKING-STORAGE', path: 'cbl/NUM.cbl', line: 5, conditions: [] },
+            },
+            copybooksLoaded: 3,
+            count: 1,
+          }),
+        });
+      }
+      return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
+    }
+    """
+    res = _run_intel_harness(
+        r"""
+        const CI = window.ZL_COBOL_INTEL;
+        const arrEntry = await CI._internal.loadSymbolsForPath('cbl/ARR.cbl');
+        const numEntry = await CI._internal.loadSymbolsForPath('cbl/NUM.cbl');
+
+        // m3: Queue a 180ms hover timer while tipOpen is false, then scroll before dwell elapses
+        const codeSpan = makeEl('span', { class: 'zl-cv-code' });
+        const tokSpan = makeEl('span', { class: 'zl-tok-var' });
+        tokSpan.textContent = 'WS-ARR';
+        codeSpan.appendChild(tokSpan);
+        mainViewport.appendChild(codeSpan);
+
+        tokSpan.dispatch('mousemove', { clientX: 120, clientY: 160 });
+        const tipBeforeScroll = CI._internal.getState().tipOpen;
+        // Fire scroll on viewport (bubbles up to #zl-code-drawer listener)
+        mainViewport.dispatch('scroll');
+        await new Promise((r) => setTimeout(r, 240));
+        const tipAfterScrollAndDwell = CI._internal.getState().tipOpen;
+
+        console.log(JSON.stringify({
+          arrCopybooksLoaded: arrEntry?.copybooksLoaded,
+          numCopybooksLoaded: numEntry?.copybooksLoaded,
+          tipBeforeScroll,
+          tipAfterScrollAndDwell,
+        }));
+        """,
+        viewer_state={
+            "open": True,
+            "path": "cbl/ARR.cbl",
+            "name": "ARR.cbl",
+            "language": "COBOL",
+            "lines": [],
+            "startLine": 1,
+        },
+        server_cfg={
+            "token": "tok-m2-m3",
+            "sourceSymbols": True,
+            "sourceDataflow": True,
+            "graphSha": "sha-m2",
+        },
+        mock_fetch_js=mock_fetch,
+    )
+
+    assert res["arrCopybooksLoaded"] == 2
+    assert res["numCopybooksLoaded"] == 3
+    assert res["tipBeforeScroll"] is False
+    assert res["tipAfterScrollAndDwell"] is False
