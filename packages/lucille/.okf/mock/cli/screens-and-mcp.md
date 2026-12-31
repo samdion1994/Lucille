@@ -113,7 +113,12 @@ optional `[mcp]` extra (`lucille[mcp]`, MCP SDK `< 2`).
   (`cancel_on(event)`), `lucille.mock.runtime._proc.kill_tree` terminates and reaps the
   entire process tree (compilers, binaries, Docker CLI) and raises `MockyToolError`.
 - **Input & environment hardening:**
-  - Paths outside `root` or missing inputs raise `MockyToolError`.
+  - Paths outside `root`, invalid paths containing embedded NUL bytes (`ValueError` from
+    `Path.resolve()`), or missing inputs raise `MockyToolError`.
+  - Before spawning a child, `_run()` validates root and subdirectory `lucille.toml` /
+    `pyproject.toml` `[mock]` (`test_root`, `source_root`, `copybook_path`,
+    `copybook_aliases`, `profiles.*.cut`), `[cobol]`/`[cobol.project]` search paths, and
+    `[preprocess] modules` stay under `root`, raising `MockyToolError` otherwise.
   - `_value` rejects any argument value (`case`, `tag`, `name`, `job`, `since`, `code`, or
     path) starting with `-` before spawning (a root file literally named `-x.cbl` given by
     absolute path is normalized to `./-x.cbl`).

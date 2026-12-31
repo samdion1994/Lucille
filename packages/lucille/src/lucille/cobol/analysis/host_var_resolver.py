@@ -287,6 +287,8 @@ class HostVariableResolver:
 
         if hasattr(node, "children"):
             for child in node.children:
+                if isinstance(child, CobolProgram):
+                    continue
                 self._build_symbol_table(child, child_ancestors)
 
     def _declaration_count(self, upper: str) -> int:
@@ -334,6 +336,8 @@ class HostVariableResolver:
 
         if hasattr(node, "children"):
             for child in node.children:
+                if isinstance(child, CobolProgram):
+                    continue
                 self._collect_declare_tables(child)
 
     def _apply_table_overrides(self) -> None:
@@ -385,6 +389,8 @@ class HostVariableResolver:
 
         if hasattr(node, "children"):
             for child in node.children:
+                if isinstance(child, CobolProgram):
+                    continue
                 self._resolve_host_vars(child, report)
 
     def _resolve_one(

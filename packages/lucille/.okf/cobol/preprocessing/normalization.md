@@ -155,9 +155,14 @@ normalization attempts.
   `COMMENT` tokens.
 * During expansion, `remove_comment_lines(..., keep_debug_lines=)` preserves
   `D` lines (restoring `D` in col 7 after re-pad) when
-  `ExpansionContext.debug_lines` is True; otherwise they are recorded in
-  `CopybookExpansion.dropped_debug_lines` (only when `DEBUGGING` appears) and
-  surfaced via `lucille.cobol.parser.warn_dropped_debug_lines()`.
+  `ExpansionContext.debug_lines` is True, while `_scan_copy_statements` blanks
+  column-7 `D`/`d` on its scan copy so multi-line `COPY` statements on debug
+  lines expand cleanly without dropping `D` from other debug lines; otherwise
+  they are recorded in `CopybookExpansion.dropped_debug_lines` (only when
+  `DEBUGGING` appears) and surfaced via
+  `lucille.cobol.parser.warn_dropped_debug_lines()`. (`_source_text/normalize.py`
+  also houses `option_card_defines` and `_ConditionParser`; see
+  [directives.md](directives.md).)
 
 ### Continuation lines and unterminated literals
 

@@ -183,11 +183,11 @@ class _Layout:
         for child in item.children:
             if isinstance(child, ConditionNameItem) and child.name:
                 self.conditions.setdefault(child.name.upper(), []).append((child, item))
-            elif isinstance(child, CobolDataItem) and child.level != 77:
+            elif isinstance(child, CobolDataItem) and child.level not in (77, 78):
                 self._index_names(child, item)
 
     def _lay_record(self, item: CobolDataItem, root: str) -> bool:
-        if item.is_external or item.is_global:
+        if item.is_external or item.is_global or item.level == 78:
             return False
         if item.redefines and item.level in (1, 77):
             # Shares the redefined record's storage, from byte 0.
@@ -219,12 +219,15 @@ class _Layout:
                 start = starts.get(child.redefines.upper())
                 if start is None:
                     return None
+                if child.name and not child.is_filler:
+                    starts[child.name.upper()] = start
                 length = self._lay(child, root, start, in_table, initial)
                 if length is None:
                     return None
                 end = max(end, start + length)
+                cursor = max(cursor, end)
                 continue
-            if child.name:
+            if child.name and not child.is_filler:
                 starts[child.name.upper()] = cursor
             length = self._lay(child, root, cursor, in_table, initial)
             if length is None:
@@ -293,7 +296,9 @@ class _Layout:
             times = occurs.max_times
             in_table = True
         children = [
-            c for c in item.children if isinstance(c, CobolDataItem) and c.level != 77
+            c
+            for c in item.children
+            if isinstance(c, CobolDataItem) and c.level not in (77, 78)
         ]
         if children:
             one = self._lay_group(children, root, offset, in_table, initial)

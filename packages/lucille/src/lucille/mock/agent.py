@@ -13,6 +13,8 @@ crash or a hung case must cost the call, never the server.
 from __future__ import annotations
 
 import json
+import logging
+import os
 import subprocess
 import sys
 import tempfile
@@ -26,6 +28,11 @@ from typing import Any
 from lucille.core.selfexec import module_command
 
 from .runtime._proc import kill_tree, scrubbed_env
+
+logger = logging.getLogger(__name__)
+
+#: Config filenames inspected for paths that may escape the workspace root.
+_CONFIG_FILENAMES: tuple[str, ...] = ("lucille.toml", "pyproject.toml")
 
 #: Seconds one tool call may run (a whole application run can be long).
 DEFAULT_TIMEOUT = 1800
@@ -142,6 +149,127 @@ def _json_file(path: Path) -> Any:
         return None
 
 
+def _resolves_under(path: Path, root: Path) -> bool:
+    try:
+        return path.resolve().is_relative_to(root.resolve())
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def _config_path_entries(raw: object) -> list[str]:
+    if isinstance(raw, str):
+        return [raw] if raw.strip() else []
+    if isinstance(raw, list):
+        return [v for v in raw if isinstance(v, str) and v.strip()]
+    return []
+
+
+def _mock_config_paths(cfg: Any) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    mock = cfg.table("mock") or {}
+    for key in ("copybook_path", "test_root", "source_root"):
+        for entry in _config_path_entries(mock.get(key)):
+            found.append((f"[mock] {key}", entry))
+    aliases = mock.get("copybook_aliases")
+    if isinstance(aliases, dict):
+        for name, entry in aliases.items():
+            if isinstance(entry, str) and entry.strip():
+                found.append((f"[mock.copybook_aliases] {name}", entry))
+    profiles = mock.get("profiles")
+    if isinstance(profiles, dict):
+        for name, prof in profiles.items():
+            if isinstance(prof, dict):
+                for entry in _config_path_entries(prof.get("cut")):
+                    found.append((f"[mock.profiles.{name}] cut", entry))
+    return found
+
+
+def _cobol_config_paths(cfg: Any) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    cobol = cfg.table("cobol") or {}
+    raw_project = cobol.get("project")
+    project: dict[str, Any] = raw_project if isinstance(raw_project, dict) else {}
+    for table, prefix in ((project, "[cobol.project]"), (cobol, "[cobol]")):
+        for key in ("copybook_path", "callee_path", "proc_path"):
+            for entry in _config_path_entries(table.get(key)):
+                found.append((f"{prefix} {key}", entry))
+    prep = cfg.table("preprocess") or {}
+    for entry in _config_path_entries(prep.get("modules")):
+        found.append(("[preprocess] modules", entry))
+    return found
+
+
+def _resolve_config_entry(raw: str, base: Path) -> Path:
+    expanded = Path(os.path.expandvars(os.path.expanduser(raw.strip())))
+    return expanded if expanded.is_absolute() else base / expanded
+
+
+def _check_config_file(config_path: Path, root: Path) -> None:
+    """Refuse when *config_path* points to paths outside *root*."""
+    from lucille.core.config import ConfigError, read_config
+
+    try:
+        if not config_path.is_file():
+            return
+        cfg = read_config(config_path)
+    except (ConfigError, OSError, ValueError):
+        logger.debug("config not read from %s", config_path, exc_info=True)
+        return
+    base = config_path.parent
+    for label, entry in (*_mock_config_paths(cfg), *_cobol_config_paths(cfg)):
+        candidate = _resolve_config_entry(entry, base)
+        if not _resolves_under(candidate, root):
+            raise MockyToolError(
+                f"{config_path.name} {label} ({entry!r}) leads outside the root "
+                f"({root}); name paths under the root"
+            )
+
+
+def _ancestor_configs(start: Path, root: Path) -> list[Path]:
+    found: list[Path] = []
+    current = start
+    while current.is_relative_to(root):
+        for name in _CONFIG_FILENAMES:
+            candidate = current / name
+            if candidate.is_file():
+                found.append(candidate)
+        if current == root or current.parent == current:
+            break
+        current = current.parent
+    return found
+
+
+def _check_config_paths(root: Path, argv: Sequence[str]) -> None:
+    """Refuse when workspace ``lucille.toml`` / ``pyproject.toml`` (at *root* or
+    along any target path in *argv*) points outside *root*."""
+    from lucille.core.config import ConfigError, find_config
+
+    candidates: list[Path] = []
+    try:
+        root_cfg = find_config(root)
+    except ConfigError:
+        logger.debug("config discovery failed at %s", root, exc_info=True)
+        root_cfg = None
+    if root_cfg is not None:
+        candidates.append(root_cfg)
+    for arg in argv:
+        if not arg or arg.startswith("-"):
+            continue
+        try:
+            resolved = (root / arg).resolve()
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if resolved.is_relative_to(root):
+            folder = resolved if resolved.is_dir() else resolved.parent
+            candidates.extend(_ancestor_configs(folder, root))
+    seen: set[str] = set()
+    for config_path in candidates:
+        key = os.path.abspath(str(config_path))
+        if key not in seen:
+            seen.add(key)
+            _check_config_file(config_path, root)
+
+
 class MockyTools:
     """Every lu mock tool the MCP server exposes, bound to one root."""
 
@@ -161,7 +289,10 @@ class MockyTools:
         candidate = Path(value)
         if not candidate.is_absolute():
             candidate = self.root / candidate
-        resolved = candidate.resolve()
+        try:
+            resolved = candidate.resolve()
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise MockyToolError(f"cannot resolve {value!r}: {exc}") from exc
         if resolved != self.root and self.root not in resolved.parents:
             raise MockyToolError(f"{value} is outside the root ({self.root})")
         if must_exist and not resolved.exists():
@@ -248,6 +379,7 @@ class MockyTools:
         command prints one JSON document; with *report_flag* it writes one
         to the file that flag names. Each ``(flag, key)`` of *files* is
         another JSON file the command writes, returned under *key*."""
+        _check_config_paths(self.root, argv)
         wanted = [*([(report_flag, "report")] if report_flag else []), *files]
         with tempfile.TemporaryDirectory(prefix="lucille-mock-mcp-") as tmp:
             paths = {key: Path(tmp, f"{key}.json") for _, key in wanted}

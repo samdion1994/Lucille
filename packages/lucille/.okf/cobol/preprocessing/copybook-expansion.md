@@ -107,11 +107,17 @@ scanner (no backtracking monolithic regex); operand reading delegates to
   `tests/cobol/regression/test_copy_scan_prefilter.py`). Word boundaries on
   both sides (`GOODCOPY.` is ignored).
 * **Comments and literals**: `_skip_separators` skips `*>` comments to EOL
-  inside `COPY` statements (`tests/cobol/regression/test_copy_inline_comment_in_statement.py`).
+  inside `COPY` statements (`tests/cobol/regression/test_copy_inline_comment_in_statement.py`),
+  and `_read_pseudo_text` scans `*>` inline comments to EOL without letting an
+  interior `==` terminate a multi-line `==...==` operand.
   Literals end at EOL (continuations merged first; `_open_literal_quote` tracks
   open quotes). Scans `lexer.mask_comment_entries(source)` (`_comment_entry_starts`)
   so `AUTHOR. JOHN O'BRIEN.` cannot flip quote parity or hide a `COPY`
   (`tests/cobol/regression/test_comment_entry_copy_replace_scan.py`).
+  When `ExpansionContext.debug_lines` is True, `_scan_copy_statements`
+  replaces column-7 `D`/`d` indicators with spaces on its scan copy (preserving
+  `D` on non-COPY lines in expanded output) so multi-line `COPY` statements on
+  debug lines expand cleanly.
 * **Panvalet / Librarian and `active_only`**: also recognizes Panvalet
   `++INCLUDE member` and Librarian `-INC member` when first word on a line
   (CRLF-safe). `extract_copy_statements(active_only=True, defined_symbols=...)`
@@ -145,8 +151,8 @@ scanner (no backtracking monolithic regex); operand reading delegates to
 `apply_replacing_clauses` (`copy_statement_parser.py`) scans a member in one
 pass across `\n`-joined lines (compiling clauses into `_CompiledReplacing` via
 `_compile_replacing_clauses`, computing protected spans via `_build_text_spans`
-/ `_in_spans`, and applying matches via `_select_replacing_match` and
-`_copy_unchanged_text`):
+/ `_scan_line_spans` / `_in_spans`, and applying matches via
+`_select_replacing_match` and `_copy_unchanged_text`):
 
 * **Nested inheritance**: a `COPY`'s `REPLACING` applies to its member AND all
   members nested under it (`_expand_source_recursive(inherited_replacing=...)`,
@@ -175,11 +181,13 @@ pass across `\n`-joined lines (compiling clauses into `_CompiledReplacing` via
   partial ones by length).
 * **Boundaries, context, prefixes, origins**: hyphen-aware boundaries with `_`
   as word char and decimal-point binding (`(?<![0-9]\.)` / `(?!\.[0-9])`).
-  Comment lines and string literals (unless search text contains a quote) are
-  protected. Literal prefixes (`X`/`N`/`G`/`Z`/`B`/`U`/`NX`/`UX`/`BX`) bind
-  into the literal span (`_split_literal_segments`); literal words match
-  case-sensitively. `line_origins=` tracks original lines across multi-line
-  `BY` expansions and feeds nested recursion as `initial_origins`.
+  Fixed-format comment lines, floating/inline `*>` comments (via
+  `_scan_line_spans`), and string literals (unless search text contains a quote)
+  are protected. Literal prefixes (`X`/`N`/`G`/`Z`/`B`/`U`/`NX`/`UX`/`BX`) bind
+  into the literal span (`_literal_prefix_start` / `_split_literal_segments`);
+  literal words match case-sensitively. `line_origins=` tracks original lines
+  across multi-line `BY` expansions and feeds nested recursion as
+  `initial_origins`.
 
 Pinned by `tests/cobol/regression/test_open_findings_m13_regression.py` and
 `tests/cobol/unit/copybook_expansion/`.

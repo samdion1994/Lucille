@@ -187,7 +187,12 @@ def generate(layout: Layout, root: Path, rows: int, seed: int) -> Table:
             f"{layout.record} is variable length (OCCURS DEPENDING ON or RECORD "
             "VARYING); only fixed-length records are written"
         )
-    return Table(layout, data, _spans(data.fields))
+    table = Table(layout, data, _spans(data.fields))
+    if not data.fields or table.length <= 0:
+        raise MockDataError(
+            f"{layout.record} has no fields (0-byte record; a COPY member may be missing)"
+        )
+    return table
 
 
 def _record_contains(record: Any) -> int:

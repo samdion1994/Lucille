@@ -129,6 +129,16 @@ def leading_out(out: Path, pages: dict[str, str]) -> list[str]:
     return [name for name in names if not is_within_directory(out / name, out)]
 
 
+def _same_text(path: Path, text: str) -> bool:
+    """Whether *path* exists as a valid UTF-8 file already holding *text*."""
+    if not path.is_file():
+        return False
+    try:
+        return path.read_text(encoding="utf-8") == text
+    except UnicodeDecodeError:
+        return False
+
+
 def write(out: Path, pages: dict[str, str]) -> dict[str, int]:
     """Write *pages* under *out* (module doc); how many pages were
     ``written``, left ``unchanged`` and ``removed``."""
@@ -136,7 +146,7 @@ def write(out: Path, pages: dict[str, str]) -> dict[str, int]:
     for name, text in pages.items():
         path = out / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        if path.is_file() and path.read_text(encoding="utf-8") == text:
+        if _same_text(path, text):
             counts["unchanged"] += 1
             continue
         path.write_text(text, encoding="utf-8", newline="\n")

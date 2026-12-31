@@ -50,6 +50,10 @@ consumed by the VS Code extension). Two channels compose into one report:
   (`measure_trace`, one `_Fold` per program using `ClauseAttr` and
   `coverage.build_normalized_line_map` — exact when `line_origins` are present;
   credits `UT-ORIGINAL-ENTRY` by name when absent from `to_normalized`;
+  `_Fold._resolve_pending` attributes a pending trailing branch when an
+  unmapped paragraph runs or when `finish()` ends after unmapped driver
+  statements, keeping trailing `IF` without `ELSE` order-independent while
+  leaving traces cut directly on a branch unattributed;
   `program_report` serializes branch outcomes via `_branch_report_items`) folds
   the streamed trace in one pass. `report/boundary_coverage.py` consumes
   `SITE:` hits; `report/unreachable.py` identifies statically unreachable

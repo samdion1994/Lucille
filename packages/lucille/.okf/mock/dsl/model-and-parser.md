@@ -97,7 +97,12 @@ diagnostics, editor navigation, and failure attribution.
    - `_MOCK_BODY_STATEMENTS` (while `in_mock` is open; entries flagged `ROWS`-only or
      general): `END-MOCK`, `FILE-STATUS IS` (before the `ROWS`-row fallback so it works
      inside `MOCK READ ... ROWS`), `CONDITION IS`, `CAPTURE ARG`, `FROM CSV`, `TERMINAL`,
-     then either `ROWS` row parsing (`_split_top_level`) or verbatim COBOL `body_lines`.
+     then either `ROWS` row parsing (`_split_top_level` with `_is_decimal_comma` preserving
+     decimal commas including leading-comma literals `,50`/`-,25`/`+,25`, and
+     `_COBOL_DATA_WORD` accepting digit-prefixed COBOL data-names containing a letter) or
+     verbatim COBOL `body_lines`. `_recover_after_error` checks `_HEADER_RE` and
+     `_PROVIDER_ROW_RE` so a single malformed `ROW` keeps `current_provider` open in
+     `parse_cut_all_errors`.
    - `_STATEMENTS` (top-level): `*>` comments, `TESTSUITE`, `PROGRAM`, `USE PROFILE`,
      `BEFORE-*`/`AFTER-*`/`END-*`, `PROVIDER`/`HEADER`/`ROW`, `TESTCASE`, `USE REAL ...`,
      `MOCK` (quoted, then bare, then fail-closed malformed-`MOCK` error), `MOVE`,
@@ -144,13 +149,15 @@ fail at their `.cut` line during `lint`/`run` rather than as opaque `cobc` error
 Shared by `dsl/generator/`, `engine/build.py`, `engine/csv_rows.py`, `report/record_rewrite.py`,
 and `report/json_report.py`:
 
-- `numeric_scale`, `is_alphanumeric_picture`, `is_numeric_edited_picture`, `has_p_scaling`
-  classify COBOL `PICTURE` strings.
+- `numeric_scale`, `is_alphanumeric_picture`, `is_numeric_edited_picture` (recognizing both
+  standard editing symbols and custom `SPECIAL-NAMES. CURRENCY SIGN IS` symbols outside
+  `XANGUE` and plain numeric `9SVP`), `has_p_scaling` classify COBOL `PICTURE` strings.
 - `display_numeric_value` and `render_expect_value` turn GnuCOBOL `-std=mvs` `DISPLAY`
   output into `.cut` literals: honors `DECIMAL-POINT IS COMMA`, strips `-` from negative
   zero (`-0.00` -> `0.00`/`0,00`), quotes alphanumeric values (even numeric-looking ones
   like `-3` or `007` in `PIC X`), and rejects control characters in quoted literals.
-- `field_pictures`, `numeric_edited_fields`, `condition_names`, `table_fields`,
+- `field_pictures`, `numeric_edited_fields` (including `BLANK WHEN ZERO` items via
+  `_blank_when_zero_fields`), `condition_names`, `table_fields`,
   `address_fields`, and `clock_value_fields` (`ACCEPT ... FROM DATE/TIME/DAY/DAY-OF-WEEK`
   or `MOVE FUNCTION CURRENT-DATE`) extract program-wide field metadata from `CobolProgram`.
 - `_SPECIAL_REGISTERS` tracks registers such as `RETURN-CODE` for batch result stubs.

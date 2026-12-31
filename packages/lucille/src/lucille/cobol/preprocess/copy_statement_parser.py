@@ -581,7 +581,38 @@ class CopyStatementLexer:
         self.pos = start_pos
         return False
 
-    def _read_pseudo_text(self) -> str | None:
+    def _pseudo_close_valid(self, after_eq: int, *, expect_by: bool) -> bool:
+        """Whether ``==`` ending at *after_eq* is followed by valid REPLACING syntax."""
+        save = self.pos
+        self.pos = after_eq
+        self._skip_separators()
+        if expect_by:
+            valid = self._match_keyword("BY")
+        else:
+            valid = (
+                self._peek() == "."
+                or (self._peek() == "=" and self._peek(1) == "=")
+                or self._match_keyword("LEADING")
+                or self._match_keyword("TRAILING")
+                or self._match_keyword("IN")
+                or self._match_keyword("OF")
+                or self._match_keyword("SUPPRESS")
+            )
+        self.pos = save
+        return valid
+
+    def _skip_pseudo_comment(self, *, expect_by: bool) -> None:
+        """Advance past a ``*>`` comment inside pseudo-text, stopping at a valid closing ``==``."""
+        self._advance(2)
+        while not self._is_at_end() and self._peek() not in ("\n", "\r"):
+            if self._peek() == "=" and self._peek(1) == "=":
+                if self._pseudo_close_valid(self.pos + 2, expect_by=expect_by):
+                    return
+                self._advance(2)
+                continue
+            self._advance()
+
+    def _read_pseudo_text(self, *, expect_by: bool = False) -> str | None:
         """Read a ``==...==`` pseudo-text operand, ignoring ``==`` inside literals."""
         content_start = self.pos + 2
         self._advance(2)
@@ -612,11 +643,7 @@ class CopyStatementLexer:
                 self._advance(2)
                 return text
             if ch == "*" and self._peek(1) == ">":
-                self._advance(2)
-                while not self._is_at_end() and self._peek() not in ("\n", "\r"):
-                    if self._peek() == "=" and self._peek(1) == "=":
-                        break
-                    self._advance()
+                self._skip_pseudo_comment(expect_by=expect_by)
                 continue
             if ch in ('"', "'"):
                 open_quote = ch
@@ -686,7 +713,9 @@ class CopyStatementLexer:
 
         return self.source[start_pos : self.pos] if self.pos > start_pos else None
 
-    def _read_operand(self, *, keep_literal_quotes: bool = False) -> str | None:
+    def _read_operand(
+        self, *, keep_literal_quotes: bool = False, expect_by: bool = False
+    ) -> str | None:
         """Read a pseudo-text, literal, or identifier operand.
 
         Pseudo-text delimiters are stripped from the returned text. This
@@ -709,7 +738,7 @@ class CopyStatementLexer:
 
         # 1. Pseudo-text ==...==
         if char == "=" and self._peek(1) == "=":
-            return self._read_pseudo_text()
+            return self._read_pseudo_text(expect_by=expect_by)
 
         # 1b. Alternate pseudo-text :text: (COPY REPLACING colon delimiters).
         # The colons are delimiters, not part of the operand text:
@@ -734,7 +763,7 @@ class CopyStatementLexer:
         # 3. Identifier or qualified identifier
         return self._read_identifier_operand(start_pos)
 
-    def _read_replacing_operand(self) -> str | None:
+    def _read_replacing_operand(self, *, expect_by: bool = False) -> str | None:
         """Read one REPLACING operand (pseudo-text, literal, word or identifier).
 
         An identifier operand may be qualified and subscripted (IBM:
@@ -749,7 +778,7 @@ class CopyStatementLexer:
         self._skip_separators()
         start = self.pos
         first = self._peek()
-        operand = self._read_operand(keep_literal_quotes=True)
+        operand = self._read_operand(keep_literal_quotes=True, expect_by=expect_by)
         if operand is None or first in ('"', "'", "=", ":"):
             return operand
         while True:
@@ -1035,14 +1064,14 @@ class CopyStatementLexer:
             elif self._match_keyword("TRAILING"):
                 mode = "TRAILING"
 
-            search = self._read_replacing_operand()
+            search = self._read_replacing_operand(expect_by=True)
             if not search:
                 return not self._abandoned_pseudo
 
             if not self._match_keyword("BY"):
                 return True
 
-            replace = self._read_replacing_operand()
+            replace = self._read_replacing_operand(expect_by=False)
             if replace is None:
                 return not self._abandoned_pseudo
 
@@ -1587,6 +1616,58 @@ def _in_spans(spans: list[tuple[int, int]], start: int, end: int) -> bool:
     return index >= 0 and spans[index][1] > start
 
 
+def _literal_prefix_start(line: str, pos: int, code_start: int) -> int:
+    """Start index of a literal whose opening quote is at *pos*, including any
+    ``X`` / ``N`` / ``NX`` / ... prefix immediately preceding it (#253)."""
+    for width in (2, 1):
+        prefix = line[max(code_start, pos - width) : pos]
+        if (
+            len(prefix) == width
+            and prefix.upper() in _LITERAL_PREFIXES
+            and not (pos - width > 0 and _is_word_char(line[pos - width - 1]))
+        ):
+            return pos - width
+    return pos
+
+
+def _literal_close_end(line: str, pos: int, quote: str) -> int:
+    """Index just past the closing quote of a literal opening at *pos*."""
+    length = len(line)
+    end = pos + 1
+    while end < length:
+        if line[end] == quote:
+            if end + 1 < length and line[end + 1] == quote:
+                end += 2  # Escaped (doubled) quote inside the literal
+                continue
+            return end + 1
+        end += 1
+    return end
+
+
+def _scan_line_spans(
+    line: str,
+    line_start: int,
+    comment_spans: list[tuple[int, int]],
+    literal_spans: list[tuple[int, int]],
+) -> None:
+    """Append inline ``*>`` comment and string-literal spans for one code line."""
+    length = len(line)
+    pos = 0
+    code_start = 0
+    while pos < length:
+        ch = line[pos]
+        if ch == "*" and pos + 1 < length and line[pos + 1] == ">":
+            comment_spans.append((line_start + pos, line_start + length))
+            return
+        if ch in ('"', "'"):
+            start = _literal_prefix_start(line, pos, code_start)
+            end = _literal_close_end(line, pos, ch)
+            literal_spans.append((line_start + start, line_start + end))
+            pos = code_start = end
+            continue
+        pos += 1
+
+
 def _build_text_spans(
     lines: list[str], indicator_position: int
 ) -> tuple[list[int], list[tuple[int, int]], list[tuple[int, int]]]:
@@ -1594,27 +1675,17 @@ def _build_text_spans(
     # Comment status is decided once, from the original content, so a
     # substitution can never shift a line into or out of comment status
     # midway through applying the clause list.
-    is_comment = [
-        len(line) > indicator_position and line[indicator_position] in ("*", "/")
-        for line in lines
-    ]
     line_starts: list[int] = []
+    comment_spans: list[tuple[int, int]] = []
+    literal_spans: list[tuple[int, int]] = []
     offset = 0
     for line in lines:
         line_starts.append(offset)
+        if len(line) > indicator_position and line[indicator_position] in ("*", "/"):
+            comment_spans.append((offset, offset + len(line)))
+        elif '"' in line or "'" in line or "*>" in line:
+            _scan_line_spans(line, offset, comment_spans, literal_spans)
         offset += len(line) + 1
-    comment_spans = [
-        (line_starts[idx], line_starts[idx] + len(line))
-        for idx, line in enumerate(lines)
-        if is_comment[idx]
-    ]
-    literal_spans = [
-        (line_starts[idx] + start, line_starts[idx] + start + len(segment))
-        for idx, line in enumerate(lines)
-        if not is_comment[idx] and ('"' in line or "'" in line)
-        for start, segment, is_literal in _segment_offsets(line)
-        if is_literal
-    ]
     return line_starts, comment_spans, literal_spans
 
 

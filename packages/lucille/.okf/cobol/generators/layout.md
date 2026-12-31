@@ -243,16 +243,19 @@ one record:
   ODO tables reserve their maximum (#247) and flip `is_ambiguous = True` for
   later siblings, propagating `(footprint, trailing_ambiguous)` upward through
   enclosing groups.
-- **Level-88s & level-77 guard:** record roots emit their own level-88s via
-  `_condition_item()`. `_direct_data_children()` excludes level-77s everywhere
-  so a 77 misnested under an 05 never turns that 05 into a group.
+- **Level-88s & level-77/78 guard:** record roots emit their own level-88s via
+  `_condition_item()`. `_direct_data_children()` excludes level-77 and level-78
+  items everywhere so a misnested 77 or a compile-time 78 constant never turns
+  a preceding 05/77 elementary item into a group; `_flag_pictureless_elementary`
+  also skips level 78.
 - **Item order (load-bearing):** record root (and its 88s) first, then below it
   each group *after* its members (with the group's 88s right after):
   `FieldFlowAnalyzer._index_items` relies on this to separate same-named FILLER
   groups.
 
 **`compute_program_data_items(ast)`** walks all four DATA DIVISION sections:
-- Resolves top-level 01-level REDEFINES chains in-place per section.
+- Skips level-78 compile-time constants (non-storage) and resolves top-level
+  01-level REDEFINES chains in-place per section.
 - Recovers misnested level-77s via `_find_misnested_level_77_items()`.
 - Places **level-66 RENAMES** (`renames_layout`, #563) in the immediately
   preceding record by AST declaration order (falling back to `(line, column)`

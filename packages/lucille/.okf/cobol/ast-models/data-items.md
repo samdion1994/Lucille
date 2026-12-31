@@ -175,11 +175,11 @@ private copy of byte arithmetic).
   `SIGN IS SEPARATE` adds 1 byte.
 * **Group layout & slots:** follows `layout.offsets._layout_siblings` (a
   contiguous `[base, redefiner, ...]` slot costs its largest member); OCCURS
-  multiplies groups and elementary items alike; level-66 and level-77 children
-  are excluded. Helpers: `_occurrence_size()`, `_occurs_multiplier()`,
-  `_direct_data_children()`. Under `OCCURS ... DEPENDING ON`, both
-  `calculate_size()` and `layout.offsets` reserve the **maximum** (subsequent
-  offsets are `offset_ambiguous`).
+  multiplies groups and elementary items alike; level-66, level-77, and
+  level-78 children are excluded. Helpers: `_occurrence_size()`,
+  `_occurs_multiplier()`, `_direct_data_children()`. Under
+  `OCCURS ... DEPENDING ON`, both `calculate_size()` and `layout.offsets`
+  reserve the **maximum** (subsequent offsets are `offset_ambiguous`).
 * **Group vs. elementary:** `is_elementary_item()` is `True` for a childless
   item with a `PICTURE` *or* a usage in `_storage.PICTURELESS_USAGES`
   (`COMP-1`/`COMP-2`/`INDEX`/`POINTER` family/`OBJECT REFERENCE`). A childless

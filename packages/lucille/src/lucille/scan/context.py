@@ -73,19 +73,33 @@ def file_key(path: str | Path) -> str:
 
 
 def _files_in(directory: str | Path) -> list[str]:
+    out: list[str] = []
     try:
         with os.scandir(directory) as entries:
-            return [e.path for e in entries if e.is_file()]
+            for entry in entries:
+                try:
+                    if entry.is_file():
+                        out.append(entry.path)
+                except OSError:
+                    continue
     except OSError:
         return []
+    return out
 
 
 def _subdirs(directory: str | Path) -> list[str]:
+    out: list[str] = []
     try:
         with os.scandir(directory) as entries:
-            return [e.path for e in entries if e.is_dir()]
+            for entry in entries:
+                try:
+                    if entry.is_dir():
+                        out.append(entry.path)
+                except OSError:
+                    continue
     except OSError:
         return []
+    return out
 
 
 def _names(path: str) -> list[str]:
@@ -114,8 +128,17 @@ class CopybookFiles:
     """Every file a COPY could resolve to in *dirs*, and the members each one
     names in turn. *known* gives the hash of files already read."""
 
-    def __init__(self, dirs: Sequence[str], known: dict[str, str]) -> None:
+    def __init__(
+        self,
+        dirs: Sequence[str],
+        known: dict[str, str],
+        *,
+        free_form: bool = False,
+        debug_lines: bool = False,
+    ) -> None:
         self.dirs = list(dirs)
+        self.free_form = free_form
+        self.debug_lines = debug_lines
         self._keys = [os.path.join(file_key(d), "") for d in self.dirs]
         self._sha = {path: content_sha(path, sha) for path, sha in known.items()}
         self._nested: dict[str, list[str]] = {}
@@ -290,7 +313,16 @@ class CopybookFiles:
                     if logger.isEnabledFor(TRACE):
                         timing.flush()
                     with timing.working(f"reading copybook {label}"):
-                        found = members(decode(data, path), path)
+                        text = decode(data, path)
+                        if self.free_form or self.debug_lines:
+                            found = members(
+                                text,
+                                path,
+                                free_form=self.free_form,
+                                debug_lines=self.debug_lines,
+                            )
+                        else:
+                            found = members(text, path)
                 # a list read while a hook failed is not kept: the next scan
                 # reads the member again (the hook may work by then)
                 if sha and preprocessors.failures() == failed:
@@ -486,7 +518,13 @@ class _Closure:
         return digest(parts + [f"{p}={self.files.sha(p)}" for p in self.seen])
 
 
-def members(text: str, rel: str) -> list[str]:
+def members(
+    text: str,
+    rel: str,
+    *,
+    free_form: bool = False,
+    debug_lines: bool = False,
+) -> list[str]:
     """The member names the COPY and EXEC SQL INCLUDE statements of *text*
     name, as written: every branch of a ``>>IF``, active or not, as a nested
     member inherits compiler symbols its includer defines, which this text
@@ -494,7 +532,13 @@ def members(text: str, rel: str) -> list[str]:
     The words its COPY ... REPLACING statements write follow, marked
     (:func:`replacing_marks`)."""
     try:
-        stmts = cobol_api.extract_copy_statements(text, rel, sql_include=True)
+        stmts = cobol_api.extract_copy_statements(
+            text,
+            rel,
+            sql_include=True,
+            free_form=free_form,
+            debug_lines=debug_lines,
+        )
     except Exception:  # an unreadable member names nothing
         logger.debug("cannot read COPY statements of %s", rel, exc_info=True)
         return []

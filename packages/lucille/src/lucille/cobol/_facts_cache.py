@@ -527,7 +527,11 @@ def directory_stamps(directories: Iterable[str]) -> dict[str, Stamp]:
         except OSError:
             continue
         for entry in entries:
-            if entry.is_dir():
+            try:
+                is_dir = entry.is_dir()
+            except OSError:
+                continue
+            if is_dir:
                 out[entry.path] = stamp(entry.path)
     return out
 

@@ -1206,7 +1206,7 @@ class CobolDataItem(ASTNode):
         return [
             child
             for child in self.children
-            if isinstance(child, CobolDataItem) and child.level not in (66, 77)
+            if isinstance(child, CobolDataItem) and child.level not in (66, 77, 78)
         ]
 
     @property

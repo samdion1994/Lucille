@@ -664,7 +664,7 @@ def _build_transactions(conns: list[RelationConn]) -> dict[int, list[str]]:
     for c in conns:
         if (
             c.type == EXECUTES
-            and c.source_kind == "transaction"
+            and c.source_kind in ("transaction", "ims_transaction")
             and c.target_file_id is not None
         ):
             name = c.source_name.strip().upper()
@@ -1461,6 +1461,50 @@ def _forward_temp_origins(
         temp_origins[temp.key] = unique[:MAX_TEMP_ORIGINS]
 
 
+def _temp_dd_deletes(c: RelationConn) -> bool:
+    """Whether a temporary DD's normal disposition deletes the dataset at step end."""
+    if c.target_kind != "dataset" or c.type == NAMES_DATASET:
+        return False
+    if not (_is_temp_dsn(c.target_name, c.detail) or c.detail.get("scratch")):
+        return False
+    disp = jcl_api.parse_disposition(c.detail.get("disp"))
+    return disp.status in ("OLD", "SHR", "MOD") and disp.normal == "DELETE"
+
+
+def _step_deleted_temps(step: _StepSpec) -> set[str]:
+    """Temporary dataset keys deleted at the end of *step*."""
+    if step.failure_only:
+        return set()
+    out: set[str] = set()
+    for c in step.dd_conns:
+        if _temp_dd_deletes(c):
+            key = c.target_name.strip().upper()
+            if key and key != "NULLFILE":
+                out.add(key)
+    return out
+
+
+def _clear_deleted_temps(
+    temp_origins: _TempOrigins,
+    deleted: Iterable[str],
+    step_branch: _Branch,
+) -> None:
+    """Drop origins of temporary datasets deleted by *step* on its path."""
+    for key in deleted:
+        existing = temp_origins.get(key)
+        if not existing:
+            continue
+        kept = [
+            (ref, branch)
+            for ref, branch in existing
+            if not _is_prefix(step_branch, branch)
+        ]
+        if kept:
+            temp_origins[key] = kept
+        else:
+            temp_origins.pop(key, None)
+
+
 def _derive_batch_relations(
     ctx: _Context,
 ) -> tuple[list[DataRelation], set[tuple[str, str, str, str, int]], set[int]]:
@@ -1472,12 +1516,15 @@ def _derive_batch_relations(
         temp_origins: _TempOrigins = {}
         for step in steps:
             relations.extend(_aix_relations(ctx, job_file_id, job_name, step))
+            deleted_temps = _step_deleted_temps(step)
             if step.program in _SKIP_UTILITIES and not step.app_prog_ids:
+                _clear_deleted_temps(temp_origins, deleted_temps, step.branch)
                 continue
             io = _gather_step_io(ctx, jcl_path, job_name, step)
             batch_progs.update(io.reachable)
             expanded_ins = _expand_temp_ins(temp_origins, io, step.branch)
             _forward_temp_origins(temp_origins, io.temp_outs, expanded_ins, step)
+            _clear_deleted_temps(temp_origins, deleted_temps, step.branch)
             relations.extend(
                 _emit_step_relations(
                     ctx, job_file_id, job_name, step, expanded_ins, io, emitted_batch

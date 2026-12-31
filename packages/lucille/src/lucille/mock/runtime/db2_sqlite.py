@@ -200,10 +200,11 @@ _STRING_LIT_RE = re.compile(r"'(?:[^']|'')*'")
 _MASK_RE = re.compile(r"__LU_STR_(\d+)__")
 _QUOTED_IDENT_RE = re.compile(r'"(?:[^"]|"")*"')
 _QIDENT_MASK_RE = re.compile(r"__LU_QIDENT_(\d+)__")
+_HOST_SEG = r"(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9_-]*"
+_HOST_NAME = rf"{_HOST_SEG}(?:\.{_HOST_SEG})*(?:\(\d+\))?"
 _HOST_VAR_RE = re.compile(
-    r":(?P<var>[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)?(?:\(\d+\))?)"
-    r"(?:\s*(?:INDICATOR\s+)?:\s*(?P<ind>[A-Za-z][A-Za-z0-9_-]*"
-    r"(?:\.[A-Za-z][A-Za-z0-9_-]*)?(?:\(\d+\))?))?",
+    rf":(?P<var>{_HOST_NAME})"
+    rf"(?:\s*(?:INDICATOR\s+)?:\s*(?P<ind>{_HOST_NAME}))?",
     re.IGNORECASE,
 )
 #: The INTO list of a SELECT / FETCH / VALUES INTO, up to FROM or the end.
@@ -353,7 +354,7 @@ _SELECT_INTO_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _SET_HOST_RE = re.compile(
-    r"^SET\s*(?P<into>:[A-Za-z][A-Za-z0-9_.-]*(?:\s*(?:INDICATOR\s*)?:[A-Za-z][A-Za-z0-9_.-]*)?)"
+    rf"^SET\s*(?P<into>:{_HOST_NAME}(?:\s*(?:INDICATOR\s*)?:{_HOST_NAME})?)"
     r"\s*=\s*(?P<expr>.+)$",
     re.IGNORECASE | re.DOTALL,
 )

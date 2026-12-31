@@ -188,10 +188,13 @@ JCL tools import `lucille.jcl` at call time and read JCL through
     `callee_path`, `proc_path`, `[cobol.lint] baseline`, `[preprocess] modules`,
     `[mock]` `copybook_path`/`test_root`/`source_root`/`copybook_aliases`/
     `profiles.*.cut`) or configured SQLite `[scan] db` resolving outside root
-    (`_check_config_paths()` in `_check_args()`). `ask` without `--root` gets
-    `--root .`. `_check_indirect_paths()` validates `--files-from` (including
-    argparse abbreviations; capped at `_LIST_FILE_MAX` bytes), directory
-    arguments (following in-root dir symlinks, skipping hidden entries), and
+    (`_check_config_paths()` in `_check_args()`, inspecting root config,
+    explicit `--config`/`--config=` files, subdirectory configs along argument
+    paths, and configs encountered during `_check_folder()` walks). `ask`
+    without `--root` gets `--root .`. `_check_indirect_paths()` validates
+    `--files-from` (including argparse abbreviations; capped at `_LIST_FILE_MAX`
+    bytes), directory arguments (following in-root dir symlinks, skipping hidden
+    entries), and
     `--glob` patterns part-by-part (`_walk_tree` scandir stack, `_glob_match`
     matching fnmatch / case-folded superset, rejecting patterns with two `**`
     parts, enforcing `_GLOB_WALK` folder cap and shared `_GLOB_SECONDS`

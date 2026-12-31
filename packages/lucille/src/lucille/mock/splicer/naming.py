@@ -62,7 +62,7 @@ def rewinds_on_open(category: MockCategory, key: str) -> bool:
     again from the top: a READ of a file, or an EXEC SQL FETCH."""
     if category is MockCategory.READ:
         return True
-    return category is MockCategory.SQL and key.split()[:1] == ["FETCH"]
+    return category is MockCategory.SQL and key.upper().split()[:1] == ["FETCH"]
 
 
 #: The running case's call counter for ordering VERIFYs: each call of a

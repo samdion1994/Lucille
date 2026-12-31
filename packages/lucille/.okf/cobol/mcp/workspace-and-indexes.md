@@ -23,11 +23,13 @@ Covers `src/lucille/workspace/agent/workspace.py`, `codebase_index.py`,
   cp1252/Latin-1; lossy decodes become `incomplete-analysis` caveats). Plain
   text scans (`jcl_index`, `jcl_common`, `callers`) use
   `lucille.core.source_io.read_source`.
-* **Path guard & refused copybook dirs:** `Workspace.resolve()` resolves
-  symlinks, then `_within()` allows paths under root and, under a vetted
-  outside copybook directory (`_outside`), only members (`_member_of`: suffix
-  in `COPYBOOK_MEMBER_SUFFIXES` — `.cpy`, `.cbl`, `.cob`, `.copy`, `.dcl`, `""`
-  — and no dot-named component). `program_files()` and `files_named()` apply
+* **Path guard & refused copybook dirs:** `Workspace.resolve()` and
+  `resolve_dir()` catch `(OSError, RuntimeError, ValueError)` (including
+  embedded NUL bytes) as `ToolError`, resolve symlinks, and `_within()` allows
+  paths under root and, under a vetted outside copybook directory (`_outside`),
+  only members (`_member_of`: suffix in `COPYBOOK_MEMBER_SUFFIXES` — `.cpy`,
+  `.cbl`, `.cob`, `.copy`, `.dcl`, `""` — and no dot-named component).
+  `program_files()` and `files_named()` apply
   `_within()` so escaping symlinks are never indexed. `_use_config()` filters
   `copybook_path` via `_refusal(dir)`: refuses filesystem root, root ancestors,
   `Path.home()` and its ancestors, `REFUSED_SYSTEM_DIRS` (`/etc`, `/proc`,

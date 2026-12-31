@@ -125,6 +125,10 @@ class _Inputs:
     #: The config's ``copybook_path`` folders outside the checkout (a shared
     #: library): searched after the checkout's own, nearest first.
     external_copybook_dirs: list[str] = field(default_factory=list)
+    #: The config's ``copybook_path`` folders (resolved existing directories)
+    #: in declared order; when non-empty, extraction and incremental
+    #: fingerprinting search them first before remaining discovered folders.
+    configured_copybook_dirs: list[str] = field(default_factory=list)
     #: Control member name -> {path: text}: the control cards a SYSIN
     #: ``DD DSN=LIB(MEMBER)`` reads, kept as ``ctl/MEMBER.ctl``.
     controls: dict[str, dict[str, str]] = field(default_factory=dict)
@@ -394,6 +398,14 @@ def procs_for(rel: str, procs: dict[str, dict[str, str]]) -> dict[str, str]:
 
 
 def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
+    if inputs.configured_copybook_dirs:
+        seen = {fingerprint.file_key(d) for d in inputs.configured_copybook_dirs}
+        rest = [
+            d
+            for d in (*inputs.copybook_dirs, *inputs.external_copybook_dirs)
+            if fingerprint.file_key(d) not in seen
+        ]
+        return [*inputs.configured_copybook_dirs, *rest]
     # every program of a directory searches the same order: worked out once
     origin = str(source.path.parent)
     found = inputs.nearest.get(origin)
@@ -478,13 +490,24 @@ def _copybook_dirs(source: Source, inputs: _Inputs) -> list[str]:
 #: control-member auxiliary stamps, and IF/ELSE exclusive temp dataset origins.
 #: 35: updatable DB2 view write lineage and summaries, IDCAMS ALTER NEWNAME
 #: lineage pairing, and external proc_path/copybook_path auxiliary stamps.
-EXTRACT_VERSION = 35
+#: 36: configured copybook_path priority in extraction/incremental shadowing,
+#: free-format copybook includes/fields/nested tracking, IMS sysgen online
+#: lineage, temp dataset DELETE clearing, and multi-job dataset metrics.
+EXTRACT_VERSION = 36
 
 
 def _members_tag() -> str:
     """What the stored ``copy_members`` lists were read with: lists another
     lucille (or another extractor version) stored are read again."""
     return f"x{EXTRACT_VERSION}:{__version__}"
+
+
+def _copy_members_tag(settings: cobol.CobolSettings) -> str:
+    """``_members_tag()`` folded with copybook format settings when non-default."""
+    base = _members_tag()
+    if settings.free_form or settings.debug_lines:
+        return f"{base}:f{int(settings.free_form)}d{int(settings.debug_lines)}"
+    return base
 
 
 def context_of(source: Source, ctx: _Context, reads: tuple[str, ...] = ()) -> str:
@@ -503,6 +526,11 @@ def _inputs_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> st
         found = ctx.copybooks.fingerprint(reads, order, origin=str(source.path))
         # Declaring, changing or removing a wrapper reads every program again.
         return f"{found}|{ctx.wrappers_tag}" if ctx.wrappers_tag else found
+    if source.language == "cobol" and source.kind == "copybook":
+        settings = ctx.inputs.cobol_settings
+        if settings.free_form or settings.debug_lines:
+            return f"free={int(settings.free_form)}|dbg={int(settings.debug_lines)}"
+        return ""
     if source.language == "jcl":
         return _jcl_context(source, ctx, reads)
     if source.language == "asm":
@@ -552,8 +580,14 @@ def _extract_cobol(
 ) -> None:
     stem = _stem(source)
     if source.kind == "copybook":
-        record.connections = cobol.extract_copybook(text, source.rel, stem)
-        record.measures = {"fields": measures.copybook_fields(text)}
+        record.connections = cobol.extract_copybook(
+            text, source.rel, stem, inputs.cobol_settings
+        )
+        record.measures = {
+            "fields": measures.copybook_fields(
+                text, free_form=inputs.cobol_settings.free_form
+            )
+        }
         return
     dirs = _copybook_dirs(source, inputs)
     found = cobol.extract_program(
@@ -1008,10 +1042,14 @@ def _load_wrappers(root: Path, ctx: _Context) -> str | None:
     parts = [repr(w) for _, w in sorted(ctx.inputs.wrappers.items())]
     ctx.inputs.cobol_define = _cobol_define(root)
     ctx.inputs.cobol_settings = _cobol_project_settings(root, ctx.inputs.cobol_define)
+    if ctx.copybooks is not None:
+        ctx.copybooks.free_form = ctx.inputs.cobol_settings.free_form
+        ctx.copybooks.debug_lines = ctx.inputs.cobol_settings.debug_lines
     settings = _cobol_settings(root)
     if settings:
         parts.append(settings)
     _load_limits(root, ctx.inputs)
+    ctx.inputs.configured_copybook_dirs = _configured_copybook_paths(root)
     ctx.inputs.external_copybook_dirs = _external_copybook_dirs(root)
     if ctx.inputs.external_copybook_dirs:
         # Their members are no scanned file, so an edit there must change
@@ -1130,6 +1168,33 @@ def _add_configured_procs(ctx: _Context, root: Path) -> None:
 #: The files of a PROC library that are members: those the JCL loader
 #: reads (``lucille.jcl``'s library member suffixes, or none).
 _PROC_SUFFIXES = frozenset({".jcl", ".prc", ".proc", ""})
+
+
+def _configured_copybook_paths(root: Path) -> list[str]:
+    """The config's ``copybook_path`` folders that exist (resolved absolute
+    paths), in their declared order."""
+    from lucille.cobol.api import load_project_config
+
+    try:
+        configured = load_project_config(root).copybook_path
+    except ConfigError:
+        logger.debug("cobol copybook_path not read", exc_info=True)
+        return []
+    found: list[str] = []
+    seen: set[str] = set()
+    for entry in configured:
+        path = Path(entry)
+        try:
+            resolved = (path if path.is_absolute() else root / path).resolve()
+        except (OSError, RuntimeError):
+            continue
+        if not resolved.is_dir():
+            continue
+        key = fingerprint.file_key(resolved)
+        if key not in seen:
+            seen.add(key)
+            found.append(str(resolved))
+    return found
 
 
 def _configured_copybook_dirs(root: Path) -> list[str]:
@@ -1504,6 +1569,8 @@ def _scan_detail(
     incremental: bool,
     reason: str | None,
     root: Path,
+    *,
+    store_results: bool = False,
 ) -> dict[str, Any]:
     detail: dict[str, Any] = {
         **stats,
@@ -1514,6 +1581,9 @@ def _scan_detail(
         # this run, for the steps after the database is published
         relations.RUN_ID: uuid.uuid4().hex,
     }
+    if store_results:
+        # recorded when results.fill was requested (--no-results omits it)
+        detail["results_stored"] = True
     if incremental and reason is not None:
         detail["fallback"] = reason
     auxiliary = mock_results.auxiliary_stamps(root)
@@ -1654,8 +1724,9 @@ def _scan_repository(
     mode = INCREMENTAL if incremental and reason is None else FULL
     if reason is not None:
         logger.info("incremental scan falls back to a rebuild: %s", reason)
+    members_tag = _copy_members_tag(ctx.inputs.cobol_settings)
     if mode == INCREMENTAL and ctx.copybooks is not None:
-        ctx.copybooks.members_by_sha = store.load_copy_members(db, _members_tag())
+        ctx.copybooks.members_by_sha = store.load_copy_members(db, members_tag)
     workers = default_jobs() if jobs is None else jobs
     with timed(logger, f"extracting ({mode}, up to {workers} workers)"):
         files, stats = _scan_all(
@@ -1676,7 +1747,7 @@ def _scan_repository(
     report(RESOLVE, 0, 1)
     with timed(logger, "resolving names"):
         _resolve_all(files, ctx, root)
-    detail = _scan_detail(stats, incremental, reason, root)
+    detail = _scan_detail(stats, incremental, reason, root, store_results=store_results)
     if ctx.inputs.wrappers:
         detail["wrappers"] = sorted(ctx.inputs.wrappers)
     if wrappers_error:
@@ -1693,7 +1764,7 @@ def _scan_repository(
             files,
             history,
             copy_members=ctx.copybooks.used_members() if ctx.copybooks else None,
-            members_tag=_members_tag(),
+            members_tag=members_tag,
         )
     report(WRITE, 1, 1)
     display_db: Path | str = redact_db_url(db) if isinstance(db, str) else db

@@ -785,7 +785,7 @@ class Workspace:
         """Whether *path*, with every link resolved, is under the root."""
         try:
             return _under(path.resolve(), self.root)
-        except (OSError, RuntimeError):
+        except (OSError, RuntimeError, ValueError):
             return False
 
     def proc_directories(self) -> tuple[list[Path], list[str]]:
@@ -832,7 +832,7 @@ class Workspace:
             candidate = self.root / candidate
         try:
             resolved = candidate.resolve()
-        except (OSError, RuntimeError) as exc:
+        except (OSError, RuntimeError, ValueError) as exc:
             raise ToolError(f"cannot resolve {file}: {exc}") from exc
         if not self._within(resolved):
             if any(_under(resolved, base) for base in self._outside):
@@ -862,7 +862,7 @@ class Workspace:
             candidate = self.root / candidate
         try:
             resolved = candidate.resolve()
-        except (OSError, RuntimeError) as exc:
+        except (OSError, RuntimeError, ValueError) as exc:
             raise ToolError(f"cannot resolve {directory}: {exc}") from exc
         if not _under(resolved, self.root):
             raise ToolError(f"{directory} is outside the workspace ({self.root})")
@@ -882,7 +882,7 @@ class Workspace:
                 lst.st_mtime_ns,
                 lst.st_ctime_ns,
             )
-        except OSError:
+        except (OSError, ValueError):
             lsig = None
         try:
             st = os.stat(path)
@@ -892,7 +892,7 @@ class Workspace:
                 st.st_mtime_ns,
                 st.st_ctime_ns,
             )
-        except OSError:
+        except (OSError, ValueError):
             ssig = None
         return lsig, ssig
 
@@ -905,7 +905,7 @@ class Workspace:
             return cached[1]
         try:
             resolved = Path(path).resolve()
-        except (OSError, RuntimeError):
+        except (OSError, RuntimeError, ValueError):
             self._display_cache.pop(key, None)
             return key
         try:
