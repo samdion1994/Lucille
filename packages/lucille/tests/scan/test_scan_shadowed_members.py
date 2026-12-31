@@ -275,15 +275,15 @@ def test_the_namesake_check_opens_only_a_checked_file(
     )
     files = context.CopybookFiles(dirs, {})
     seen = [0]
-    real = Path.resolve
+    real = os.path.realpath
 
-    def swapped_after_the_check(self: Path, strict: bool = False) -> Path:
-        if self == near:
+    def swapped_after_the_check(path: object, *, strict: bool = False) -> str:
+        if Path(str(path)) == near:
             seen[0] += 1
             if seen[0] > 2:  # the index and the fingerprint checked it
-                return real(outside, strict)
-        return real(self, strict)
+                return real(outside, strict=strict)
+        return real(path, strict=strict)
 
-    with patch.object(Path, "resolve", swapped_after_the_check):
+    with patch.object(os.path, "realpath", swapped_after_the_check):
         files.fingerprint(["FRAG"])
     assert seen[0] > 2 and opened == []
