@@ -89,7 +89,7 @@ def _node_run(script: str) -> dict[str, object]:
 def test_sequence_view_bundled_css_injected_and_csp_hashed(
     db: Path, repo: Path
 ) -> None:
-    """99b-sequence-view.js and .css are auto-bundled into render_page and CSP-hashed."""
+    """99b-sequence-view.js/.css are auto-bundled when code_viewer=True and CSP-hashed."""
     graph = build_graph(load_scan(db), repo)
     html = render_page(
         graph,
@@ -98,8 +98,10 @@ def test_sequence_view_bundled_css_injected_and_csp_hashed(
             "source": True,
             "graphSha": "sha-seq",
         },
+        code_viewer=True,
     )
 
+    assert 'window.FLOORPLAN_FEATURES={"codeViewer":true};' in html
     scripts, styles = _extract_assets(html)
     assert any("/* ui/99b-sequence-view.js */" in body for body in scripts)
     assert any("/* ui/99b-sequence-view.css */" in body for body in styles)
@@ -118,6 +120,19 @@ def test_sequence_view_bundled_css_injected_and_csp_hashed(
             hashlib.sha256(norm.encode("utf-8")).digest()
         ).decode()
         assert f"'sha256-{digest}'" in csp
+
+
+def test_sequence_view_omitted_by_default(db: Path, repo: Path) -> None:
+    """Default render_page(graph) omits sequence-view assets and sets codeViewer=false."""
+    graph = build_graph(load_scan(db), repo)
+    html = render_page(graph)
+
+    assert 'window.FLOORPLAN_FEATURES={"codeViewer":false};' in html
+    scripts, styles = _extract_assets(html)
+    assert not any("/* ui/98-code-viewer.js */" in body for body in scripts)
+    assert not any("/* ui/99-code-search.js */" in body for body in scripts)
+    assert not any("/* ui/99b-sequence-view.js */" in body for body in scripts)
+    assert not any("/* ui/99b-sequence-view.css */" in body for body in styles)
 
 
 def test_sequence_view_static_csp_and_no_forbidden_patterns() -> None:

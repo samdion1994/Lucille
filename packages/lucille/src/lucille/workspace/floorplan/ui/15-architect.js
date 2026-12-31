@@ -60,9 +60,15 @@ html.zl-arch-on #svg, html.zl-arch-on #context, html.zl-arch-on #zoom { visibili
 `;
   document.head.appendChild(style);
 
+  function hasCodeViewer() {
+    if (window.FLOORPLAN_FEATURES && typeof window.FLOORPLAN_FEATURES.codeViewer === 'boolean') {
+      return window.FLOORPLAN_FEATURES.codeViewer;
+    }
+    return typeof window.ZL_OPEN_CODE === 'function';
+  }
   const CODE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>';
   const codeBtn = (ref, label, ctx) => {
-    if (!ref || !String(ref).startsWith('f:')) return '';
+    if (!hasCodeViewer() || !ref || !String(ref).startsWith('f:')) return '';
     const p = String(ref).slice(2);
     return `<button type="button" class="zl-arch-code-btn" data-arch-code="${hk(p)}" data-arch-label="${hk(label || p)}" data-arch-ctx="${hk(ctx || label || p)}" title="View source of ${hk(p)}" aria-label="View source of ${hk(label || p)}">${CODE_ICON}</button>`;
   };

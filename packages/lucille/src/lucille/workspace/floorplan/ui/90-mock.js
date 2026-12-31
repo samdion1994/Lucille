@@ -97,8 +97,18 @@
     return argv;
   }
 
+  function hasCodeViewer() {
+    if (window.FLOORPLAN_FEATURES && typeof window.FLOORPLAN_FEATURES.codeViewer === 'boolean') {
+      return window.FLOORPLAN_FEATURES.codeViewer;
+    }
+    return typeof window.ZL_OPEN_CODE === 'function';
+  }
+
   function lineButtonsHtml(p, lines, ctx) {
     if (!Array.isArray(lines) || !lines.length) return '';
+    if (!hasCodeViewer()) {
+      return `line${lines.length > 1 ? 's' : ''} ${h(lines.slice(0, 6).join(', '))}${lines.length > 6 ? ', …' : ''}`;
+    }
     const btns = lines.slice(0, 6).map((ln) => `<button type="button" class="mk-line" data-mk-code="${hk(p)}" data-mk-line="${hk(String(ln))}" data-mk-ctx="${hk(`${ctx} · L${ln}`)}" title="View line ${hk(String(ln))} in source" aria-label="View line ${hk(String(ln))} in source">${h(String(ln))}</button>`);
     return `line${lines.length > 1 ? 's' : ''} ${btns.join(', ')}${lines.length > 6 ? ', …' : ''}`;
   }
@@ -109,7 +119,12 @@
     if (d.kind === 'file') return `${h(`${d.organization}${d.dd ? ` · DD ${d.dd}` : ''} · ${d.operations.join(', ')}`)} · ${lines}`;
     if (d.kind === 'call' || d.kind === 'dyncall') {
       const srcPath = d.real?.source ? resolveRelPosix(folderOf(p), d.real.source) : '';
-      const srcBtn = srcPath ? `source <button type="button" class="mk-line" data-mk-code="${hk(srcPath)}" data-mk-line="1" data-mk-ctx="${hk(`Called program · ${d.name}`)}" title="View ${hk(srcPath)}">${h(d.real.source)}</button> · ` : '';
+      let srcBtn = '';
+      if (d.real?.source) {
+        srcBtn = hasCodeViewer() && srcPath
+          ? `source <button type="button" class="mk-line" data-mk-code="${hk(srcPath)}" data-mk-line="1" data-mk-ctx="${hk(`Called program · ${d.name}`)}" title="View ${hk(srcPath)}">${h(d.real.source)}</button> · `
+          : `source ${h(d.real.source)} · `;
+      }
       return `${d.mq ? 'MQ · ' : ''}${srcBtn}${lines}`;
     }
     if (d.statement) return `${h(d.statement)} · ${lines}`;
@@ -157,6 +172,7 @@
   }
 
   function fileButtonHtml(rawPath, ctx) {
+    if (!hasCodeViewer()) return `<code>${h(rawPath || '')}</code>`;
     const clean = resolveRelPosix('', rawPath);
     if (!clean) return `<code>${h(rawPath || '')}</code>`;
     return `<button type="button" class="mk-line" data-mk-code="${hk(clean)}" data-mk-line="1" data-mk-ctx="${hk(ctx)}" title="View ${hk(clean)} in source" aria-label="View ${hk(clean)} in source"><code>${h(rawPath)}</code></button>`;
@@ -193,7 +209,8 @@
     const deps = v.list.dependencies;
     const realable = deps.filter((d) => !d.real.reason);
     const problems = (v.list.problems || []).map((x) => `<div class="mk-note mk-bad">${h(x.message)}</div>`).join('');
-    const unsupported = (v.list.unsupported || []).length ? `<div class="mk-note">No mock covers ${v.list.unsupported.length} statement${v.list.unsupported.length > 1 ? 's' : ''}: ${v.list.unsupported.map((u) => `${h(u.label)} (line <button type="button" class="mk-line" data-mk-code="${hk(p)}" data-mk-line="${hk(String(u.line))}" data-mk-ctx="${hk(`Unsupported · ${u.label} · L${u.line}`)}" title="View line ${hk(String(u.line))} in source">${h(String(u.line))}</button>)`).join(', ')}. Test cases reaching them are refused.</div>` : '';
+    const cvEnabled = hasCodeViewer();
+    const unsupported = (v.list.unsupported || []).length ? `<div class="mk-note">No mock covers ${v.list.unsupported.length} statement${v.list.unsupported.length > 1 ? 's' : ''}: ${v.list.unsupported.map((u) => (cvEnabled ? `${h(u.label)} (line <button type="button" class="mk-line" data-mk-code="${hk(p)}" data-mk-line="${hk(String(u.line))}" data-mk-ctx="${hk(`Unsupported · ${u.label} · L${u.line}`)}" title="View line ${hk(String(u.line))} in source">${h(String(u.line))}</button>)` : `${h(u.label)} (line ${h(String(u.line))})`)).join(', ')}. Test cases reaching them are refused.</div>` : '';
     const sum = `${deps.length} dependenc${deps.length === 1 ? 'y' : 'ies'} · ${v.real.size} kept real · ${deps.length - v.real.size} mocked`;
     return `<p class="mk-intro">Everything is mocked unless you keep it real. ${realable.length ? `${realable.length} of these can run for real.` : 'None of these can run for real here.'}</p>
       ${problems}

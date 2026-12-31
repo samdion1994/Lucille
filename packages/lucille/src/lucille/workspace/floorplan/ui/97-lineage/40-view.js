@@ -242,7 +242,16 @@
   // answers true
   let leaveFull = null;
 
+  function hasCodeViewer() {
+    if (window.FLOORPLAN_FEATURES && typeof window.FLOORPLAN_FEATURES.codeViewer === 'boolean') {
+      return window.FLOORPLAN_FEATURES.codeViewer;
+    }
+    return typeof window.ZL_OPEN_CODE === 'function';
+  }
+
   function renderFocused(body, api, redraw) {
+    const codeViewerOn = hasCodeViewer();
+    ensureLinCodeSyncListener();
     const center = stores[state.selected];
     const viewKey = `${state.selected}|${state.direction}|${state.maxDepth}`;
     if (walked.key !== viewKey) walked = { key: viewKey, res: computeLineage(state.selected, state.direction, state.maxDepth) };
@@ -487,7 +496,7 @@
       };
     };
 
-    const selectedEdgeContract = (state.selectedPair && grouped.has(state.selectedPair))
+    const selectedEdgeContract = (codeViewerOn && state.selectedPair && grouped.has(state.selectedPair))
       ? resolveLineageEdgeContract(grouped.get(state.selectedPair).list)
       : null;
 
@@ -512,12 +521,18 @@
         <div class="zl-lin-tbl-wrap"><table class="zl-lin-tbl">
           <thead><tr>${g.step ? '<th>From → To</th>' : ''}<th>Program</th><th>Job / Step</th><th>Via</th><th>Evidence</th></tr></thead>
           <tbody>${g.list.map((e) => {
-            const pCode = e.pf ? linCodeBtn(e.pf, e.p, { context: `Lineage · ${stores[e.s].name} → ${stores[e.t].name}` }) : '';
+            const pCode = (codeViewerOn && e.pf) ? linCodeBtn(e.pf, e.p, { context: `Lineage · ${stores[e.s].name} → ${stores[e.t].name}` }) : '';
             const jLbl = e.j ? e.j + (e.st ? '.' + e.st : '') : '';
-            const jCode = e.jf ? linCodeBtn(e.jf, jLbl, { query: e.st || '', context: `Lineage · ${jLbl}` }) : '';
+            const jCode = (codeViewerOn && e.jf) ? linCodeBtn(e.jf, jLbl, { query: e.st || '', context: `Lineage · ${jLbl}` }) : '';
+            const pMain = e.pf && SC.exists(e.pf)
+              ? `<button type="button" class="zl-lin-link" data-open-ref="${hk(e.pf)}">${h(e.p)}</button>`
+              : `<span class="zl-mono">${h(e.p || '—')}</span>`;
+            const jMain = e.jf && SC.exists(e.jf)
+              ? `<button type="button" class="zl-lin-link" data-open-ref="${hk(e.jf)}">${h(jLbl)}</button>`
+              : `<span class="zl-mono">${h(jLbl || '—')}</span>`;
             return `<tr>${fromTo(e)}
-            <td data-label="Program">${e.pf && SC.exists(e.pf) ? `<span class="zl-lin-ref-wrap"><button type="button" class="zl-lin-link" data-open-ref="${hk(e.pf)}">${h(e.p)}</button>${pCode}</span>` : `<span class="zl-lin-ref-wrap"><span class="zl-mono">${h(e.p || '—')}</span>${pCode}</span>`}</td>
-            <td data-label="Job / Step">${e.jf && SC.exists(e.jf) ? `<span class="zl-lin-ref-wrap"><button type="button" class="zl-lin-link" data-open-ref="${hk(e.jf)}">${h(jLbl)}</button>${jCode}</span>` : `<span class="zl-lin-ref-wrap"><span class="zl-mono">${h(jLbl || '—')}</span>${jCode}</span>`}</td>
+            <td data-label="Program">${pCode ? `<span class="zl-lin-ref-wrap">${pMain}${pCode}</span>` : pMain}</td>
+            <td data-label="Job / Step">${jCode ? `<span class="zl-lin-ref-wrap">${jMain}${jCode}</span>` : jMain}</td>
             <td data-label="Via">${h(VIA_LABELS[e.v] || e.v)}</td>
             <td data-label="Evidence" class="zl-mono">${h(evidenceText(e) || '—')}</td>
           </tr>`;
@@ -532,7 +547,7 @@
       const expanded = !!state.chipsExpanded[groupKey];
       const chips = list.slice(0, MAX_CHIPS).map(([name, ref], i) => {
         const extra = i >= PREVIEW_CHIPS ? ' zl-lin-chip-extra' : '';
-        const codeBtn = ref ? linCodeBtn(ref, name, { context: `Lineage · ${center.name}` }) : '';
+        const codeBtn = (codeViewerOn && ref) ? linCodeBtn(ref, name, { context: `Lineage · ${center.name}` }) : '';
         const mainChip = ref && SC.exists(ref)
           ? `<button type="button" class="zl-lin-chip" data-open-ref="${hk(ref)}" title="Open ${hk(name)} on map">${h(name)}</button>`
           : `<span class="zl-lin-chip inert">${h(name)}</span>`;
@@ -560,7 +575,7 @@
     const canvasHtml = `
       <div class="zl-lin-canvas-card${state.full ? ' full' : ''}">
         <div class="zl-lin-canvas-bar">
-          <span class="zl-lin-canvas-hint"><span class="zl-lin-legend"><span><i style="border:1px solid rgba(198,208,245,.4);background:var(--surface, #292c3c)"></i>File / table</span><span><i style="border:1px solid #ef9f76;background:rgba(239,159,118,.12)"></i>Program · job step</span></span> · Click a file or table to re-center, a program box for its evidence · Shift+Click for Contract Split · Drag to move${hidden ? ` · ${hidden.toLocaleString()} ${hidden === 1 ? 'store' : 'stores'} left out of the diagram (at most ${MAX_PER_COLUMN} per column)` : ''}</span>
+          <span class="zl-lin-canvas-hint"><span class="zl-lin-legend"><span><i style="border:1px solid rgba(198,208,245,.4);background:var(--surface, #292c3c)"></i>File / table</span><span><i style="border:1px solid #ef9f76;background:rgba(239,159,118,.12)"></i>Program · job step</span></span> · Click a file or table to re-center, a program box for its evidence${codeViewerOn ? ' · Shift+Click for Contract Split' : ''} · Drag to move${hidden ? ` · ${hidden.toLocaleString()} ${hidden === 1 ? 'store' : 'stores'} left out of the diagram (at most ${MAX_PER_COLUMN} per column)` : ''}</span>
           <div class="zl-lin-zoom">
             <button type="button" id="zl-lin-zout" title="Zoom out" aria-label="Zoom out">−</button>
             <button type="button" id="zl-lin-zfit" class="zl-lin-zpct" title="Reset zoom to 100%" aria-label="Reset zoom to 100%"><span>${Math.round(state.zoom * 100)}%</span></button>
@@ -587,9 +602,9 @@
     }
     state.scrollKey = viewKey;
 
-    const dbdPath = center.dbd ? findDbdPath(center.dbd) : '';
-    const centerSchema = findStoreSchema(center);
-    const writerReaderContract = findWriterReaderContract();
+    const dbdPath = (codeViewerOn && center.dbd) ? findDbdPath(center.dbd) : '';
+    const centerSchema = codeViewerOn ? findStoreSchema(center) : null;
+    const writerReaderContract = codeViewerOn ? findWriterReaderContract() : null;
     const dbdBadgeHtml = center.dbd
       ? (dbdPath
         ? `<button type="button" class="zl-lin-chip" data-lin-code="${hk(dbdPath)}" data-lin-label="${hk(center.dbd)}" data-lin-ctx="${hk(`IMS DBD · ${center.dbd}`)}" title="View DBD source (${hk(dbdPath)})">DBD <b>${h(center.dbd)}</b></button>`
@@ -612,7 +627,7 @@
           <span class="zl-lin-stat"><b>${jobMap.size}</b> job${jobMap.size === 1 ? '' : 's'}</span>
           ${res.cycles.length ? `<span class="zl-lin-cycle" title="Cycle detected and guarded during traversal">Cycle (${res.cycles.length})</span>` : ''}
           ${writerReaderContract ? `<button type="button" class="zl-lin-contract-btn" id="zl-lin-compare-wr" title="${hk('Compare ' + writerReaderContract.leftLabel + ' ↔ ' + writerReaderContract.rightLabel)}">${SPLIT_ICON}<span>Compare Writer ↔ Reader</span></button>` : ''}
-          <button type="button" class="zl-back-btn zl-lin-seq-btn" id="zl-lin-open-seq" title="${hk('Open sequence diagram for ' + center.name)}">${SEQ_ICON}<span>Sequence</span></button>
+          ${codeViewerOn ? `<button type="button" class="zl-back-btn zl-lin-seq-btn" id="zl-lin-open-seq" title="${hk('Open sequence diagram for ' + center.name)}">${SEQ_ICON}<span>Sequence</span></button>` : ''}
           ${centerSchema ? `<button type="button" class="zl-back-btn" data-lin-code="${hk(centerSchema.path)}" data-lin-line="${hk(String(centerSchema.line || 1))}" data-lin-label="${hk(centerSchema.label)}" data-lin-ctx="${hk(centerSchema.ctx)}" title="View source (${hk(centerSchema.path)})">${h(centerSchema.btnLabel)}</button>` : ''}
           ${center.ref && SC.exists(center.ref) ? `<button type="button" class="zl-back-btn" id="zl-lin-open-map">Show on map →</button>` : ''}
         </div>
@@ -708,7 +723,7 @@
       }
     };
 
-    // Bind SVG nodes (re-center + hover sync)
+    // Bind SVG nodes (re-center + hover sync when code viewer is enabled)
     $$('[data-node-idx]').forEach((el) => {
       const activate = () => {
         const idx = +el.dataset.nodeIdx;
@@ -719,29 +734,31 @@
       };
       el.addEventListener('click', activate);
       onActivateKey(el, activate);
-      el.addEventListener('mouseenter', () => {
-        if (!window.ZL_CODE_VIEWER?.isOpen?.()) return;
-        const idx = +el.dataset.nodeIdx;
-        const st = stores[idx];
-        if (!st) return;
-        const sc = findStoreSchema(st);
-        linSyncEmitted = true;
-        emitLinDiagramSync({
-          active: true,
-          path: sc?.path || '',
-          target: st.name,
-          storeName: st.name,
-          kind: 'data',
+      if (codeViewerOn) {
+        el.addEventListener('mouseenter', () => {
+          if (!hasCodeViewer() || !window.ZL_CODE_VIEWER?.isOpen?.()) return;
+          const idx = +el.dataset.nodeIdx;
+          const st = stores[idx];
+          if (!st) return;
+          const sc = findStoreSchema(st);
+          linSyncEmitted = true;
+          emitLinDiagramSync({
+            active: true,
+            path: sc?.path || '',
+            target: st.name,
+            storeName: st.name,
+            kind: 'data',
+          });
         });
-      });
-      el.addEventListener('mouseleave', clearLinHoverSync);
+        el.addEventListener('mouseleave', clearLinHoverSync);
+      }
     });
     // Bind SVG edges (inspect pair / Shift+Click Contract Split / hover sync) and sync hover across split cycle wire/pill layers
     const backEdgesByPair = new Map();
     $$('[data-edge-pair]').forEach((el) => {
       const activate = (ev) => {
         const pair = el.dataset.edgePair;
-        if (ev?.shiftKey && grouped.has(pair)) {
+        if (codeViewerOn && ev?.shiftKey && grouped.has(pair)) {
           const contract = resolveLineageEdgeContract(grouped.get(pair).list);
           if (contract && typeof window.ZL_OPEN_CONTRACT === 'function') {
             ev.preventDefault?.();
@@ -757,28 +774,30 @@
       };
       el.addEventListener('click', activate);
       onActivateKey(el, activate);
-      el.addEventListener('mouseenter', () => {
-        if (!window.ZL_CODE_VIEWER?.isOpen?.()) return;
-        const pair = el.dataset.edgePair;
-        const g = grouped.get(pair);
-        const first = g?.list?.[0] || {};
-        const contract = g ? resolveLineageEdgeContract(g.list) : null;
-        const progPath = cleanRefPath(first.pf || el.dataset.progPath || '');
-        const jobPath = cleanRefPath(first.jf || el.dataset.jobPath || '');
-        const dstStore = first.t !== undefined ? stores[first.t]?.name : '';
-        const srcStore = first.s !== undefined ? stores[first.s]?.name : '';
-        linSyncEmitted = true;
-        emitLinDiagramSync({
-          active: true,
-          path: progPath || jobPath || '',
-          fromPath: contract?.leftPath || jobPath || progPath || '',
-          toPath: contract?.rightPath || progPath || '',
-          target: first.p || first.j || dstStore || srcStore || '',
-          storeName: dstStore || srcStore || center.name,
-          kind: contract?.kind || (jobPath && progPath ? 'jcl' : 'data'),
+      if (codeViewerOn) {
+        el.addEventListener('mouseenter', () => {
+          if (!hasCodeViewer() || !window.ZL_CODE_VIEWER?.isOpen?.()) return;
+          const pair = el.dataset.edgePair;
+          const g = grouped.get(pair);
+          const first = g?.list?.[0] || {};
+          const contract = g ? resolveLineageEdgeContract(g.list) : null;
+          const progPath = cleanRefPath(first.pf || el.dataset.progPath || '');
+          const jobPath = cleanRefPath(first.jf || el.dataset.jobPath || '');
+          const dstStore = first.t !== undefined ? stores[first.t]?.name : '';
+          const srcStore = first.s !== undefined ? stores[first.s]?.name : '';
+          linSyncEmitted = true;
+          emitLinDiagramSync({
+            active: true,
+            path: progPath || jobPath || '',
+            fromPath: contract?.leftPath || jobPath || progPath || '',
+            toPath: contract?.rightPath || progPath || '',
+            target: first.p || first.j || dstStore || srcStore || '',
+            storeName: dstStore || srcStore || center.name,
+            kind: contract?.kind || (jobPath && progPath ? 'jcl' : 'data'),
+          });
         });
-      });
-      el.addEventListener('mouseleave', clearLinHoverSync);
+        el.addEventListener('mouseleave', clearLinHoverSync);
+      }
     });
     $$('.zl-lin-edge-g.back[data-edge-pair]').forEach((el) => {
       const pair = el.dataset.edgePair;
@@ -792,28 +811,30 @@
         el.addEventListener('mouseleave', () => pairEls.forEach((x) => x.classList.remove('hovered')));
       }
     }
-    $('#zl-lin-edge-contract')?.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      if (!selectedEdgeContract || typeof window.ZL_OPEN_CONTRACT !== 'function') return;
-      window.ZL_OPEN_CONTRACT({ ...selectedEdgeContract, triggerEl: ev.currentTarget });
-    });
-    $('#zl-lin-compare-wr')?.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      if (!writerReaderContract || typeof window.ZL_OPEN_CONTRACT !== 'function') return;
-      window.ZL_OPEN_CONTRACT({ ...writerReaderContract, triggerEl: ev.currentTarget });
-    });
-    $('#zl-lin-open-seq')?.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      if (typeof window.ZL_OPEN_SEQUENCE !== 'function') return;
-      window.ZL_OPEN_SEQUENCE({
-        store: center.id ?? center.name,
-        name: center.name,
-        triggerEl: ev.currentTarget,
+    if (codeViewerOn) {
+      $('#zl-lin-edge-contract')?.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (!selectedEdgeContract || typeof window.ZL_OPEN_CONTRACT !== 'function') return;
+        window.ZL_OPEN_CONTRACT({ ...selectedEdgeContract, triggerEl: ev.currentTarget });
       });
-    });
+      $('#zl-lin-compare-wr')?.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (!writerReaderContract || typeof window.ZL_OPEN_CONTRACT !== 'function') return;
+        window.ZL_OPEN_CONTRACT({ ...writerReaderContract, triggerEl: ev.currentTarget });
+      });
+      $('#zl-lin-open-seq')?.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (typeof window.ZL_OPEN_SEQUENCE !== 'function') return;
+        window.ZL_OPEN_SEQUENCE({
+          store: center.id ?? center.name,
+          name: center.name,
+          triggerEl: ev.currentTarget,
+        });
+      });
+    }
     $('#zl-lin-edge-close')?.addEventListener('click', () => {
       state.selectedPair = null;
       redraw();
@@ -847,22 +868,24 @@
     $$('[data-open-ref]').forEach((el) => {
       el.addEventListener('click', () => openInMap(el.dataset.openRef));
     });
-    $$('[data-lin-code]').forEach((el) => {
-      el.addEventListener('click', (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        const openCode = api?.openCode || window.ZL_OPEN_CODE;
-        if (!openCode) return;
-        const opts = {
-          label: el.dataset.linLabel || '',
-          context: el.dataset.linCtx || '',
-          triggerEl: el,
-        };
-        if (el.dataset.linLine) opts.line = +el.dataset.linLine || 1;
-        if (el.dataset.linQuery) opts.query = el.dataset.linQuery;
-        openCode(el.dataset.linCode, opts);
+    if (codeViewerOn) {
+      $$('[data-lin-code]').forEach((el) => {
+        el.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const openCode = api?.openCode || window.ZL_OPEN_CODE;
+          if (!openCode) return;
+          const opts = {
+            label: el.dataset.linLabel || '',
+            context: el.dataset.linCtx || '',
+            triggerEl: el,
+          };
+          if (el.dataset.linLine) opts.line = +el.dataset.linLine || 1;
+          if (el.dataset.linQuery) opts.query = el.dataset.linQuery;
+          openCode(el.dataset.linCode, opts);
+        });
       });
-    });
+    }
     $('#zl-lin-open-map')?.addEventListener('click', () => openInMap(center.ref));
     // Bind zoom controls
     $('#zl-lin-zout')?.addEventListener('click', () => { state.userZoomed = true; state.zoom = Math.max(MIN_ZOOM, +(state.zoom - 0.15).toFixed(2)); redraw(); });
@@ -935,7 +958,7 @@
       else if (typeof requestAnimationFrame === 'function') requestAnimationFrame(frameDiagram);
     }
     bindDragPan(scroll);
-    if (lastLinCodeSync) applyLineageCodeSync(lastLinCodeSync);
+    if (codeViewerOn && lastLinCodeSync) applyLineageCodeSync(lastLinCodeSync);
     if (state.scrollEdgeDetail) {
       state.scrollEdgeDetail = false;
       if (!state.full) {
@@ -1036,13 +1059,18 @@
     });
   }
 
-  if (typeof window.addEventListener === 'function') {
+  let linCodeSyncBound = false;
+  function ensureLinCodeSyncListener() {
+    if (linCodeSyncBound || !hasCodeViewer() || typeof window.addEventListener !== 'function') return;
+    linCodeSyncBound = true;
     window.addEventListener('zl-code-sync', (ev) => {
+      if (!hasCodeViewer()) return;
       const detail = ev?.detail || null;
       lastLinCodeSync = detail && detail.active ? detail : null;
       applyLineageCodeSync(lastLinCodeSync);
     });
   }
+  ensureLinCodeSyncListener();
 
   Object.assign(L, {
     ROWS_PER_PAGE,

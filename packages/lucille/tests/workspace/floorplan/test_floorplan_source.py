@@ -27,7 +27,7 @@ def built(repo: Path) -> Path:
 
 @pytest.fixture
 def live_server(repo: Path, built: Path) -> Iterator[serve.MapServer]:
-    state = serve.MapServer(repo, built, cli=None)
+    state = serve.MapServer(repo, built, cli=None, code_viewer=True)
     http = serve.start(state, 0)
     threading.Thread(target=http.serve_forever, daemon=True).start()
     yield state
@@ -79,16 +79,44 @@ def _get(
 
 
 def test_server_settings_exposes_source_flag_and_static_omits_it(
-    live_server: serve.MapServer, built: Path
+    repo: Path,
+    live_server: serve.MapServer,
+    built: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    assert live_server.settings()["codeViewer"] is True
     assert live_server.settings()["source"] is True
     status, page, _ = _get(live_server, "/")
     assert status == 200
     assert isinstance(page, str)
     assert "window.FLOORPLAN_SERVER=" in page
+    assert '"codeViewer":true' in page
     assert '"source":true' in page
     static_html = (built / "index.html").read_text("utf-8")
     assert "window.FLOORPLAN_SERVER=" not in static_html
+    assert 'window.FLOORPLAN_FEATURES={"codeViewer":false};' in static_html
+
+    # Default MapServer (without code_viewer=True) disables /api/source*
+    monkeypatch.delenv("LUCILLE_FLOORPLAN_CODE_VIEWER", raising=False)
+    default_state = serve.MapServer(repo, built, cli=None)
+    assert default_state.code_viewer is False
+    assert default_state.settings()["codeViewer"] is False
+    assert default_state.settings()["source"] is False
+    http = serve.start(default_state, 0)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    try:
+        st_off, data_off, _ = _get(default_state, "/api/source?path=cbl/ORDMAIN.cbl")
+        assert st_off == 404
+        assert isinstance(data_off, dict) and data_off["code"] == "disabled"
+        st_s, data_s, _ = _get(
+            default_state, "/api/source/search?path=cbl/ORDMAIN.cbl&q=ORD"
+        )
+        assert st_s == 404
+        assert isinstance(data_s, dict) and data_s["code"] == "disabled"
+    finally:
+        http.stopping.set()
+        http.shutdown()
+        http.server_close()
 
 
 # ---- Happy path & metadata ----
@@ -1074,7 +1102,7 @@ def test_custom_out_dir_inside_repo_is_excluded(repo: Path) -> None:
         '{"token":"secret"}', encoding="utf-8"
     )
 
-    state = serve.MapServer(repo, custom_out, cli=None)
+    state = serve.MapServer(repo, custom_out, cli=None, code_viewer=True)
     http = serve.start(state, 0)
     threading.Thread(target=http.serve_forever, daemon=True).start()
     try:

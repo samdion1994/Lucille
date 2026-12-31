@@ -78,7 +78,7 @@ def _node_run(script: str) -> dict[str, object]:
 
 
 def test_code_search_bundled_and_csp_hashed(db: Path, repo: Path) -> None:
-    """99-code-search.js is auto-bundled into render_page and CSP-hashed."""
+    """99-code-search.js is auto-bundled when code_viewer=True and CSP-hashed."""
     graph = build_graph(load_scan(db), repo)
     html = render_page(
         graph,
@@ -88,8 +88,10 @@ def test_code_search_bundled_and_csp_hashed(db: Path, repo: Path) -> None:
             "sourceGrep": True,
             "graphSha": "sha-5678",
         },
+        code_viewer=True,
     )
 
+    assert 'window.FLOORPLAN_FEATURES={"codeViewer":true};' in html
     assert "/* ui/99-code-search.js */" in html
     assert "window.ZL_OPEN_CODE_SEARCH" in html
     assert "window.ZL_CODE_SEARCH" in html
@@ -107,6 +109,18 @@ def test_code_search_bundled_and_csp_hashed(db: Path, repo: Path) -> None:
             hashlib.sha256(norm.encode("utf-8")).digest()
         ).decode()
         assert f"'sha256-{digest}'" in csp
+
+
+def test_code_search_omitted_by_default(db: Path, repo: Path) -> None:
+    """Default render_page(graph) omits code-search assets and sets codeViewer=false."""
+    graph = build_graph(load_scan(db), repo)
+    html = render_page(graph)
+
+    assert 'window.FLOORPLAN_FEATURES={"codeViewer":false};' in html
+    assert "/* ui/98-code-viewer.js */" not in html
+    assert "/* ui/99-code-search.js */" not in html
+    assert "/* ui/99b-sequence-view.js */" not in html
+    assert "/* ui/99b-sequence-view.css */" not in html
 
 
 def test_code_search_static_csp_and_no_forbidden_patterns() -> None:

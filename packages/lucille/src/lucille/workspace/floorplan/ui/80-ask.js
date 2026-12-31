@@ -184,17 +184,24 @@
         ev.preventDefault();
         SC.showBoard({ kind: 'Answer', title: a.title, question: a.question, items, steps: (a.steps || []).filter((s) => SC.exists(s.id)) });
       });
+      const hasCodeViewer = () => {
+        if (window.FLOORPLAN_FEATURES && typeof window.FLOORPLAN_FEATURES.codeViewer === 'boolean') {
+          return window.FLOORPLAN_FEATURES.codeViewer;
+        }
+        return typeof window.ZL_OPEN_CODE === 'function';
+      };
       el?.querySelectorAll('[data-ref]').forEach((chip) => {
         const ref = chip.dataset.ref;
         if (!ref) return;
         const isFile = ref.startsWith('f:');
+        const openInCode = hasCodeViewer() && isFile && typeof window.ZL_OPEN_CODE === 'function';
         chip.setAttribute('tabindex', '0');
         chip.setAttribute('role', 'button');
-        chip.setAttribute('title', isFile ? `View source of ${ref.slice(2)}` : `Show ${chip.textContent.trim()} on the map`);
+        chip.setAttribute('title', openInCode ? `View source of ${ref.slice(2)}` : `Show ${chip.textContent.trim()} on the map`);
         const activate = (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
-          if (isFile && typeof window.ZL_OPEN_CODE === 'function') {
+          if (openInCode) {
             window.ZL_OPEN_CODE(ref.slice(2), { label: chip.textContent.trim(), context: `Your answer · ${a.title || 'Answer'}`, triggerEl: chip });
           } else if (SC.exists(ref)) {
             SC.reveal(ref);

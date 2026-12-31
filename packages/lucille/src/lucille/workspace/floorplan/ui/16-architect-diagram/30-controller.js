@@ -97,6 +97,13 @@
     if (focused) svg?.querySelector(`.node[data-id="${cssEscape(focused)}"]`)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }
 
+  function hasCodeViewer() {
+    if (window.FLOORPLAN_FEATURES && typeof window.FLOORPLAN_FEATURES.codeViewer === 'boolean') {
+      return window.FLOORPLAN_FEATURES.codeViewer;
+    }
+    return typeof window.ZL_OPEN_CODE === 'function';
+  }
+
   // ---------- the details panel ----------
   const KIND_WORD = { channel: 'Entry', program: 'Program', job: 'Batch job', store: 'Data store', queue: 'Queue', copybook: 'Copybook', outside: 'Outside' };
   const EDGE_WORD = { starts: 'starts', control: 'hands control', dynamic: 'calls dynamically', reads: 'reads', writes: 'writes', uses: 'uses', messages: 'messages', same: 'is the same file as', unproven: 'may be the same file as', copy: 'is copied into' };
@@ -105,6 +112,7 @@
     return `<a class="row" data-zf="${h(id)}"><span class="dot" style="background:var(--accent)"></span><span class="rt"><div class="rn">${h(n.label)}</div><div class="rd">${h(note || KIND_WORD[n.type] || '')}</div></span></a>`;
   };
   function passport(n) {
+    const showCode = hasCodeViewer();
     const ins = edges.filter((e) => e.to === n.id && e.kind !== 'copy');
     const outs = edges.filter((e) => e.from === n.id && e.kind !== 'copy');
     const copies = edges.filter((e) => e.kind === 'copy' && (e.from === n.id || e.to === n.id));
@@ -114,7 +122,7 @@
     const CODE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>';
     const chips = (n.chips || []).length ? `<div class="sec"><h3>Steps run <span class="c">${n.chips.length + (n.more || 0)}</span></h3><div class="list">${n.chips.map((c) => {
       const base = `<a class="row" data-zgo="${h(c.ref)}"><span class="rt"><div class="rn">${h(c.label)}</div><div class="rd">${h(c.calls.length ? 'calls ' + c.calls.join(', ') : 'program')}</div></span></a>`;
-      if (c.ref && String(c.ref).startsWith('f:')) {
+      if (showCode && c.ref && String(c.ref).startsWith('f:')) {
         const p = String(c.ref).slice(2);
         return `<div class="step-row">${base}<button type="button" class="step-code-btn" data-zcode="${h(p)}" data-zlabel="${h(c.label)}" title="View source of ${h(p)}" aria-label="View source of ${h(c.label)}">${CODE_ICON}</button></div>`;
       }
@@ -123,7 +131,7 @@
     const members = (n.members || []).length ? `<div class="sec"><h3>In this group <span class="c">${n.members.length}</span></h3><div class="chips">${n.members.map((m) => `<span class="chip">${h(m)}</span>`).join('')}</div></div>` : '';
     const list = (title, es, end) => es.length ? `<div class="sec"><h3>${title} <span class="c">${es.length}</span></h3><div class="list">${es.map((e) => row(e[end], word(e))).join('')}</div></div>` : '';
     const copyRows = copies.length ? `<div class="sec"><h3>${n.type === 'copybook' ? 'Copied by' : 'Copybooks'} <span class="c">${copies.length}</span></h3><div class="list">${copies.map((e) => row(e.from === n.id ? e.to : e.from)).join('')}</div></div>` : '';
-    const codeBtn = n.ref && String(n.ref).startsWith('f:') ? `<button type="button" data-zcode="${h(n.ref.slice(2))}" data-zlabel="${h(n.label)}">View source</button>` : '';
+    const codeBtn = showCode && n.ref && String(n.ref).startsWith('f:') ? `<button type="button" data-zcode="${h(n.ref.slice(2))}" data-zlabel="${h(n.label)}">View source</button>` : '';
     return `<div class="zl-pass"><div class="sec"><div class="ph"><span class="kind">${h(KIND_WORD[n.type] || n.type)}${n.tag && n.tag !== KIND_WORD[n.type] ? ' · ' + h(n.tag) : ''}</span></div><h2 class="pt">${h(n.label)}</h2>${n.sub ? `<p class="pd">${h(n.sub)}</p>` : ''}${notes}
       <div class="acts"><button type="button" data-reach="up" aria-pressed="${reach === 'up'}">Upstream ${up}</button><button type="button" data-reach="down" aria-pressed="${reach === 'down'}">Downstream ${down}</button>${codeBtn}${n.ref ? `<button type="button" data-zgo="${h(n.ref)}">Show it on the map</button>` : ''}<button type="button" data-zf="">Overview</button></div></div>
       ${chips}${members}${list('Comes from', ins, 'from')}${list('Goes to', outs, 'to')}${copyRows}</div>`;
@@ -157,7 +165,9 @@
     p?.querySelectorAll('[data-zf]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); focus(a.dataset.zf || null); }));
     p?.querySelectorAll('[data-reach]').forEach((b) => b.addEventListener('click', (ev) => { ev.stopPropagation(); focus(focused, reach === b.dataset.reach ? null : b.dataset.reach); }));
     p?.querySelectorAll('[data-zgo]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); ctxRef.toMap?.(a.dataset.zgo); }));
-    p?.querySelectorAll('[data-zcode]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); window.ZL_OPEN_CODE?.(b.dataset.zcode, { label: b.dataset.zlabel || '', triggerEl: b }); }));
+    if (hasCodeViewer()) {
+      p?.querySelectorAll('[data-zcode]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); window.ZL_OPEN_CODE?.(b.dataset.zcode, { label: b.dataset.zlabel || '', triggerEl: b }); }));
+    }
   }
 
   // ---------- zoom ----------
@@ -387,16 +397,22 @@
     window.dispatchEvent(new CustomEvent('zl-diagram-sync', { detail }));
   }
 
-  if (typeof window.addEventListener === 'function') {
+  let archCodeSyncBound = false;
+  function ensureArchCodeSyncListener() {
+    if (archCodeSyncBound || !hasCodeViewer() || typeof window.addEventListener !== 'function') return;
+    archCodeSyncBound = true;
     window.addEventListener('zl-code-sync', (ev) => {
+      if (!hasCodeViewer()) return;
       const detail = ev?.detail || null;
       lastArchCodeSync = detail && detail.active ? detail : null;
       applyArchCodeSync(lastArchCodeSync);
     });
   }
+  ensureArchCodeSyncListener();
 
   // ---------- mount ----------
   function build() {
+    ensureArchCodeSyncListener();
     el = document.createElement('div');
     el.id = 'zl-dia';
     el.className = 'zdv';
@@ -426,13 +442,16 @@
       sc.innerHTML = `<svg id="arch-svg" class="zd zdv" viewBox="0 0 ${W} ${H}" role="img" aria-label="${h('Architecture of ' + (SC.graph.project?.name || 'this checkout'))}"></svg>`;
       svg = sc.firstChild;
       svg.innerHTML = M.svgMarkup(preset);
+      const codeViewerOn = hasCodeViewer();
       const activateEdge = (edgeEl) => {
         const x = edges[+edgeEl.dataset.e];
         if (!x) return;
-        const contract = resolveArchEdgeContract(x);
-        if (contract && typeof window.ZL_OPEN_CONTRACT === 'function') {
-          window.ZL_OPEN_CONTRACT({ ...contract, triggerEl: edgeEl });
-          return;
+        if (hasCodeViewer()) {
+          const contract = resolveArchEdgeContract(x);
+          if (contract && typeof window.ZL_OPEN_CONTRACT === 'function') {
+            window.ZL_OPEN_CONTRACT({ ...contract, triggerEl: edgeEl });
+            return;
+          }
         }
         focus(x.from);
       };
@@ -440,76 +459,89 @@
         const g = ev.target.closest('.node');
         if (g) { ev.stopPropagation(); focus(focused === g.dataset.id && !reach ? null : g.dataset.id); return; }
         const e = ev.target.closest('.edge');
-        if (e) { ev.stopPropagation(); activateEdge(e); return; }
+        if (e) {
+          ev.stopPropagation();
+          if (hasCodeViewer()) {
+            activateEdge(e);
+          } else {
+            const x = edges[+e.dataset.e];
+            if (x) focus(x.from);
+          }
+          return;
+        }
         focus(null);
       });
       svg.addEventListener('keydown', (ev) => {
         if (ev.key !== 'Enter' && ev.key !== ' ') return;
         const g = ev.target.closest?.('.node');
         if (g) { ev.preventDefault(); focus(g.dataset.id); return; }
-        const e = ev.target.closest?.('.edge');
-        if (e) { ev.preventDefault(); activateEdge(e); }
-      });
-      let hoveredArchEl = null;
-      let archSyncEmitted = false;
-      const clearArchHoverSync = () => {
-        hoveredArchEl = null;
-        if (archSyncEmitted) {
-          archSyncEmitted = false;
-          emitArchDiagramSync({ active: false });
+        if (hasCodeViewer()) {
+          const e = ev.target.closest?.('.edge');
+          if (e) { ev.preventDefault(); activateEdge(e); }
         }
-      };
-      svg.addEventListener('mouseover', (ev) => {
-        const targetEl = ev.target?.closest?.('.node, .edge');
-        if (targetEl === hoveredArchEl) return;
-        if (!window.ZL_CODE_VIEWER?.isOpen?.()) {
+      });
+      if (codeViewerOn) {
+        let hoveredArchEl = null;
+        let archSyncEmitted = false;
+        const clearArchHoverSync = () => {
+          hoveredArchEl = null;
+          if (archSyncEmitted) {
+            archSyncEmitted = false;
+            emitArchDiagramSync({ active: false });
+          }
+        };
+        svg.addEventListener('mouseover', (ev) => {
+          const targetEl = ev.target?.closest?.('.node, .edge');
+          if (targetEl === hoveredArchEl) return;
+          if (!hasCodeViewer() || !window.ZL_CODE_VIEWER?.isOpen?.()) {
+            clearArchHoverSync();
+            return;
+          }
+          if (!targetEl) {
+            clearArchHoverSync();
+            return;
+          }
+          hoveredArchEl = targetEl;
+          if (targetEl.classList.contains('node')) {
+            const n = byId.get(targetEl.dataset.id);
+            if (!n) return;
+            const resolved = resolveArchNodeFile(n);
+            const kind = n.type === 'store' ? 'data' : n.type === 'copybook' ? 'copy' : n.type === 'job' ? 'jcl' : 'call';
+            archSyncEmitted = true;
+            emitArchDiagramSync({
+              active: true,
+              path: resolved?.path || '',
+              target: n.label,
+              storeName: n.type === 'store' ? n.label : '',
+              kind,
+            });
+          } else if (targetEl.classList.contains('edge')) {
+            const x = edges[+targetEl.dataset.e];
+            if (!x) return;
+            const a = byId.get(x.from);
+            const b = byId.get(x.to);
+            const contract = resolveArchEdgeContract(x);
+            const stName = b?.type === 'store' ? b.label : (a?.type === 'store' ? a.label : '');
+            archSyncEmitted = true;
+            emitArchDiagramSync({
+              active: true,
+              fromPath: contract?.leftPath || resolveArchNodeFile(a)?.path || '',
+              toPath: contract?.rightPath || resolveArchNodeFile(b)?.path || '',
+              target: contract?.target || b?.label || '',
+              storeName: stName,
+              kind: contract?.kind || mapArchEdgeKind(x, '', '', a, b),
+            });
+          }
+        });
+        svg.addEventListener('mouseout', (ev) => {
+          if (!hoveredArchEl) return;
+          const rel = ev.relatedTarget;
+          if (rel && hoveredArchEl.contains(rel)) return;
           clearArchHoverSync();
-          return;
-        }
-        if (!targetEl) {
-          clearArchHoverSync();
-          return;
-        }
-        hoveredArchEl = targetEl;
-        if (targetEl.classList.contains('node')) {
-          const n = byId.get(targetEl.dataset.id);
-          if (!n) return;
-          const resolved = resolveArchNodeFile(n);
-          const kind = n.type === 'store' ? 'data' : n.type === 'copybook' ? 'copy' : n.type === 'job' ? 'jcl' : 'call';
-          archSyncEmitted = true;
-          emitArchDiagramSync({
-            active: true,
-            path: resolved?.path || '',
-            target: n.label,
-            storeName: n.type === 'store' ? n.label : '',
-            kind,
-          });
-        } else if (targetEl.classList.contains('edge')) {
-          const x = edges[+targetEl.dataset.e];
-          if (!x) return;
-          const a = byId.get(x.from);
-          const b = byId.get(x.to);
-          const contract = resolveArchEdgeContract(x);
-          const stName = b?.type === 'store' ? b.label : (a?.type === 'store' ? a.label : '');
-          archSyncEmitted = true;
-          emitArchDiagramSync({
-            active: true,
-            fromPath: contract?.leftPath || resolveArchNodeFile(a)?.path || '',
-            toPath: contract?.rightPath || resolveArchNodeFile(b)?.path || '',
-            target: contract?.target || b?.label || '',
-            storeName: stName,
-            kind: contract?.kind || mapArchEdgeKind(x, '', '', a, b),
-          });
-        }
-      });
-      svg.addEventListener('mouseout', (ev) => {
-        if (!hoveredArchEl) return;
-        const rel = ev.relatedTarget;
-        if (rel && hoveredArchEl.contains(rel)) return;
-        clearArchHoverSync();
-      });
+        });
+      }
       applyLook(); applyLegend(); fit(); mark();
-      if (lastArchCodeSync) applyArchCodeSync(lastArchCodeSync);
+      if (codeViewerOn && lastArchCodeSync) applyArchCodeSync(lastArchCodeSync);
       window.ZL_ARCH_DIAGRAM.ready = true;
       window.dispatchEvent(new CustomEvent('zl-dia-ready'));
     }).catch((err) => {

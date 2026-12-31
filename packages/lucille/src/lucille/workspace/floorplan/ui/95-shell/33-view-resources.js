@@ -19,6 +19,7 @@
     bindRowActivation,
     copyText,
     openInMap,
+    hasCodeViewer,
     openCode,
     highlightInlineCode,
     resourceSourceInfo,
@@ -68,7 +69,8 @@
     }
 
     function draw() {
-      const resSrc = resourceSourceInfo(item, layoutIdx);
+      const cvEnabled = hasCodeViewer();
+      const resSrc = cvEnabled ? resourceSourceInfo(item, layoutIdx) : null;
       let bodyHtml = '';
       if (layouts.length) {
         const l = layouts[layoutIdx] || layouts[0];
@@ -109,7 +111,7 @@
                   const offNum = Number(f.off ?? 0);
                   const offTxt = Number.isFinite(offNum) ? offNum + 1 : (f.off ?? '—');
                   const fLabel = `${h(f.n || 'FILLER')}${f.sub ? h(`(${f.sub.join(',')})`) : ''}`;
-                  const canJump = Boolean(copyPath && f.n && !f.filler);
+                  const canJump = Boolean(cvEnabled && copyPath && f.n && !f.filler);
                   const fieldCell = canJump
                     ? `<button type="button" class="zl-sym-btn" data-res-sym-path="${hk(copyPath)}" data-res-sym-query="${hk(f.n)}" data-res-sym-ctx="${hk(`Copybook field · ${f.n}`)}" data-res-embed="copybook" title="Find ${hk(f.n)} in ${hk(copyPath)}"><span class="zl-sw" style="background:${fieldColor(f)}"></span>${fLabel}</button>`
                     : `<span class="zl-sw" style="background:${fieldColor(f)}"></span>${fLabel}`;
@@ -125,7 +127,7 @@
                 }).join('')}
               </div>
             </div>
-            ${l.source?.text ? `<div class="zl-detail-sec"><div class="zl-code-hdr"><h2>Copybook Source (${h(l.source.path || '')})</h2><div class="zl-code-hdr-actions">${l.source.path ? `<button type="button" class="zl-copy-btn" data-res-open-code="${hk(l.source.path)}" data-res-open-line="${hk(String(l.source.line || 1))}" data-res-open-ctx="${hk('Copybook · ' + (l.source.member || (l.source.path || '').split('/').pop()))}" data-res-embed="copybook">Open full source</button>` : ''}<button type="button" class="zl-copy-btn" data-copy-code>Copy</button></div></div><pre class="zl-code-block">${highlightInlineCode(l.source.text, 'COBOL')}</pre></div>` : ''}
+            ${l.source?.text ? `<div class="zl-detail-sec"><div class="zl-code-hdr"><h2>Copybook Source (${h(l.source.path || '')})</h2><div class="zl-code-hdr-actions">${cvEnabled && l.source.path ? `<button type="button" class="zl-copy-btn" data-res-open-code="${hk(l.source.path)}" data-res-open-line="${hk(String(l.source.line || 1))}" data-res-open-ctx="${hk('Copybook · ' + (l.source.member || (l.source.path || '').split('/').pop()))}" data-res-embed="copybook">Open full source</button>` : ''}<button type="button" class="zl-copy-btn" data-copy-code>Copy</button></div></div><pre class="zl-code-block">${highlightInlineCode(l.source.text, 'COBOL')}</pre></div>` : ''}
           </div>
         `;
       } else if (schema && schema.kind === 'db2') {
@@ -146,7 +148,7 @@
                 ${cols.map((c) => `
                   <div class="zl-row zl-row-static">
                     <div class="zl-col-1 zl-mono zl-cell-muted">${h(c.pos ?? '—')}</div>
-                    <div class="zl-col-4 zl-mono zl-cell-title">${ddlPath && c.n ? `<button type="button" class="zl-sym-btn" data-res-sym-path="${hk(ddlPath)}" data-res-sym-query="${hk(c.n)}" data-res-sym-ctx="${hk(`DB2 column · ${item.name}.${c.n}`)}" data-res-embed="schema" title="Find ${hk(c.n)} in ${hk(ddlPath)}">${h(c.n)}</button>` : h(c.n)}</div>
+                    <div class="zl-col-4 zl-mono zl-cell-title">${cvEnabled && ddlPath && c.n ? `<button type="button" class="zl-sym-btn" data-res-sym-path="${hk(ddlPath)}" data-res-sym-query="${hk(c.n)}" data-res-sym-ctx="${hk(`DB2 column · ${item.name}.${c.n}`)}" data-res-embed="schema" title="Find ${hk(c.n)} in ${hk(ddlPath)}">${h(c.n)}</button>` : h(c.n)}</div>
                     <div class="zl-col-3 zl-mono zl-cell-muted">${h(c.type)}</div>
                     <div class="zl-col-2 zl-mono zl-cell-muted">${c.nullable ? 'YES' : 'NOT NULL'}</div>
                     <div class="zl-col-2 zl-right">${c.pk ? '<span class="zl-badge blue">PK</span>' : '<span class="zl-cell-muted">—</span>'}</div>
@@ -155,7 +157,7 @@
               </div>
             </div>
           </div>
-          ${schema.text ? `<div class="zl-detail-sec"><div class="zl-code-hdr"><h2>DDL (${h(ddlPath)})</h2><div class="zl-code-hdr-actions">${ddlPath ? `<button type="button" class="zl-copy-btn" data-res-open-code="${hk(ddlPath)}" data-res-open-line="1" data-res-open-ctx="${hk('DB2 DDL · ' + item.name)}" data-res-embed="schema">Open full source</button>` : ''}<button type="button" class="zl-copy-btn" data-copy-code>Copy</button></div></div><pre class="zl-code-block">${highlightInlineCode(schema.text, 'SQL')}</pre></div>` : ''}
+          ${schema.text ? `<div class="zl-detail-sec"><div class="zl-code-hdr"><h2>DDL (${h(ddlPath)})</h2><div class="zl-code-hdr-actions">${cvEnabled && ddlPath ? `<button type="button" class="zl-copy-btn" data-res-open-code="${hk(ddlPath)}" data-res-open-line="1" data-res-open-ctx="${hk('DB2 DDL · ' + item.name)}" data-res-embed="schema">Open full source</button>` : ''}<button type="button" class="zl-copy-btn" data-copy-code>Copy</button></div></div><pre class="zl-code-block">${highlightInlineCode(schema.text, 'SQL')}</pre></div>` : ''}
         `;
       } else if (schema && schema.kind === 'ims') {
         const fields = schema.fields || [];
@@ -180,7 +182,7 @@
                   <div class="zl-row zl-row-static">
                     <div class="zl-col-2 zl-mono zl-cell-muted">${h(offTxt)}</div>
                     <div class="zl-col-2 zl-mono zl-cell-muted">${h(f.len ?? '—')}</div>
-                    <div class="zl-col-4 zl-mono zl-cell-title">${dbdPath && f.n ? `<button type="button" class="zl-sym-btn" data-res-sym-path="${hk(dbdPath)}" data-res-sym-query="${hk(f.n)}" data-res-sym-ctx="${hk(`IMS field · ${item.name}.${f.n}`)}" data-res-embed="schema" title="Find ${hk(f.n)} in ${hk(dbdPath)}">${h(f.n)}</button>` : h(f.n)}</div>
+                    <div class="zl-col-4 zl-mono zl-cell-title">${cvEnabled && dbdPath && f.n ? `<button type="button" class="zl-sym-btn" data-res-sym-path="${hk(dbdPath)}" data-res-sym-query="${hk(f.n)}" data-res-sym-ctx="${hk(`IMS field · ${item.name}.${f.n}`)}" data-res-embed="schema" title="Find ${hk(f.n)} in ${hk(dbdPath)}">${h(f.n)}</button>` : h(f.n)}</div>
                     <div class="zl-col-2 zl-mono zl-cell-muted">${h(f.type || '')}</div>
                     <div class="zl-col-2 zl-right">${f.key ? `<span class="zl-badge green">${f.unique ? 'SEQ U' : 'KEY'}</span>` : '<span class="zl-cell-muted">—</span>'}</div>
                   </div>
@@ -203,7 +205,7 @@
                   ${psbs.map((p) => {
                     const psbPath = p.psb ? psbPathByName.get(String(p.psb).toUpperCase()) || '' : '';
                     const psbTarget = psbPath || dbdPath;
-                    const psbCell = psbTarget && p.psb
+                    const psbCell = cvEnabled && psbTarget && p.psb
                       ? `<button type="button" class="zl-sym-btn" data-res-sym-path="${hk(psbTarget)}" data-res-sym-query="${hk(psbPath ? item.name : p.psb)}" data-res-sym-ctx="${hk(`IMS PSB · ${p.psb}`)}"${psbPath ? '' : ' data-res-embed="schema"'} title="View ${hk(p.psb)} in ${hk(psbTarget)}">${h(p.psb)}</button>`
                       : h(p.psb);
                     return `
@@ -219,7 +221,7 @@
               </div>
             </div>
           ` : ''}
-          ${schema.text ? `<div class="zl-detail-sec"><div class="zl-code-hdr"><h2>DBD Source (${h(dbdPath)})</h2><div class="zl-code-hdr-actions">${dbdPath ? `<button type="button" class="zl-copy-btn" data-res-open-code="${hk(dbdPath)}" data-res-open-line="1" data-res-open-ctx="${hk('IMS DBD · ' + item.name)}" data-res-embed="schema">Open full source</button>` : ''}<button type="button" class="zl-copy-btn" data-copy-code>Copy</button></div></div><pre class="zl-code-block">${highlightInlineCode(schema.text, 'DBD')}</pre></div>` : ''}
+          ${schema.text ? `<div class="zl-detail-sec"><div class="zl-code-hdr"><h2>DBD Source (${h(dbdPath)})</h2><div class="zl-code-hdr-actions">${cvEnabled && dbdPath ? `<button type="button" class="zl-copy-btn" data-res-open-code="${hk(dbdPath)}" data-res-open-line="1" data-res-open-ctx="${hk('IMS DBD · ' + item.name)}" data-res-embed="schema">Open full source</button>` : ''}<button type="button" class="zl-copy-btn" data-copy-code>Copy</button></div></div><pre class="zl-code-block">${highlightInlineCode(schema.text, 'DBD')}</pre></div>` : ''}
         `;
       } else {
         bodyHtml += '<div class="zl-empty">No copybook layout, DDL, or DBD was recorded for this resource in the scan.</div>';
@@ -272,7 +274,7 @@
               ${userRows.map((u) => `
                 <div class="zl-row ${u.canOpen ? 'zl-res-ref' : 'zl-row-static'}" ${u.canOpen ? `tabindex="0" role="button" data-ref="${hk('f:' + u.p)}" data-path="${hk(u.p)}" title="Click to open ${hk(u.p)} ${u.onMap ? 'in the map' : 'details'}"` : ''}>
                   <div class="zl-col-8 zl-mono zl-cell-title zl-trunc" title="${hk(u.p)}">${h(u.p)}</div>
-                  <div class="zl-col-4 zl-right" style="display:flex;align-items:center;justify-content:flex-end;gap:6px;"><span class="zl-badge ${u.badge.cls}">${h(u.badge.text)}</span><button type="button" class="zl-inline-code-btn" data-res-user-code="${hk(u.p)}" data-res-user-ctx="${hk(`Resource · ${item.name} · ${u.badge.text}`)}" title="View source of ${hk(u.p)}" aria-label="View source of ${hk(u.p)}">${ICONS.code}</button></div>
+                  <div class="zl-col-4 zl-right"${cvEnabled ? ' style="display:flex;align-items:center;justify-content:flex-end;gap:6px;"' : ''}><span class="zl-badge ${u.badge.cls}">${h(u.badge.text)}</span>${cvEnabled ? `<button type="button" class="zl-inline-code-btn" data-res-user-code="${hk(u.p)}" data-res-user-ctx="${hk(`Resource · ${item.name} · ${u.badge.text}`)}" title="View source of ${hk(u.p)}" aria-label="View source of ${hk(u.p)}">${ICONS.code}</button>` : ''}</div>
                   ${u.canOpen ? '<span class="zl-row-arrow">→</span>' : ''}
                 </div>
               `).join('')}
@@ -286,7 +288,7 @@
           <div class="zl-detail-actions">
             <button type="button" class="zl-back-btn" id="zl-res-back">← Back to Resources</button>
             <div class="zl-detail-actions-right">
-              ${resSrc?.path ? `<button type="button" class="zl-back-btn zl-code-btn-primary" id="zl-res-source" aria-label="View source of ${hk(resSrc.label)}">${ICONS.code}<span>View source</span></button>` : ''}
+              ${cvEnabled && resSrc?.path ? `<button type="button" class="zl-back-btn zl-code-btn-primary" id="zl-res-source" aria-label="View source of ${hk(resSrc.label)}">${ICONS.code}<span>View source</span></button>` : ''}
               <button type="button" class="zl-back-btn" id="zl-res-lineage">Data lineage →</button>
               ${item.id && SC.exists(item.id) ? `<button type="button" class="zl-back-btn" id="zl-res-map">Open in map →</button>` : ''}
             </div>
@@ -471,15 +473,18 @@
       const start = (resourcesState.page - 1) * PAGE_SIZE;
       const slice = list.slice(start, start + PAGE_SIZE);
       empty.hidden = total > 0;
+      const cvEnabled = hasCodeViewer();
       body.innerHTML = slice.map((r, i) => {
         const hasLayout = (r.dataset?.layouts || []).length > 0;
         const flaskTip = hasLayout
           ? 'Generate test data from layout'
           : 'No COBOL record layout for this resource';
-        const src = resourceSourceInfo(r);
-        const codeBtn = src?.path
-          ? `<button type="button" class="zl-icon-btn" data-res-code="${i}" title="${hk('View source of ' + src.path)}" aria-label="${hk('View source of ' + r.name)}">${ICONS.code}</button>`
-          : `<button type="button" class="zl-icon-btn" disabled title="No source file recorded for this resource" aria-label="Source file unavailable">${ICONS.code}</button>`;
+        const src = cvEnabled ? resourceSourceInfo(r) : null;
+        const codeBtn = cvEnabled
+          ? (src?.path
+            ? `<button type="button" class="zl-icon-btn" data-res-code="${i}" title="${hk('View source of ' + src.path)}" aria-label="${hk('View source of ' + r.name)}">${ICONS.code}</button>`
+            : `<button type="button" class="zl-icon-btn" disabled title="No source file recorded for this resource" aria-label="Source file unavailable">${ICONS.code}</button>`)
+          : '';
         return `
         <div class="zl-row" tabindex="0" role="button" data-ridx="${i}" title="Click to inspect ${hk(r.name)} (${hk(r.badge)}) fields &amp; usage">
           <div class="zl-mono zl-cell-title zl-trunc" title="${hk(r.name)}">${h(r.name)}</div>

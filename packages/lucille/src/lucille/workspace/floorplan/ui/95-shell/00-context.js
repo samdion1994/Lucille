@@ -284,10 +284,17 @@
     }
   }
 
+  function hasCodeViewer() {
+    if (window.FLOORPLAN_FEATURES && typeof window.FLOORPLAN_FEATURES.codeViewer === 'boolean') {
+      return window.FLOORPLAN_FEATURES.codeViewer;
+    }
+    return typeof window.ZL_OPEN_CODE === 'function';
+  }
+
   function openCode(path, opts = {}) {
     const clean = String(path || '').replace(/^f:/, '').trim();
     if (!clean) return;
-    if (typeof window.ZL_OPEN_CODE === 'function') {
+    if (hasCodeViewer() && typeof window.ZL_OPEN_CODE === 'function') {
       window.ZL_OPEN_CODE(clean, opts);
       return;
     }
@@ -296,7 +303,7 @@
   }
 
   function highlightInlineCode(text, lang) {
-    if (typeof window.ZL_CODE_VIEWER?.highlightText === 'function') {
+    if (hasCodeViewer() && typeof window.ZL_CODE_VIEWER?.highlightText === 'function') {
       try {
         return window.ZL_CODE_VIEWER.highlightText(String(text ?? ''), lang || '');
       } catch { /* fall back to escaped text */ }
@@ -463,6 +470,7 @@
     bindRowActivation,
     copyText,
     editorHref,
+    hasCodeViewer,
     openCode,
     highlightInlineCode,
     resourceSourceInfo,
@@ -493,5 +501,6 @@
     renderScreenDetail: null,
   };
 
+  window.ZL_HAS_CODE_VIEWER = hasCodeViewer;
   window.ZL_SHELL = shell;
 })();

@@ -19,7 +19,9 @@
     formatLangLabel,
     updateSortHeaders,
     bindRowActivation,
+    editorHref,
     openInMap,
+    hasCodeViewer,
     openCode,
   } = S;
 
@@ -29,6 +31,7 @@
   function renderProgramDetail(prog, returnFn, backLabel = 'Back to Programs') {
     const main = S.main;
     if (!main) return;
+    const cvEnabled = hasCodeViewer();
     const code = codeMap[prog.path] || {};
     const calls = code.calls || [];
     const copies = code.copies || [];
@@ -40,7 +43,12 @@
     const fileByName = new Map();
     for (const f of files) if (f && f.name) fileByName.set(String(f.name).toUpperCase(), f.p);
     const inCrud = (G.crud?.members || []).some((m) => m.ref === 'f:' + prog.path || m.name === prog.name);
+    const fmtLines = (arr) => (Array.isArray(arr) && arr.length ? `${arr.length === 1 ? 'Line' : 'Lines'} ${arr.join(', ')}` : '');
     const lineChipsHtml = (arr, targetPath, ctxPrefix) => {
+      if (!cvEnabled) {
+        const txt = fmtLines(arr);
+        return txt ? h(txt) : '—';
+      }
       if (!Array.isArray(arr) || !arr.length) return '<span class="zl-cell-muted">—</span>';
       const nums = arr.map((n) => parseInt(n, 10)).filter((n) => Number.isFinite(n) && n > 0);
       if (!nums.length) return '<span class="zl-cell-muted">—</span>';
@@ -116,7 +124,7 @@
         <div class="zl-detail-actions">
           <button type="button" class="zl-back-btn" id="zl-prog-back">← ${h(backLabel)}</button>
           <div class="zl-detail-actions-right">
-            <button type="button" class="zl-back-btn zl-code-btn-primary" id="zl-prog-source" aria-label="View source of ${hk(prog.name)}">${ICONS.code}<span>View source</span></button>
+            ${cvEnabled ? `<button type="button" class="zl-back-btn zl-code-btn-primary" id="zl-prog-source" aria-label="View source of ${hk(prog.name)}">${ICONS.code}<span>View source</span></button>` : ''}
             <button type="button" class="zl-back-btn" id="zl-prog-impact">Impact →</button>
             ${inCrud ? '<button type="button" class="zl-back-btn" id="zl-prog-crud">CRUD →</button>' : ''}
             ${SC.exists('f:' + prog.path) ? `<button type="button" class="zl-back-btn" id="zl-prog-map">Open in map →</button>` : ''}
@@ -130,7 +138,7 @@
               ${hot?.cc ? `<span class="zl-badge peach">CC ${h(hot.cc)}</span>` : ''}
             </div>
             <p>${h(prog.desc)}</p>
-            <p class="zl-mono" style="font-size:12px;color:var(--frappe-subtext0);margin-top:4px;"><button type="button" class="zl-path-btn" id="zl-prog-path-btn" title="View source of ${hk(prog.path)}">${h(prog.path)}</button> · ${prog.loc.toLocaleString()} LOC</p>
+            <p class="zl-mono" style="font-size:12px;color:var(--frappe-subtext0);margin-top:4px;">${cvEnabled ? `<button type="button" class="zl-path-btn" id="zl-prog-path-btn" title="View source of ${hk(prog.path)}">${h(prog.path)}</button>` : h(prog.path)} · ${prog.loc.toLocaleString()} LOC</p>
           </div>
         </header>
 
@@ -145,14 +153,14 @@
                   const target = Array.isArray(c) ? (c[2] || '') : '';
                   const via = Array.isArray(c) ? (c[3] || '') : '';
                   const exists = !!(target && fileByPath.has(target));
-                  const codeBtn = exists
+                  const codeBtn = cvEnabled && exists
                     ? `<button type="button" class="zl-inline-code-btn" data-prog-target-code="${hk(target)}" data-prog-target-label="${hk(name)}" title="View source of ${hk(target)}" aria-label="View source of ${hk(name)}">${ICONS.code}</button>`
                     : '';
                   return `<div class="zl-row ${exists ? 'zl-prog-call' : 'zl-row-static'}" ${exists ? `tabindex="0" role="button" data-target="${hk(target)}"` : ''}>
                     <div class="zl-col-4 zl-mono zl-cell-title">${h(name)}</div>
                     <div class="zl-col-3">${via ? `<span class="zl-badge blue">${h(via)}</span>` : '<span class="zl-badge muted">CALL</span>'}</div>
                     <div class="zl-col-3 zl-mono zl-cell-muted">${lineChipsHtml(rawLines, prog.path, `${via || 'CALL'} ${name}`)}</div>
-                    <div class="zl-col-2 zl-right zl-mono zl-cell-muted" style="display:flex;align-items:center;justify-content:flex-end;gap:6px;">${codeBtn}<span>${exists ? 'Inspect →' : 'External'}</span></div>
+                    <div class="zl-col-2 zl-right zl-mono zl-cell-muted"${codeBtn ? ' style="display:flex;align-items:center;justify-content:flex-end;gap:6px;"' : ''}>${codeBtn}<span>${exists ? 'Inspect →' : 'External'}</span></div>
                   </div>`;
                 }).join('')}
               </div>
@@ -170,14 +178,14 @@
                   const rawLines = Array.isArray(c) ? c[1] : [];
                   const target = Array.isArray(c) ? (c[2] || '') : '';
                   const exists = !!(target && fileByPath.has(target));
-                  const codeBtn = exists
+                  const codeBtn = cvEnabled && exists
                     ? `<button type="button" class="zl-inline-code-btn" data-prog-target-code="${hk(target)}" data-prog-target-label="${hk(name)}" title="View source of ${hk(target)}" aria-label="View source of ${hk(name)}">${ICONS.code}</button>`
                     : '';
                   return `<div class="zl-row ${exists ? 'zl-prog-call' : 'zl-row-static'}" ${exists ? `tabindex="0" role="button" data-target="${hk(target)}"` : ''}>
                     <div class="zl-col-4 zl-mono zl-cell-title">${h(name)}</div>
                     <div class="zl-col-3"><span class="zl-badge blue">Copybook</span></div>
                     <div class="zl-col-3 zl-mono zl-cell-muted">${lineChipsHtml(rawLines, prog.path, `COPY ${name}`)}</div>
-                    <div class="zl-col-2 zl-right zl-mono zl-cell-muted" style="display:flex;align-items:center;justify-content:flex-end;gap:6px;">${codeBtn}<span>${exists ? 'Inspect →' : 'IBM / External'}</span></div>
+                    <div class="zl-col-2 zl-right zl-mono zl-cell-muted"${codeBtn ? ' style="display:flex;align-items:center;justify-content:flex-end;gap:6px;"' : ''}>${codeBtn}<span>${exists ? 'Inspect →' : 'IBM / External'}</span></div>
                   </div>`;
                 }).join('')}
               </div>
@@ -196,13 +204,13 @@
                   const access = Array.isArray(d) ? d[2] : '';
                   const rawLines = Array.isArray(d) ? d[3] : [];
                   const hasLines = Array.isArray(rawLines) && rawLines.length > 0;
-                  const findBtn = !hasLines && name
+                  const findBtn = cvEnabled && !hasLines && name
                     ? `<button type="button" class="zl-inline-code-btn" data-prog-query="${hk(name)}" data-prog-query-ctx="${hk(`${name} · ${access || kind}`)}" title="Find ${hk(name)} in ${hk(prog.path)}" aria-label="Find ${hk(name)} in source">${ICONS.code}</button>`
                     : '';
                   return `<div class="zl-row zl-row-static">
                     <div class="zl-col-4 zl-mono zl-cell-title zl-trunc">${h(name)}</div>
                     <div class="zl-col-3"><span class="zl-badge ${access.includes('write') ? 'peach' : 'green'}">${h(access || kind)}</span></div>
-                    <div class="zl-col-5 zl-right zl-mono zl-cell-muted" style="display:flex;align-items:center;justify-content:flex-end;gap:6px;">${hasLines ? lineChipsHtml(rawLines, prog.path, `${name} · ${access || kind}`) : `<span>${h(kind)}</span>${findBtn}`}</div>
+                    <div class="zl-col-5 zl-right zl-mono zl-cell-muted"${cvEnabled ? ' style="display:flex;align-items:center;justify-content:flex-end;gap:6px;"' : ''}>${hasLines ? lineChipsHtml(rawLines, prog.path, `${name} · ${access || kind}`) : (cvEnabled ? `<span>${h(kind)}</span>${findBtn}` : h(kind))}</div>
                   </div>`;
                 }).join('')}
               </div>
@@ -216,6 +224,15 @@
             <div class="zl-table-body">
               ${rules.slice(0, 20).map((r) => {
                 const it = formatRule(r);
+                if (!cvEnabled) {
+                  return `
+                <div class="zl-row zl-row-static zl-rule-row">
+                  <div class="zl-col-2"><span class="zl-badge ${it.badgeCls}">${h(it.badge)}</span></div>
+                  <div class="${it.loc ? 'zl-col-7' : 'zl-col-10'} zl-cell-title" style="font-weight:400;line-height:1.45;overflow-wrap:anywhere;">${h(it.text)}</div>
+                  ${it.loc ? `<div class="zl-col-3 zl-right zl-mono zl-cell-muted zl-trunc" title="${hk(it.loc)}">${h(it.loc)}</div>` : ''}
+                </div>
+              `;
+                }
                 return `
                 <div class="zl-row zl-rule-row zl-rule-jump" tabindex="0" role="button" data-rule-path="${hk(it.targetPath)}" data-rule-line="${it.line}" data-rule-ctx="${hk(it.ctx)}" title="View source at ${hk(it.targetPath)}:${it.line}">
                   <div class="zl-col-2"><span class="zl-badge ${it.badgeCls}">${h(it.badge)}</span></div>
@@ -401,10 +418,19 @@
       const slice = list.slice(start, start + PAGE_SIZE);
 
       empty.hidden = total > 0;
+      const cvEnabled = hasCodeViewer();
       body.innerHTML = slice.map((r, i) => {
-        const codeBtn = r.path
-          ? `<button type="button" class="zl-icon-btn" data-prog-code="${i}" title="${hk('View source of ' + r.path)}" aria-label="${hk('View source of ' + r.name)}">${ICONS.code}</button>`
-          : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable" aria-label="Source path unavailable">${ICONS.code}</button>`;
+        let codeBtn = '';
+        if (cvEnabled) {
+          codeBtn = r.path
+            ? `<button type="button" class="zl-icon-btn" data-prog-code="${i}" title="${hk('View source of ' + r.path)}" aria-label="${hk('View source of ' + r.name)}">${ICONS.code}</button>`
+            : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable" aria-label="Source path unavailable">${ICONS.code}</button>`;
+        } else {
+          const vsUrl = editorHref(r.path);
+          codeBtn = vsUrl
+            ? `<a class="zl-icon-btn" href="${hk(vsUrl)}" data-prog-vs="${i}" title="${hk('Open ' + r.path + ' in VS Code')}" aria-label="${hk('Open ' + r.path + ' in VS Code')}">${ICONS.code}</a>`
+            : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable" aria-label="Source path unavailable">${ICONS.code}</button>`;
+        }
         const hasMap = SC.exists('f:' + r.path);
         const mapBtn = hasMap
           ? `<button type="button" class="zl-icon-btn" data-prog-map="${i}" title="View in map" aria-label="View in map">${ICONS.map}</button>`
@@ -432,6 +458,11 @@
           ev.stopPropagation();
           const r = slice[+btn.dataset.progMap];
           if (r) openInMap('f:' + r.path);
+        });
+      });
+      body.querySelectorAll('[data-prog-vs]').forEach((lnk) => {
+        lnk.addEventListener('click', (ev) => {
+          ev.stopPropagation();
         });
       });
       body.querySelectorAll('[data-prog-code]').forEach((btn) => {

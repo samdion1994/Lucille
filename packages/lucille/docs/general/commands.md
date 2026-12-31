@@ -292,7 +292,19 @@ The map opens in one of three modes, switched at the top of the page: **Analyst*
 lu floorplan build . --mode architect
 ```
 
-`lu floorplan serve REPO` serves the built map on 127.0.0.1 with what a file copy cannot do: the Ask bar (answered by the Claude Code CLI or the GitHub Copilot CLI on your account, read-only, in the repository), an integrated syntax-highlighted source code viewer (reading repository files read-only via `/api/source`, `/api/source/search`, `/api/source/grep`, `/api/source/git`, and `/api/source/contract` with EBCDIC decoding, symbol outlines, workspace-wide code search, dual-pane split and contract views pairing caller↔callee, JCL DD↔ASSIGN, writer↔reader, and COPY↔copybook anchors, a compact ego/neighborhood strip with clickable navigation trail, bidirectional diagram↔code sync, interactive execution sequence diagrams, inline `COPY`/`INCLUDE` peek, COBOL paragraph caller and complexity lenses, bidirectional JCL `DD` ↔ COBOL `ASSIGN TO` jumps, git diff gutters with inline removed lines, shareable deep links, clickable cross-references, gutter business rules/health markers, Ask/Mock workflow bridges, and live reload on edits; static HTML exports fall back to embedded excerpts, indexed search, and metadata summaries), saved flows, and reload when the map is built again. `lu floorplan describe` writes worksheets for naming members; `lu floorplan query` is what the Ask bar's agent runs.
+`lu floorplan serve REPO` serves the built map on 127.0.0.1 with what a file copy cannot do: the Ask bar (answered by the Claude Code CLI or the GitHub Copilot CLI on your account, read-only, in the repository), saved flows, and reload when the map is built again. `lu floorplan describe` writes worksheets for naming members; `lu floorplan query` is what the Ask bar's agent runs.
+
+The integrated read-only code viewer (workspace-wide search, dual-pane split and contract views pairing caller↔callee, JCL DD↔ASSIGN, writer↔reader, and COPY↔copybook anchors, ego/neighborhood strip with clickable navigation trail, bidirectional diagram↔code sync, interactive execution sequence diagrams, inline `COPY`/`INCLUDE` peek, COBOL paragraph caller and complexity lenses, bidirectional JCL `DD` ↔ COBOL `ASSIGN TO` jumps, git diff gutters with inline removed lines, shareable deep links, clickable cross-references, gutter business rules/health markers, Ask/Mock workflow bridges, and live reload on edits via `/api/source`, `/api/source/search`, `/api/source/grep`, `/api/source/git`, and `/api/source/contract`) is **opt-in** (off by default). Enable it in `lucille.toml` (or `[tool.lucille.floorplan]` in `pyproject.toml`), with `LUCILLE_FLOORPLAN_CODE_VIEWER=1`, or per command with `--code-viewer` (use `--no-code-viewer` to disable):
+
+```toml
+[floorplan]
+code_viewer = true
+```
+
+```bash
+lu floorplan build . --code-viewer
+lu floorplan serve . --code-viewer
+```
 
 The Ask bar treats the mapped repository's own agent settings as untrusted, since anyone who can commit to it can write them:
 

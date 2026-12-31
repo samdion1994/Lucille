@@ -121,7 +121,15 @@
     return out;
   }
 
+  function hasCodeViewer() {
+    if (window.FLOORPLAN_FEATURES && typeof window.FLOORPLAN_FEATURES.codeViewer === 'boolean') {
+      return window.FLOORPLAN_FEATURES.codeViewer;
+    }
+    return typeof window.ZL_OPEN_CODE === 'function';
+  }
+
   function renderJobFocusedTable(groups, stores, api) {
+    const showCode = hasCodeViewer();
     const cols = api.pageOf(stores.length, crudState.colPage, MAX_COLS);
     crudState.colPage = cols.page;
     const shown = stores.slice(cols.start, cols.end);
@@ -158,7 +166,7 @@
           : '';
         const span = spans[idx];
         const rs = span > 1 ? ` rowspan="${span}"` : '';
-        const procPath = r.proc ? procPathFor(r.proc) : '';
+        const procPath = (showCode && r.proc) ? procPathFor(r.proc) : '';
         const procCell = r.proc
           ? (procPath
             ? `<button type="button" class="zl-crud-btn" data-crud-code="${SC.hk(procPath)}" data-crud-label="${SC.hk(r.proc)}" data-crud-ctx="${SC.hk(`PROC · ${r.proc}`)}" title="View PROC ${SC.hk(procPath)}" aria-label="View PROC ${SC.hk(r.proc)}">${h(r.proc)}</button>`
@@ -319,18 +327,20 @@
       wrap.querySelectorAll('[data-member]').forEach((el) => el.addEventListener('click', () => setImpactTarget(crud.members[+el.dataset.member].ref)));
       wrap.querySelectorAll('[data-store]').forEach((el) => el.addEventListener('click', () => setImpactTarget(+el.dataset.store)));
       wrap.querySelectorAll('[data-prog]').forEach((el) => el.addEventListener('click', () => setImpactTarget(el.dataset.prog)));
-      wrap.querySelectorAll('[data-crud-code]').forEach((el) => el.addEventListener('click', (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        const openCode = api?.openCode || window.ZL_OPEN_CODE;
-        if (!openCode) return;
-        const rawLines = String(el.dataset.crudLines || '').split(',').map((n) => parseInt(n, 10)).filter((n) => Number.isFinite(n) && n > 0);
-        const opts = { context: el.dataset.crudCtx || '', label: el.dataset.crudLabel || '', triggerEl: el };
-        if (rawLines.length > 1) { opts.lines = rawLines; opts.line = rawLines[0]; }
-        else if (rawLines.length === 1) opts.line = rawLines[0];
-        if (el.dataset.crudQuery) opts.query = el.dataset.crudQuery;
-        openCode(el.dataset.crudCode, opts);
-      }));
+      if (hasCodeViewer()) {
+        wrap.querySelectorAll('[data-crud-code]').forEach((el) => el.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const openCode = api?.openCode || window.ZL_OPEN_CODE;
+          if (!openCode) return;
+          const rawLines = String(el.dataset.crudLines || '').split(',').map((n) => parseInt(n, 10)).filter((n) => Number.isFinite(n) && n > 0);
+          const opts = { context: el.dataset.crudCtx || '', label: el.dataset.crudLabel || '', triggerEl: el };
+          if (rawLines.length > 1) { opts.lines = rawLines; opts.line = rawLines[0]; }
+          else if (rawLines.length === 1) opts.line = rawLines[0];
+          if (el.dataset.crudQuery) opts.query = el.dataset.crudQuery;
+          openCode(el.dataset.crudCode, opts);
+        }));
+      }
     }
     const firstPage = () => { crudState.rowPage = 1; crudState.colPage = 1; };
     // a search still waiting for the pause in typing is taken before a pill

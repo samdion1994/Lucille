@@ -43,8 +43,16 @@
     return list.length > 1 ? `${base} +${list.length - 1}` : base;
   }
 
+  function hasCodeViewer() {
+    if (window.FLOORPLAN_FEATURES && typeof window.FLOORPLAN_FEATURES.codeViewer === 'boolean') {
+      return window.FLOORPLAN_FEATURES.codeViewer;
+    }
+    return typeof window.ZL_OPEN_CODE === 'function';
+  }
+
   const CODE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>';
   function linCodeBtn(ref, label, opts = {}) {
+    if (!hasCodeViewer()) return '';
     if (!ref || !String(ref).startsWith('f:')) return '';
     const p = String(ref).slice(2);
     const qAttr = opts.query ? ` data-lin-query="${hk(opts.query)}"` : '';
@@ -67,18 +75,20 @@
       const src = stores[e.s];
       const dst = stores[e.t];
       const progCode = e.pf ? linCodeBtn(e.pf, e.p, { context: `Lineage · ${src.name} → ${dst.name}` }) : '';
-      const progCell = e.p
+      const progMain = e.p
         ? (e.pf && SC.exists(e.pf)
-          ? `<span class="zl-lin-ref-wrap"><button type="button" class="zl-lin-link" data-open-ref="${hk(e.pf)}" title="Open ${hk(e.p)} on map">${h(e.p)}</button>${progCode}</span>`
-          : `<span class="zl-lin-ref-wrap"><span class="zl-mono">${h(e.p)}</span>${progCode}</span>`)
+          ? `<button type="button" class="zl-lin-link" data-open-ref="${hk(e.pf)}" title="Open ${hk(e.p)} on map">${h(e.p)}</button>`
+          : `<span class="zl-mono">${h(e.p)}</span>`)
         : '<span class="zl-cell-muted">—</span>';
+      const progCell = progCode ? `<span class="zl-lin-ref-wrap">${progMain}${progCode}</span>` : progMain;
       const jobText = e.j ? `${e.j}${e.st ? '.' + e.st : ''}` : '';
       const jobCode = e.jf ? linCodeBtn(e.jf, jobText, { query: e.st || '', context: `Lineage · ${jobText}` }) : '';
-      const jobCell = jobText
+      const jobMain = jobText
         ? (e.jf && SC.exists(e.jf)
-          ? `<span class="zl-lin-ref-wrap"><button type="button" class="zl-lin-link" data-open-ref="${hk(e.jf)}" title="Open job ${hk(e.j)} on map">${h(jobText)}</button>${jobCode}</span>`
-          : `<span class="zl-lin-ref-wrap"><span class="zl-mono">${h(jobText)}</span>${jobCode}</span>`)
+          ? `<button type="button" class="zl-lin-link" data-open-ref="${hk(e.jf)}" title="Open job ${hk(e.j)} on map">${h(jobText)}</button>`
+          : `<span class="zl-mono">${h(jobText)}</span>`)
         : '<span class="zl-cell-muted">—</span>';
+      const jobCell = jobCode ? `<span class="zl-lin-ref-wrap">${jobMain}${jobCode}</span>` : jobMain;
       const ev = evidenceText(e);
       return `<tr>
         <td><span class="zl-lin-hop">${hop}</span></td>

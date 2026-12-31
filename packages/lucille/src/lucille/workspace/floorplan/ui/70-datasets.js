@@ -68,9 +68,15 @@
 `;
   document.head.appendChild(style);
 
+  function hasCodeViewer() {
+    if (window.FLOORPLAN_FEATURES && typeof window.FLOORPLAN_FEATURES.codeViewer === 'boolean') {
+      return window.FLOORPLAN_FEATURES.codeViewer;
+    }
+    return typeof window.ZL_OPEN_CODE === 'function';
+  }
   const CODE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>';
   const highlightCode = (text, lang) => {
-    if (typeof window.ZL_CODE_VIEWER?.highlightText === 'function') {
+    if (hasCodeViewer() && typeof window.ZL_CODE_VIEWER?.highlightText === 'function') {
       try {
         return window.ZL_CODE_VIEWER.highlightText(String(text ?? ''), lang || '');
       } catch { /* fall back to escaped text */ }
@@ -96,7 +102,7 @@
     const base = SC.exists('f:' + p)
       ? `<a class="row" data-sel="${hk('f:' + p)}"><span class="dot" style="background:${SC.colorOf(SC.info('f:' + p))}"></span><span class="rt"><div class="rn">${h(fileName(p))}</div><div class="rp">${h(p)}</div></span>${extra ? `<span class="rc">${h(extra)}</span>` : ''}</a>`
       : `<div class="row" style="cursor:default"><span class="dot" style="background:var(--text-4)"></span><span class="rt"><div class="rn">${h(fileName(p))}</div><div class="rp">${h(p)}</div></span></div>`;
-    const codeBtn = p
+    const codeBtn = hasCodeViewer() && p
       ? `<button type="button" class="ds-code-ico" data-ds-code="${hk(p)}" data-ds-line="1" data-ds-ctx="${hk(extra ? `${fileName(p)} · ${extra}` : fileName(p))}" title="View source of ${hk(p)}" aria-label="View source of ${hk(fileName(p))}">${CODE_ICON}</button>`
       : '';
     return codeBtn ? `<div class="ds-frow">${base}${codeBtn}</div>` : base;
@@ -132,8 +138,8 @@
     const s = l.source;
     const title = s.member ? `Copybook ${s.member}` : `Record written in the program (FD ${l.fd})`;
     const open = SC.exists('f:' + s.path) ? `<a class="row" data-sel="${hk('f:' + s.path)}"><span class="dot" style="background:var(--n-library)"></span><span class="rt"><div class="rn">${h(fileName(s.path))}</div><div class="rp">${h(s.path)}${s.member ? '' : ` · line ${s.line}`}</div></span><span class="rc">Show on map</span></a>` : '';
-    const viewBtn = s.path ? `<button type="button" class="btn soft" style="height:26px;padding:0 10px;font-size:11.5px;margin-left:auto" data-ds-code="${hk(s.path)}" data-ds-line="${hk(String(s.line || 1))}" data-ds-ctx="${hk(title)}" data-ds-embed="1" title="Open full source of ${hk(s.path)}">View full source</button>` : '';
-    return `<div class="sec"><h3 style="display:flex;align-items:center;gap:8px">${h(title)}${viewBtn}</h3><div class="list">${open}</div><pre class="ds-src">${highlightCode(s.text, 'COBOL')}${s.more ? `\n… ${s.more} more lines` : ''}</pre></div>`;
+    const viewBtn = hasCodeViewer() && s.path ? `<button type="button" class="btn soft" style="height:26px;padding:0 10px;font-size:11.5px;margin-left:auto" data-ds-code="${hk(s.path)}" data-ds-line="${hk(String(s.line || 1))}" data-ds-ctx="${hk(title)}" data-ds-embed="1" title="Open full source of ${hk(s.path)}">View full source</button>` : '';
+    return `<div class="sec"><h3${viewBtn ? ' style="display:flex;align-items:center;gap:8px"' : ''}>${h(title)}${viewBtn}</h3><div class="list">${open}</div><pre class="ds-src">${highlightCode(s.text, 'COBOL')}${s.more ? `\n… ${s.more} more lines` : ''}</pre></div>`;
   }
 
   function csvTable(csv) {
@@ -173,7 +179,9 @@
     if (gdg.empty) parts.push(h('EMPTY'));
     if (gdg.defined_in) {
       const lbl = fileName(gdg.defined_in).replace(/\.[^.]+$/, '');
-      parts.push(`defined in <button type="button" class="ds-inline-btn" data-ds-code="${hk(gdg.defined_in)}" data-ds-line="1" data-ds-ctx="${hk('GDG definition · ' + lbl)}" title="View source of ${hk(gdg.defined_in)}" aria-label="View source of ${hk(gdg.defined_in)}">${h(lbl)}</button>`);
+      parts.push(hasCodeViewer()
+        ? `defined in <button type="button" class="ds-inline-btn" data-ds-code="${hk(gdg.defined_in)}" data-ds-line="1" data-ds-ctx="${hk('GDG definition · ' + lbl)}" title="View source of ${hk(gdg.defined_in)}" aria-label="View source of ${hk(gdg.defined_in)}">${h(lbl)}</button>`
+        : `defined in ${h(lbl)}`);
     }
     return `<p class="pd">${parts.join(' · ')}</p>`;
   }
@@ -399,6 +407,7 @@
   function devresSchemaHTML(r) {
     const sc = r && r.schema;
     if (!sc) return '';
+    const cvEnabled = hasCodeViewer();
     if (sc.kind === 'db2' && (sc.columns || []).length) {
       const cols = sc.columns;
       const total = Math.max(cols.reduce((s, c) => s + (c.len || 4), 0), 1);
@@ -406,11 +415,11 @@
       const rows = cols.map((c) => `<tr><td>${c.pos}</td><td class="n"><span class="ds-sw" style="background:${sqlColor(c.type)}"></span>${h(c.n)}</td><td>${h(c.type)}</td><td>${c.pk ? 'PK' : c.nullable ? 'NULL' : 'NOT NULL'}</td></tr>`).join('');
       const pkNote = (sc.pk || []).length ? ` · PK: ${sc.pk.join(', ')}` : '';
       const ddlPath = sc.source || r.file || '';
-      const ddlBtn = ddlPath ? `<button type="button" class="btn soft" style="height:26px;padding:0 10px;font-size:11.5px;margin-left:auto" data-devres-code="${hk(ddlPath)}" data-devres-ctx="${hk('DB2 DDL · ' + r.name)}" title="Open full DDL source">View full source</button>` : '';
+      const ddlBtn = cvEnabled && ddlPath ? `<button type="button" class="btn soft" style="height:26px;padding:0 10px;font-size:11.5px;margin-left:auto" data-devres-code="${hk(ddlPath)}" data-devres-ctx="${hk('DB2 DDL · ' + r.name)}" title="Open full DDL source">View full source</button>` : '';
       return `<div class="sec"><h3>Table format <span class="c">${cols.length} columns${h(pkNote)}</span></h3>
         <div class="ds-bar">${bar}</div>
         <div class="ds-wrap"><table class="ds-t"><thead><tr><th>#</th><th>Column</th><th>Type</th><th>Key / Null</th></tr></thead><tbody>${rows}</tbody></table></div></div>`
-        + (sc.text || ddlPath ? `<div class="sec"><h3 style="display:flex;align-items:center;gap:8px">DDL definition${ddlBtn}</h3>${sc.text ? `<pre class="ds-src">${highlightCode(sc.text, 'SQL')}</pre>` : ''}</div>` : '');
+        + (sc.text || (cvEnabled && ddlPath) ? `<div class="sec"><h3${ddlBtn ? ' style="display:flex;align-items:center;gap:8px"' : ''}>DDL definition${ddlBtn}</h3>${sc.text ? `<pre class="ds-src">${highlightCode(sc.text, 'SQL')}</pre>` : ''}</div>` : '');
     }
     if (sc.kind === 'ims') {
       const totalBytes = sc.bytes || (sc.fields || []).reduce((m, f) => Math.max(m, (f.off || 0) + (f.len || 0)), 0) || 1;
@@ -430,12 +439,12 @@
         ? `<div class="sec"><h3>PSB views <span class="c">${sc.psbs.length}</span></h3><div class="ds-wrap"><table class="ds-t"><thead><tr><th>PSB</th><th>PROCOPT</th><th>Sensitive fields</th></tr></thead><tbody>${sc.psbs.map((p) => `<tr><td class="n">${h(p.psb)}</td><td>${h(p.procopt || '—')}</td><td>${p.fields.length ? h(p.fields.map((x) => x.n).join(', ')) : 'All fields'}</td></tr>`).join('')}</tbody></table></div></div>`
         : '';
       const dbdPath = sc.source || r.file || '';
-      const dbdBtn = dbdPath ? `<button type="button" class="btn soft" style="height:26px;padding:0 10px;font-size:11.5px;margin-left:auto" data-devres-code="${hk(dbdPath)}" data-devres-ctx="${hk('IMS DBD · ' + r.name)}" title="Open full DBD source">View full source</button>` : '';
+      const dbdBtn = cvEnabled && dbdPath ? `<button type="button" class="btn soft" style="height:26px;padding:0 10px;font-size:11.5px;margin-left:auto" data-devres-code="${hk(dbdPath)}" data-devres-ctx="${hk('IMS DBD · ' + r.name)}" title="Open full DBD source">View full source</button>` : '';
       return `<div class="sec"><h3>Segment format <span class="c">${totalBytes} bytes${h(parentInfo)}</span></h3>
         <div class="ds-bar">${bar}</div><div class="ds-scale"><span>1</span><span>${totalBytes}</span></div>
         <div class="ds-wrap"><table class="ds-t"><thead><tr><th>Pos</th><th>Len</th><th>Field</th><th>Type</th></tr></thead><tbody>${rows}</tbody></table></div></div>`
         + psbs
-        + (sc.text || dbdPath ? `<div class="sec"><h3 style="display:flex;align-items:center;gap:8px">DBD definition${dbdBtn}</h3>${sc.text ? `<pre class="ds-src">${highlightCode(sc.text, 'DBD')}</pre>` : ''}</div>` : '');
+        + (sc.text || (cvEnabled && dbdPath) ? `<div class="sec"><h3${dbdBtn ? ' style="display:flex;align-items:center;gap:8px"' : ''}>DBD definition${dbdBtn}</h3>${sc.text ? `<pre class="ds-src">${highlightCode(sc.text, 'DBD')}</pre>` : ''}</div>` : '');
     }
     return '';
   }

@@ -14,6 +14,7 @@
     bindSearchBox,
     updateSortHeaders,
     bindRowActivation,
+    hasCodeViewer,
     openCode,
   } = S;
 
@@ -130,16 +131,21 @@
       const start = (page - 1) * PAGE_SIZE;
       const slice = list.slice(start, start + PAGE_SIZE);
       empty.hidden = total > 0;
+      const cvEnabled = hasCodeViewer();
       body.innerHTML = slice.map((r, i) => {
         const fInfo = r.file ? fileByPath.get(r.file) : null;
         const seqIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="4" x2="6" y2="20"/><line x1="18" y1="4" x2="18" y2="20"/><path d="M6 8h11m-3-3 3 3-3 3"/><path d="M18 16H7m3-3-3 3 3 3"/></svg>';
-        const seqBtn = `<button type="button" class="zl-icon-btn zl-seq-icon-btn" data-batch-seq="${i}" title="${hk('Open sequence diagram for ' + r.job)}" aria-label="${hk('Open sequence diagram for ' + r.job)}">${seqIcon}</button>`;
+        const seqBtn = cvEnabled
+          ? `<button type="button" class="zl-icon-btn zl-seq-icon-btn" data-batch-seq="${i}" title="${hk('Open sequence diagram for ' + r.job)}" aria-label="${hk('Open sequence diagram for ' + r.job)}">${seqIcon}</button>`
+          : '';
         const inspectBtn = fInfo
           ? `<button type="button" class="zl-icon-btn" data-batch-inspect="${i}" title="${hk('Inspect ' + r.job)}" aria-label="${hk('Inspect ' + r.job)}">${ICONS.search}</button>`
           : `<button type="button" class="zl-icon-btn" disabled title="Job details unavailable" aria-label="Job details unavailable">${ICONS.search}</button>`;
-        const codeBtn = r.file
-          ? `<button type="button" class="zl-icon-btn" data-batch-code="${i}" title="${hk('View source of ' + r.file)}" aria-label="${hk('View source of ' + r.job)}">${ICONS.code}</button>`
-          : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable" aria-label="Source path unavailable">${ICONS.code}</button>`;
+        const codeBtn = cvEnabled
+          ? (r.file
+            ? `<button type="button" class="zl-icon-btn" data-batch-code="${i}" title="${hk('View source of ' + r.file)}" aria-label="${hk('View source of ' + r.job)}">${ICONS.code}</button>`
+            : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable" aria-label="Source path unavailable">${ICONS.code}</button>`)
+          : '';
         return `
         <div class="zl-row" tabindex="0" role="button" data-flow="${hk(r.id)}" title="${hk(r.job)} — ${r.steps} steps, ${r.programs} programs">
           <div class="zl-col-2"><span class="zl-badge zl-badge-trunc" title="${hk(r.job)}">${h(r.job)}</span></div>

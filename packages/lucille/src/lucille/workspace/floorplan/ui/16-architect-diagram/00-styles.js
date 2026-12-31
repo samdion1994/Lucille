@@ -62,10 +62,12 @@
 .zd .node .pill text { font-size: 8.5px; font-weight: 700; letter-spacing: .06em; }
 .zd .node .cp rect { stroke-width: .9; }
 .zd .node .cp text { fill: var(--text); font-size: 9.5px; font-weight: 600; }
-.zd .edge { cursor: pointer; transition: opacity .16s; }
+.zd .edge { transition: opacity .16s; }
+.zd .edge[role="button"] { cursor: pointer; }
 .zd .edge .p { fill: none; stroke-width: 1.4; transition: stroke-width .15s, stroke .15s; }
-.zd .edge .hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
-.zd .edge:hover .p, .zd .edge:focus-visible .p { stroke-width: 2.4; filter: drop-shadow(0 0 4px rgba(186, 187, 241, .5)); }
+.zd .edge .hit { fill: none; stroke: transparent; stroke-width: 10; }
+.zd .edge[role="button"] .hit { stroke-width: 14; pointer-events: stroke; cursor: pointer; }
+.zd .edge[role="button"]:hover .p, .zd .edge[role="button"]:focus-visible .p { stroke-width: 2.4; filter: drop-shadow(0 0 4px rgba(186, 187, 241, .5)); }
 .zd .edge:focus-visible { outline: none; }
 .zd .edge .lbm { fill: var(--mask); stroke: var(--lane-stroke); stroke-width: .7; }
 .zd .edge text { font-size: 8.5px; font-weight: 700; letter-spacing: .06em; }

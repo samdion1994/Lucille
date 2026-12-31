@@ -297,6 +297,13 @@
     return row.jobTag && row.step ? `${row.jobTag}.${row.step}` : row.step;
   }
 
+  function hasCodeViewer() {
+    if (window.FLOORPLAN_FEATURES && typeof window.FLOORPLAN_FEATURES.codeViewer === 'boolean') {
+      return window.FLOORPLAN_FEATURES.codeViewer;
+    }
+    return typeof window.ZL_OPEN_CODE === 'function';
+  }
+
   const CODE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>';
 
   const procPathByName = new Map();
@@ -311,9 +318,11 @@
 
   function procTagHtml(row) {
     if (!row.proc) return '';
-    const pPath = procPathFor(row.proc);
-    if (pPath) {
-      return `<button type="button" class="zl-crud-step-tag zl-crud-proc-tag zl-crud-btn" data-crud-code="${SC.hk(pPath)}" data-crud-label="${SC.hk(row.proc)}" data-crud-ctx="${SC.hk(`PROC · ${row.proc}`)}" title="View PROC ${SC.hk(pPath)}" aria-label="View PROC ${SC.hk(row.proc)}">PROC ${h(row.proc)}</button>`;
+    if (hasCodeViewer()) {
+      const pPath = procPathFor(row.proc);
+      if (pPath) {
+        return `<button type="button" class="zl-crud-step-tag zl-crud-proc-tag zl-crud-btn" data-crud-code="${SC.hk(pPath)}" data-crud-label="${SC.hk(row.proc)}" data-crud-ctx="${SC.hk(`PROC · ${row.proc}`)}" title="View PROC ${SC.hk(pPath)}" aria-label="View PROC ${SC.hk(row.proc)}">PROC ${h(row.proc)}</button>`;
+      }
     }
     return `<span class="zl-crud-step-tag zl-crud-proc-tag" title="PROC ${SC.hk(row.proc)}">PROC ${h(row.proc)}</span>`;
   }
@@ -373,6 +382,10 @@
     const store = crud.stores[storeIdx];
     const riskCls = cell.risk === 'red' ? ' zl-crud-risk-red' : (cell.risk === 'yellow' ? ' zl-crud-risk-yellow' : '');
     const title = cellTooltip(group, row, store, cell);
+    const inner = cellInnerHtml(cell);
+    if (!hasCodeViewer()) {
+      return `<td class="zl-crud-cell${riskCls}" title="${SC.hk(title)}">${inner}</td>`;
+    }
     const dispLines = (cell.disps || []).map((d) => d.line).filter((n) => Number.isFinite(n) && n > 0);
     const progLines = (cell.lines || []).filter((n) => Number.isFinite(n) && n > 0);
     let targetPath = '';
@@ -388,7 +401,6 @@
       targetPath = (row.program_ref || group.ref).slice(2);
       fallbackQuery = row.dd || store.name || '';
     }
-    const inner = cellInnerHtml(cell);
     if (targetPath && (targetLines.length || fallbackQuery) && inner) {
       const ctx = `CRUD · ${cellPlainText(cell) || 'Access'} · ${store.name}`;
       const linesAttr = targetLines.length ? ` data-crud-lines="${SC.hk(targetLines.join(','))}"` : '';
@@ -400,6 +412,7 @@
   }
 
   function codeBtnHtml(ref, label, ctx) {
+    if (!hasCodeViewer()) return '';
     if (!ref || !String(ref).startsWith('f:')) return '';
     const p = String(ref).slice(2);
     return `<button type="button" class="zl-crud-code-btn" data-crud-code="${SC.hk(p)}" data-crud-label="${SC.hk(label)}" data-crud-ctx="${SC.hk(ctx || label)}" title="View source of ${SC.hk(p)}" aria-label="View source of ${SC.hk(label)}">${CODE_ICON}</button>`;

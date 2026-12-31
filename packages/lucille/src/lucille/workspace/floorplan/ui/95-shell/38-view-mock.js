@@ -17,6 +17,7 @@
     screens,
     bindRowActivation,
     openInMap,
+    hasCodeViewer,
     openCode,
     openMockOnMap,
   } = S;
@@ -25,8 +26,9 @@
   function renderMock() {
     const main = S.main;
     if (!main) return;
+    const cvEnabled = hasCodeViewer();
     const cobolProgs = files.filter((f) => ((f.l || f.k || '').toLowerCase() === 'cobol' || /\.(cbl|cob)$/i.test(f.p || '')) && f.kind !== 'copybook');
-    const target = window._zlMockTarget && window._zlMockTarget.path ? window._zlMockTarget : null;
+    const target = cvEnabled && window._zlMockTarget && window._zlMockTarget.path ? window._zlMockTarget : null;
     let sampleProgs = cobolProgs.slice(0, 5);
     if (target) {
       const matchedProg = cobolProgs.find((f) => f.p === target.path);
@@ -111,7 +113,7 @@
                   <div class="zl-col-3">Program</div>
                   <div class="zl-col-2">Suite</div>
                   <div class="zl-col-5">Description</div>
-                  <div class="zl-col-2 zl-right">CLI / Source</div>
+                  <div class="zl-col-2 zl-right">${cvEnabled ? 'CLI / Source' : 'CLI / Map'}</div>
                 </div>
                 <div class="zl-table-body">
                   ${sampleProgs.map((f) => {
@@ -121,7 +123,7 @@
                       <div class="zl-col-3 zl-mono zl-cell-title zl-trunc" title="${hk(f.p)}">${h(f.name || f.p)}${isSelected ? ' <span class="zl-badge">Selected</span>' : ''}</div>
                       <div class="zl-col-2"><span class="zl-badge">.cut suite</span></div>
                       <div class="zl-col-5 zl-cell-muted zl-trunc" title="${hk(f.d || 'Mocked boundaries preview')}">${h(f.d || 'Mocked boundaries preview')}</div>
-                      <div class="zl-col-2 zl-right" style="display:flex;align-items:center;justify-content:flex-end;gap:6px;"><button type="button" class="zl-copy-btn" data-stop-row data-cmd="${hk('lu mock generate ' + S.shellArg(f.p))}" title="Copy CLI command">Copy CLI</button><button type="button" class="zl-inline-code-btn" data-stop-row data-mock-code="${hk(f.p)}" data-mock-label="${hk(f.name || f.p)}" title="View source of ${hk(f.p)}" aria-label="View source of ${hk(f.name || f.p)}">${ICONS.code}</button></div>
+                      <div class="zl-col-2 zl-right"${cvEnabled ? ' style="display:flex;align-items:center;justify-content:flex-end;gap:6px;"' : ''}><button type="button" class="zl-copy-btn" data-stop-row data-cmd="${hk('lu mock generate ' + S.shellArg(f.p))}" title="Copy CLI command">Copy CLI</button>${cvEnabled ? `<button type="button" class="zl-inline-code-btn" data-stop-row data-mock-code="${hk(f.p)}" data-mock-label="${hk(f.name || f.p)}" title="View source of ${hk(f.p)}" aria-label="View source of ${hk(f.name || f.p)}">${ICONS.code}</button>` : ''}</div>
                     </div>`;
                   }).join('')}
                 </div>

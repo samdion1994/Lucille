@@ -282,6 +282,13 @@
       return `<g class="${cls}" data-edge-pair="${hk(st.key)}" data-prog="${hk(e.p || '')}" data-prog-path="${hk(cleanRef(e.pf))}" data-job="${hk(e.j || '')}" data-job-path="${hk(cleanRef(e.jf))}" data-stores="${hk(touchedStores)}" tabindex="0" role="button" aria-label="${hk(stepAria)}" aria-expanded="${isSel ? 'true' : 'false'}">${ins}${outs}${stepBox(st)}</g>`;
     }).join('');
 
+    function hasCodeViewer() {
+      if (window.FLOORPLAN_FEATURES && typeof window.FLOORPLAN_FEATURES.codeViewer === 'boolean') {
+        return window.FLOORPLAN_FEATURES.codeViewer;
+      }
+      return typeof window.ZL_OPEN_CODE === 'function';
+    }
+
     // step boxes: the program (or utility) and its job step
     function stepBox(st) {
       const e = st.first;
@@ -289,8 +296,11 @@
       const tagW = Math.max(30, tag.length * 6.6 + 10);
       const tip = st.list.map((x) => `${stores[x.s].name} → ${stores[x.t].name}`).join('\n');
       const extra = st.list.length > 1 ? ` · ${st.list.length} links` : '';
+      const clickHint = hasCodeViewer()
+        ? 'Click for the evidence (Shift+Click for Contract Split)'
+        : 'Click for the evidence';
       return `<g class="zl-lin-proc" transform="translate(${st.x},${st.y})">
-        <title>${h(stepTitle(e))}${e.j ? ` in job ${h(e.j)}${e.st ? ' step ' + h(e.st) : ''}` : ''} (${h(VIA_LABELS[e.v] || e.v)})\nThe wires show the files this step reads and writes; the pairs it links:\n${h(tip)}\nClick for the evidence (Shift+Click for Contract Split)</title>
+        <title>${h(stepTitle(e))}${e.j ? ` in job ${h(e.j)}${e.st ? ' step ' + h(e.st) : ''}` : ''} (${h(VIA_LABELS[e.v] || e.v)})\nThe wires show the files this step reads and writes; the pairs it links:\n${h(tip)}\n${clickHint}</title>
         <rect class="box" width="${STEP_W}" height="${STEP_H}" rx="6"/>
         <rect x="8" y="8" width="${tagW}" height="14" rx="4" fill="rgba(239, 159, 118, .18)"/>
         <text x="${8 + tagW / 2}" y="18.5" text-anchor="middle" fill="#ef9f76" font-size="8.5" font-weight="700" letter-spacing="0.04em">${h(tag)}</text>

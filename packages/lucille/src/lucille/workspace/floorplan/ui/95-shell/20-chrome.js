@@ -8,7 +8,7 @@
   const {
     SC, h, hk, ICONS, projectName, files, nodes, routes, screens,
     flowById, getDeduplicatedBatchFlows, resourceItems, formatLangLabel,
-    openInMap, playInMap, openCode, resourceSourceInfo,
+    openInMap, playInMap, hasCodeViewer, openCode, resourceSourceInfo,
   } = S;
 
   // ---------- Build Sidebar & Shell Main ----------
@@ -39,11 +39,11 @@
         <span class="zl-nav-label">Quick jump…</span>
         <span class="zl-side-kbd">Ctrl+K</span>
       </button>
-      <button type="button" class="zl-side-search zl-side-code-search" id="zl-side-code-search-btn" title="Search code (Ctrl+Shift+F)" aria-label="Search code (Ctrl+Shift+F)">
+      ${hasCodeViewer() ? `<button type="button" class="zl-side-search zl-side-code-search" id="zl-side-code-search-btn" title="Search code (Ctrl+Shift+F)" aria-label="Search code (Ctrl+Shift+F)">
         ${ICONS.code}
         <span class="zl-nav-label">Search code</span>
         <span class="zl-side-kbd">Ctrl+Shift+F</span>
-      </button>
+      </button>` : ''}
       <div class="zl-nav-wrap" id="zl-nav-wrap">
         <nav class="zl-nav" aria-label="Primary Navigation">
           <button type="button" class="zl-nav-item" data-view="metrics" title="Metrics">
@@ -164,7 +164,7 @@
       </div>
       <div class="zl-cmd-results" id="zl-cmd-results" role="listbox" aria-label="Search results"></div>
       <div class="zl-cmd-foot">
-        <span>↑↓ navigate · ↵ open · ⇧↵ source · esc close</span>
+        <span id="zl-cmd-foot-hint">${hasCodeViewer() ? '↑↓ navigate · ↵ open · ⇧↵ source · esc close' : '↑↓ navigate · ↵ open · esc close'}</span>
         <span>Ctrl+K</span>
       </div>
     </div>
@@ -172,6 +172,7 @@
   document.body.appendChild(cmdPal);
   const cmdInput = document.getElementById('zl-cmd-input');
   const cmdResults = document.getElementById('zl-cmd-results');
+  const cmdFootHint = document.getElementById('zl-cmd-foot-hint');
   let cmdPrevFocus = null;
   let cmdIndexCache = null;
 
@@ -279,12 +280,13 @@
       ? cmdFound.map((x, i) => [cmdRank(x), i, x]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((e) => e[2])
       : cmdFound).slice(0, 24);
     if (cmdActive >= cmdMatches.length) cmdActive = 0;
+    const cvEnabled = hasCodeViewer();
     cmdResults.innerHTML = cmdMatches.map((m, i) => {
       const btn = `<button type="button" id="zl-cmd-opt-${i}" role="option" aria-selected="${i === cmdActive ? 'true' : 'false'}" class="zl-cmd-item ${i === cmdActive ? 'active' : ''}" data-cidx="${i}">
         <span class="zl-trunc"><strong class="zl-mono">${h(m.label)}</strong> <span class="zl-cmd-sub">${h(m.sub)}</span></span>
         <span class="zl-badge muted">${h(m.kind)}</span>
       </button>`;
-      if (!m.codePath) return btn;
+      if (!cvEnabled || !m.codePath) return btn;
       return `<div class="zl-cmd-row">${btn}<button type="button" class="zl-inline-code-btn zl-cmd-code-btn" data-cmd-code="${i}" title="View source of ${hk(m.codePath)} (Shift+Enter)" aria-label="View source of ${hk(m.label)}">${ICONS.code}</button></div>`;
     }).join('') || '<div class="zl-empty" style="padding:24px;">No matching items.</div>';
     const activeEl = cmdResults.querySelector('.zl-cmd-item.active');
@@ -311,6 +313,11 @@
 
   function openCmdPalette() {
     cmdPrevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (cmdFootHint) {
+      cmdFootHint.textContent = hasCodeViewer()
+        ? '↑↓ navigate · ↵ open · ⇧↵ source · esc close'
+        : '↑↓ navigate · ↵ open · esc close';
+    }
     cmdPal.hidden = false;
     cmdInput.setAttribute('aria-expanded', 'true');
     cmdInput.value = '';
@@ -321,6 +328,7 @@
 
   document.getElementById('zl-side-search-btn')?.addEventListener('click', () => openCmdPalette());
   document.getElementById('zl-side-code-search-btn')?.addEventListener('click', (ev) => {
+    if (!hasCodeViewer()) return;
     const triggerEl = ev.currentTarget;
     if (typeof window.ZL_OPEN_CODE_SEARCH === 'function') {
       window.ZL_OPEN_CODE_SEARCH('', { triggerEl });
@@ -344,7 +352,7 @@
       const it = cmdMatches[cmdActive];
       const prev = cmdPrevFocus;
       closeCmdPalette(false);
-      if (e.shiftKey && it.codePath) openCode(it.codePath, { line: it.codeLine || 1, label: it.label, triggerEl: prev || undefined });
+      if (e.shiftKey && hasCodeViewer() && it.codePath) openCode(it.codePath, { line: it.codeLine || 1, label: it.label, triggerEl: prev || undefined });
       else it.run();
     } else if (e.key === 'Escape') {
       e.preventDefault();

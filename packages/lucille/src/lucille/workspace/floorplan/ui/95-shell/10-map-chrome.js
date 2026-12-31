@@ -557,7 +557,16 @@
     }
   }
 
+  function hasCodeViewer() {
+    if (typeof S.hasCodeViewer === 'function') return S.hasCodeViewer();
+    if (window.FLOORPLAN_FEATURES && typeof window.FLOORPLAN_FEATURES.codeViewer === 'boolean') {
+      return window.FLOORPLAN_FEATURES.codeViewer;
+    }
+    return typeof window.ZL_OPEN_CODE === 'function';
+  }
+
   function injectEdgePanelContractButton(panelInfo) {
+    if (!hasCodeViewer()) return;
     const panelEl = document.getElementById('panel');
     if (!panelEl) return;
     const sel = panelInfo?.selected ?? SC.state?.selected;
@@ -714,122 +723,130 @@
   }
 
   function dispatchDiagramSync(detail) {
+    if (!hasCodeViewer()) return;
     if (typeof window.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return;
     window.dispatchEvent(new CustomEvent('zl-diagram-sync', { detail }));
   }
 
-  const stageEl = document.getElementById('stage');
-  if (stageEl) {
-    // Capture-phase click & dblclick on #stage SVG edges (viewer.html stops click propagation on .edge)
-    stageEl.addEventListener('click', (ev) => {
-      const edgeG = ev.target?.closest?.('.edge');
-      if (!edgeG) return;
-      const shouldOpen = Boolean(ev.shiftKey || ev.altKey || window.ZL_CODE_VIEWER?.isOpen?.());
-      if (!shouldOpen) return;
-      const edgeObj = findEdgeForSvgGroup(edgeG);
-      const contract = resolveEdgeContract(edgeObj);
-      if (!contract || typeof window.ZL_OPEN_CONTRACT !== 'function') return;
-      if (ev.shiftKey || ev.altKey) {
+  if (hasCodeViewer()) {
+    const stageEl = document.getElementById('stage');
+    if (stageEl) {
+      // Capture-phase click & dblclick on #stage SVG edges (viewer.html stops click propagation on .edge)
+      stageEl.addEventListener('click', (ev) => {
+        if (!hasCodeViewer()) return;
+        const edgeG = ev.target?.closest?.('.edge');
+        if (!edgeG) return;
+        const shouldOpen = Boolean(ev.shiftKey || ev.altKey || window.ZL_CODE_VIEWER?.isOpen?.());
+        if (!shouldOpen) return;
+        const edgeObj = findEdgeForSvgGroup(edgeG);
+        const contract = resolveEdgeContract(edgeObj);
+        if (!contract || typeof window.ZL_OPEN_CONTRACT !== 'function') return;
+        if (ev.shiftKey || ev.altKey) {
+          ev.preventDefault();
+          ev.stopPropagation();
+        }
+        window.ZL_OPEN_CONTRACT({ ...contract, triggerEl: edgeG });
+      }, true);
+
+      stageEl.addEventListener('dblclick', (ev) => {
+        if (!hasCodeViewer()) return;
+        const edgeG = ev.target?.closest?.('.edge');
+        if (!edgeG) return;
+        const edgeObj = findEdgeForSvgGroup(edgeG);
+        const contract = resolveEdgeContract(edgeObj);
+        if (!contract || typeof window.ZL_OPEN_CONTRACT !== 'function') return;
         ev.preventDefault();
         ev.stopPropagation();
-      }
-      window.ZL_OPEN_CONTRACT({ ...contract, triggerEl: edgeG });
-    }, true);
+        window.ZL_OPEN_CONTRACT({ ...contract, triggerEl: edgeG });
+      }, true);
 
-    stageEl.addEventListener('dblclick', (ev) => {
-      const edgeG = ev.target?.closest?.('.edge');
-      if (!edgeG) return;
-      const edgeObj = findEdgeForSvgGroup(edgeG);
-      const contract = resolveEdgeContract(edgeObj);
-      if (!contract || typeof window.ZL_OPEN_CONTRACT !== 'function') return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      window.ZL_OPEN_CONTRACT({ ...contract, triggerEl: edgeG });
-    }, true);
+      // Delegated hover -> emit zl-diagram-sync when Code Viewer is open
+      let hoveredStageEl = null;
+      let stageSyncEmitted = false;
+      const clearStageHoverSync = () => {
+        hoveredStageEl = null;
+        if (stageSyncEmitted) {
+          stageSyncEmitted = false;
+          dispatchDiagramSync({ active: false });
+        }
+      };
 
-    // Delegated hover -> emit zl-diagram-sync when Code Viewer is open
-    let hoveredStageEl = null;
-    let stageSyncEmitted = false;
-    const clearStageHoverSync = () => {
-      hoveredStageEl = null;
-      if (stageSyncEmitted) {
-        stageSyncEmitted = false;
-        dispatchDiagramSync({ active: false });
-      }
-    };
+      stageEl.addEventListener('mouseover', (ev) => {
+        if (!hasCodeViewer()) return;
+        const targetEl = ev.target?.closest?.('.node, .edge');
+        if (targetEl === hoveredStageEl) return;
+        if (!window.ZL_CODE_VIEWER?.isOpen?.()) {
+          clearStageHoverSync();
+          return;
+        }
+        if (!targetEl) {
+          clearStageHoverSync();
+          return;
+        }
+        hoveredStageEl = targetEl;
+        stampStageDataAttrs();
+        if (targetEl.classList.contains('node')) {
+          const itemId = findNodeIdForSvgGroup(targetEl);
+          if (!itemId) return;
+          const resolved = resolveEntityFile(itemId);
+          const stName = storeNameOf(itemId);
+          const lbl = labelForItem(itemId, resolved?.path || '');
+          const p = resolved?.path || '';
+          const kind = stName ? 'data' : isCopyPath(p) ? 'copy' : isJclPath(p) ? 'jcl' : 'call';
+          stageSyncEmitted = true;
+          dispatchDiagramSync({
+            active: true,
+            path: p,
+            target: lbl,
+            storeName: stName,
+            kind,
+          });
+        } else if (targetEl.classList.contains('edge')) {
+          const edgeObj = findEdgeForSvgGroup(targetEl);
+          if (!edgeObj) return;
+          const contract = resolveEdgeContract(edgeObj);
+          const stName = storeNameOf(edgeObj.b) || storeNameOf(edgeObj.a);
+          stageSyncEmitted = true;
+          dispatchDiagramSync({
+            active: true,
+            fromPath: contract?.leftPath || resolveEntityFile(edgeObj.a)?.path || '',
+            toPath: contract?.rightPath || resolveEntityFile(edgeObj.b)?.path || '',
+            target: contract?.target || labelForItem(edgeObj.b, ''),
+            storeName: stName,
+            kind: contract?.kind || (stName ? 'data' : 'call'),
+          });
+        }
+      });
 
-    stageEl.addEventListener('mouseover', (ev) => {
-      const targetEl = ev.target?.closest?.('.node, .edge');
-      if (targetEl === hoveredStageEl) return;
-      if (!window.ZL_CODE_VIEWER?.isOpen?.()) {
+      stageEl.addEventListener('mouseout', (ev) => {
+        if (!hoveredStageEl) return;
+        const rel = ev.relatedTarget;
+        if (rel && hoveredStageEl.contains(rel)) return;
         clearStageHoverSync();
-        return;
-      }
-      if (!targetEl) {
-        clearStageHoverSync();
-        return;
-      }
-      hoveredStageEl = targetEl;
-      stampStageDataAttrs();
-      if (targetEl.classList.contains('node')) {
-        const itemId = findNodeIdForSvgGroup(targetEl);
-        if (!itemId) return;
-        const resolved = resolveEntityFile(itemId);
-        const stName = storeNameOf(itemId);
-        const lbl = labelForItem(itemId, resolved?.path || '');
-        const p = resolved?.path || '';
-        const kind = stName ? 'data' : isCopyPath(p) ? 'copy' : isJclPath(p) ? 'jcl' : 'call';
-        stageSyncEmitted = true;
-        dispatchDiagramSync({
-          active: true,
-          path: p,
-          target: lbl,
-          storeName: stName,
-          kind,
-        });
-      } else if (targetEl.classList.contains('edge')) {
-        const edgeObj = findEdgeForSvgGroup(targetEl);
-        if (!edgeObj) return;
-        const contract = resolveEdgeContract(edgeObj);
-        const stName = storeNameOf(edgeObj.b) || storeNameOf(edgeObj.a);
-        stageSyncEmitted = true;
-        dispatchDiagramSync({
-          active: true,
-          fromPath: contract?.leftPath || resolveEntityFile(edgeObj.a)?.path || '',
-          toPath: contract?.rightPath || resolveEntityFile(edgeObj.b)?.path || '',
-          target: contract?.target || labelForItem(edgeObj.b, ''),
-          storeName: stName,
-          kind: contract?.kind || (stName ? 'data' : 'call'),
-        });
-      }
-    });
+      });
+    }
 
-    stageEl.addEventListener('mouseout', (ev) => {
-      if (!hoveredStageEl) return;
-      const rel = ev.relatedTarget;
-      if (rel && hoveredStageEl.contains(rel)) return;
-      clearStageHoverSync();
-    });
-  }
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('zl-code-sync', (ev) => {
+        if (!hasCodeViewer()) return;
+        const detail = ev?.detail || null;
+        lastCodeSyncDetail = detail && detail.active ? detail : null;
+        applyStageCodeSync(lastCodeSyncDetail);
+      });
+    }
 
-  if (typeof window.addEventListener === 'function') {
-    window.addEventListener('zl-code-sync', (ev) => {
-      const detail = ev?.detail || null;
-      lastCodeSyncDetail = detail && detail.active ? detail : null;
-      applyStageCodeSync(lastCodeSyncDetail);
-    });
+    if (typeof SC.on === 'function') {
+      SC.on('render', () => {
+        if (!hasCodeViewer()) return;
+        stampStageDataAttrs();
+        if (lastCodeSyncDetail) applyStageCodeSync(lastCodeSyncDetail);
+      });
+      SC.on('panel', (panelInfo) => {
+        injectEdgePanelContractButton(panelInfo);
+      });
+    }
+    stampStageDataAttrs();
   }
-
-  if (typeof SC.on === 'function') {
-    SC.on('render', () => {
-      stampStageDataAttrs();
-      if (lastCodeSyncDetail) applyStageCodeSync(lastCodeSyncDetail);
-    });
-    SC.on('panel', (panelInfo) => {
-      injectEdgePanelContractButton(panelInfo);
-    });
-  }
-  stampStageDataAttrs();
 
   S.engineMenu = engineMenu;
   S.openEngineMenu = openEngineMenu;

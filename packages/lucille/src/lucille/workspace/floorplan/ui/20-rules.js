@@ -103,6 +103,12 @@
   const byName = new Map();
   for (const f of G.files || []) if (f && f.name) byName.set(String(f.name).toUpperCase(), f.p);
   const isIoRule = (r) => r[3] === 'code' && /\b(?:IO-STAT|FILE-STAT|SQLCODE|EIBRESP|RETURN-CODE)\b/i.test(String(r[0] || ''));
+  function hasCodeViewer() {
+    if (window.FLOORPLAN_FEATURES && typeof window.FLOORPLAN_FEATURES.codeViewer === 'boolean') {
+      return window.FLOORPLAN_FEATURES.codeViewer;
+    }
+    return typeof window.ZL_OPEN_CODE === 'function';
+  }
   const item = (r, path) => {
     const isCalc = r[1] === 'calculation';
     const cls = isIoRule(r) ? ' class="io"' : '';
@@ -111,9 +117,17 @@
     const loc = `${targetPath}${r[2] ? ':' + r[2] : ''}${r[4] ? ' · ' + r[4] : ''}`;
     const ctx = `Business Rule · ${isCalc ? 'CALC' : 'CHECK'}${r[4] ? ' · ' + r[4] : ''} · L${line}`;
     const ico = SC.iconI ? SC.iconI('open') : '';
-    const openBtn = targetPath
-      ? `<button type="button" class="zl-ropen" data-rule-path="${hk(targetPath)}" data-rule-line="${hk(String(line))}" data-rule-ctx="${hk(ctx)}" title="View source (${hk(loc)})" aria-label="View source (${hk(loc)})">${ico}</button>`
-      : '';
+    let openBtn = '';
+    if (hasCodeViewer()) {
+      openBtn = targetPath
+        ? `<button type="button" class="zl-ropen" data-rule-path="${hk(targetPath)}" data-rule-line="${hk(String(line))}" data-rule-ctx="${hk(ctx)}" title="View source (${hk(loc)})" aria-label="View source (${hk(loc)})">${ico}</button>`
+        : '';
+    } else {
+      const url = targetPath && SC.editorUrl ? SC.editorUrl(targetPath, line) : null;
+      openBtn = url
+        ? `<a class="zl-ropen" href="${hk(url)}" title="Open in editor (${hk(loc)})" aria-label="Open in editor (${hk(loc)})">${ico}</a>`
+        : targetPath ? `<a class="zl-ropen" data-go="f:${hk(targetPath)}" title="Show in map (${hk(loc)})" aria-label="Show in map (${hk(loc)})">${ico}</a>` : '';
+    }
     return `<li${cls}><span class="b ${isCalc ? 'calc' : 'val'}">${isCalc ? 'Calc' : 'Check'}</span><span class="t">${h(formatRule(r))}</span>${openBtn}</li>`;
   };
   const bindRuleOpen = (root) => {
@@ -126,7 +140,7 @@
         ev.preventDefault();
         ev.stopPropagation();
         const line = +el.dataset.ruleLine || 1;
-        if (typeof window.ZL_OPEN_CODE === 'function') {
+        if (hasCodeViewer() && typeof window.ZL_OPEN_CODE === 'function') {
           window.ZL_OPEN_CODE(target, { line, context: el.dataset.ruleCtx || '', triggerEl: el });
         } else {
           const url = SC.editorUrl ? SC.editorUrl(target, line) : null;

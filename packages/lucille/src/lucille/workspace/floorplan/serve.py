@@ -67,6 +67,7 @@ from lucille.workspace.floorplan.agents import (
     validate_session,
 )
 from lucille.workspace.floorplan.answers import AnswerCache, normalize, review
+from lucille.workspace.floorplan.config import resolve_floorplan_config
 from lucille.workspace.floorplan.page import render_page
 from lucille.workspace.floorplan.query import (
     ANSWER_SCHEMA,
@@ -171,6 +172,12 @@ def _drop_source_text(g: dict[str, Any]) -> None:
             schema.pop("text", None)
 
 
+def _resolve_code_viewer(repo: Path, code_viewer: bool | None) -> bool:
+    if code_viewer is not None:
+        return bool(code_viewer)
+    return resolve_floorplan_config(repo).code_viewer
+
+
 class MapServer:
     """The state one served map shares across requests."""
 
@@ -187,8 +194,10 @@ class MapServer:
         auto_refresh: bool = False,
         refresh_debounce: float = DEFAULT_DEBOUNCE,
         watcher_backend: str | None = None,
+        code_viewer: bool | None = None,
     ) -> None:
         self.repo, self.out = repo, out
+        self.code_viewer = _resolve_code_viewer(self.repo, code_viewer)
         self.engine, self.model = engine, model
         #: The command each engine was given on the command line
         #: (``--claude`` / ``--copilot``): a switch keeps using it.
@@ -286,10 +295,11 @@ class MapServer:
             "model": self.model,
             "change": False,
             "editor": None,
-            "source": True,
-            "sourceGrep": True,
-            "sourceGit": True,
-            "sourceContract": True,
+            "codeViewer": self.code_viewer,
+            "source": self.code_viewer,
+            "sourceGrep": self.code_viewer,
+            "sourceGit": self.code_viewer,
+            "sourceContract": self.code_viewer,
         }
 
     def _agent_for(self, engine: str) -> tuple[Agent | None, str | None]:
@@ -375,6 +385,7 @@ class MapServer:
         page = render_page(
             {**graph, "meta": meta},
             {**self.settings(switch), "graphSha": same_content},
+            code_viewer=self.code_viewer,
         )
         with self.lock:
             if switch:
@@ -717,7 +728,9 @@ class MapServer:
         if "datasets" not in on:
             _drop_source_text(g)
         name = re.sub(r"[^a-z0-9]+", "-", str(g["project"]["name"]).lower()).strip("-")
-        return f"{name or 'floorplan'}-map.html", render_page(g)
+        return f"{name or 'floorplan'}-map.html", render_page(
+            g, code_viewer=self.code_viewer
+        )
 
     # ---- asking ----
 
@@ -1454,7 +1467,24 @@ class Handler(BaseHTTPRequestHandler):
         result = lineage_of(graph, store, direction=direction, max_depth=min(depth, 20))
         self._json(result, status=404 if "error" in result else 200)
 
+    def _require_code_viewer(self) -> bool:
+        if self.server.map.code_viewer:
+            return True
+        self._json(
+            {
+                "error": (
+                    "Code viewer is disabled "
+                    "(set [floorplan] code_viewer = true in lucille.toml)"
+                ),
+                "code": "disabled",
+            },
+            status=404,
+        )
+        return False
+
     def source(self) -> None:
+        if not self._require_code_viewer():
+            return
         params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
         raw_path = (params.get("path") or [""])[0]
         raw_symbol = (params.get("symbol") or [""])[0] or None
@@ -1498,6 +1528,8 @@ class Handler(BaseHTTPRequestHandler):
         self._json(payload, status=200, ETag=str(payload["etag"]))
 
     def source_search(self) -> None:
+        if not self._require_code_viewer():
+            return
         params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
         raw_path = (params.get("path") or [""])[0]
         raw_q = (params.get("q") or [""])[0]
@@ -1513,6 +1545,8 @@ class Handler(BaseHTTPRequestHandler):
         self._json(payload, status=200)
 
     def source_grep(self) -> None:
+        if not self._require_code_viewer():
+            return
         params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
         raw_q = (params.get("q") or [""])[0]
         lang = (params.get("lang") or [""])[0]
@@ -1537,6 +1571,8 @@ class Handler(BaseHTTPRequestHandler):
         self._json(payload, status=200)
 
     def source_git(self) -> None:
+        if not self._require_code_viewer():
+            return
         params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
         raw_path = (params.get("path") or [""])[0]
         base = (params.get("base") or [""])[0].strip() or "HEAD"
@@ -1548,6 +1584,8 @@ class Handler(BaseHTTPRequestHandler):
         self._json(payload, status=200)
 
     def source_contract(self) -> None:
+        if not self._require_code_viewer():
+            return
         params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
         raw_left = (params.get("left") or [""])[0]
         raw_right = (params.get("right") or [""])[0]

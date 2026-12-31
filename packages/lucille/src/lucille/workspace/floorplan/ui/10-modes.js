@@ -114,10 +114,19 @@ html:not(.zl-analyst) #tour { display: none !important; }
   window.addEventListener('zl-mode', quietTour);
 
   // ---------- Developer: what a program calls, copies and reads or writes ----------
+  function hasCodeViewer() {
+    if (window.FLOORPLAN_FEATURES && typeof window.FLOORPLAN_FEATURES.codeViewer === 'boolean') {
+      return window.FLOORPLAN_FEATURES.codeViewer;
+    }
+    return typeof window.ZL_OPEN_CODE === 'function';
+  }
   const CODE = G.code || {};
   const files = new Map((G.files || []).map((f) => [f.p, f]));
   const lineLinks = (path, ls, ctx = '') => {
     if (!(ls || []).length) return '';
+    if (!hasCodeViewer()) {
+      return h(ls.length > 3 ? `${ls.slice(0, 3).join(', ')} +${ls.length - 3}` : ls.join(', '));
+    }
     const btns = ls.slice(0, 3).map((ln) => `<button type="button" class="zl-line-btn" data-cv-path="${hk(path)}" data-cv-line="${hk(String(ln))}" data-cv-ctx="${hk(ctx ? `${ctx} · L${ln}` : `L${ln}`)}" title="View source at line ${hk(String(ln))}" aria-label="View source at line ${hk(String(ln))}">${h(String(ln))}</button>`);
     return btns.join(', ') + (ls.length > 3 ? ` +${ls.length - 3}` : '');
   };
@@ -152,7 +161,12 @@ html:not(.zl-analyst) #tour { display: none !important; }
     let html = '';
     const cx = c.complexity;
     if (cx && cx.max) {
-      html += `<div class="sec"><h3>Complexity</h3><p class="pd" style="margin:0">Highest cyclomatic complexity <b>${h(cx.max)}</b>${cx.worst ? `, in <button type="button" class="zl-line-btn" data-cv-path="${hk(path)}" data-cv-query="${hk(cx.worst)}" data-cv-ctx="${hk('Paragraph · ' + cx.worst)}" title="Find ${hk(cx.worst)} in source">${h(cx.worst)}</button>` : ''}; ${h(cx.total)} over ${SC.plural(cx.procedures || 0, 'paragraph')}.${cx.max > 50 ? ' Over 50 is hard to test and to change safely.' : cx.max > 20 ? ' Over 20 is worth splitting.' : ''}</p></div>`;
+      const worstHtml = cx.worst
+        ? (hasCodeViewer()
+          ? `, in <button type="button" class="zl-line-btn" data-cv-path="${hk(path)}" data-cv-query="${hk(cx.worst)}" data-cv-ctx="${hk('Paragraph · ' + cx.worst)}" title="Find ${hk(cx.worst)} in source">${h(cx.worst)}</button>`
+          : `, in <span class="zl-m">${h(cx.worst)}</span>`)
+        : '';
+      html += `<div class="sec"><h3>Complexity</h3><p class="pd" style="margin:0">Highest cyclomatic complexity <b>${h(cx.max)}</b>${worstHtml}; ${h(cx.total)} over ${SC.plural(cx.procedures || 0, 'paragraph')}.${cx.max > 50 ? ' Over 50 is hard to test and to change safely.' : cx.max > 20 ? ' Over 20 is worth splitting.' : ''}</p></div>`;
     }
     const mt = c.metrics;
     if (mt) {

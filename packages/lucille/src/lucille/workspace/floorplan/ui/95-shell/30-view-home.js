@@ -22,6 +22,7 @@
     resourceItems,
     openInMap,
     playInMap,
+    hasCodeViewer,
     openCode,
   } = S;
 
@@ -179,12 +180,13 @@
           .map((e) => e[2])
           .slice(0, 12);
         resBox.hidden = false;
+        const cvEnabled = hasCodeViewer();
         resBox.innerHTML = localMatches.map((m, i) => {
           const btn = `<button type="button" class="zl-cmd-item" data-lidx="${i}">
             <span class="zl-trunc"><strong class="zl-mono">${h(m.label)}</strong> <span class="zl-cmd-sub">${h(m.sub)}</span></span>
             <span class="zl-badge muted">${h(m.kind)}</span>
           </button>`;
-          if (!m.codePath) return btn;
+          if (!cvEnabled || !m.codePath) return btn;
           return `<div class="zl-cmd-row">${btn}<button type="button" class="zl-inline-code-btn zl-cmd-code-btn" data-lcode="${i}" title="View source of ${hk(m.codePath)} (Shift+Enter)" aria-label="View source of ${hk(m.label)}">${ICONS.code}</button></div>`;
         }).join('') || '<div class="zl-empty" style="padding:18px;">No matching domains, programs, datasets, or jobs.</div>';
         resBox.querySelectorAll('[data-lidx]').forEach((b) => b.addEventListener('click', () => {
@@ -204,7 +206,7 @@
           ev.preventDefault();
           input.value = '';
           drawLocalSearch();
-        } else if (ev.key === 'Enter' && ev.shiftKey && localMatches[0]?.codePath) {
+        } else if (ev.key === 'Enter' && ev.shiftKey && hasCodeViewer() && localMatches[0]?.codePath) {
           ev.preventDefault();
           const first = localMatches[0];
           openCode(first.codePath, { line: first.codeLine || 1, label: first.label, triggerEl: input });
@@ -240,6 +242,7 @@
     }
     const renderHomeAnswer = (ans) => {
       if (!answerBox.isConnected) return;
+      const cvEnabled = hasCodeViewer();
       const bodyHtml = SC.md ? SC.md(ans.answer || '') : `<p>${h(ans.answer || '')}</p>`;
       const ansItems = (ans.items || []).filter((it) => it && it.id);
       const followups = (ans.followups || []).filter(Boolean);
@@ -256,7 +259,7 @@
           const info = SC.info?.(it.id);
           const name = info?.name || it.id;
           const mainBtn = `<button type="button" class="zl-sug-pill zl-ans-item" data-id="${hk(it.id)}">${h(name)}</button>`;
-          if (typeof it.id === 'string' && it.id.startsWith('f:')) {
+          if (cvEnabled && typeof it.id === 'string' && it.id.startsWith('f:')) {
             const p = it.id.slice(2);
             return `<span class="zl-home-chip-group">${mainBtn}<button type="button" class="zl-inline-code-btn" data-home-code="${hk(p)}" data-home-label="${hk(name)}" title="View source of ${hk(p)}" aria-label="View source of ${hk(name)}">${ICONS.code}</button></span>`;
           }
@@ -273,13 +276,14 @@
         const ref = chip.dataset.ref;
         if (!ref) return;
         const isFile = ref.startsWith('f:');
+        const openInCode = cvEnabled && isFile;
         chip.setAttribute('tabindex', '0');
         chip.setAttribute('role', 'button');
-        chip.setAttribute('title', isFile ? `View source of ${ref.slice(2)}` : `Open ${chip.textContent.trim()} on the map`);
+        chip.setAttribute('title', openInCode ? `View source of ${ref.slice(2)}` : `Open ${chip.textContent.trim()} on the map`);
         const activate = (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
-          if (isFile) {
+          if (openInCode) {
             openCode(ref.slice(2), { label: chip.textContent.trim(), context: `Ask · ${ans.title || 'Answer'}`, triggerEl: chip });
           } else {
             openInMap(ref);

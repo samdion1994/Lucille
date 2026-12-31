@@ -6,7 +6,7 @@
   const S = window.ZL_SHELL;
   if (!S) return;
   const {
-    SC, SERVER, files, main, sidebar, openInMap, openCode,
+    SC, SERVER, files, main, sidebar, openInMap, hasCodeViewer, openCode,
     ensureCodeViewerDocked, openMockOnMap,
     searchBoxHtml, bindSearchBox, pageOf, pagerHtml, bindPager,
   } = S;
@@ -50,7 +50,7 @@
 
   function buildViewHash(view, preserveCode = false) {
     const parts = [`view=${encodeURIComponent(view)}`];
-    if (preserveCode || window.ZL_CODE_VIEWER?.isOpen?.()) {
+    if (hasCodeViewer() && (preserveCode || window.ZL_CODE_VIEWER?.isOpen?.())) {
       try {
         const cur = new URLSearchParams(String(location.hash || '').replace(/^#/, ''));
         const code = cur.get('code');
@@ -267,7 +267,7 @@
       return;
     }
     const hasMapParam = /(?:^|&)(v|s|c|f)=/.test(rawHash);
-    const hasCodeParam = /(?:^|&)code=/.test(rawHash);
+    const hasCodeParam = hasCodeViewer() && /(?:^|&)code=/.test(rawHash);
     if (hasCodeParam && !hasMapParam) return;
     if (currentView !== 'map') setView('map', { fromHash: true });
   };
@@ -299,7 +299,7 @@
       e.preventDefault();
       e.stopImmediatePropagation();
       if (S.cmdPal?.hidden) {
-        if (window.ZL_CODE_SEARCH?.isOpen?.()) window.ZL_CODE_SEARCH.close?.(false);
+        if (hasCodeViewer() && window.ZL_CODE_SEARCH?.isOpen?.()) window.ZL_CODE_SEARCH.close?.(false);
         S.openCmdPalette?.();
       } else S.closeCmdPalette?.(true);
       return;
@@ -338,20 +338,22 @@
       }
       return;
     }
-    // Global code search modal gets priority over the code viewer (Esc closes search
-    // before viewer, and Ctrl/Cmd+Shift+F works globally from any view including Map)
-    if (window.ZL_CODE_SEARCH && window.ZL_CODE_SEARCH.handleKeydown && window.ZL_CODE_SEARCH.handleKeydown(e)) {
-      return;
-    }
-    // Sequence view gets priority over the code viewer so Escape closes
-    // Sequence View before closing the code viewer
-    if (window.ZL_SEQUENCE_VIEW && window.ZL_SEQUENCE_VIEW.handleKeydown && window.ZL_SEQUENCE_VIEW.handleKeydown(e)) {
-      return;
-    }
-    // Integrated code viewer gets priority for Esc, Ctrl/Cmd+F, Ctrl/Cmd+G,
-    // viewer history, and input protection before lineage fullscreen or shell/map hotkeys
-    if (window.ZL_CODE_VIEWER && window.ZL_CODE_VIEWER.handleKeydown && window.ZL_CODE_VIEWER.handleKeydown(e)) {
-      return;
+    if (hasCodeViewer()) {
+      // Global code search modal gets priority over the code viewer (Esc closes search
+      // before viewer, and Ctrl/Cmd+Shift+F works globally from any view including Map)
+      if (window.ZL_CODE_SEARCH && window.ZL_CODE_SEARCH.handleKeydown && window.ZL_CODE_SEARCH.handleKeydown(e)) {
+        return;
+      }
+      // Sequence view gets priority over the code viewer so Escape closes
+      // Sequence View before closing the code viewer
+      if (window.ZL_SEQUENCE_VIEW && window.ZL_SEQUENCE_VIEW.handleKeydown && window.ZL_SEQUENCE_VIEW.handleKeydown(e)) {
+        return;
+      }
+      // Integrated code viewer gets priority for Esc, Ctrl/Cmd+F, Ctrl/Cmd+G,
+      // viewer history, and input protection before lineage fullscreen or shell/map hotkeys
+      if (window.ZL_CODE_VIEWER && window.ZL_CODE_VIEWER.handleKeydown && window.ZL_CODE_VIEWER.handleKeydown(e)) {
+        return;
+      }
     }
     // Esc leaves a view's full-screen layer (the lineage diagram) before
     // anything else; the guard below would stop it reaching the view
@@ -401,7 +403,7 @@
   // Open deep links or #view=... hash; otherwise start on the Stitch Starting Page
   const initialHashView = parseViewHash();
   const hasMapHash = /[#&](v|s|c|f)=/.test(location.hash);
-  const hasCodeHash = /[#&]code=/.test(location.hash);
+  const hasCodeHash = hasCodeViewer() && /[#&]code=/.test(location.hash);
   // the first entry is replaced, not pushed: Back must not reach an entry
   // with no fragment, which reads as the map's root
   setView(initialHashView || (hasMapHash ? 'map' : 'home'), {

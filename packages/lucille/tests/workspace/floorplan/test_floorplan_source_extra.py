@@ -27,7 +27,7 @@ def built(repo: Path) -> Path:
 
 @pytest.fixture
 def live_server(repo: Path, built: Path) -> Iterator[serve.MapServer]:
-    state = serve.MapServer(repo, built, cli=None)
+    state = serve.MapServer(repo, built, cli=None, code_viewer=True)
     http = serve.start(state, 0)
     threading.Thread(target=http.serve_forever, daemon=True).start()
     yield state
@@ -91,21 +91,49 @@ def _git(repo: Path, *args: str) -> None:
 
 
 def test_settings_exposes_source_grep_and_git_flags(
-    live_server: serve.MapServer, built: Path
+    repo: Path,
+    live_server: serve.MapServer,
+    built: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = live_server.settings()
+    assert settings["codeViewer"] is True
     assert settings["source"] is True
     assert settings["sourceGrep"] is True
     assert settings["sourceGit"] is True
     assert settings["sourceContract"] is True
     status, page, _ = _get(live_server, "/")
     assert status == 200 and isinstance(page, str)
+    assert '"codeViewer":true' in page
     assert '"sourceGrep":true' in page
     assert '"sourceGit":true' in page
     assert '"sourceContract":true' in page
     static_html = (built / "index.html").read_text("utf-8")
     assert '"sourceGrep":true' not in static_html
     assert '"sourceContract":true' not in static_html
+
+    # Default MapServer (without flag) disables /api/source/{grep,git,contract}
+    monkeypatch.delenv("LUCILLE_FLOORPLAN_CODE_VIEWER", raising=False)
+    default_state = serve.MapServer(repo, built, cli=None)
+    assert default_state.settings()["codeViewer"] is False
+    assert default_state.settings()["sourceGrep"] is False
+    assert default_state.settings()["sourceGit"] is False
+    assert default_state.settings()["sourceContract"] is False
+    http = serve.start(default_state, 0)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    try:
+        for url in (
+            "/api/source/grep?q=ORD",
+            "/api/source/git?path=cbl/ORDMAIN.cbl",
+            "/api/source/contract?left=cbl/ORDMAIN.cbl&right=cbl/ORDCALC.cbl",
+        ):
+            st_off, data_off, _ = _get(default_state, url)
+            assert st_off == 404
+            assert isinstance(data_off, dict) and data_off["code"] == "disabled"
+    finally:
+        http.stopping.set()
+        http.shutdown()
+        http.server_close()
 
 
 # ---- Lightweight analysis in GET /api/source ----
@@ -779,7 +807,7 @@ def test_git_diff_real_repo_clean_modified_added_deleted_untracked_and_base(
     # 7. Live HTTP test against the real git repo
     assert main(["build", str(repo), "--no-progress"]) == 0
     out_dir = repo / ".lucille" / "floorplan"
-    state = serve.MapServer(repo, out_dir, cli=None)
+    state = serve.MapServer(repo, out_dir, cli=None, code_viewer=True)
     http = serve.start(state, 0)
     threading.Thread(target=http.serve_forever, daemon=True).start()
     try:

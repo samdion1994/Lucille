@@ -10,6 +10,7 @@
     hk,
     ICONS,
     bindRowActivation,
+    hasCodeViewer,
     openCode,
   } = S;
 
@@ -129,6 +130,7 @@
         });
       }).join('') : '';
 
+      const cvEnabled = hasCodeViewer();
       const behind = (s.behind || []).filter((b) => b.kind !== 'screen');
       const nextList = s.next || [];
       const mapKindLbl = m?.kind === 'mfs' ? 'MFS' : 'BMS';
@@ -138,8 +140,8 @@
           <div class="zl-detail-actions">
             <button type="button" class="zl-back-btn" id="zl-scr-back">← Back to Screens</button>
             <div class="zl-detail-actions-right">
-              ${m?.file ? `<button type="button" class="zl-back-btn zl-code-btn-primary" id="zl-scr-view-bms">${ICONS.code}<span>View ${mapKindLbl}</span></button>` : ''}
-              ${it.file ? `<button type="button" class="zl-back-btn" id="zl-scr-view-prog">${ICONS.code}<span>View Program</span></button>` : ''}
+              ${cvEnabled && m?.file ? `<button type="button" class="zl-back-btn zl-code-btn-primary" id="zl-scr-view-bms">${ICONS.code}<span>View ${mapKindLbl}</span></button>` : ''}
+              ${cvEnabled && it.file ? `<button type="button" class="zl-back-btn" id="zl-scr-view-prog">${ICONS.code}<span>View Program</span></button>` : ''}
               ${it.journey ? `<button type="button" class="zl-back-btn" id="zl-scr-journey">Follow journey →</button>` : ''}
               ${it.hasBehind ? `<button type="button" class="zl-back-btn" id="zl-scr-behind">Inspect flow →</button>` : ''}
               <button type="button" class="zl-back-btn" id="zl-scr-map">Open in map →</button>
@@ -152,7 +154,7 @@
                 <span class="zl-badge blue">${h(it.entry)}</span>
                 <span class="zl-badge muted">${h(it.prog)}</span>
               </div>
-              <p>${h(String(it.desc || '').replace(/\.\s*$/, ''))}${m ? ` · ${mapKindLbl} source: <button type="button" class="zl-path-btn" id="zl-scr-bms-path" title="View source of ${hk(m.file)}">${h(m.file)}</button>` : ''}</p>
+              <p>${h(String(it.desc || '').replace(/\.\s*$/, ''))}${m ? ` · ${mapKindLbl} source: ${cvEnabled ? `<button type="button" class="zl-path-btn" id="zl-scr-bms-path" title="View source of ${hk(m.file)}">${h(m.file)}</button>` : `<span class="zl-mono">${h(m.file)}</span>`}` : ''}</p>
             </div>
           </header>
 
@@ -177,7 +179,7 @@
                   <div class="zl-bms-grid" id="zl-bms-grid" style="width:${cols}ch;height:${(rows * 1.38).toFixed(2)}em;">${cellsHtml}</div>
                 </div>
                 <div class="zl-bms-statusbar">
-                  <span id="zl-bms-hover" aria-live="polite">Hover or focus a named field to inspect it; click to find it in source. <span class="zl-bms-scroll-hint">Swipe horizontally or tap Fit width.</span></span>
+                  <span id="zl-bms-hover" aria-live="polite">${cvEnabled ? 'Hover or focus a named field to inspect it; click to find it in source.' : 'Hover or focus a named field to inspect its COBOL name, position, and attributes.'} <span class="zl-bms-scroll-hint">Swipe horizontally or tap Fit width.</span></span>
                   <div class="zl-bms-legend">
                     <span class="zl-bms-swatch"><i style="background:rgba(96,165,250,0.45);border-bottom:1px solid #60a5fa"></i>Input</span>
                     <span class="zl-bms-swatch"><i style="background:rgba(203,213,225,0.25);border-bottom:1px dashed #94a3b8"></i>Output</span>
@@ -201,14 +203,14 @@
                       .replace(/^ext\./, '');
                     const canOpen = !!(b.id && SC.exists(b.id));
                     const isFile = typeof b.id === 'string' && b.id.startsWith('f:');
-                    const codeBtn = isFile
+                    const codeBtn = cvEnabled && isFile
                       ? `<button type="button" class="zl-inline-code-btn" data-scr-ref-code="${hk(b.id.slice(2))}" data-scr-ref-label="${hk(cleanId)}" title="View source of ${hk(cleanId)}" aria-label="View source of ${hk(cleanId)}">${ICONS.code}</button>`
                       : '';
                     return `
                     <div class="zl-row ${canOpen ? 'zl-scr-behind-row' : 'zl-row-static'}" ${canOpen ? `tabindex="0" role="button" data-ref="${hk(b.id)}" title="Click to open ${hk(cleanId)} in the map"` : ''}>
                       <div class="zl-col-4 zl-mono zl-cell-title zl-trunc" title="${hk(cleanId)}">${h(cleanId)}</div>
                       <div class="zl-col-2"><span class="zl-badge muted">${h(b.kind)}</span></div>
-                      <div class="zl-col-6 zl-cell-muted" style="display:flex;align-items:center;justify-content:space-between;gap:8px;"><span>${h(b.note || '')}</span>${codeBtn}</div>
+                      <div class="zl-col-6 zl-cell-muted"${codeBtn ? ' style="display:flex;align-items:center;justify-content:space-between;gap:8px;"' : ''}>${codeBtn ? `<span>${h(b.note || '')}</span>${codeBtn}` : h(b.note || '')}</div>
                       ${canOpen ? '<span class="zl-row-arrow">→</span>' : ''}
                     </div>`;
                   }).join('')}
@@ -225,14 +227,14 @@
                   ${nextList.map((nx, idx) => {
                     const matchItem = screenItems.find((x) => x.file && nx.file && x.file === nx.file && (x.raw?.bms_maps || []).length);
                     const canOpen = !!(matchItem || (nx.file && SC.exists('f:' + nx.file)));
-                    const codeBtn = nx.file
+                    const codeBtn = cvEnabled && nx.file
                       ? `<button type="button" class="zl-inline-code-btn" data-scr-ref-code="${hk(nx.file)}" data-scr-ref-label="${hk(nx.name || nx.file)}" title="View source of ${hk(nx.file)}" aria-label="View source of ${hk(nx.name || nx.file)}">${ICONS.code}</button>`
                       : '';
                     return `
                     <div class="zl-row ${canOpen ? 'zl-scr-next-row' : 'zl-row-static'}" ${canOpen ? `tabindex="0" role="button" data-nidx="${idx}" title="Click to open ${hk(nx.name)}"` : ''}>
                       <div class="zl-col-4 zl-cell-title">${h(nx.name)}</div>
                       <div class="zl-col-2"><span class="zl-badge blue">${h(nx.how)}</span></div>
-                      <div class="zl-col-6 zl-mono zl-cell-muted" style="display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;"><span class="zl-trunc" title="${hk(nx.file || '')}">${h(nx.file || '')}</span>${codeBtn}</div>
+                      <div class="zl-col-6 zl-mono zl-cell-muted${codeBtn ? '' : ' zl-trunc'}"${codeBtn ? ' style="display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;"' : ` title="${hk(nx.file || '')}"`}>${codeBtn ? `<span class="zl-trunc" title="${hk(nx.file || '')}">${h(nx.file || '')}</span>${codeBtn}` : h(nx.file || '')}</div>
                       ${canOpen ? '<span class="zl-row-arrow">→</span>' : ''}
                     </div>`;
                   }).join('')}
@@ -328,7 +330,7 @@
           if (!f || !hoverEl) return;
           const attrs = (f.a || []).length ? ` · ATTRB=(${f.a.join(',')})` : '';
           const clr = f.clr ? ` · COLOR=${f.clr}` : '';
-          hoverEl.textContent = `${f.n} (${f.k}) · row ${f.r}, col ${f.c}, len ${f.l || 1}${attrs}${clr} · click to find in source`;
+          hoverEl.textContent = `${f.n} (${f.k}) · row ${f.r}, col ${f.c}, len ${f.l || 1}${attrs}${clr}${cvEnabled ? ' · click to find in source' : ''}`;
         };
         const openFieldInSource = (cell) => {
           const f = (m.fields || [])[+cell.dataset.fidx];
@@ -344,14 +346,16 @@
         main.querySelectorAll('.zl-bms-cell.is-named').forEach((cell) => {
           cell.addEventListener('mouseenter', () => showFieldInfo(cell));
           cell.addEventListener('focus', () => showFieldInfo(cell));
-          cell.addEventListener('click', (ev) => { ev.stopPropagation(); openFieldInSource(cell); });
-          cell.addEventListener('keydown', (ev) => {
-            if (ev.key === 'Enter' || ev.key === ' ') {
-              ev.preventDefault();
-              ev.stopPropagation();
-              openFieldInSource(cell);
-            }
-          });
+          if (cvEnabled) {
+            cell.addEventListener('click', (ev) => { ev.stopPropagation(); openFieldInSource(cell); });
+            cell.addEventListener('keydown', (ev) => {
+              if (ev.key === 'Enter' || ev.key === ' ') {
+                ev.preventDefault();
+                ev.stopPropagation();
+                openFieldInSource(cell);
+              }
+            });
+          }
         });
       }
     }
