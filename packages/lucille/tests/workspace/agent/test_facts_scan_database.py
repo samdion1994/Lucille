@@ -595,3 +595,49 @@ def test_a_linked_dot_lucille_is_not_written_through(
         scan_db = None
 
     assert scope_store.open_for(_Workspace(), "key") is None
+
+
+def test_a_rewritten_file_keeps_its_rows_consistent(root: Path, tmp_path: Path) -> None:
+    """``ScopeDatabase.write`` batches its inserts and assigns the ids of
+    ``scope_files`` and ``statements`` itself on SQLite: a file written a
+    second time replaces its rows, and the ids stay unique."""
+    from lucille.workspace.agent import scope_store
+
+    db = _filled(root, tmp_path)
+    database = scope_store.ScopeDatabase(db, "key")
+    con = sqlite3.connect(db)
+    try:
+        before = con.execute(
+            "SELECT count(*), count(DISTINCT id) FROM statements"
+        ).fetchone()
+        files = con.execute("SELECT count(*) FROM scope_files").fetchone()[0]
+    finally:
+        con.close()
+    assert before[0] == before[1] > 0
+    assert files == 3
+    # Rewrite every file: the rows are deleted and inserted again, with
+    # fresh ids, and nothing is duplicated.
+    workspace = _workspace(root, tmp_path / "empty")
+    entries = []
+    for facts in workspace.facts_store.facts(heavy=True):
+        usable = facts.scope is not None and facts.failed is None
+        rows = workspace.facts_store.scope_rows(Path(facts.path)) if usable else None
+        statements = list(facts.statements) if facts.failed is None else None
+        entries.append((facts, rows, statements))
+    assert database.write(entries)
+    con = sqlite3.connect(db)
+    try:
+        after = con.execute(
+            "SELECT count(*), count(DISTINCT id) FROM statements"
+        ).fetchone()
+        assert con.execute("SELECT count(*) FROM scope_files").fetchone()[0] == 3
+        assert (
+            con.execute(
+                "SELECT count(*) FROM statement_operands o"
+                " JOIN statements s ON s.id = o.statement"
+            ).fetchone()[0]
+            == con.execute("SELECT count(*) FROM statement_operands").fetchone()[0]
+        )
+    finally:
+        con.close()
+    assert after == before

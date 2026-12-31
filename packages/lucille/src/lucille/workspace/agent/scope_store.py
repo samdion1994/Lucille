@@ -478,10 +478,10 @@ class ScopeDatabase:
                 # Rebuilt from the facts if lost: a sync per batch is all it needs.
                 con.execute("PRAGMA synchronous = NORMAL")
             with con:
+                batch = _Batch(con, self.key)
                 for facts, rows, statements in entries:
-                    file = self._write_file(con, facts, rows, statements is not None)
-                    if statements is not None:
-                        self._write_statements(con, file, statements)
+                    batch.add(facts, rows, statements)
+                batch.flush()
         except (sqlite3.Error, core_db.DatabaseError, TypeError, ValueError):
             log.debug("scope facts not stored in %s", self.shown, exc_info=True)
             return False
@@ -489,142 +489,210 @@ class ScopeDatabase:
             con.close()
         return True
 
-    def _write_file(
+
+#: The tables one ``ScopeDatabase.write`` fills, in insert order.
+_TABLES = (
+    "scope_files",
+    "program_dd_uses",
+    "scope_names",
+    "field_declarations",
+    "field_references",
+    "statements",
+    "statement_operands",
+)
+
+#: The tables a rewritten file's rows are deleted from, before its own.
+_CHILD_TABLES = (
+    "scope_names",
+    "field_declarations",
+    "field_references",
+    "statements",
+    "program_dd_uses",
+)
+
+_INSERT_FILE = (
+    "INSERT INTO scope_files (path, key, stamps, usable, is_copybook,"
+    " units, unresolved, rows, display, failed, caveats, has_statements,"
+    " uses, core, heavy)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+_INSERT_STATEMENT = (
+    "INSERT INTO statements (file, seq, program, source_file, line,"
+    " verb, verb_words, paragraph, section, text, operands)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+_INSERTS = {
+    "scope_files": "INSERT INTO scope_files (id, path, key, stamps, usable,"
+    " is_copybook, units, unresolved, rows, display, failed, caveats,"
+    " has_statements, uses, core, heavy)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "program_dd_uses": "INSERT INTO program_dd_uses (file, unit, program,"
+    " ddname, mode, file_name, opened_in, line) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    "scope_names": "INSERT INTO scope_names (file, name) VALUES (?, ?)",
+    "field_declarations": "INSERT INTO field_declarations (file, unit, program,"
+    " seq, name, declared_in, parent) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    "field_references": "INSERT INTO field_references (file, program, field,"
+    " referenced_in, line) VALUES (?, ?, ?, ?, ?)",
+    "statements": "INSERT INTO statements (id, file, seq, program, source_file,"
+    " line, verb, verb_words, paragraph, section, text, operands)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "statement_operands": "INSERT INTO statement_operands (statement, name,"
+    " leaf, roles) VALUES (?, ?, ?, ?)",
+}
+
+
+def _next_id(con: core_db.DbConnection, table: str) -> int:
+    """The id the next row of *table* takes: one past its highest."""
+    row = con.execute(f"SELECT COALESCE(MAX(id), 0) FROM {table}").fetchone()  # noqa: S608
+    return int(row[0]) + 1 if row else 1
+
+
+class _Batch:
+    """The rows of one ``ScopeDatabase.write`` call, collected across its
+    files and inserted with one ``executemany`` per table. On SQLite the
+    ids of ``scope_files`` and ``statements`` are assigned here, one past
+    the table's highest, instead of one ``INSERT ... RETURNING`` per row:
+    a cold scan of 1,000 programs writes 200,000 statements."""
+
+    def __init__(self, con: core_db.DbConnection, key: str) -> None:
+        self.con = con
+        self.key = key
+        #: SQLite: ids are assigned here, not by one INSERT per row.
+        self.arithmetic = not core_db.is_postgres(con)
+        self.existing = {row[0] for row in con.execute("SELECT path FROM scope_files")}
+        self.next_file = _next_id(con, "scope_files") if self.arithmetic else 0
+        self.next_statement = _next_id(con, "statements") if self.arithmetic else 0
+        self.rows: dict[str, list[tuple[Any, ...]]] = {name: [] for name in _TABLES}
+
+    def add(
         self,
-        con: core_db.DbConnection,
         facts: Any,
         rows: list[tuple[str, list[Any]]] | None,
-        has_statements: bool,
-    ) -> int:
+        statements: list[Any] | None,
+    ) -> None:
         path = facts.path
+        if path in self.existing:
+            self._delete(path)
+        self.existing.add(path)
+        file = self._file(facts, rows, statements is not None)
+        if statements is not None:
+            self._statements(file, statements)
+
+    def flush(self) -> None:
+        for table in _TABLES:
+            rows = self.rows[table]
+            if rows:
+                self.con.executemany(_INSERTS[table], rows)
+
+    def _delete(self, path: str) -> None:
+        """Drop the rows *path* already has (a file rewritten)."""
+        con = self.con
         con.execute(
             "DELETE FROM statement_operands WHERE statement IN (SELECT s.id FROM"
             " statements AS s JOIN scope_files AS f ON f.id = s.file"
             " WHERE f.path = ?)",
             (path,),
         )
-        for table in (
-            "scope_names",
-            "field_declarations",
-            "field_references",
-            "statements",
-            "program_dd_uses",
-        ):
+        for table in _CHILD_TABLES:
             con.execute(
                 f"DELETE FROM {table} WHERE file IN"  # noqa: S608
                 " (SELECT id FROM scope_files WHERE path = ?)",
                 (path,),
             )
         con.execute("DELETE FROM scope_files WHERE path = ?", (path,))
+
+    def _file(
+        self,
+        facts: Any,
+        rows: list[tuple[str, list[Any]]] | None,
+        has_statements: bool,
+    ) -> int:
         scope = facts.scope
         uses = facts.uses if facts.failed is None else None
         usable = rows is not None and scope is not None and facts.failed is None
-        file = core_db.insert_returning_id(
-            con,
-            "INSERT INTO scope_files (path, key, stamps, usable, is_copybook,"
-            " units, unresolved, rows, display, failed, caveats, has_statements,"
-            " uses, core, heavy)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                path,
-                self.key,
-                json.dumps(
-                    {
-                        k: (None if v is None else list(v))
-                        for k, v in facts.stamps.items()
-                    }
-                ),
-                1 if usable else 0,
-                1 if usable and scope.is_copybook else 0,
-                json.dumps(list(scope.units) if usable else []),
-                json.dumps([list(pair) for pair in scope.unresolved] if usable else []),
-                _packed(rows) if usable and rows is not None else None,
-                facts.display,
-                facts.failed,
-                json.dumps([[c.kind, c.detail, c.effect] for c in facts.caveats]),
-                1 if has_statements else 0,
-                None if uses is None else json.dumps(uses),
-                _blob(facts_json.encode(facts)),
-                _blob(facts_json.encode_heavy(facts)) if facts.heavy else None,
+        values = (
+            facts.path,
+            self.key,
+            json.dumps(
+                {k: (None if v is None else list(v)) for k, v in facts.stamps.items()}
             ),
+            1 if usable else 0,
+            1 if usable and scope.is_copybook else 0,
+            json.dumps(list(scope.units) if usable else []),
+            json.dumps([list(pair) for pair in scope.unresolved] if usable else []),
+            _packed(rows) if usable and rows is not None else None,
+            facts.display,
+            facts.failed,
+            json.dumps([[c.kind, c.detail, c.effect] for c in facts.caveats]),
+            1 if has_statements else 0,
+            None if uses is None else json.dumps(uses),
+            _blob(facts_json.encode(facts)),
+            _blob(facts_json.encode_heavy(facts)) if facts.heavy else None,
         )
-        con.executemany(
-            "INSERT INTO program_dd_uses (file, unit, program, ddname, mode,"
-            " file_name, opened_in, line) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            [
-                (file, index, unit["program"], ddname, *one)
-                for index, unit in enumerate(uses or [])
-                for ddname, opens in unit["opens"].items()
-                for one in opens
-            ],
-        )
+        if self.arithmetic:
+            file = self.next_file
+            self.next_file += 1
+            self.rows["scope_files"].append((file, *values))
+        else:
+            file = core_db.insert_returning_id(self.con, _INSERT_FILE, values)
+        self.rows["program_dd_uses"] += [
+            (file, index, unit["program"], ddname, *one)
+            for index, unit in enumerate(uses or [])
+            for ddname, opens in unit["opens"].items()
+            for one in opens
+        ]
         if not usable or rows is None:
             return file
-        con.executemany(
-            "INSERT INTO scope_names (file, name) VALUES (?, ?)",
-            [(file, name) for name in sorted(scope.declared)],
-        )
+        self.rows["scope_names"] += [(file, name) for name in sorted(scope.declared)]
         for index, (program, unit_rows) in enumerate(rows):
-            con.executemany(
-                "INSERT INTO field_declarations (file, unit, program, seq, name,"
-                " declared_in, parent) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                [
-                    (
-                        file,
-                        index,
-                        program,
-                        seq,
-                        row.name,
-                        row.where or "",
-                        row.ancestors[0] if row.ancestors else "",
-                    )
-                    for seq, row in enumerate(unit_rows)
-                ],
-            )
-            con.executemany(
-                "INSERT INTO field_references (file, program, field, referenced_in,"
-                " line) VALUES (?, ?, ?, ?, ?)",
-                [
-                    (file, program, row.name, where, line)
-                    for row in unit_rows
-                    for where, lines in row.references
-                    for line in lines
-                ],
-            )
-        return file
-
-    def _write_statements(
-        self, con: core_db.DbConnection, file: int, statements: list[Any]
-    ) -> None:
-        for seq, row in enumerate(statements):
-            statement = core_db.insert_returning_id(
-                con,
-                "INSERT INTO statements (file, seq, program, source_file, line,"
-                " verb, verb_words, paragraph, section, text, operands)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            self.rows["field_declarations"] += [
                 (
                     file,
+                    index,
+                    program,
                     seq,
-                    row.program,
-                    row.file,
-                    row.line,
-                    row.verb,
-                    _verb_words(row.verb),
-                    row.paragraph,
-                    row.section,
-                    row.text,
-                    # sorted: two scans of the same code store the same bytes
-                    json.dumps(row.operands, sort_keys=True),
-                ),
+                    row.name,
+                    row.where or "",
+                    row.ancestors[0] if row.ancestors else "",
+                )
+                for seq, row in enumerate(unit_rows)
+            ]
+            self.rows["field_references"] += [
+                (file, program, row.name, where, line)
+                for row in unit_rows
+                for where, lines in row.references
+                for line in lines
+            ]
+        return file
+
+    def _statements(self, file: int, statements: list[Any]) -> None:
+        for seq, row in enumerate(statements):
+            values = (
+                file,
+                seq,
+                row.program,
+                row.file,
+                row.line,
+                row.verb,
+                _verb_words(row.verb),
+                row.paragraph,
+                row.section,
+                row.text,
+                # sorted: two scans of the same code store the same bytes
+                json.dumps(row.operands, sort_keys=True),
             )
-            con.executemany(
-                "INSERT INTO statement_operands (statement, name, leaf, roles)"
-                " VALUES (?, ?, ?, ?)",
-                [
-                    (statement, name, name.rsplit(".", 1)[-1], " ".join(roles))
-                    for name, roles in sorted(row.operands.items())
-                ],
-            )
+            if self.arithmetic:
+                statement = self.next_statement
+                self.next_statement += 1
+                self.rows["statements"].append((statement, *values))
+            else:
+                statement = core_db.insert_returning_id(
+                    self.con, _INSERT_STATEMENT, values
+                )
+            self.rows["statement_operands"] += [
+                (statement, name, name.rsplit(".", 1)[-1], " ".join(roles))
+                for name, roles in sorted(row.operands.items())
+            ]
 
 
 def synced(
