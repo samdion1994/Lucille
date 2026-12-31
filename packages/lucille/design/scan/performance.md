@@ -634,3 +634,34 @@ The rest of the empty-DB write phase, unchanged: `write_flows` 9.6s
 (`findings.unused_rows` 2.6s, `_store` 2.7s), `write_relations` 6.5s
 (`derive_relations` 5.5s), `results.write_tables` 4.6s
 (`_insert_table_rows_indexed` 4.3s, `_stamps_current` 2.2s).
+
+## derive_relations: `emitted_batch` keyed by edge, not by (edge, program)
+
+`_derive_batch_relations` records the edges a batch step emitted so
+`_emit_program_relations` can skip them. It was a
+`set[tuple[str, str, str, str, int]]` — one 5-tuple per (edge, program) —
+which on the examples corpus is **1,535,661 keys over 162,151 edges**.
+
+It is now a `dict[tuple[str, str, str, str], set[int]]`: one set per edge,
+`setdefault(edge, set()).update(reachable)` at the emit site and
+`info.id in emitted_batch.get(edge, ())` at the skip site. A micro-benchmark
+of the build alone: 0.50s → 0.23s, 162k objects instead of 1.5M.
+
+In-process A/B of `_derive_batch_relations` on the examples DB (4 rounds
+per process, two interleaved processes, parent `9e600ba1` in a worktree):
+
+| | parent | branch |
+|---|---|---|
+| rounds 1–3 | 5.40–5.79s | **4.30–4.45s** |
+
+End-to-end `derive_relations` (subprocess, 3 interleaved rounds):
+parent 13.96 / 14.46 / 14.13s → branch **11.82 / 12.02 / 11.75s** (−16%).
+
+Two other candidates measured and dropped:
+
+* **Comparing `_feeds` fields instead of the `(name, kind)` tuple** in
+  `_emit_step_relations`: 5.10s vs 5.07s — noise.
+* **Skipping `_FieldEvidence` when there are no field flows**: the profile
+  shows 2.7s there, but `_FieldPairs` is lazy — it only collects candidates
+  and returns `False`, so the 2.7s is the candidate collection itself, not
+  a check that could be skipped without changing what `resolve()` sees.
