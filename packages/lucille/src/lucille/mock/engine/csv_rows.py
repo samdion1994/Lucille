@@ -81,7 +81,7 @@ _SPECIAL_PICTURES = {
     "DIBSTAT": "X(2)",
 }
 
-_FIELD_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*$")
+_FIELD_RE = re.compile(r"^(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9-]*$")
 _NUMBER_RE = re.compile(r"^(?P<sign>[+-]?)(?P<int>\d*)(?:\.(?P<frac>\d*))?$")
 #: C0/C1 controls, DEL and the Unicode line separators: none can sit raw in
 #: a COBOL literal (a newline ends it, and cobc rejects the splice).
@@ -121,7 +121,7 @@ class _Picture:
     national: bool = False  # alpha: PIC N / G, one character per position
 
 
-def _shape(picture: str) -> _Picture:
+def _shape(picture: str, decimal_comma: bool = False) -> _Picture:
     expanded = _PICTURE_REPEAT_RE.sub(
         lambda m: m.group(1) * int(m.group(2)), picture.upper()
     )
@@ -138,16 +138,17 @@ def _shape(picture: str) -> _Picture:
         )
     if "P" in body and not set(body) - {"9", "V", "P"}:
         return _Picture("unchecked")
-    return _edited_shape(expanded)
+    return _edited_shape(expanded, decimal_comma=decimal_comma)
 
 
-def _edited_shape(expanded: str) -> _Picture:
+def _edited_shape(expanded: str, decimal_comma: bool = False) -> _Picture:
     """A numeric-edited PICTURE's digit capacity: its 9, Z and * positions,
     plus a floating `+`, `-` or `$` string's positions but one, split at the
-    decimal point (`.`, or `V`). A comma-decimal program's `,` point is not
-    told apart from an insertion comma, so its scale reads 0 and its
-    integer capacity the whole width: lenient, never a false refusal."""
-    point = next((i for i, c in enumerate(expanded) if c in ".V"), len(expanded))
+    decimal point (`.` or `V`, or `,` / `V` under `DECIMAL-POINT IS COMMA`)."""
+    decimal_chars = ",V" if decimal_comma else ".V"
+    point = next(
+        (i for i, c in enumerate(expanded) if c in decimal_chars), len(expanded)
+    )
 
     def digits(part: str) -> int:
         count = sum(1 for c in part if c in "9Z*")
@@ -335,7 +336,7 @@ def cobol_value(
             f"{cell!r} holds a line break or another control character, which "
             "a COBOL literal cannot hold"
         )
-    shape = _shape(picture)
+    shape = _shape(picture, decimal_comma=decimal_comma)
     if shape.kind == "alpha":
         return _alpha_cobol_value(field, cell, picture, shape)
     return _numeric_cobol_value(field, cell, text, picture, shape, decimal_comma)

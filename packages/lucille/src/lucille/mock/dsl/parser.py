@@ -272,7 +272,7 @@ _BRANCH_KEY_RE = re.compile(
 _ORDER_BRANCH_RE = re.compile(r'^(?P<order>BEFORE|AFTER)\s+BRANCH\s+"(?P<key>[^"]*)"$')
 _COMMENT_RE = re.compile(r"^\*>")
 _ROW_RE = re.compile(r"^\((?P<pairs>.+)\)$")
-_COBOL_DATA_WORD = r"[A-Za-z][A-Za-z0-9-]*"
+_COBOL_DATA_WORD = r"(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9-]*"
 _ROW_FIELD_REF = (
     rf"{_COBOL_DATA_WORD}(?:\s+(?:OF|IN)\s+{_COBOL_DATA_WORD})*"
     r"(?:\s*\([^()]+\))?"
@@ -778,6 +778,21 @@ def _balanced_parens(text: str) -> bool:
     return depth == 0
 
 
+def _is_decimal_comma(text: str, index: int) -> bool:
+    """Whether `text[index]` (a `,`) is a COBOL decimal comma (`1,25`,
+    `,50`, `-,25`, `+,25`) rather than a list separator."""
+    if index + 1 >= len(text) or not text[index + 1].isdigit():
+        return False
+    if index == 0:
+        return True
+    prev = text[index - 1]
+    if prev.isdigit() or prev.isspace() or prev in "(=":
+        return True
+    if prev in "+-":
+        return index == 1 or text[index - 2].isspace() or text[index - 2] in "(="
+    return False
+
+
 def _split_top_level(text: str, sep: str) -> list[str]:
     """Split `text` on `sep`, ignoring any occurrence inside a '...' or
     "..." span -- so a ROWS row value like EMP-NAME = "SMITH, JR." isn't
@@ -787,10 +802,10 @@ def _split_top_level(text: str, sep: str) -> list[str]:
     stays one value instead of being refused as a malformed assignment or
     a column-count mismatch.
 
-    A comma between two digits is a decimal comma, not a separator: a
-    program with `DECIMAL-POINT IS COMMA` writes `1,25`, and COBOL's
-    separator comma is always followed by a space (issue #230). So
-    `ROW 100,5, 125,62` is two values."""
+    A decimal comma (`1,25`, `,50`, `-,25`, `+,25`) is not a separator: a
+    program with `DECIMAL-POINT IS COMMA` writes decimal literals with `,`,
+    and COBOL's separator comma is followed by whitespace (issue #230). So
+    `ROW ,50, 1,00` and `ROW -,25, -,50` each split into two values."""
     parts: list[str] = []
     current: list[str] = []
     quote: str | None = None
@@ -809,18 +824,11 @@ def _split_top_level(text: str, sep: str) -> list[str]:
             depth += 1
         elif char == ")":
             depth = max(depth - 1, 0)
-        elif char == sep and depth:
-            current.append(char)
-            continue
-        if (
-            char == sep == ","
-            and 0 < index < len(text) - 1
-            and text[index - 1].isdigit()
-            and text[index + 1].isdigit()
+        elif (
+            char == sep
+            and not depth
+            and not (sep == "," and _is_decimal_comma(text, index))
         ):
-            current.append(char)
-            continue
-        if char == sep:
             parts.append("".join(current))
             current = []
             continue
@@ -2328,7 +2336,7 @@ def _recover_after_error(parser: _CutParser, raw_line: str) -> None:
     if (
         parser.current_provider is not None
         and _HEADER_RE.match(stripped) is None
-        and _ROW_RE.match(stripped) is None
+        and _PROVIDER_ROW_RE.match(stripped) is None
     ):
         parser.current_provider = None
     if parser.in_mock is not None and _END_MOCK_RE.match(stripped) is not None:

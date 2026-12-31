@@ -176,17 +176,18 @@ _REL_SWAPS: list[tuple[str, str]] = [
     ("<", "<="),
 ]
 
-_ADD_TO = re.compile(
-    _cobol_word("ADD") + r"(?P<mid>.+?)" + _cobol_word("TO"), re.IGNORECASE
-)
+# Mid-clause text between an arithmetic verb and its preposition: may hold
+# decimal literals (`1.5`, `.5`) but must not cross a sentence-ending period.
+_ARITH_MID = r"(?P<mid>(?:(?!\.(?!\d)).)+?)"
+_ADD_TO = re.compile(_cobol_word("ADD") + _ARITH_MID + _cobol_word("TO"), re.IGNORECASE)
 _SUBTRACT_FROM = re.compile(
-    _cobol_word("SUBTRACT") + r"(?P<mid>.+?)" + _cobol_word("FROM"), re.IGNORECASE
+    _cobol_word("SUBTRACT") + _ARITH_MID + _cobol_word("FROM"), re.IGNORECASE
 )
 _MULTIPLY_BY = re.compile(
-    _cobol_word("MULTIPLY") + r"(?P<mid>.+?)" + _cobol_word("BY"), re.IGNORECASE
+    _cobol_word("MULTIPLY") + _ARITH_MID + _cobol_word("BY"), re.IGNORECASE
 )
 _DIVIDE_INTO = re.compile(
-    _cobol_word("DIVIDE") + r"(?P<mid>.+?)" + _cobol_word("INTO"), re.IGNORECASE
+    _cobol_word("DIVIDE") + _ARITH_MID + _cobol_word("INTO"), re.IGNORECASE
 )
 
 _MOVE_INT = re.compile(

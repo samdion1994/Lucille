@@ -341,8 +341,10 @@ def _render_bms_grid(
         # a DATAONLY base showed there
         clipped = text[:max_len].ljust(max_len)
         for idx, ch in enumerate(clipped):
-            if c + idx < cols:
-                canvas[r][c + idx] = ch
+            rr, cc = divmod(r * cols + c + idx, cols)
+            if rr >= rows:
+                break
+            canvas[rr][cc] = ch
     return rows, cols, tuple("".join(r) for r in canvas)
 
 

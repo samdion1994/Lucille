@@ -354,10 +354,33 @@ class _Fold:
         self._entry_name = ORIGINAL_ENTRY_PARAGRAPH
         self.branch_at = {(b.kind, b.line): b for b in points.branches}
         self.pending: tuple[BranchPoint, str] | None = None
+        self._unmapped_after_pending = False
+
+    def _resolve_pending(self, next_line: int | None) -> None:
+        assert self.pending is not None
+        branch = self.pending[0]
+        self.pending = None
+        self._unmapped_after_pending = False
+        outcome = _outcome_of(branch, next_line)
+        if outcome is None:
+            branch.unattributed += 1
+        else:
+            outcome.hits += 1
 
     def add(self, entry: TraceEntry) -> None:
         normalized = self.to_normalized.get(entry.line)
         if normalized is None:
+            if self.pending is not None:
+                if entry.paragraph is not None:
+                    # Entering any paragraph (including driver UT-* or synthetic
+                    # UT-ORIGINAL-ENTRY) proves the pending branch fell through
+                    # without entering any mapped branch body.
+                    self._resolve_pending(None)
+                else:
+                    # An unmapped statement (driver return or inline splicer)
+                    # ran after the branch; stay pending in case a mapped body
+                    # statement follows, and remember for finish().
+                    self._unmapped_after_pending = True
             # The splicer inserts the synthetic `UT-ORIGINAL-ENTRY.` header
             # on a new line outside `to_normalized`, so its trace entry has
             # no normalized line; still credit its paragraph hit so programs
@@ -373,15 +396,7 @@ class _Fold:
         if self.pending is not None and not (
             self.pending[1] in ("EVALUATE", "SEARCH") and statement == "WHEN"
         ):
-            branch = self.pending[0]
-            self.pending = None
-            outcome = _outcome_of(
-                branch, normalized if entry.paragraph is None else None
-            )
-            if outcome is None:
-                branch.unattributed += 1
-            else:
-                outcome.hits += 1
+            self._resolve_pending(normalized if entry.paragraph is None else None)
         if entry.paragraph is not None:
             paragraph = self.paragraph_at.get(normalized)
             if paragraph is not None:
@@ -391,12 +406,18 @@ class _Fold:
         point = self.branch_at.get((statement, normalized))
         if point is not None and not point.not_measurable:
             self.pending = (point, statement)
+            self._unmapped_after_pending = False
 
     def finish(self) -> None:
-        """The trace ended: a branch still waiting took no outcome seen."""
+        """The trace ended: attribute a pending branch if execution continued
+        into unmapped driver code after it, else mark it unattributed."""
         if self.pending is not None:
-            self.pending[0].unattributed += 1
-            self.pending = None
+            if self._unmapped_after_pending:
+                self._resolve_pending(None)
+            else:
+                self.pending[0].unattributed += 1
+                self.pending = None
+                self._unmapped_after_pending = False
 
 
 def _outcome_of(branch: BranchPoint, next_line: int | None) -> Outcome | None:

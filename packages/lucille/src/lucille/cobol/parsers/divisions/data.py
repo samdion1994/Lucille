@@ -777,6 +777,13 @@ class DataDivisionParser(BaseDivisionParser):
 
             current_level = item.level
 
+            # Level-78 constants (Micro Focus / GnuCOBOL) are compile-time
+            # constants, not storage items: they never nest under a preceding
+            # item and never close an enclosing 01 group.
+            if current_level == 78:
+                top_level_items.append(item)
+                continue
+
             # Level 01 and level 77 always start a new top-level entry.
             # A 77 is, by COBOL's level-number rules, never subordinate to
             # anything, but a plain numeric pop (``stack[-1][0] >= 77``)

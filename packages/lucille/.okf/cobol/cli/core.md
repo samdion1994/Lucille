@@ -112,7 +112,8 @@ All entry points reach `lucille.cobol.cli.parse.main`: the console script
 `tests/cobol/contracts/test_cli_output_format.py`):
 
 * `install_format_flags()` gives every subcommand except `NO_FORMAT`
-  (`preprocess`, `format`) `--format`, `--json`, and `--caveat-envelope`.
+  (`preprocess`, `format`, `ask`, `init`) `--format`, `--json`, and
+  `--caveat-envelope`.
   Commands with custom formats keep their choices/dest (`args.format` for
   `program-flow`/`gen-fixtures`, `args.output_format` for others) with `text`
   appended unless in `NO_TEXT` (`parse`, `batch`, `tokenize`, `expand`,

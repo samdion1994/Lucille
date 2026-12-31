@@ -550,6 +550,8 @@ class _MfsBuilder:
 
 def parse_mfs_messages(source: str) -> MfsMessageDefinitions:
     """The formats and messages of an MFS member."""
+    from .mfs import expand_mfs_do
+
     builder = _MfsBuilder()
     handlers = {
         "FMT": builder.fmt,
@@ -564,7 +566,7 @@ def parse_mfs_messages(source: str) -> MfsMessageDefinitions:
         "MFLD": builder.mfld,
         "MSGEND": builder.msgend,
     }
-    for stmt in read_statements(source):
+    for stmt in expand_mfs_do(read_statements(source), builder.warn):
         handler = handlers.get(stmt.operation)
         if handler is not None:
             handler(stmt)

@@ -2081,22 +2081,54 @@ def _apply_writes(
         print(f"wrote {os.path.relpath(path, root)}")
 
 
+def _path_inside(top: str, target: str) -> bool:
+    """Whether *target* and its parent directory, symlinks followed (including
+    dangling symlinks), stay under *top* (a realpath)."""
+    for candidate in (target, os.path.dirname(target)):
+        where = os.path.realpath(candidate)
+        try:
+            if os.path.commonpath([top, where]) != top:
+                return False
+        except ValueError:  # another drive (Windows)
+            return False
+    return True
+
+
 def _refuse_outside(root: str, files: Sequence[str]) -> None:
-    """``--file`` names a file in the checkout: ``../x`` or an absolute path
-    out of it is refused before anything is written."""
+    """Refuse any target file (``--file`` or default) that resolves outside
+    *root* (including symlinks and dangling symlinks) before anything is
+    written."""
     top = os.path.realpath(root)
     for name in files:
-        where = os.path.realpath(os.path.join(root, name))
-        try:
-            inside = os.path.commonpath([top, where]) == top
-        except ValueError:  # another drive (Windows)
-            inside = False
-        if not inside:
+        if not _path_inside(top, os.path.join(root, name)):
             print(
-                f"lu init: --file {name} is outside the checkout {root}",
+                f"lu init: {name} is outside the checkout {root}",
                 file=sys.stderr,
             )
             sys.exit(USAGE)
+
+
+def _init_check_targets(args: argparse.Namespace) -> list[str]:
+    targets = list(args.files or ["AGENTS.md", "CLAUDE.md"])
+    if not args.no_config_file:
+        targets.append("lucille.toml")
+    if not args.no_hooks:
+        targets.append(SETTINGS_FILE)
+    return targets
+
+
+def _has_root_config(root: str) -> bool:
+    """Whether *root* already has a ``lucille.toml`` or a ``pyproject.toml``
+    with a ``[tool.lucille]`` table (never writing a ``lucille.toml`` that
+    would silently shadow ``[tool.lucille]``)."""
+    root_path = Path(root).resolve()
+    if (root_path / "lucille.toml").exists():
+        return True
+    try:
+        found = find_config(root_path)
+    except ConfigError:
+        return (root_path / "pyproject.toml").is_file()
+    return found is not None and found.parent == root_path
 
 
 def _cmd_init(args: argparse.Namespace) -> None:
@@ -2105,7 +2137,7 @@ def _cmd_init(args: argparse.Namespace) -> None:
         print("lu init: give the checkout once (DIR or --root)", file=sys.stderr)
         sys.exit(2)
     root = os.path.abspath(given or args.root or os.getcwd())
-    _refuse_outside(root, args.files or [])
+    _refuse_outside(root, _init_check_targets(args))
     checkout = Checkout.scan(discover_layout(root))
     found = None
     if checkout.layout.programs:
@@ -2123,7 +2155,7 @@ def _cmd_init(args: argparse.Namespace) -> None:
         body = languages_block(found, _jcl_lines(checkout), checkout.proc_bases())
         block = f"{MARK_START}\n{body}{MARK_END}\n"
     writes = _block_writes(root, args.files or ["AGENTS.md", "CLAUDE.md"], block)
-    has_config = os.path.exists(os.path.join(root, "lucille.toml"))
+    has_config = _has_root_config(root)
     skip_config_note = False
     if not has_config and not args.no_config_file:
         if found is None:

@@ -250,4 +250,7 @@ CodeRabbit on PR 192 (2026-12-15): `tests/jcl/test_bug_hunt_1212.py` also holds 
 
 2026-12-29 (Wave 3): `tests/jcl/unit/test_wave3_regressions.py` covers `DFSRRC00` IMS utility regions (`ULU`/`UDR`/`UPB`), DD-position `SET`/`EXPORT` snapshots for `DD *,SYMBOLS=JCLONLY` (direct, via `// INCLUDE`, and inside `PROC`), `resolve_includes_with_origins` `too_deep` symbol expansion at `max_depth`, value-first `ABENDCC` conditions, and unwrapped multi-`COND` validation on `EXEC` and `JOB`.
 
+2026-12-31 (Wave 4): `tests/jcl/unit/test_wave4_regressions.py` covers `IEBCOPYProfile` `DDNAME=` forward-ref and concatenated `SYSIN`, `DSNUTILBProfile` underscored DB2 schema/table/index names, `db2_step_tables` option-line guards (`REPORT NO`, `REORG` `UNLOAD CONTINUE`), and `utility_output_dds` `REORG` `UNLOAD CONTINUE|PAUSE|ONLY|EXTERNAL|NONE` classification.
+
+
 

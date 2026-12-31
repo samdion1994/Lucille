@@ -307,7 +307,7 @@ def _resolves_under(path: Path, root: Path) -> bool:
     stays under *root*."""
     try:
         return path.resolve().is_relative_to(root.resolve())
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         return False
 
 
@@ -721,6 +721,10 @@ def _check_folder(value: str, root: Path, budget: _Budget) -> None:
             logger.debug("cannot list %s", folder, exc_info=True)
 
 
+#: Config filenames inspected for paths that may escape the workspace root.
+_CONFIG_FILENAMES: tuple[str, ...] = ("lucille.toml", "pyproject.toml")
+
+
 def _check_entry(
     entry: os.DirEntry[str], value: str, home: Path, stack: list[Path]
 ) -> None:
@@ -733,8 +737,12 @@ def _check_entry(
             )
         if target.is_dir():
             stack.append(target.resolve())
+        elif entry.name in _CONFIG_FILENAMES:
+            _check_config_file(target, home)
     elif entry.is_dir(follow_symlinks=False):
         stack.append(Path(entry.path))
+    elif entry.name in _CONFIG_FILENAMES:
+        _check_config_file(Path(entry.path), home)
 
 
 def _visible(entry: os.DirEntry[str]) -> bool:
@@ -799,15 +807,131 @@ def _mock_config_paths(cfg: Any) -> list[tuple[str, str]]:
     return found
 
 
+def _scan_config_paths(cfg: Any) -> list[tuple[str, str]]:
+    from lucille.core.db import is_postgres_url
+
+    scan = cfg.table("scan") or {}
+    return [
+        ("[scan] db", entry)
+        for entry in _config_path_entries(scan.get("db"))
+        if not is_postgres_url(entry)
+    ]
+
+
 def _resolve_config_entry(raw: str, base: Path) -> Path:
     expanded = Path(os.path.expandvars(os.path.expanduser(raw.strip())))
     return expanded if expanded.is_absolute() else base / expanded
 
 
-def _check_config_paths(root: Path) -> None:
-    """Refuse when ``lucille.toml`` / ``pyproject.toml`` or ``[scan] db``
-    points to paths outside *root*."""
-    from lucille.core.config import ConfigError, find_config, read_config
+def _is_file_safe(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def _check_config_file(config_path: Path, root: Path) -> None:
+    """Refuse when *config_path* points to paths outside *root*."""
+    from lucille.core.config import ConfigError, read_config
+
+    if not _is_file_safe(config_path):
+        return
+    try:
+        cfg = read_config(config_path)
+    except ConfigError:
+        logger.debug("config not read from %s", config_path, exc_info=True)
+        return
+    base = config_path.parent
+    entries = (
+        *_cobol_config_paths(cfg),
+        *_mock_config_paths(cfg),
+        *_scan_config_paths(cfg),
+    )
+    for label, entry in entries:
+        candidate = _resolve_config_entry(entry, base)
+        if not _resolves_under(candidate, root):
+            raise ToolError(
+                f"{config_path.name} {label} ({entry!r}) leads outside the workspace "
+                "root; name paths under the root"
+            )
+
+
+def _arg_values(arg: str) -> list[str]:
+    if arg.startswith("--"):
+        return [arg.partition("=")[2]]
+    if arg.startswith("-"):
+        # -oFILE, -o=FILE: a short option's value written onto it.
+        return [arg[2:], arg[2:].removeprefix("=")]
+    return [arg]
+
+
+def _explicit_config_files(args: list[str], root: Path) -> list[Path]:
+    """Config files explicitly named via ``--config FILE`` or ``--config=FILE``
+    (including unambiguous prefixes before ``--``)."""
+    found: list[Path] = []
+    head = _before_double_dash(args)
+    for index, arg in enumerate(head):
+        name, sep, inline = arg.partition("=")
+        if not (
+            len(name) > 2 and name.startswith("--") and "--config".startswith(name)
+        ):
+            continue
+        value = inline if sep else (head[index + 1] if index + 1 < len(head) else "")
+        if not value:
+            continue
+        candidate = _resolve_config_entry(value, root)
+        if _is_file_safe(candidate):
+            found.append(candidate)
+    return found
+
+
+def _ancestor_configs(start: Path, root: Path) -> list[Path]:
+    """Every ``lucille.toml`` and ``pyproject.toml`` from *start* up to *root*."""
+    found: list[Path] = []
+    top = _real(root)
+    current = start
+    while current.is_relative_to(top):
+        for name in _CONFIG_FILENAMES:
+            candidate = current / name
+            if _is_file_safe(candidate):
+                found.append(candidate)
+        if current == top or current.parent == current:
+            break
+        current = current.parent
+    return found
+
+
+def _resolve_arg_dir(value: str, root: Path) -> Path | None:
+    if not value or "\n" in value or any(ch in value for ch in "*?["):
+        return None
+    candidate = Path(value)
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    try:
+        resolved = candidate.resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if not resolved.is_relative_to(_real(root)):
+        return None
+    return resolved if resolved.is_dir() else resolved.parent
+
+
+def _arg_config_files(args: list[str], root: Path) -> list[Path]:
+    """Subdirectory config files reachable along paths referenced in *args*."""
+    found: list[Path] = []
+    for arg in args:
+        for value in _arg_values(arg):
+            folder = _resolve_arg_dir(value, root)
+            if folder is not None:
+                found.extend(_ancestor_configs(folder, root))
+    return found
+
+
+def _check_config_paths(root: Path, args: list[str] | None = None) -> None:
+    """Refuse when ``lucille.toml`` / ``pyproject.toml``, an explicit
+    ``--config`` file, a subdirectory config referenced in *args*, or
+    ``[scan] db`` points to paths outside *root*."""
+    from lucille.core.config import ConfigError, find_config
 
     db_path = _configured_sqlite_db(root)
     if db_path is not None and not _resolves_under(db_path, root):
@@ -815,22 +939,23 @@ def _check_config_paths(root: Path) -> None:
             f"[scan] db ({db_path}) leads outside the workspace root; "
             "name a db under the root"
         )
-    found = find_config(root)
-    if found is None:
-        return
+    candidates: list[Path] = []
     try:
-        cfg = read_config(found)
+        root_cfg = find_config(root)
     except ConfigError:
-        logger.debug("config not read from %s", found, exc_info=True)
-        return
-    base = found.parent
-    for label, entry in (*_cobol_config_paths(cfg), *_mock_config_paths(cfg)):
-        candidate = _resolve_config_entry(entry, base)
-        if not _resolves_under(candidate, root):
-            raise ToolError(
-                f"{found.name} {label} ({entry!r}) leads outside the workspace "
-                "root; name paths under the root"
-            )
+        logger.debug("config discovery failed at %s", root, exc_info=True)
+        root_cfg = None
+    if root_cfg is not None:
+        candidates.append(root_cfg)
+    if args:
+        candidates.extend(_explicit_config_files(args, root))
+        candidates.extend(_arg_config_files(args, root))
+    seen: set[str] = set()
+    for config_path in candidates:
+        key = os.path.abspath(str(config_path))
+        if key not in seen:
+            seen.add(key)
+            _check_config_file(config_path, root)
 
 
 class CommandTools(MaintenanceTools):
@@ -869,16 +994,9 @@ class CommandTools(MaintenanceTools):
                 "it) leads outside the "
                 "workspace root; remove the link"
             )
-        _check_config_paths(root)
+        _check_config_paths(root, args)
         for arg in args:
-            if arg.startswith("--"):
-                values = [arg.partition("=")[2]]
-            elif arg.startswith("-"):
-                # -oFILE, -o=FILE: a short option's value written onto it.
-                values = [arg[2:], arg[2:].removeprefix("=")]
-            else:
-                values = [arg]
-            if any(_outside(value, root) for value in values):
+            if any(_outside(value, root) for value in _arg_values(arg)):
                 raise ToolError(
                     f"{arg!r} is outside the workspace root; name files relative to it"
                 )

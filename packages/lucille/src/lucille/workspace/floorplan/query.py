@@ -56,15 +56,59 @@ def load_graph(path: Path) -> dict[str, Any]:
     return graph_from_bytes(data, file)
 
 
+def _is_dict_list(value: object, required_str_key: str | None = None) -> bool:
+    if not isinstance(value, list):
+        return False
+    for item in value:
+        if not isinstance(item, dict):
+            return False
+        if required_str_key is not None and not isinstance(
+            item.get(required_str_key), str
+        ):
+            return False
+    return True
+
+
+def _validate_graph(graph: object, file: Path) -> dict[str, Any]:
+    if not isinstance(graph, dict):
+        raise QueryError(f"{file} is not a floorplan graph")
+    if "nodes" not in graph or not _is_dict_list(graph["nodes"], "id"):
+        raise QueryError(
+            f"{file} is not a floorplan graph: 'nodes' must be a list of objects"
+        )
+    files = graph.get("files")
+    if "files" not in graph or not (
+        _is_dict_list(files, "p") or (isinstance(files, dict) and not files)
+    ):
+        raise QueryError(
+            f"{file} is not a floorplan graph: 'files' must be a list of objects"
+        )
+    if "project" in graph and not isinstance(graph["project"], dict):
+        raise QueryError(
+            f"{file} is not a floorplan graph: 'project' must be an object"
+        )
+    optional_keys: tuple[tuple[str, str | None], ...] = (
+        ("edges", None),
+        ("routes", "f"),
+        ("links", None),
+        ("flows", None),
+    )
+    for opt_key, opt_req in optional_keys:
+        value = graph.get(opt_key)
+        if value is not None and not _is_dict_list(value, opt_req):
+            raise QueryError(
+                f"{file} is not a floorplan graph: {opt_key!r} must be a list of objects"
+            )
+    return graph
+
+
 def graph_from_bytes(data: bytes, file: Path) -> dict[str, Any]:
     """The graph in *data*, the bytes read from *file* (named in errors)."""
     try:
         graph = json.loads(data.decode("utf-8-sig"))
     except ValueError as exc:
         raise QueryError(f"cannot read {file}: {exc}") from exc
-    if not isinstance(graph, dict) or "nodes" not in graph or "files" not in graph:
-        raise QueryError(f"{file} is not a floorplan graph")
-    return graph
+    return _validate_graph(graph, file)
 
 
 def _names(*names: str) -> set[str]:
@@ -532,9 +576,11 @@ class GraphQuery:
     def overview(self) -> dict[str, Any]:
         """The project, its top-level parts, flows and counts."""
         g = self.g
+        raw_project = g.get("project")
+        project: dict[str, Any] = raw_project if isinstance(raw_project, dict) else {}
         res: dict[str, Any] = {
-            "project": g["project"]["name"],
-            "summary": g["project"].get("summary") or "",
+            "project": project.get("name") or "",
+            "summary": project.get("summary") or "",
             "systems": [
                 {
                     "id": "n:" + n["id"],

@@ -75,8 +75,8 @@ _RE_ENDEXEC = re.compile(r"\bENDEXEC\b", re.IGNORECASE)
 #: ``INDEX`` + ``SPACE``, and ``TABLESPACESET`` (a bare keyword whose object
 #: follows as ``TABLESPACE db.ts``) matches nothing.
 _RE_TARGET = re.compile(
-    r"\b(TABLESPACE|INDEXSPACE|TABLE|INDEX)(?![A-Za-z0-9$#@])"
-    r"\s*\(?\s*([A-Za-z0-9$#@.]+)",
+    r"\b(TABLESPACE|INDEXSPACE|TABLE|INDEX)(?![A-Za-z0-9_$#@])"
+    r"\s*\(?\s*([A-Za-z0-9_$#@.]+)",
     re.IGNORECASE,
 )
 

@@ -104,6 +104,7 @@ logger = logging.getLogger(__name__)
 #: Request bodies read, at most, per endpoint.
 _LIMITS = {
     "/api/ask": 20_000,
+    "/api/cancel": 1_000,
     "/api/engine": 1_000,
     "/api/flows": 50_000,
     "/api/export": 500_000,
@@ -460,23 +461,27 @@ class MapServer:
         value = raw.get(key) if isinstance(raw, dict) else None
         return value if isinstance(value, list) else []
 
-    def flows(self, method: str, body: dict[str, Any]) -> dict[str, Any]:
+    def flows(self, method: str, body: dict[str, Any]) -> dict[str, Any] | None:
         with self.lock:
-            flow = saved.as_dict(body.get("flow"))
-            flows = [
+            existing = [
                 f
                 for f in self._saved(saved.CUSTOM_FLOWS, "flows")
                 if isinstance(f, dict)
-                and f.get("id") not in (body.get("id"), flow.get("id"))
             ]
-            if (
-                method == "POST"
-                and isinstance(flow.get("id"), str)
-                and isinstance(flow.get("steps"), list)
-            ):
+            if method == "GET":
+                return {"flows": existing}
+            if method == "POST":
+                flow = _validate_flow(body)
+                if flow is None:
+                    return None
+                flows = [f for f in existing if f.get("id") != flow["id"]]
                 flows.append({**flow, "createdAt": _now()})
-            if method != "GET":
-                saved.write_json(self.out / saved.CUSTOM_FLOWS, {"flows": flows})
+            else:
+                target_id = body.get("id")
+                if not isinstance(target_id, str) or not target_id:
+                    return None
+                flows = [f for f in existing if f.get("id") != target_id]
+            saved.write_json(self.out / saved.CUSTOM_FLOWS, {"flows": flows})
             return {"flows": flows}
 
     def dismissed(self, method: str, body: dict[str, Any]) -> dict[str, Any] | None:
@@ -934,6 +939,22 @@ def _clean_file_counts(value: Any) -> dict[str, int] | None:
     return counts
 
 
+def _validate_flow(body: dict[str, Any]) -> dict[str, Any] | None:
+    """Return ``body['flow']`` when it has a non-empty string ``id`` and a
+    ``steps`` list of dicts; otherwise ``None``."""
+    flow = saved.as_dict(body.get("flow"))
+    flow_id = flow.get("id")
+    steps = flow.get("steps")
+    if (
+        not isinstance(flow_id, str)
+        or not flow_id
+        or not isinstance(steps, list)
+        or not all(isinstance(step, dict) for step in steps)
+    ):
+        return None
+    return flow
+
+
 def _clean_flows(flows: list[Any]) -> list[dict[str, Any]]:
     out = []
     for f in flows[:50]:
@@ -1208,8 +1229,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def flows(self) -> None:
         body = self._body(_LIMITS["/api/flows"]) if self.command != "GET" else {}
-        if body is not None:
-            self._json(self.server.map.flows(self.command, body))
+        if body is None:
+            return
+        result = self.server.map.flows(self.command, body)
+        if result is None:
+            self._send(400)
+        else:
+            self._json(result)
 
     def dismissed(self) -> None:
         body = self._body(_LIMITS["/api/dismissed"]) if self.command != "GET" else {}
@@ -1222,6 +1248,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(result)
 
     def cancel(self) -> None:
+        if self._body(_LIMITS["/api/cancel"]) is None:
+            return
         self.server.map.cancel()
         self._send(204)
 

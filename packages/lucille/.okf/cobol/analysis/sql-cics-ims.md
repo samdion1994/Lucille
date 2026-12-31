@@ -62,6 +62,11 @@ one the variable's statements name (`FROM CUST`). A DCLGEN member's `DECLARE
 TABLE` carries a qualified `SCHEMA.TABLE` name extracted by
 `DeclareTableStatement`.
 
+**Unit scope.** All three passes (`_build_symbol_table`,
+`_collect_declare_tables`, `_resolve_host_vars`) skip contained `CobolProgram`
+children so nested programs neither leak host variables into an outer report
+nor trigger false `ambiguous` collisions on same-named local items.
+
 ## DclgenChecker
 
 ```python
@@ -206,16 +211,28 @@ when any possible value (`possible_values`, else VALUE + MOVEs) is a wrapper.
 ims-dli` uses the config nearest the program file (falling back to cwd only if
 none sits above it).
 
+**Unit scope.** `IMSSegmentAnalyzer` stays strictly within the given program
+unit: `_collect_data_items` skips contained `CobolProgram` nodes, while
+`_collect_moves`, `_build_dli_calls`, `_build_wrapper_calls`,
+`_build_exec_dli_calls`, and `report()` filter through `own_statements(ast)`
+so nested programs never attribute DL/I calls or local variables to an outer
+unit.
+
 **Function code.** Resolves to every value from VALUE clauses and MOVEs
 (propagated through `MOVE var TO var` to a fixpoint so init paragraphs below
-the CALL count, #865), joined with `/` (`CHNG/GU/ROLB`); blank and figurative
-values (`VALUE SPACES`) are dropped. Unquoted literals match
-`IBMEnterpriseCobol.IMS_COMMANDS` (#595). Candidates are program-wide unions.
+the CALL count, #865), including `OF`/`IN`-qualified operands via
+`_lookup_data_item` and `_func_code_candidates`, joined with `/`
+(`CHNG/GU/ROLB`); blank and figurative values (`VALUE SPACES`) are dropped.
+Unquoted literals match `IBMEnterpriseCobol.IMS_COMMANDS` (#595). Candidates
+are program-wide unions.
 
 **Optional parmcount.** For `CBLTDLI` / `AIBTDLI` (not `CEETDLI`), a leading
-numeric literal or purely numeric data item is skipped (function codes are
-`PIC X(4)`). Pinned by
-`tests/cobol/unit/ims_segment_analyzer/test_real_world.py::TestParmcountOperand`.
+numeric literal, purely numeric data item (bare or `OF`/`IN`-qualified via
+`_lookup_data_item`), or pictureless elementary integer `USAGE` item
+(`_INTEGER_USAGES`, e.g. `BINARY-LONG`, `COMP-5`, `COMP`) is skipped (function
+codes are `PIC X(4)`). Pinned by
+`tests/cobol/unit/ims_segment_analyzer/test_real_world.py::TestParmcountOperand`
+and `tests/cobol/regression/test_wave4_cobol_fixes.py`.
 
 **Segment name = first 8 bytes of the SSA.** `_group_segment_candidates` walks
 a group SSA's leaves in storage order (`_ssa_leaves`: REDEFINES skipped,

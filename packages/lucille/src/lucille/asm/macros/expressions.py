@@ -402,13 +402,31 @@ class _Parser:
             return 1 - _truth(self.not_expr())
         return self.relational()
 
+    def _has_char_expr(self, start: int, end: int) -> bool:
+        """True when tokens ``[start:end]`` include a quoted string or ``T'`` attribute."""
+        return any(
+            t.kind == "STR" or (t.kind == "ATTR" and t.extra == "T")
+            for t in self.toks[start:end]
+        )
+
     def relational(self) -> Value:
+        left_start = self.pos
         left = self.shift()
+        left_end = self.pos
         tok = self.peek()
         if tok is not None and tok.kind == "WORD" and tok.value in _RELATIONAL:
             op = self.take().value
+            right_start = self.pos
             right = self.shift()
-            if isinstance(left, str) and isinstance(right, str):
+            right_end = self.pos
+            if (
+                isinstance(left, str)
+                and isinstance(right, str)
+                and (
+                    self._has_char_expr(left_start, left_end)
+                    or self._has_char_expr(right_start, right_end)
+                )
+            ):
                 cmp = _compare_strings(left, right)
             else:
                 a, b = to_int(left), to_int(right)

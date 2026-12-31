@@ -69,7 +69,8 @@ runs `_scaffold_placeholder` when `bundle is None`:
 - **Duplicate & shared paragraph names**: skips any paragraph name defined twice within the
   same `SECTION` (`duplicated_paragraph_names(program, every=True)`) because `PERFORM` of
   it will not compile. A name shared across two `SECTION`s is qualified as `PERFORM X OF S`
-  (`flow_targets.qualify_shared_paragraphs`).
+  (`flow_targets.qualify_shared_paragraphs`, and `_qualify_entry` in `_scaffold_with_bundle`
+  for bare scenario entries).
 - **Whole main line (`ProgramContext.main_line_thru`)**: when a scenario enters the first
   paragraph and execution continues past it (no trailing terminator) and
   `find_terminator_plans` accepts all reached terminators, the case emits `PERFORM <first>

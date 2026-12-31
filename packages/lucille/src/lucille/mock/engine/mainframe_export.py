@@ -936,6 +936,83 @@ def _fitting_candidates(lines: list[str], max_col: int) -> Any:
             yield index, piece
 
 
+def _fit_plain_line(line: str, max_col: int) -> list[str] | None:
+    if _width(line) <= max_col:
+        return [line]
+    return _break_at_whitespace(line, max_col)
+
+
+def _fit_literal_part(line: str, max_col: int) -> list[str] | None:
+    if _width(line) <= max_col:
+        return [line]
+    return _continue_literal(line, max_col)
+
+
+def _split_suffix_tokens(suffix: str) -> tuple[str, str]:
+    """Split a literal's `suffix` into `(attached, trailing_tokens)` where
+    `attached` has no leading space (e.g. `.` or `)`) and stays glued to the
+    closing delimiter, while `trailing_tokens` can move to a new Area B line."""
+    if not suffix.strip():
+        return "", ""
+    if suffix[0] == " ":
+        return "", suffix.strip()
+    attached, _, trailing = suffix.partition(" ")
+    return attached, trailing.strip()
+
+
+def _fit_literal_with_prefix_break(
+    prefix: str, literal_text: str, indent: str, cont_indent: str, max_col: int
+) -> list[str] | None:
+    lead, lit_prefix = _split_literal_prefix(prefix)
+    lead_body = lead[len(indent) :]
+    sep = lead_body.rfind(" ")
+    if sep <= 0:
+        return None
+    before_text = indent + lead_body[:sep].rstrip(" ")
+    lit_head = lead_body[sep + 1 :] + lit_prefix
+    before_lines = _fit_plain_line(before_text, max_col)
+    lit_lines = _fit_literal_part(f"{cont_indent}{lit_head}{literal_text}", max_col)
+    if before_lines is None or lit_lines is None:
+        return None
+    return before_lines + lit_lines
+
+
+def _fit_single_literal_with_breaks(line: str, max_col: int) -> list[str] | None:
+    """Fit a line holding one quoted literal plus an over-long prefix and/or
+    suffix (e.g. `MOVE "<70 chars>" TO <long qualified target>` or `IF <long
+    qualified target> NOT = "<70 chars>"`) by continuing the literal and
+    breaking the surrounding tokens onto Area B lines."""
+    parsed = _find_single_literal(line)
+    if parsed is None:
+        return None
+    prefix, delimiter, body, suffix = parsed
+    stripped = line.lstrip(" ")
+    indent = line[: len(line) - len(stripped)]
+    cont_indent = (
+        indent if len(indent) >= AREA_B_START - 1 else " " * (AREA_B_START - 1)
+    )
+    attached_suffix, trailing_tokens = _split_suffix_tokens(suffix)
+    literal_text = f"{delimiter}{body}{delimiter}{attached_suffix}"
+
+    head_lines = (
+        _fit_literal_part(f"{prefix}{literal_text}", max_col)
+        if trailing_tokens
+        else None
+    )
+    if head_lines is None:
+        head_lines = _fit_literal_with_prefix_break(
+            prefix, literal_text, indent, cont_indent, max_col
+        )
+    if head_lines is None:
+        return None
+    if not trailing_tokens:
+        return head_lines
+    tail_lines = _fit_plain_line(f"{cont_indent}{trailing_tokens}", max_col)
+    if tail_lines is None:
+        return None
+    return head_lines + tail_lines
+
+
 def fit_within_columns(
     lines: list[str],
     max_col: int = COLUMN_LIMIT,
@@ -950,9 +1027,9 @@ def fit_within_columns(
     the __LUCILLE__ protocol depends on that text. `wrap_long_literal_lines`
     second, over whatever is still long -- generated MOVEs, `.cut` MOCK
     body statements, original-source literals normalize_fixed_format
-    collapsed onto one line. `_break_at_whitespace` last, for the one shape
-    neither covers: a line with no literal to continue at all, which a
-    plain break at a space fixes without any continuation machinery.
+    collapsed onto one line. `_break_at_whitespace` and single-literal
+    token-break fallback last, for lines with no literal to continue or
+    whose surrounding prefix/suffix tokens need separate Area B lines.
 
     The earlier passes' problems are deliberately dropped: each reports
     every line it declined to wrap, but a later pass re-examines those
@@ -994,6 +1071,10 @@ def fit_within_columns(
         broken = _break_at_whitespace(line, max_col)
         if broken is not None:
             fitted.extend(broken)
+            continue
+        split_lit = _fit_single_literal_with_breaks(line, max_col)
+        if split_lit is not None:
+            fitted.extend(split_lit)
             continue
         source = (
             f" -- source: {attribution.origin(index, line).detail}"

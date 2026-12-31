@@ -12,7 +12,7 @@ thin re-export stub. Import these names from :mod:`lucille.cobol.preprocess`
 
 import re
 import warnings as warn_module
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from decimal import Decimal
 from typing import NamedTuple
 
@@ -1758,6 +1758,7 @@ class _ConditionParser:
         self._tokens = tokens
         self._pos = 0
         self._defined = defined
+        self._evaluate = True
 
     def parse(self) -> bool:
         value = self._parse_or()
@@ -1825,14 +1826,26 @@ class _ConditionParser:
     def _parse_or(self) -> bool:
         value = self._parse_and()
         while self._match_word("OR"):
-            rhs = self._parse_and()
+            prev_eval = self._evaluate
+            if value:
+                self._evaluate = False
+            try:
+                rhs = self._parse_and()
+            finally:
+                self._evaluate = prev_eval
             value = value or rhs
         return value
 
     def _parse_and(self) -> bool:
         value = self._parse_not()
         while self._match_word("AND"):
-            rhs = self._parse_not()
+            prev_eval = self._evaluate
+            if not value:
+                self._evaluate = False
+            try:
+                rhs = self._parse_not()
+            finally:
+                self._evaluate = prev_eval
             value = value and rhs
         return value
 
@@ -1937,6 +1950,8 @@ class _ConditionParser:
         atoms = [part for part in parts if part[0] not in ("lparen", "rparen")]
         if len(atoms) == 1 and atoms[0][0] != "arith":
             return atoms[0]  # ``X`` or ``(X)``
+        if not self._evaluate:
+            return ("number", "0")
         # A compile-time arithmetic expression: evaluated the way >>DEFINE
         # ... AS evaluates one, to an integer operand.
         for kind, text in parts:
@@ -2009,6 +2024,8 @@ class _ConditionParser:
         return _Operand(text, True)  # number
 
     def _compare(self, left: tuple[str, str], op: str, right: tuple[str, str]) -> bool:
+        if not self._evaluate:
+            return False
         order = _compare_operands(self._resolve(left), self._resolve(right))
         if op == "=":
             return order == 0
@@ -2028,6 +2045,8 @@ class _ConditionParser:
             raise _ConditionSyntaxError(
                 f"string literal {text} is not a boolean condition"
             )
+        if not self._evaluate:
+            return False
         value = self._resolve(operand).text
         number = _try_number(value)
         if number is not None:
@@ -2212,10 +2231,48 @@ def _fixed_format_directive_text(line: str) -> str | None:
     return text if text.startswith(">>") else None
 
 
-_OPTION_CARD_RE = re.compile(r"^\s{0,10}(?:PROCESS|CBL)\b(.*)$", re.IGNORECASE)
-_DEFINE_OPTION_RE = re.compile(
-    r"(?<![A-Z0-9-])(?:DEFINE|DEF)\s*\(([^)]*)\)", re.IGNORECASE
+_OPTION_CARD_RE = re.compile(
+    r"^(?:[ 0-9]{6} )?\s*(?:PROCESS|CBL)(?![A-Z0-9-])(.*)$", re.IGNORECASE
 )
+_DEFINE_START_RE = re.compile(r"(?<![A-Z0-9-])(?:DEFINE|DEF)\s*\(", re.IGNORECASE)
+
+
+def _split_define_arg_list(card: str, start: int) -> tuple[list[str], bool]:
+    """Scan a ``DEFINE(...)`` argument list starting after ``(`` up to ``)``,
+    splitting on commas outside single- and double-quoted literals."""
+    items: list[str] = []
+    pos = start
+    item_start = start
+    quote: str | None = None
+    length = len(card)
+    while pos < length:
+        ch = card[pos]
+        if quote is not None:
+            if ch == quote:
+                if pos + 1 < length and card[pos + 1] == quote:
+                    pos += 2
+                    continue
+                quote = None
+            pos += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+        elif ch == ",":
+            items.append(card[item_start:pos])
+            item_start = pos + 1
+        elif ch == ")":
+            items.append(card[item_start:pos])
+            return items, True
+        pos += 1
+    return [], False
+
+
+def _iter_define_option_items(card: str) -> Iterator[str]:
+    """Yield raw ``NAME[=VALUE]`` entries from every ``DEFINE(...)`` in *card*."""
+    for match in _DEFINE_START_RE.finditer(card):
+        items, closed = _split_define_arg_list(card, match.end())
+        if closed:
+            yield from items
 
 
 def option_card_defines(source: str) -> dict[str, str]:
@@ -2232,12 +2289,11 @@ def option_card_defines(source: str) -> dict[str, str]:
     if "DEF" not in source.upper():
         return defined
     for card in _leading_option_cards(source):
-        for option in _DEFINE_OPTION_RE.finditer(card):
-            for item in option.group(1).split(","):
-                name, _, value = item.partition("=")
-                name = name.strip().upper()
-                if name:
-                    defined[name] = _define_literal_value(value or "B'1'")
+        for item in _iter_define_option_items(card):
+            name, _, value = item.partition("=")
+            name = name.strip().upper()
+            if name:
+                defined[name] = _define_literal_value(value or "B'1'")
     return defined
 
 
@@ -2256,6 +2312,12 @@ def _leading_option_cards(source: str) -> list[str]:
             cards[-1] += " " + record[7:].strip()
             continue
         if not record.strip() or indicator in ("*", "/"):
+            continue
+        if (
+            len(record) >= 7
+            and not record[:6].strip(" 0123456789")
+            and not record[6:].strip()
+        ):
             continue
         break
     return cards

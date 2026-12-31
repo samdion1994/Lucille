@@ -138,16 +138,22 @@ def _fixed_record(line: str) -> bool:
     return not sequence.strip(" 0123456789") or " " not in sequence
 
 
-def copybook_fields(text: str) -> list[list[Any]]:
+def _is_copybook_comment(line: str, free: bool) -> bool:
+    if free:
+        return line.lstrip().startswith("*>")
+    return _is_comment(line, "cobol")
+
+
+def copybook_fields(text: str, *, free_form: bool = False) -> list[list[Any]]:
     """The data items a copybook's text declares: ``[name, level, line]``."""
     fields: list[list[Any]] = []
     # An entry starts only after the one before it ended with its period:
     # ``88 MONTH VALUE 1`` continued by ``1 THROUGH 12.`` names no item.
     ended = True
-    free = False  # after >>SOURCE FORMAT FREE: no columns
+    free = free_form  # True from start under free format, or after >>SOURCE FORMAT FREE
     # physical records (split_source_lines), as the scan's line numbers are
     for number, line in enumerate(split_source_lines(text), 1):
-        if _is_comment(line, "cobol"):
+        if _is_copybook_comment(line, free):
             continue
         fixed = not free and _fixed_record(line)
         continued = fixed and line[6] == "-"
@@ -175,7 +181,7 @@ def copybook_fields(text: str) -> list[list[Any]]:
 
 
 def _copy_fields(
-    result: Any, rel: str, unused: dict[int, bool]
+    result: Any, rel: str, unused: dict[int, bool], *, free_form: bool = False
 ) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
     """The copybook fields the program names, and those it only reaches
     through a group, by member. *unused* maps the expanded line of each
@@ -195,7 +201,9 @@ def _copy_fields(
             # The name as the copybook spells it: COPY ... REPLACING turns
             # ``:TAG:-ID`` into ``WS-ID``, and ``copybook_fields`` lists the
             # copybook's own text.
-            raw = _copybook_names(str(origin[0]), declared).get(int(origin[1]))
+            raw = _copybook_names(str(origin[0]), declared, free_form=free_form).get(
+                int(origin[1])
+            )
             found[Path(file).stem.upper()].add(raw or str(item.name).upper())
     return (
         {member: sorted(names) for member, names in sorted(named.items())},
@@ -203,7 +211,9 @@ def _copy_fields(
     )
 
 
-def _copybook_names(path: str, cache: dict[str, dict[int, str]]) -> dict[int, str]:
+def _copybook_names(
+    path: str, cache: dict[str, dict[int, str]], *, free_form: bool = False
+) -> dict[int, str]:
     """Line -> the item name the copybook at *path* declares there (as
     :func:`copybook_fields` reads it); ``{}`` when it cannot be read."""
     if path not in cache:
@@ -212,7 +222,10 @@ def _copybook_names(path: str, cache: dict[str, dict[int, str]]) -> dict[int, st
         except Exception:  # EncodingError, the read failing included
             logger.debug("cannot read copybook %s", path, exc_info=True)
             text = ""
-        cache[path] = {line: name for name, _level, line in copybook_fields(text)}
+        cache[path] = {
+            line: name
+            for name, _level, line in copybook_fields(text, free_form=free_form)
+        }
     return cache[path]
 
 
@@ -278,7 +291,9 @@ def _once(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def _dead_and_unused(result: Any, rel: str, ctx: Any = None) -> dict[str, Any]:
+def _dead_and_unused(
+    result: Any, rel: str, ctx: Any = None, *, free_form: bool = False
+) -> dict[str, Any]:
     source_map = getattr(result, "expansion_source_map", None)
     dead: dict[str, Any] = {"dead_code": []}
     unused: dict[str, Any] = {"unused_variables": []}
@@ -315,7 +330,7 @@ def _dead_and_unused(result: Any, rel: str, ctx: Any = None) -> dict[str, Any]:
     }
     for line in via_group_lines:
         by_line.setdefault(line, True)
-    named, grouped = _copy_fields(result, rel, by_line)
+    named, grouped = _copy_fields(result, rel, by_line, free_form=free_form)
     return {
         "copy_fields": named,
         "copy_groups": grouped,
@@ -327,7 +342,9 @@ def _dead_and_unused(result: Any, rel: str, ctx: Any = None) -> dict[str, Any]:
     }
 
 
-def program_measures(result: Any, rel: str, ctx: Any = None) -> dict[str, Any]:
+def program_measures(
+    result: Any, rel: str, ctx: Any = None, *, free_form: bool = False
+) -> dict[str, Any]:
     """The code facts of the COBOL program a parse *result* holds (file
     *rel*), or ``{}`` when it has no AST. Each half that fails is left out
     (logged at debug): one program never stops the scan. *ctx* is the
@@ -338,7 +355,7 @@ def program_measures(result: Any, rel: str, ctx: Any = None) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for part in (
         lambda: _code_shape(result.ast),
-        lambda: _dead_and_unused(result, rel, ctx),
+        lambda: _dead_and_unused(result, rel, ctx, free_form=free_form),
     ):
         try:
             out.update(part())

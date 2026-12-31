@@ -18,7 +18,13 @@ from typing import TYPE_CHECKING
 
 from ..dataset_lifecycle import DatasetEvent
 from ._control import ControlStatement, parse_control_statements, split_operands
-from .base import ProgramAnalysis, ProgramProfile, _concatenation, _dd_event
+from .base import (
+    ProgramAnalysis,
+    ProgramProfile,
+    _concatenation,
+    _dd_event,
+    _sysin_text,
+)
 
 if TYPE_CHECKING:
     from ..model import DDStatement, Step
@@ -198,8 +204,7 @@ class IEBCOPYProfile(ProgramProfile):
     program_names = frozenset({"IEBCOPY"})
 
     def analyze(self, step: Step) -> ProgramAnalysis:
-        sysin = step.get_dd("SYSIN")
-        text = sysin.inline_data if sysin is not None else None
+        text = _sysin_text(step, card_images=True)
         copies = _iebcopy_operations(
             parse_control_statements(text or "", _IEBCOPY_OPERATIONS)
         )

@@ -755,10 +755,10 @@ def _dataset_rows(
     ):
         name = jcl_api.dataset_key(dataset)
         (readers if kind == COBOL_DATASET_READS else writers)[name].add(file_id)
-    jobs: dict[str, set[int]] = defaultdict(set)
+    jobs: dict[str, set[tuple[int, str]]] = defaultdict(set)
     steps: dict[tuple[str, str], set[tuple[int, str, str]]] = defaultdict(set)
     for dataset, file_id, job, step, _, _, mode, _, _, _ in touches:
-        jobs[dataset].add(file_id)
+        jobs[dataset].add((file_id, str(job)))
         for how in ("read", "write") if mode == "update" else (mode,):
             steps[(dataset, how)].add((file_id, str(job), step))
     gdg_names, gdg_limits = _gdg_datasets(con)

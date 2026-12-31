@@ -598,7 +598,9 @@ def extract_program(
         rows, out.traits = _ast_connections(ast, units, names, wrappers or {})
         out.connections.extend(rows)
         out.rules = rules.program_rules(result, rel, ctx)
-        out.measures = measures.program_measures(result, rel, ctx)
+        out.measures = measures.program_measures(
+            result, rel, ctx, free_form=settings.free_form
+        )
         out.measures["lint"] = findings.cobol_lint(result, rel, path or rel, text, ctx)
     try:  # ENTRY statements need no AST; a failure costs only the traits
         traits.opening_traits(text, out.traits)
@@ -636,6 +638,13 @@ def _unexpanded(members: Sequence[str]) -> str | None:
     )
 
 
-def extract_copybook(text: str, rel: str, stem: str) -> list[Connection]:
+def extract_copybook(
+    text: str,
+    rel: str,
+    stem: str,
+    settings: CobolSettings | None = None,
+) -> list[Connection]:
     """The copybooks a copybook nests."""
-    return copy_connections(text, rel, lambda _line: stem, "copybook")
+    return copy_connections(
+        text, rel, lambda _line: stem, "copybook", settings=settings
+    )

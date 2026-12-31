@@ -116,6 +116,7 @@ Because top-level splices comment out whole lines, `annotate_nested_sites` inspe
 - **Field widths**: `UT-FAIL-COUNT` and every `UT-*-TALLY` are `PIC 9(9)` (never wrap at 10,000); `UT-CURRENT-CASE` is `PIC X(9)` (supports suites past 999 cases, matching `f"{index:03d}"` and `WHEN "{index:03d}"` literals).
 - **Ordering & site tallies**: `ORDER_SEQUENCE` (`UT-CALL-ORDER`) plus `-FIRST`/`-LAST` twins are declared only for keys referenced by ordering `VERIFY`s; `registry.count_lines(category, key)` updates them alongside the tally. `TallyRegistry.site_tally` allocates `UT-SITE-<line>-TALLY` / `UT-SITE-<line>-CASE` lazily when a mock body references `UT-SITE-TALLY`.
 - **Level-88-safe assignment**: `naming.assign(value, target)` emits `SET <target> TO TRUE|FALSE` for `TRUE`/`FALSE` values and `MOVE <value> TO <target>` otherwise (used by `ROWS`, `TERMINAL`, setup, and hook moves).
+- **Re-OPEN `ROWS` rewind**: `naming.rewinds_on_open` matches `READ` mocks and case-insensitive `SQL` `FETCH` prefixes (`key.upper().split()[:1] == ["FETCH"]`), and `orchestrator._open_rewind_lines` indexes `READ` mocks by bare file name (`key.split()[0].upper()`) so `OPEN` rewinds qualified `MOCK READ <file> NEXT|PREVIOUS ROWS` mocks as well as unqualified ones.
 
 ## DATA DIVISION EXEC and SQLCA
 

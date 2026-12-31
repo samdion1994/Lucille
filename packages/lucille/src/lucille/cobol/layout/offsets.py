@@ -102,7 +102,11 @@ def _direct_data_children(item: CobolDataItem) -> list[CobolDataItem]:
     # up as that item's AST child (77 > 5). Counting it as a real data
     # child here would misclassify its *parent* as a GROUP item and
     # discard the parent's own elementary PIC/length -- exclude it.
-    return [c for c in item.children if isinstance(c, CobolDataItem) and c.level != 77]
+    return [
+        c
+        for c in item.children
+        if isinstance(c, CobolDataItem) and c.level not in (77, 78)
+    ]
 
 
 def _direct_condition_children(item: CobolDataItem) -> list[ConditionNameItem]:
@@ -511,7 +515,11 @@ def compute_program_data_items(ast: CobolProgram) -> dict[str, Any]:
         section = data_div.get_section_by_name(canonical)
         if not isinstance(section, CobolSection):
             continue
-        records = [r for r in section.data_items if isinstance(r, CobolDataItem)]
+        records = [
+            r
+            for r in section.data_items
+            if isinstance(r, CobolDataItem) and r.level != 78
+        ]
         siblings_by_name = {r.name.upper(): r for r in records}
         placed: list[tuple[CobolDataItem, list[dict[str, Any]]]] = []
         for record in records:
@@ -701,7 +709,7 @@ def _flag_pictureless_elementary(
     for entry in layout:
         if (
             entry.is_group
-            or entry.level in (66, 88)
+            or entry.level in (66, 78, 88)
             or entry.picture
             or (entry.usage or "DISPLAY").upper() in PICTURELESS_USAGES
         ):
