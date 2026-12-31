@@ -166,6 +166,12 @@ only small JSON-shaped report dicts return (peak memory per worker = one AST).
   without='"failed_analyzers"')` is True so stored scans with a failed analyzer
   are still re-read and surfaced. Exits 2 when nothing was held and no file
   produced a report.
+* `_stored_lineage.store_lineage_from_facts(paths, options)`: the first phase
+  of `reach --store-only` — stores the lineage report of each file the scan's
+  `file_facts` already derived, so `store_reports` only scans the remainder.
+  `_already_stored` is called **once** for the whole path list (it builds a
+  digest per path and runs one `IN (...)` query); calling it per path made the
+  phase 1,000 queries and ~5s for a corpus where it stores nothing.
 * `ANALYZERS` = `("health", "redundancy", "complexity", "dead-code",
   "unused-variables", "lineage", "lint")`; `DEFAULT_ANALYZERS` = `("health",
   "redundancy")`. `health` = `TechnicalDebtAnalyzer`, `redundancy` =

@@ -295,11 +295,8 @@ def store_lineage_from_facts(
     assert options.cache_dir is not None
     cache = FactsCache(options.cache_dir, "scan", options.cache_settings())
     unique = list(dict.fromkeys(os.path.abspath(str(p)) for p in paths))
-    todo = [
-        p
-        for p in unique
-        if p not in _already_stored(str(options.cache_dir), unique, options)
-    ]
+    already = _already_stored(str(options.cache_dir), unique, options)
+    todo = [p for p in unique if p not in already]
     if not todo:
         return set()
     root, blobs, copybook_dirs, includes = _stored_blobs(
