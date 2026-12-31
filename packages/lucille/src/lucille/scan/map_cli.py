@@ -280,7 +280,39 @@ def _same_extractor(detail_json: str | None) -> bool:
     )
 
 
-def _up_to_date(path: Path | str, root: Path) -> bool:
+def _results_stored(detail_json: str | None) -> bool:
+    """Whether the scan recorded in *detail_json* ran with ``store_results=True``."""
+    try:
+        detail = json.loads(detail_json or "{}")
+    except ValueError:
+        return False
+    return isinstance(detail, dict) and detail.get("results_stored") is True
+
+
+def _scan_row_current(
+    detail_json: str | None, *, has_cobol: bool, require_results: bool
+) -> bool:
+    """Whether the latest ``scans`` row's *detail_json* matches this extractor
+    and holds complete relations and (when required) stored COBOL results."""
+    from lucille.scan.relations import relations_failed
+    from lucille.scan.results import results_failed
+
+    if not _same_extractor(detail_json):
+        # schema and version match, but another extractor wrote it
+        return False
+    if relations_failed(detail_json):
+        # its dataflow relations were not stored: scan again to retry
+        return False
+    if results_failed(detail_json):
+        # a fill command failed: its stored results are incomplete
+        return False
+    if require_results and has_cobol and not _results_stored(detail_json):
+        # scanned with --no-results: refresh to populate stored COBOL results
+        return False
+    return True
+
+
+def _up_to_date(path: Path | str, root: Path, *, require_results: bool = False) -> bool:
     """Whether the database at *path* already describes *root* as it is:
     written by this lucille, with the same files, control members, test
     suites, mock artifacts and config at the same modification times. Then
@@ -289,8 +321,6 @@ def _up_to_date(path: Path | str, root: Path) -> bool:
     from lucille import __version__
     from lucille.scan import store
     from lucille.scan.discover import discover
-    from lucille.scan.relations import relations_failed
-    from lucille.scan.results import results_failed
     from lucille.scan.runner import configured_extensions
 
     try:
@@ -303,18 +333,20 @@ def _up_to_date(path: Path | str, root: Path) -> bool:
             ).fetchone()
             stored = dict(con.execute("SELECT path, mtime FROM files"))
             stored_suites = _stored_suites(con)
+            has_cobol = (
+                con.execute(
+                    "SELECT 1 FROM files WHERE language = 'cobol' AND kind = 'program'"
+                    " LIMIT 1"
+                ).fetchone()
+                is not None
+            )
         finally:
             con.close()
         if last is None or last[0] != __version__:
             return False
-        if not _same_extractor(last[1]):
-            # schema and version match, but another extractor wrote it
-            return False
-        if relations_failed(last[1]):
-            # its dataflow relations were not stored: scan again to retry
-            return False
-        if results_failed(last[1]):
-            # a fill command failed: its stored results are incomplete
+        if not _scan_row_current(
+            last[1], has_cobol=has_cobol, require_results=require_results
+        ):
             return False
         recorded_aux = _stored_auxiliary(last[1])
         if recorded_aux is None:
@@ -370,7 +402,7 @@ def _refresh(path: Path | str) -> str | None:
             file=sys.stderr,
         )
         return None
-    if _up_to_date(path, root):
+    if _up_to_date(path, root, require_results=True):
         return None
     try:
         scan_repository(root, path, incremental=True, store_results=True)

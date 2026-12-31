@@ -58,6 +58,10 @@ _UTILITY_START = re.compile(
     r"|STOSPACE|ALTER)\b",
     re.I | re.M,
 )
+_REPORT_UTILITY = re.compile(r"^REPORT\s+(?:RECOVERY|TABLESPACESET)\b", re.I)
+_REORG_UNLOAD_OPT = re.compile(
+    r"^UNLOAD\s+(?:CONTINUE|PAUSE|ONLY|EXTERNAL|NONE)\b", re.I
+)
 _INTO_TABLE = re.compile(rf"\bINTO\s+TABLE\s+{_NAME}", re.I)
 _FROM_TABLE = re.compile(rf"\bFROM\s+TABLE\s+{_NAME}", re.I)
 _INDDN = re.compile(r"\bINDDN\s*\(?\s*([A-Z@#$][A-Z0-9@#$]{0,7})", re.I)
@@ -299,12 +303,33 @@ def _statement_uses(statement: str, program: str) -> list[Db2TableUse]:
     return uses
 
 
+def _utility_starts(text: str) -> list[re.Match[str]]:
+    """Utility statement starts in *text*, ignoring option lines like
+    ``REPORT NO`` or a ``REORG``'s ``UNLOAD CONTINUE``."""
+    starts: list[re.Match[str]] = []
+    for match in _UTILITY_START.finditer(text):
+        verb = match.group(1).upper()
+        line_end = text.find("\n", match.start())
+        rest = text[match.start(1) : len(text) if line_end < 0 else line_end]
+        if verb == "REPORT" and not _REPORT_UTILITY.match(rest):
+            continue
+        if (
+            verb == "UNLOAD"
+            and starts
+            and starts[-1].group(1).upper() == "REORG"
+            and _REORG_UNLOAD_OPT.match(rest)
+        ):
+            continue
+        starts.append(match)
+    return starts
+
+
 def _utility_uses(step: Any) -> list[Db2TableUse]:
     text = _LITERAL.sub("''", _inline(step, "SYSIN"))
     text = "\n".join(
         line for line in split_source_lines(text) if not line.lstrip().startswith("--")
     )
-    starts = list(_UTILITY_START.finditer(text))
+    starts = _utility_starts(text)
     uses: list[Db2TableUse] = []
     for i, start in enumerate(starts):
         verb = start.group(1).upper()

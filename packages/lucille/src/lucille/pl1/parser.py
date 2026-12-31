@@ -49,6 +49,8 @@ from .plugins.options import (
 )
 
 _T = TypeVar("_T")
+#: PL/I has no reserved words: any keyword token may be an ENTRY/function name.
+_NAME_TYPES = KEYWORD_TYPES | {TokenType.IDENTIFIER}
 
 
 @dataclass
@@ -523,6 +525,8 @@ class PL1Parser:
         length = len(tokens)
         prev = tokens[k - 1] if k else None
         nxt = tokens[k + 1] if k + 1 < length else None
+        if tokens[k].type in KEYWORD_TYPES and self._starts_statement(tokens, k):
+            return True
         if prev is not None and _is_non_call_prev(prev):
             return True
         if nxt is not None and self._is_non_call_next(tokens, k, nxt):
@@ -641,7 +645,7 @@ class PL1Parser:
                 span = next(spans, None)
             if span is not None and span[0] <= k <= span[1]:
                 continue
-            if tok.type != TokenType.IDENTIFIER:
+            if tok.type not in _NAME_TYPES:
                 continue
             name = tok.value.upper()
             if name not in entry_decls and (not generics or name not in generics):

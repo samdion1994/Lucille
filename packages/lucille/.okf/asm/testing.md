@@ -118,4 +118,7 @@ TDD is the standard workflow: write a failing test first, then implement.
 
 2026-12-29 (Wave 3): `tests/asm/unit/test_wave3_regressions.py` covers `ICTL begin,end,continue` custom margins, `ICTL 1,80` (no continuation column), invalid `ICTL` bounds, and non-first-statement `ICTL` ignored.
 
+2026-12-31 (Wave 4): `tests/asm/unit/test_wave4_regressions.py` covers unquoted HLASM arithmetic relations on self-defining terms (`X'0A'`, `05`, `B'1010'`, `C'A'`) vs quoted character relations (`'05' NE '5'`).
+
+
 

@@ -24,8 +24,9 @@ from ._help import Subparsers
 
 FormatTokens = tuple[Token[str | None], Token[bool]]
 
-#: Subcommands with no format at all: ``preprocess`` and ``format`` print COBOL source.
-NO_FORMAT = frozenset({"preprocess", "format"})
+#: Subcommands with no format at all: ``preprocess`` and ``format`` print COBOL
+#: source; ``ask`` and ``init`` emit plain text (or hook output for ``ask --hook``).
+NO_FORMAT = frozenset({"preprocess", "format", "ask", "init"})
 
 #: Subcommands whose output is source, records or an AST, which a text
 #: rendering would only make longer: ``--json`` but no ``text``.

@@ -280,7 +280,10 @@ failed writes are misses, never errors.
   giving a fresh special-file stamp `(-1, n)` that never holds in any process.
 * **Directory listing stamps (`directory_stamps(dirs)`):** stamps each copybook
   directory and direct subdirectories (`COPY X OF LIB`) by listing (memoized
-  by folder mtime), ignoring hidden entries unless `stamp(path, hidden=True)`
+  by folder mtime), guarding `entry.is_dir()` per entry against `OSError` (such
+  as `ELOOP` symlink loops) so unreadable links are skipped rather than
+  aborting `lu scan` results fill. Ignores hidden entries unless
+  `stamp(path, hidden=True)`
   (used by `lucille.workspace`) and skipping default scan DB files
   (`_GENERATED_ENTRY`: `lucille-connections.db`, `-journal`/`-wal`/`-shm`,
   `.lock`, `<db>.<random>.tmp*`; ordinary `COPY "R.db"` / `COPY "tmp1.tmp"`

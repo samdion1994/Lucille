@@ -1399,7 +1399,11 @@ def _expand_source_recursive(
         source_code, context, free_form, already_stripped
     )
     copy_statements = _scan_copy_statements(
-        normalized_source, source_file, merged_from, stats
+        normalized_source,
+        source_file,
+        merged_from,
+        stats,
+        strip_debug=context.debug_lines and not free_form,
     )
     # If no COPY statements, return source unchanged to preserve full fidelity.
     # is_normalized mirrors already_stripped here: if the caller already
@@ -1548,10 +1552,20 @@ def _scan_copy_statements(
     source_file: str,
     merged_from: list[int],
     stats: ExpansionStatistics | None,
+    *,
+    strip_debug: bool = False,
 ) -> list[Any]:
     """The COPY statements of *normalized_source*, found by the COPY lexer."""
+    scan_source = (
+        "\n".join(
+            " " + line[1:] if line[:1] in ("D", "d") else line
+            for line in normalized_source.split("\n")
+        )
+        if strip_debug
+        else normalized_source
+    )
     lexer = CopyStatementLexer(
-        normalized_source, source_file, sql_include=True, line_origins=merged_from
+        scan_source, source_file, sql_include=True, line_origins=merged_from
     )
     copy_statements = lexer.tokenize_copy_statements()
     # Surface COPY statements the lexer recognized but had to drop (missing
@@ -1960,7 +1974,12 @@ def _splice_member(
     start_line = expanded_source.count("\n", 0, statement_start)
     end_line = expanded_source.count("\n", 0, statement_end)
     head_start = expanded_source.rfind("\n", 0, statement_start) + 1
-    head_has_text = bool(expanded_source[head_start:statement_start].strip())
+    head_text = expanded_source[head_start:statement_start]
+    head_has_text = (
+        False
+        if head_text[:1] in ("D", "d") and not head_text[1:].strip()
+        else bool(head_text.strip())
+    )
     tail_end = expanded_source.find("\n", statement_end)
     if tail_end == -1:
         tail_end = len(expanded_source)

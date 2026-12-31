@@ -208,6 +208,26 @@ def _has_statements(step: Any, dd: str) -> bool:
     return any(line.strip() for line in text.splitlines())
 
 
+_DB2_UNLOAD_OPTION = re.compile(
+    r"^UNLOAD\s+(?:CONTINUE|PAUSE|ONLY|EXTERNAL|NONE)\b", re.I
+)
+
+
+def _db2_unload_verbs(text: str) -> set[str]:
+    """Utility verbs (``UNLOAD``/``REORG``) in *text*, skipping REORG options
+    such as ``UNLOAD CONTINUE`` / ``UNLOAD PAUSE`` / ``UNLOAD ONLY``."""
+    verbs: set[str] = set()
+    for match in _DB2_UNLOAD.finditer(text):
+        verb = match.group(1).upper()
+        if verb == "UNLOAD":
+            line_end = text.find("\n", match.start())
+            rest = text[match.start(1) : len(text) if line_end < 0 else line_end]
+            if _DB2_UNLOAD_OPTION.match(rest):
+                continue
+        verbs.add(verb)
+    return verbs
+
+
 def _db2_unload_outputs(step: Any) -> dict[str, str]:
     """DD name -> utility of the datasets a DSNUTILB ``UNLOAD`` or ``REORG``
     writes: its ``UNLDDN`` (``SYSREC`` by default) and ``PUNCHDDN``
@@ -215,7 +235,7 @@ def _db2_unload_outputs(step: Any) -> dict[str, str]:
     from .program_profiles.base import _concatenated_inline_data
 
     text = _blank_literals_and_comments(_concatenated_inline_data(step, "SYSIN") or "")
-    verbs = {m.group(1).upper() for m in _DB2_UNLOAD.finditer(text)}
+    verbs = _db2_unload_verbs(text)
     if not verbs:
         return {}
     verb = "UNLOAD" if "UNLOAD" in verbs else "REORG"

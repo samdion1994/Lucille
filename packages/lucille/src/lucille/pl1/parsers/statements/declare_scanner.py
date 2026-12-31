@@ -1,9 +1,12 @@
 """Narrow DECLARE scan: local entry names declared with an external alias."""
 
 from ...lexer import Token, TokenType
+from .call_parser import KEYWORD_TYPES
 
 #: Keywords that open a DECLARE statement.
 DECLARE_KEYWORDS = frozenset({"DCL", "DECLARE"})
+#: PL/I has no reserved words: any keyword token can also be a declared name.
+_NAME_TYPES = KEYWORD_TYPES | {TokenType.IDENTIFIER}
 
 
 def scan_entry_aliases(tokens: list[Token], pos: int) -> dict[str, str]:
@@ -91,7 +94,7 @@ def _find_generic_lparen(item: list[Token]) -> int | None:
 
 
 def _read_generic(item: list[Token], generics: dict[str, list[str]]) -> None:
-    if len(item) < 3 or item[0].type != TokenType.IDENTIFIER:
+    if len(item) < 3 or item[0].type not in _NAME_TYPES:
         return
     lparen = _find_generic_lparen(item)
     if lparen is None:
@@ -112,7 +115,7 @@ def _read_generic(item: list[Token], generics: dict[str, list[str]]) -> None:
             continue
         if tok.type == TokenType.COMMA:
             expect_member = True
-        elif expect_member and tok.type == TokenType.IDENTIFIER:
+        elif expect_member and tok.type in _NAME_TYPES:
             members.append(tok.value.upper())
             expect_member = False
     if members:
@@ -333,7 +336,7 @@ def _read_entry_item(
                 sub + outer_attrs, decls, include_data, _depth + 1, _in_structure
             )
         return
-    if item[0].type != TokenType.IDENTIFIER:
+    if item[0].type not in _NAME_TYPES:
         return
     name = item[0].value.upper()
     decl = EntryDecl()
@@ -351,7 +354,7 @@ def _names_argument(item: list[Token], k: int) -> list[str]:
     names: list[str] = []
     k += 1
     while k < len(item) and item[k].type != TokenType.RPAREN:
-        if item[k].type == TokenType.IDENTIFIER:
+        if item[k].type in _NAME_TYPES:
             names.append(item[k].value.upper())
         elif item[k].type != TokenType.COMMA:
             return []

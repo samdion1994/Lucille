@@ -27,12 +27,16 @@ groups nest cleanly with ``%END``.
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 
 _NAME = r"[A-Z@#$_][A-Z0-9@#$_]*"
 _NAME_LIST = rf"{_NAME}(?:\s*,\s*{_NAME})*"
 _LITERAL = r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|[+-]?\d+"
 _REPLACE_LITERAL = rf"{_LITERAL}|[+-]?\d+\.\d+"
 _LITERAL_FULL = re.compile(rf"^(?:{_REPLACE_LITERAL})$")
+_NUMERIC_VALUE = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
+_NOSCAN_ATTR = re.compile(r"\bNOSCAN\b", re.IGNORECASE)
+_SCAN_ATTR = re.compile(r"\b(?:SCAN|RESCAN|NORESCAN)\b", re.IGNORECASE)
 _DCL_HEAD = re.compile(
     r"^%\s*(?:DCL|DECLARE)(?:\s+(?!\s*=)|(?=\())",
     re.IGNORECASE,
@@ -154,6 +158,15 @@ def _value(literal: str) -> str:
     if literal.startswith('"'):
         return literal[1:-1].replace('""', '"')
     return literal
+
+
+def _values_equal(left: str, right: str) -> bool:
+    """Compare preprocessor values, evaluating numeric literals numerically."""
+    if left == right:
+        return True
+    if _NUMERIC_VALUE.match(left) and _NUMERIC_VALUE.match(right):
+        return Decimal(left) == Decimal(right)
+    return False
 
 
 def _clean(statement: str) -> str:
@@ -325,6 +338,9 @@ class _Preprocessor:
         self.out = list(text)
         self.declared: set[str] = set()
         self.values: dict[str, str] = {}
+        #: Source replacement text (differs from ``self.values`` for ``%REPLACE``
+        #: string constants, which keep their quotes when substituted).
+        self.replace_values: dict[str, str] = {}
         self.frames: list[_Frame] = []
         #: Stack of ``(group_depth, frame)`` awaiting an optional ``%ELSE``.
         self.pending_elses: list[tuple[int, _Frame]] = []
@@ -386,7 +402,9 @@ class _Preprocessor:
         return done
 
     def substitute(self, start: int, end: int) -> None:
-        active = {k: v for k, v in self.values.items() if k not in self.inactive}
+        active = {
+            k: v for k, v in self.replace_values.items() if k not in self.inactive
+        }
         if active:
             self.substitutions.append((start, end, active))
 
@@ -399,7 +417,9 @@ class _Preprocessor:
         match = _CONDITION.match(_strip_outer_parens(text))
         if match is None or match.group(1).upper() not in self.values:
             return None
-        equal = self.values[match.group(1).upper()] == _value(match.group(3))
+        equal = _values_equal(
+            self.values[match.group(1).upper()], _value(match.group(3))
+        )
         return equal if match.group(2) == "=" else not equal
 
     def run(self) -> str:
@@ -558,10 +578,10 @@ class _Preprocessor:
     def _match_when_value(self, target: str, item: str) -> bool | None:
         text = _strip_outer_parens(item)
         if _LITERAL_FULL.match(text):
-            return target == _value(text)
+            return _values_equal(target, _value(text))
         upper = text.upper()
         if upper in self.values:
-            return target == self.values[upper]
+            return _values_equal(target, self.values[upper])
         return None
 
     def branch(
@@ -691,23 +711,35 @@ class _Preprocessor:
             return
         dcl, assign = _DCL_HEAD.match(clean), _ASSIGN.match(clean)
         if dcl is not None:
-            for name in _extract_dcl_names(clean[dcl.end() :]):
-                self.declared.add(name)
+            self._record_dcl(clean[dcl.end() :])
         elif assign is not None and assign.group(1).upper() in self.declared:
-            name = assign.group(1).upper()
-            if self.certain:
-                self.values[name] = _value(assign.group(2))
-            else:
-                # assigned in a branch that may not run: unknown from here
-                self.values.pop(name, None)
+            self._record_assign(assign.group(1).upper(), assign.group(2))
+
+    def _record_dcl(self, body: str) -> None:
+        for name, noscan in _extract_dcl_items(body):
+            self.declared.add(name)
+            if noscan:
+                self.inactive.add(name)
+
+    def _record_assign(self, name: str, literal: str) -> None:
+        if self.certain:
+            value = _value(literal)
+            self.values[name] = value
+            self.replace_values[name] = value
+        else:
+            # assigned in a branch that may not run: unknown from here
+            self.values.pop(name, None)
+            self.replace_values.pop(name, None)
 
     def _record_replace(self, name: str, literal: str) -> None:
         self.declared.add(name)
         if self.certain:
             self.values[name] = _value(literal)
+            self.replace_values[name] = literal
             self.inactive.discard(name)
         else:
             self.values.pop(name, None)
+            self.replace_values.pop(name, None)
 
     def substituted(self) -> str:
         text = "".join(self.out)
@@ -765,23 +797,38 @@ def _matching_paren(text: str, start: int) -> int | None:
     return None
 
 
-def _extract_dcl_names(body: str, _depth: int = 0) -> list[str]:
-    """Return declared variable names from the body of a ``%DCL`` statement."""
+def _apply_scan_attr(attrs: str, inherited_noscan: bool) -> bool:
+    """Resolve ``NOSCAN`` vs ``SCAN``/``RESCAN``/``NORESCAN`` on a ``%DCL`` item."""
+    if _NOSCAN_ATTR.search(attrs):
+        return True
+    if _SCAN_ATTR.search(attrs):
+        return False
+    return inherited_noscan
+
+
+def _extract_dcl_items(
+    body: str, inherited_noscan: bool = False, _depth: int = 0
+) -> list[tuple[str, bool]]:
+    """Return ``(name, noscan)`` pairs from the body of a ``%DCL`` statement."""
     if _depth > 16:
         return []
-    names: list[str] = []
+    items: list[tuple[str, bool]] = []
     for item in _split_top_level_commas(body):
         if not item:
             continue
         if item.startswith("("):
             close = _matching_paren(item, 0)
             if close is not None:
-                names.extend(_extract_dcl_names(item[1:close], _depth + 1))
+                outer_noscan = _apply_scan_attr(item[close + 1 :], inherited_noscan)
+                items.extend(
+                    _extract_dcl_items(item[1:close], outer_noscan, _depth + 1)
+                )
             continue
         match = _WORD_START.match(item)
         if match is not None:
-            names.append(match.group(0).upper())
-    return names
+            noscan = _apply_scan_attr(item[match.end() :], inherited_noscan)
+            items.append((match.group(0).upper(), noscan))
+    return items
 
 
 def _replace_words(statement: str, values: dict[str, str]) -> str:

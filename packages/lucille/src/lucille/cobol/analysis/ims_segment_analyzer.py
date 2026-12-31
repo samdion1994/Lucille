@@ -60,6 +60,22 @@ _MAX_SEGMENT_CANDIDATES = 16
 # Interfaces that accept an optional leading parameter-count operand
 # (`CALL 'CBLTDLI' USING parmcount, function, ...`). CEETDLI takes none.
 _PARMCOUNT_INTERFACES: frozenset[str] = frozenset({"CBLTDLI", "AIBTDLI"})
+#: Integer USAGE clauses valid for a picture-less parameter-count operand.
+_INTEGER_USAGES: frozenset[str] = frozenset(
+    {
+        "BINARY",
+        "BINARY-CHAR",
+        "BINARY-SHORT",
+        "BINARY-LONG",
+        "BINARY-DOUBLE",
+        "COMP",
+        "COMP-4",
+        "COMP-5",
+        "COMPUTATIONAL",
+        "COMPUTATIONAL-4",
+        "COMPUTATIONAL-5",
+    }
+)
 #: The group names an ``OF``/``IN`` qualifier chain names in a MOVE target.
 _QUALIFIER_RE = re.compile(r"\b(?:OF|IN)\s+([A-Za-z0-9][A-Za-z0-9-]*)", re.IGNORECASE)
 _NUMERIC_PICTURE_RE = re.compile(r"^S?[9()0-9]+$")
@@ -246,6 +262,7 @@ class IMSSegmentAnalyzer:
             if wrapper.wraps == DLI
         }
         self._data_items: dict[str, CobolDataItem] = {}
+        self._all_data_items: dict[str, list[CobolDataItem]] = {}
         self._variable_values: dict[str, set[str]] = {}
         # Values a variable received via MOVE only (no VALUE clauses).
         # Needed by the group-SSA segment-name merge: VALUE clauses are
@@ -272,6 +289,7 @@ class IMSSegmentAnalyzer:
             List of :class:`IMSDLICall` objects in source order.
         """
         self._data_items = {}
+        self._all_data_items = {}
         self._variable_values = {}
         self._moved_values = {}
         self._qualified_moves = {}
@@ -284,11 +302,17 @@ class IMSSegmentAnalyzer:
         """The whole DL/I picture of *ast*, with its caveats: entry points,
         calls and resolved segments (what the ``ims-dli`` command prints)."""
         calls = self.analyze(ast)
+        entry_points = self.get_entry_points(ast)
+        own_ids = {id(s) for s in own_statements(ast)}
+        is_ims = (
+            bool(calls)
+            or bool(entry_points)
+            or any(id(s) in own_ids for s in ast.get_ims_statements())
+            or any(id(s) in own_ids for s in ast.get_ims_interface_calls())
+        )
         return IMSDLIReport(
-            is_ims_program=ast.has_ims()
-            or ast.uses_ims_interface()
-            or any(call.interface in self._wrappers for call in calls),
-            entry_points=self.get_entry_points(ast),
+            is_ims_program=is_ims,
+            entry_points=entry_points,
             calls=calls,
             caveats=merge_caveats(input_caveats(ast), _unresolved_call_caveats(calls)),
         )
@@ -344,6 +368,7 @@ class IMSSegmentAnalyzer:
         if isinstance(node, CobolDataItem) and node.name:
             key = node.name.upper()
             self._data_items[key] = node
+            self._all_data_items.setdefault(key, []).append(node)
             if node.value_clause is not None:
                 raw = str(node.value_clause).strip()
                 if raw.upper() not in _FIGURATIVE_CONSTANTS and raw.upper() not in (
@@ -357,6 +382,8 @@ class IMSSegmentAnalyzer:
 
         if hasattr(node, "children"):
             for child in node.children:
+                if isinstance(child, CobolProgram):
+                    continue
                 self._collect_data_items(child)
 
     # ── Pass 2: track MOVE statements ───────────────────────────────────────
@@ -401,10 +428,17 @@ class IMSSegmentAnalyzer:
                     self._moved_values.setdefault(tgt.upper(), set()).update(values)
 
     def _collect_moves(self, node: ASTNode, moves: list[tuple[str, list[str]]]) -> None:
+        if isinstance(node, CobolProgram):
+            for stmt in own_statements(node):
+                if isinstance(stmt, MoveStatement) and stmt.source and stmt.targets:
+                    moves.append((stmt.source, list(stmt.targets)))
+            return
         if isinstance(node, MoveStatement) and node.source and node.targets:
             moves.append((node.source, list(node.targets)))
         if hasattr(node, "children"):
             for child in node.children:
+                if isinstance(child, CobolProgram):
+                    continue
                 self._collect_moves(child, moves)
 
     def _move_source_values(self, source: str) -> set[str]:
@@ -423,9 +457,11 @@ class IMSSegmentAnalyzer:
     # ── Pass 3: build IMSDLICall results ─────────────────────────────────────
 
     def _build_dli_calls(self, ast: CobolProgram) -> list[IMSDLICall]:
-        results: list[IMSDLICall] = self._build_exec_dli_calls(ast)
-        direct = ast.get_ims_interface_calls()
-        results.extend(self._build_wrapper_calls(ast, {id(s) for s in direct}))
+        own = own_statements(ast)
+        own_ids = {id(s) for s in own}
+        results: list[IMSDLICall] = self._build_exec_dli_calls(own)
+        direct = [s for s in ast.get_ims_interface_calls() if id(s) in own_ids]
+        results.extend(self._build_wrapper_calls(own, {id(s) for s in direct}))
         for stmt in direct:
             if not isinstance(stmt, CallStatement):
                 # Bare CobolStatement stubs (e.g. from unit-test fixtures) are
@@ -469,7 +505,7 @@ class IMSSegmentAnalyzer:
         return results
 
     def _build_wrapper_calls(
-        self, ast: CobolProgram, direct: set[int]
+        self, statements: list[Any], direct: set[int]
     ) -> list[IMSDLICall]:
         """One :class:`IMSDLICall` per CALL to a declared wrapper, read with
         the wrapper's argument positions and fixed values. *direct* are the
@@ -477,7 +513,7 @@ class IMSSegmentAnalyzer:
         if not self._wrappers:
             return []
         calls: list[IMSDLICall] = []
-        for stmt in ast.get_all_statements():
+        for stmt in statements:
             if not isinstance(stmt, CallStatement) or id(stmt) in direct:
                 continue
             wrapper = self._wrapper_of(stmt)
@@ -527,7 +563,7 @@ class IMSSegmentAnalyzer:
                 return found
         return None
 
-    def _build_exec_dli_calls(self, ast: CobolProgram) -> list[IMSDLICall]:
+    def _build_exec_dli_calls(self, statements: list[Any]) -> list[IMSDLICall]:
         """One :class:`IMSDLICall` per ``EXEC DLI`` statement.
 
         The command-level interface names everything the CALL form hides
@@ -543,7 +579,9 @@ class IMSSegmentAnalyzer:
         content is unknown.
         """
         calls: list[IMSDLICall] = []
-        for stmt in ast.find_all_by_type("ExecImsStatement"):
+        for stmt in statements:
+            if type(stmt).__name__ != "ExecImsStatement":
+                continue
             command = (getattr(stmt, "ims_command", "") or "").upper()
             if not command:
                 continue
@@ -580,22 +618,60 @@ class IMSSegmentAnalyzer:
 
     # ── Resolution helpers ───────────────────────────────────────────────────
 
+    def _lookup_data_item(self, name: str) -> CobolDataItem | None:
+        """Resolve *name* (bare, ``OF``/``IN``-qualified, or subscripted) to its item."""
+        base = base_data_name(name).strip().upper()
+        qualifiers = frozenset(q.upper() for q in _QUALIFIER_RE.findall(name))
+        if qualifiers:
+            for item in self._all_data_items.get(base, ()):
+                if qualifiers <= _ancestors_upper(item):
+                    return item
+        return self._data_items.get(base)
+
+    def _item_moved_values(self, item: CobolDataItem, base: str) -> set[str]:
+        """Values MOVEd into *item* via unqualified or matching qualified MOVEs."""
+        values = set(self._moved_values.get(base, set()))
+        ancestors = _ancestors_upper(item)
+        for qualifiers, moved in self._qualified_moves.get(base, ()):
+            if qualifiers <= ancestors:
+                values |= moved
+        return values
+
     def _is_parmcount(self, name: str | None) -> bool:
         """True when *name* is the optional leading parameter-count operand.
 
-        IMS takes it as a binary fullword (``PIC S9(9) BINARY``), while a
-        function code is always 4 alphanumeric bytes, so a numeric literal
-        or a data item with a purely numeric PICTURE can only be the count.
+        IMS takes it as a binary fullword (``PIC S9(9) BINARY`` or
+        ``USAGE BINARY-LONG``), while a function code is always 4 alphanumeric
+        bytes, so a numeric literal, a purely numeric PICTURE, or a pictureless
+        integer USAGE item can only be the count.
         """
         if not name:
             return False
         text = name.strip()
         if text.lstrip("+-").isdigit():
             return True
-        item = self._data_items.get(text.upper())
-        if item is None or item.picture_clause is None:
+        item = self._lookup_data_item(text)
+        if item is None:
             return False
-        return bool(_NUMERIC_PICTURE_RE.match(item.picture_clause.pattern.upper()))
+        if item.picture_clause is not None:
+            return bool(_NUMERIC_PICTURE_RE.match(item.picture_clause.pattern.upper()))
+        return (
+            not _storage_children(item)
+            and (item.usage or "").upper() in _INTEGER_USAGES
+        )
+
+    def _func_code_candidates(self, normalized: str) -> set[str]:
+        """Collect raw candidate strings for function-code operand *normalized*."""
+        raw: set[str] = set(self._variable_values.get(normalized, set()))
+        base = base_data_name(normalized).strip().upper()
+        item = self._lookup_data_item(normalized)
+        if item is not None:
+            if item.value_clause is not None:
+                raw.add(str(item.value_clause).strip().strip("\"'"))
+            raw |= self._item_moved_values(item, base)
+        elif base != normalized:
+            raw |= self._variable_values.get(base, set())
+        return raw
 
     def _resolve_func_code(self, var_name: str | None) -> str | None:
         """Resolve a function-code variable/literal to an IMS verb like ``"GU"``."""
@@ -620,12 +696,11 @@ class IMSSegmentAnalyzer:
         # constant such as ``VALUE SPACES`` -- is dropped. Keeping only the
         # values in the function-code list dropped every real code missing
         # from that list, so ``VALUE 'GU'`` + ``MOVE 'ROLB'`` read as GU (#595).
-        if normalized in self._variable_values:
+        raw_values = self._func_code_candidates(normalized)
+        if raw_values:
             pool = {
                 candidate
-                for candidate in (
-                    v.strip().upper() for v in self._variable_values[normalized]
-                )
+                for candidate in (v.strip().upper() for v in raw_values)
                 if candidate
                 and candidate not in _FIGURATIVE_CONSTANTS
                 and candidate.strip("\x00\xff")
@@ -638,9 +713,10 @@ class IMSSegmentAnalyzer:
         """Return the segment name (first 8 bytes) for *ssa_var*, or ``None``."""
         if not ssa_var:
             return None
-        var = ssa_var.upper()
+        var = ssa_var.strip().upper()
+        base = base_data_name(var).strip().upper()
 
-        item = self._data_items.get(var)
+        item = self._lookup_data_item(var)
         if item is not None:
             # Group item: the segment name is the first 8 bytes of its
             # leaves -- usually one child, but it may be split across several
@@ -651,7 +727,7 @@ class IMSSegmentAnalyzer:
             # a stale name with full confidence. Multiple candidates use the
             # "/" convention.
             if _storage_children(item):
-                candidates = self._group_segment_candidates(item, var)
+                candidates = self._group_segment_candidates(item, base)
                 if candidates:
                     return _join_candidates(candidates)
 
@@ -661,7 +737,7 @@ class IMSSegmentAnalyzer:
             if item.value_clause is not None:
                 width = _item_width(item)
                 raw_values = {_value_text(item.value_clause, width)}
-                raw_values |= self._moved_values.get(var, set())
+                raw_values |= self._item_moved_values(item, base)
                 names = {
                     v[:_SSA_SEGMENT_NAME_LEN].rstrip()
                     for v in raw_values
@@ -674,11 +750,12 @@ class IMSSegmentAnalyzer:
         # every candidate rather than silently picking one, so a variable
         # set to different segment names on different branches doesn't read
         # as a single certain answer.
-        if var in self._variable_values:
+        tracked = self._variable_values.get(var) or self._variable_values.get(base)
+        if tracked:
             moved = sorted(
                 {
                     v[:_SSA_SEGMENT_NAME_LEN].rstrip()
-                    for v in self._variable_values[var]
+                    for v in tracked
                     if v[:_SSA_SEGMENT_NAME_LEN].rstrip()
                 }
             )
@@ -702,7 +779,8 @@ class IMSSegmentAnalyzer:
         reporting a truncated one.
         """
         prefixes: set[str] = {""}
-        for leaf, scope in self._ssa_leaves(group, frozenset({ssa})):
+        initial_scope = frozenset({ssa}) | _ancestors_upper(group)
+        for leaf, scope in self._ssa_leaves(group, initial_scope):
             width = _item_width(leaf)
             values = self._leaf_values(leaf, scope, width)
             if not values:
@@ -774,12 +852,23 @@ _FIGURATIVE_CONSTANTS: dict[str, str] = {
 }
 
 
+def _ancestors_upper(item: CobolDataItem) -> frozenset[str]:
+    """Upper-cased names of enclosing ``CobolDataItem`` ancestors of *item*."""
+    names: set[str] = set()
+    node = getattr(item, "parent", None)
+    while isinstance(node, CobolDataItem):
+        if node.name:
+            names.add(node.name.upper())
+        node = getattr(node, "parent", None)
+    return frozenset(names)
+
+
 def _storage_children(item: CobolDataItem) -> list[CobolDataItem]:
-    """*item*'s direct subordinate storage (no level-66 / level-77 entries)."""
+    """*item*'s direct subordinate storage (no level-66 / 77 / 78 entries)."""
     return [
         c
         for c in item.children
-        if isinstance(c, CobolDataItem) and c.level not in (66, 77)
+        if isinstance(c, CobolDataItem) and c.level not in (66, 77, 78)
     ]
 
 

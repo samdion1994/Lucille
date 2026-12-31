@@ -897,6 +897,48 @@ def _build_scenario_case_lines(
     return case_lines, reachable
 
 
+def _section_paragraph_matches(
+    sections: dict[Any, Any], upper: str, in_declaratives: set[str]
+) -> tuple[list[tuple[int, str, str]], list[tuple[int, str]]]:
+    exact: list[tuple[int, str, str]] = []
+    qualified: list[tuple[int, str]] = []
+    for sec_name, section in sections.items():
+        sec_str = str(sec_name or "").upper()
+        for paragraph in getattr(section, "paragraphs", None) or ():
+            raw = str(getattr(paragraph, "paragraph_name", "") or "")
+            if not raw or raw in in_declaratives:
+                continue
+            line = int(getattr(getattr(paragraph, "location", None), "line", 0) or 0)
+            raw_upper = raw.upper()
+            if raw_upper == upper:
+                exact.append((line, raw, sec_str))
+            elif raw_upper.startswith(upper + " OF "):
+                qualified.append((line, raw))
+    return exact, qualified
+
+
+def _qualify_entry(entry: str, program: Any) -> str:
+    """Qualify a bare entry paragraph name (`INIT` -> `INIT OF SEC-A`) when
+    multiple SECTIONs define a paragraph of that name, so the generated
+    `PERFORM` does not self-refuse with `UNKNOWN_PARAGRAPH`."""
+    upper = entry.upper()
+    if not entry or program is None or " OF " in upper or " IN " in upper:
+        return entry
+    procedure = program.get_division("PROCEDURE")
+    sections = getattr(procedure, "_sections", {}) if procedure is not None else {}
+    if not sections or any(str(name).upper() == upper for name in sections):
+        return entry
+    exact, qualified = _section_paragraph_matches(
+        sections, upper, declarative_paragraphs(program)
+    )
+    if not exact and qualified:
+        return min(qualified, key=lambda pair: pair[0])[1]
+    if len({sec for _, _, sec in exact if sec}) > 1:
+        _, raw, sec = min(exact, key=lambda triple: triple[0])
+        return f"{raw} OF {sec}"
+    return entry
+
+
 def _scaffold_with_bundle(
     suite_name: str,
     surface: MockSurface,
@@ -925,7 +967,8 @@ def _scaffold_with_bundle(
         _bundle_data_keys(bundle),
         _bundle_statuses(bundle),
     )
-    fallback_entry = _first_paragraph(source.program) if source is not None else None
+    program = source.program if source is not None else None
+    fallback_entry = _first_paragraph(program) if program is not None else None
     registry = _build_shadow_tally_registry(bundle, mock_keys, fallback_entry)
 
     lines = [f'TESTSUITE "{_quote_safe(suite_name)}"', ""]
@@ -934,7 +977,7 @@ def _scaffold_with_bundle(
     duplicate_scenarios: list[str] = []
     emitted_bodies: set[tuple[str, ...]] = set()
     for scenario in bundle.scenarios:
-        entry = scenario.entry or fallback_entry
+        entry = _qualify_entry(scenario.entry or fallback_entry or "", program)
         if not entry:
             # Nothing to PERFORM -- can't scaffold a TESTCASE for this
             # scenario at all. Should not happen for a real program with a
@@ -968,7 +1011,10 @@ def _scaffold_with_bundle(
 
     if duplicate_scenarios:
         entries = sorted(
-            {scenario.entry or fallback_entry or "" for scenario in bundle.scenarios}
+            {
+                _qualify_entry(scenario.entry or fallback_entry or "", program)
+                for scenario in bundle.scenarios
+            }
             - {""}
         )
         note = _duplicate_scenarios_note(len(duplicate_scenarios), entries)

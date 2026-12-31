@@ -181,7 +181,9 @@ def _open_rewind_lines(
     by_cursor: dict[str, list[tuple[MockCategory, str]]] = {}
     for category, key in keys:
         if category is MockCategory.READ:
-            by_file.setdefault(key.upper(), []).append((category, key))
+            parts = key.split()
+            file_name = parts[0].upper() if parts else key.upper()
+            by_file.setdefault(file_name, []).append((category, key))
             continue
         probe = MockDirective(category=category, key=key)
         cursors = {

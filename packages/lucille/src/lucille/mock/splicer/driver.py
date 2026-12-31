@@ -235,7 +235,11 @@ def program_end_lines() -> list[str]:
 def _range_end(thru: str | None, program_end: str | None) -> str | None:
     """A PERFORM's THRU paragraph as the driver writes it: the program's
     last paragraph becomes `UT-PROGRAM-END` when the main line ends there."""
-    if thru is not None and program_end is not None and thru == program_end:
+    if (
+        thru is not None
+        and program_end is not None
+        and (thru == program_end or thru.split()[0].upper() == program_end.upper())
+    ):
         return PROGRAM_END_PARAGRAPH
     return thru
 
@@ -574,10 +578,16 @@ def build_driver(
     )
 
 
+_DRIVER_PERFORM_THRU_RE = re.compile(
+    r"(\s*PERFORM \S+(?:\s+(?:OF|IN)\s+\S+)? THRU )(\S+(?:\s+(?:OF|IN)\s+\S+)?)",
+    re.IGNORECASE,
+)
+
+
 def _with_program_end(line: str, program_end: str) -> str:
-    """`line` with a driver `PERFORM X THRU <program_end>` redirected to
-    `UT-PROGRAM-END` (`_range_end`)."""
-    match = re.fullmatch(r"(\s*PERFORM \S+ THRU )(\S+)", line)
+    """`line` with a driver `PERFORM X [OF|IN SEC] THRU <program_end>`
+    redirected to `UT-PROGRAM-END` (`_range_end`)."""
+    match = _DRIVER_PERFORM_THRU_RE.fullmatch(line)
     if match is None:
         return line
     return match.group(1) + str(_range_end(match.group(2), program_end))

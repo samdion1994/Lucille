@@ -405,7 +405,36 @@ class _ReplaceScanner:
         self.pos = start
         return False
 
-    def _read_pseudo_text(self) -> str | None:
+    def _pseudo_close_valid(self, after_eq: int, *, expect_by: bool) -> bool:
+        """Whether ``==`` ending at *after_eq* is followed by valid REPLACE syntax."""
+        save = self.pos
+        self.pos = after_eq
+        self._skip_separators()
+        if expect_by:
+            valid = self._match_word("BY")
+        else:
+            valid = (
+                self._peek() == "."
+                or self.source.startswith("==", self.pos)
+                or self._match_word("LEADING")
+                or self._match_word("TRAILING")
+            )
+        self.pos = save
+        return valid
+
+    def _comment_pseudo_close(self, start: int, *, expect_by: bool) -> int | None:
+        """Return index of a valid closing ``==`` on the ``*>`` line at *start*, or None."""
+        j = start + 2
+        while j < self.length and self.source[j] != "\n":
+            if self.source.startswith("==", j):
+                if self._pseudo_close_valid(j + 2, expect_by=expect_by):
+                    return j
+                j += 2
+                continue
+            j += 1
+        return None
+
+    def _read_pseudo_text(self, *, expect_by: bool = False) -> str | None:
         """At a ``==`` delimiter, read pseudo-text and return its content
         (without delimiters). Returns ``None`` if not positioned on ``==`` or
         the closing ``==`` is missing."""
@@ -414,25 +443,24 @@ class _ReplaceScanner:
             return None
         i = self.pos + 2
         content_start = i
-        in_comment = False
         while i < self.length:
-            if self.source.startswith("==", i):
-                content = self.source[content_start:i]
-                self.pos = i + 2
-                return content
             ch = self.source[i]
-            if in_comment:
-                if ch == "\n":
-                    in_comment = False
-                i += 1
-                continue
             if ch in _QUOTES:
                 i = _skip_quoted(self.source, i)
                 continue
             if self.source.startswith("*>", i):
-                in_comment = True
-                i += 2
+                close_at = self._comment_pseudo_close(i, expect_by=expect_by)
+                if close_at is not None:
+                    content = self.source[content_start:close_at]
+                    self.pos = close_at + 2
+                    return content
+                nl = self.source.find("\n", i)
+                i = self.length if nl == -1 else nl + 1
                 continue
+            if self.source.startswith("==", i):
+                content = self.source[content_start:i]
+                self.pos = i + 2
+                return content
             i += 1
         return None
 
@@ -446,10 +474,10 @@ class _ReplaceScanner:
             mode = "LEADING"
         elif self._match_word("TRAILING"):
             mode = "TRAILING"
-        find_text = self._read_pseudo_text()
+        find_text = self._read_pseudo_text(expect_by=True)
         if find_text is None or not self._match_word("BY"):
             return None
-        replace_text = self._read_pseudo_text()
+        replace_text = self._read_pseudo_text(expect_by=False)
         if replace_text is None:
             return None
         if mode != "ALL" and not _is_partial_operand(find_text, replace_text):

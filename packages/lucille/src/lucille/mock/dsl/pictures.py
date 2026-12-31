@@ -428,30 +428,82 @@ def condition_names(program: CobolProgram | None) -> set[str]:
 _REPEAT_RE = re.compile(r"(.)\((\d+)\)")
 #: Symbols only a numeric-edited PICTURE holds (with `CR`/`DB`).
 _NUMERIC_EDITING = frozenset("Z*+-$,./B0")
+#: Symbols of a plain (non-edited) numeric PICTURE.
+_PLAIN_NUMERIC_PIC = frozenset("9SVP")
 
 
 def is_numeric_edited_picture(picture: str) -> bool:
     """Whether `picture` is numeric-edited: digit positions plus editing
     symbols, with no alphanumeric, alphabetic or national symbol. `9(10)`
-    is expanded first, so its repeat count is not read as an inserted 0."""
+    is expanded first, so its repeat count is not read as an inserted 0.
+    Any symbol outside `XANGUE` and plain numeric `9SVP` is a custom
+    `SPECIAL-NAMES. CURRENCY SIGN IS` symbol (e.g. `PIC ###9`), consistent
+    with `splicer/reset.py:_is_numeric`."""
     text = _REPEAT_RE.sub(lambda m: m.group(1) * int(m.group(2)), picture.upper())
     if not text or any(c in text for c in "XANGUE"):
         return False
     if "CR" in text or "DB" in text:
         return True
-    return any(c in _NUMERIC_EDITING for c in text)
+    if any(c in _NUMERIC_EDITING for c in text):
+        return True
+    return any(c not in _PLAIN_NUMERIC_PIC for c in text)
+
+
+def _walk_data_items(
+    node: Any, ancestors: tuple[str, ...] = ()
+) -> Iterable[tuple[Any, tuple[str, ...]]]:
+    for child in getattr(node, "children", None) or ():
+        if getattr(child, "level", None) is None:
+            continue
+        name = str(getattr(child, "name", "") or "").upper()
+        next_ancestors = (*ancestors, name) if name and name != "FILLER" else ancestors
+        yield child, next_ancestors
+        yield from _walk_data_items(child, next_ancestors)
+
+
+def _blank_when_zero_fields(program: Any, captures: Any = ()) -> set[str]:
+    """Names (uppercased; dotted qualified when ambiguous) of items carrying
+    `BLANK WHEN ZERO` — COBOL defines `PIC 9(4) BLANK WHEN ZERO` as
+    numeric-edited (stores spaces when zero), so EXPECT must de-edit it."""
+    if program is None:
+        return set()
+    data = getattr(program, "get_division", lambda _n: None)("DATA")
+    if data is None:
+        return set()
+    by_name: dict[str, set[bool]] = {}
+    result: set[str] = set()
+    for section in getattr(data, "sections", None) or ():
+        for item, path in _walk_data_items(section):
+            if not path or getattr(item, "level", None) == 88:
+                continue
+            leaf = path[-1]
+            bwz = bool(getattr(item, "blank_when_zero", False))
+            by_name.setdefault(leaf, set()).add(bwz)
+            if bwz and len(path) > 1:
+                result.add(".".join(path))
+    for name, seen in by_name.items():
+        if seen == {True}:
+            result.add(name)
+    for plan in captures:
+        names = [name.strip().upper() for name in plan.source_name.split(",")]
+        if any(name in result for name in names) or "BLANK" in plan.declaration.upper():
+            result.add(plan.target.upper())
+    return result
 
 
 def numeric_edited_fields(program: Any, captures: Any = ()) -> set[str]:
     """Names (uppercased, unqualified) of every numeric-edited item in
-    `program` (and capture target mirroring one): an EXPECT on one with an
+    `program` (including `BLANK WHEN ZERO` items and custom `CURRENCY SIGN`
+    pictures, plus capture targets mirroring one): an EXPECT on one with an
     unquoted number compares the de-edited value (issue #350).
     Best-effort like `field_pictures`."""
-    return {
+    edited = {
         name
         for name, picture in field_pictures(program, captures).items()
         if is_numeric_edited_picture(picture)
     }
+    edited.update(_blank_when_zero_fields(program, captures))
+    return edited
 
 
 def picture_for(data_name: str, pictures: dict[str, str] | None) -> str | None:

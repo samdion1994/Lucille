@@ -107,3 +107,6 @@ CodeRabbit round 3 on PR 142 (2026-12-10): tests/pl1/test_bug_hunt_1209b_review.
 
 2026-12-29 (wave-3 bug hunt): `tests/pl1/test_wave3_regressions.py` covers `%SELECT`/`%WHEN`/`%OTHERWISE` single-statement and `%DO` arms (known, unknown, and condition-form `%SELECT`), `%ACTIVATE` with `RESCAN`/`NORESCAN`/`NOSCAN` options, parenthesized `%IF` conditions, and `%REPLACE name BY literal;` (including dead-branch scoping).
 
+2026-12-31 (wave-4 bug hunt): `tests/pl1/test_wave4_regressions.py` covers keyword-named `ENTRY` declarations/aliases/function calls (alongside real `SELECT` statements), numeric comparison in `%IF`/`%WHEN` (`+1 == 1`, `00 == 0`), `%DCL ... NOSCAN` inactivity until `%ACTIVATE` (simple and factored), and quote preservation in `%REPLACE` string constants.
+
+

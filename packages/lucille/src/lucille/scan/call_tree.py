@@ -250,6 +250,17 @@ class _Walk:
             )
         return True
 
+    def _is_walkable(self, row: ConnectionRow) -> bool:
+        target = row.target_file_id
+        if row.type not in _WALKED or target is None or row.resolution != RESOLVED:
+            return False
+        if target != row.source_file_id:
+            return True
+        # Walk true self-recursion (records seen=True and path), while keeping
+        # in-stream PROCs and secondary CSECTs in the same file as leaves.
+        f = self.graph.files[target]
+        return row.target_kind == f.kind and row.target_name.upper() == f.name.upper()
+
     def children(self, rows: list[ConnectionRow], level: int) -> list[Node]:
         nodes: list[Node] = []
         leaves: set[tuple[str, str, str]] = set()
@@ -266,12 +277,7 @@ class _Walk:
             if row.type in _HEURISTIC and row.target_name in bound:
                 continue
             target = row.target_file_id
-            if (
-                row.type in _WALKED
-                and target is not None
-                and row.resolution == RESOLVED
-                and target != row.source_file_id  # an in-stream PROC, a CSECT
-            ):
+            if self._is_walkable(row) and target is not None:
                 xctl = str(row.detail.get("cics_command", "")).upper() == "XCTL"
                 if (row.type, target, xctl) not in walked:
                     walked.add((row.type, target, xctl))

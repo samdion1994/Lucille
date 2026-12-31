@@ -640,6 +640,41 @@ def _on_delete(cursor: _Cursor) -> str | None:
     return None
 
 
+def _is_constraint_body(tokens: list[_Tok]) -> bool:
+    """True when *tokens* start a table-level constraint clause (after optional
+    ``CONSTRAINT <name>``)."""
+    if len(tokens) < 2 or tokens[0].kind != "word":
+        return False
+    head = tokens[0].upper
+    nxt = tokens[1]
+    if head in ("CHECK", "UNIQUE"):
+        return nxt.text == "("
+    if head == "PRIMARY":
+        return (
+            nxt.kind == "word"
+            and nxt.upper == "KEY"
+            and len(tokens) >= 3
+            and tokens[2].text == "("
+        )
+    if head == "FOREIGN":
+        return nxt.kind == "word" and nxt.upper == "KEY"
+    return False
+
+
+def _is_table_constraint(part: list[_Tok]) -> bool:
+    """True when *part* is a table-level constraint rather than a column named
+    ``CHECK``, ``UNIQUE``, ``PRIMARY``, ``FOREIGN``, or ``CONSTRAINT``."""
+    if not part or part[0].kind != "word":
+        return False
+    if part[0].upper == "CONSTRAINT":
+        return (
+            len(part) >= 4
+            and part[1].kind in ("word", "quoted")
+            and _is_constraint_body(part[2:])
+        )
+    return _is_constraint_body(part)
+
+
 def _constraint(part: list[_Tok], table: DdlTable) -> bool:
     """Apply a table constraint; False when *part* is not one."""
     cursor = _Cursor(part)
@@ -798,7 +833,7 @@ class _DdlBuilder:
         self.result.tables.append(table)
 
     def table_element(self, table: DdlTable, part: list[_Tok]) -> None:
-        if part[0].upper in ("CONSTRAINT", "PRIMARY", "UNIQUE", "FOREIGN", "CHECK"):
+        if _is_table_constraint(part):
             _constraint(part, table)
             return
         column, foreign_key, primary, unique = _column(part, len(table.columns) + 1)

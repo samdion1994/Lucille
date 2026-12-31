@@ -101,9 +101,12 @@ listed in `.importlinter`.
     fixed-offset single-view 01 records.
   - `engine.csv_rows` types `FROM CSV` rows by PICTURE or `COMP-1`/`COMP-2`
     (`cobol_value` via `_alpha_cobol_value` / `_numeric_cobol_value`;
-    `read_csv_rows` via `_parse_csv_records` / `_validate_csv_header`),
-    localizes numeric literals via `localize_numeric` for `DECIMAL-POINT IS
-    COMMA`, and checks level-88 membership via `qualified_member`.
+    `_edited_shape` honors `decimal_comma` so `,` is the decimal point and `.`
+    the thousands separator under `DECIMAL-POINT IS COMMA`; `read_csv_rows` via
+    `_parse_csv_records` / `_validate_csv_header` accepts valid digit-prefixed
+    COBOL data-names containing a letter), localizes numeric literals via
+    `localize_numeric` for `DECIMAL-POINT IS COMMA`, and checks level-88
+    membership via `qualified_member`.
   - `unsupported_real_features(checked, command)` gates `real_programs`,
     `uses_broker`, `uses_cics_session`, and `USE REAL FILE` (preserving
     `REAL_CALL_UNSUPPORTED` when only `real_programs` is set).

@@ -52,8 +52,11 @@ header `CHG001 IDENTIFICATION DIVISION.` ends the section and a later
   (`tests/cobol/regression/test_process_card_between_programs.py`).
 * **`option_card_defines(source)`** (`_source_text/normalize.py`, exported
   from `preprocess`): extracts symbols set by `DEFINE(name[=value])` on
-  `PROCESS`/`CBL` cards before the first program (cards after `END PROGRAM`
-  belong to the next unit) and joins `-` continuations across option cards.
+  `PROCESS`/`CBL` cards before the first program (including sequence-numbered
+  cards with digits/spaces in cols 1-6; cards after `END PROGRAM` belong to the
+  next unit), splits arguments respecting single/double-quoted literals
+  (`_iter_define_option_items` / `_split_define_arg_list`), and joins `-`
+  continuations across option cards.
 * **Flush-left cards in copybook expansion**: `strip_sequence_area` passes a
   full-width line untouched when cols 1-6 are not a plain sequence area AND the
   line matches `_COMPILER_DIRECTIVE_RE` (`^(?:PROCESS|CBL)(?:[ \t].*)?$`), so
@@ -90,9 +93,11 @@ Directive lines and skipped branches are blanked in place.
   forms (`[IS] [NOT] GREATER [THAN]`, `LESS [THAN]`, `EQUAL [TO]`,
   `... OR EQUAL [TO]`; `OR` joins the operator only when `EQUAL` follows),
   `DEFINED(sym)` / `sym [IS] [NOT] DEFINED` (`IS` optional; dangling `IS`/`NOT`
-  is a syntax error), and `AND`/`OR`/`NOT` with parentheses. A `(` that opens
-  an arithmetic operand (`(X + 1) * 2 = 16`) is re-read as arithmetic; if
-  neither succeeds, the group's own error is reported
+  is a syntax error), and short-circuiting `AND`/`OR`/`NOT` with parentheses
+  (`_parse_or`/`_parse_and` parse and validate RHS syntax while skipping
+  evaluation of undefined symbols and arithmetic when LHS decides the outcome).
+  A `(` that opens an arithmetic operand (`(X + 1) * 2 = 16`) is re-read as
+  arithmetic; if neither succeeds, the group's own error is reported
   (`tests/cobol/regression/test_conditional_compilation_word_operators.py`).
 * **`>>EVALUATE`**: supports `>>EVALUATE sym` (literal `>>WHEN`s),
   `>>EVALUATE TRUE` (condition `>>WHEN`s), `>>WHEN OTHER`, `>>END-EVALUATE`.
@@ -185,7 +190,9 @@ Matching runs on a COBOL **text-word** stream (`_tokenize_text_words`):
   prefix bound into the word (`==X==` leaves `X'FF'` untouched); other words
   compare case-insensitively; unclosed literals end at EOL.
 * `*>` inline comments are skipped as separators both in target text and inside
-  `REPLACE` statements (`_ReplaceScanner._skip_separators`;
+  `REPLACE` statements (`_ReplaceScanner._skip_separators`, and
+  `_read_pseudo_text` skips `*>` to EOL so `==` inside a comment never closes a
+  multi-line pseudo-text operand;
   `tests/cobol/regression/test_replace_inline_comment_in_statement.py`).
 * Supports `LEADING`/`TRAILING` (1 non-literal search word, <= 1 replacement
   word) and IBM `==:TAG:==` partial words (`_ReplacePair.partial_word`,

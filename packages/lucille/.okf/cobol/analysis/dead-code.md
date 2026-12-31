@@ -179,7 +179,10 @@ report: InputDependenceReport = InputDependenceAnalyzer().analyze(ast, extra_inp
   `_reverse_postorder` / `_compute_node_idom`, and `unreachable()` delegates to
   `_collect_pruned_outcomes` / `_record_unreachable_units` /
   `_record_unreachable_decisions`. In `_values.py`, `_Layout._lay` splits into
-  `_lay_group` / `_lay_elementary` / `_record_initial_value`,
+  `_lay_group` / `_lay_elementary` / `_record_initial_value` (`_lay_group`
+  records redefining sibling names in `starts` for multi-hop `REDEFINES` chains
+  and advances `cursor = max(cursor, end)` after a larger `REDEFINES` sibling;
+  level-78 constants are excluded alongside level 77),
   `ConditionDecider._decide` into `_decide_logical` / `_decide_relation`,
   `ValuePass._run_once` into `_initial_env` / `_join_nodes`, and
   `ValuePass._move_bytes` into `_move_numeric_bytes` / `_move_text_bytes`.

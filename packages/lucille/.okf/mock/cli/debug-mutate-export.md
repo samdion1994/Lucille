@@ -107,7 +107,9 @@ exits (pure `mutation.operators`, no Docker).
 - All verb, scope, condition, deletable-verb, and arithmetic patterns (`_ADD_TO`,
   `_SUBTRACT_FROM`, `_MULTIPLY_BY`, `_DIVIDE_INTO`, `_MOVE_INT`) match on COBOL word
   boundaries via `_cobol_word()` (treating `-` as part of an identifier so `WS-READ-COUNT`
-  or `GRP-FOR-ADD-CORR-R` is never matched). `generate_mutants` delegates inline-comment
+  or `GRP-FOR-ADD-CORR-R` is never matched), and `_ARITH_MID` disallows sentence-ending
+  periods (`\.(?!\d)`) so arithmetic swaps never cross statement boundaries while still
+  matching decimal literals (`1.5`). `generate_mutants` delegates inline-comment
   stripping, `EXEC` block tracking, and per-line site generation to
   `_code_without_inline_comment`, `_advance_exec_block`, and `_mutants_for_line`.
 - Every rewrite runs through `_rewrite_code`, editing strictly inside columns 1-72 and
@@ -173,7 +175,9 @@ exits (pure `mutation.operators`, no Docker).
   single-line complete-statement shapes equivalent before building (never crossing sentence
   periods that may close an `IF`):
   1. `stmt-delete` of `MOVE` / `SET <88> TO TRUE` / `INITIALIZE` whose targets (or enclosing
-     group) are immediately overwritten by a literal `MOVE` or `SET <88> TO TRUE`.
+     group) are immediately overwritten by a literal `MOVE` or `SET <88> TO TRUE` (refused
+     conservatively via `_has_odo` whenever any overwritten item contains an `OCCURS DEPENDING
+     ON` table, since the group `MOVE` reads the ODO counter to compute its length).
   2. `arith-verb-swap` (`ADD`/`SUBTRACT n`) on an unsigned, non-edited zoned or packed
      field (not binary `COMP`, which wraps `0 - 5` to `65531`) zeroed by the immediately
      preceding line (`MOVE ZERO/0 TO f` or `INITIALIZE f`).
@@ -287,7 +291,7 @@ Default output is `<program-stem>.mainframe.cbl` beside the input `.cbl`.
   programs with `FILE SECTION` records note the unopened-FD reset caveat.
 - **Column fitting (`fit_within_columns`):** measures widths in **UTF-8 bytes** (`_width()`,
   splitting only between characters) to enforce column 72. Full-line `*>` comments are exempt.
-  Three passes in order (earlier pass declines are re-examined by later passes):
+  Four passes in order (earlier pass declines are re-examined by later passes):
   1. `wrap_long_display_lines` (via `_wrap_single_display_line` / `_peel_display_tail`) —
      splits generated `DISPLAY`s into `WITH NO ADVANCING` chunks.
   2. `wrap_long_literal_lines` — splits single-literal lines with column-7 `-` continuations
@@ -296,6 +300,9 @@ Default output is `<program-stem>.mainframe.cbl` beside the input `.cbl`.
      format; verified in `tests/mock/integration/test_export_literal_continuation.py`).
   3. `_break_at_whitespace` — wraps literal-free lines at spaces with remainders at Area B
      (column 12).
+  4. `_fit_single_literal_with_breaks` — rescues single-literal lines whose prefix and/or
+     suffix tokens (e.g. `TO <long qualified target>`) exceed column 72 by continuing the
+     literal and breaking the surrounding tokens onto Area B lines.
 - Any line no pass can fit (a word > 61 bytes, multiple literals on one line, or a long
   `CBL`/`PROCESS` card) refuses with `COLUMN_OVERFLOW` and writes nothing, attributing the
   line factually via `SourceAttribution` (built from `insert_driver_with_origins` indices plus

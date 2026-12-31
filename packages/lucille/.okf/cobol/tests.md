@@ -79,8 +79,18 @@ and `WHEN SET TO FALSE` quoting, `SPECIAL-NAMES` ordinals, `STOP` literal
 quoting, digit-prefixed identifier casing, `PERFORM FOREVER`, `EXEC CICS`/`IMS`
 quotes, `lint --fix` string-literal and free-to-fixed handling, `rename`
 section qualifiers / `GO TO` / `OPEN`/`CLOSE` / `USE FOR DEBUGGING ON` /
-free-to-fixed overflow, ANSI dialect literal exclusions, `format --encoding
-auto -o` / `-o <dir>`, and multi-file `--caveat-envelope`).
+  free-to-fixed overflow, ANSI dialect literal exclusions, `format --encoding
+  auto -o` / `-o <dir>`, and multi-file `--caveat-envelope`).
+`tests/cobol/regression/test_wave4_cobol_fixes.py` pins the Wave-4 Deep COBOL
+Core fixes: `>>IF` short-circuit `OR`/`AND`, sequence-numbered `CBL`/`PROCESS`
+`DEFINE(...)` with quoted commas, `*>` comment protection in `COPY REPLACING`
+and multi-line `==...==` pseudo-text (`REPLACE`/`COPY`), multi-line `COPY` on
+column-7 `D` debug lines, non-nesting level-78 constants in parsing/layout,
+larger-`REDEFINES` cursor advancement and multi-hop `REDEFINES` chains in
+`_values._Layout`, unit scope in `IMSSegmentAnalyzer` and
+`HostVariableResolver`, qualified and `BINARY-LONG` `CBLTDLI` parmcounts/SSAs,
+level-66 `RENAMES` initialization in `NUMERIC_NEVER_SET`, and `OF`/`IN`-qualified
+operands in `COMPUTE` truncation checks.
 
 ## See also
 

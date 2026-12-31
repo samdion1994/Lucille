@@ -186,6 +186,18 @@ def _written(statement: str, items: dict[str, list[object]]) -> list[str] | None
     return None
 
 
+def _has_odo(item: object) -> bool:
+    """Whether `item` or any descendant carries OCCURS DEPENDING ON.
+
+    A group MOVE into such an item reads its DEPENDING ON object to compute
+    the receiving length before overwriting, so an earlier write to that
+    object (or within the group) is not a dead store."""
+    clause = getattr(item, "occurs_clause", None)
+    if clause is not None and getattr(clause, "depending_on", None):
+        return True
+    return any(_has_odo(child) for child in getattr(item, "children", None) or ())
+
+
 def _dead_store(mutant: Mutant, lines: list[str], ast: object) -> str:
     index = mutant.line - 1
     deleted = _code(lines[index]).rstrip(".").strip()
@@ -209,6 +221,8 @@ def _dead_store(mutant: Mutant, lines: list[str], ast: object) -> str:
     overwriter = _code(lines[follower])
     overwritten = _written(overwriter, items)
     if not overwritten:
+        return ""
+    if any(_has_odo(item) for name in overwritten for item in items.get(name, [])):
         return ""
     for target in targets:
         covering = _ancestors(target, items)

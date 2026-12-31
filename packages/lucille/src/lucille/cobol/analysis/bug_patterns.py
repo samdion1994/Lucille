@@ -83,7 +83,7 @@ from typing import Any
 from .._literals import QUOTED_LITERAL_RE
 from .._vocabulary import FIGURATIVE_CONSTANTS_WITH_ALL
 from ..models.ast_base import SourceLocation
-from ..models.data_items import CobolDataItem, ConditionNameItem
+from ..models.data_items import CobolDataItem, ConditionNameItem, RenamesItem
 from ..models.program import CobolParagraph, CobolProgram, CobolSection
 from ..models.statements.arithmetic import (
     AddStatement,
@@ -392,6 +392,8 @@ class _DataIndex:
             for item in _all_data_items(ast)
             if isinstance(item, CobolDataItem) and item.redefines
         ]
+        #: Map ``id(data_item)`` -> upper-cased level-66 RENAMES names covering it.
+        self.renames_aliases: dict[int, set[str]] = _build_renames_aliases(ast)
 
     def resolve(self, operand: _Operand) -> CobolDataItem | None:
         """The one item *operand* names, or None when absent or ambiguous."""
@@ -420,6 +422,68 @@ def _all_data_items(ast: CobolProgram) -> list[CobolDataItem]:
                 items.append(top)
                 items.extend(top.get_all_children())
     return items
+
+
+def _find_renames_index(
+    order: list[CobolDataItem], name: str, qualifiers: list[str]
+) -> int | None:
+    """Index in *order* of the unique item named *name* with *qualifiers*."""
+    target = name.upper()
+    wanted = {q.upper() for q in qualifiers}
+    matches = [
+        idx
+        for idx, item in enumerate(order)
+        if item.name.upper() == target
+        and (not wanted or wanted <= {a.name.upper() for a in _ancestors(item)})
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _record_renames_covered(
+    node: RenamesItem, record: CobolDataItem
+) -> list[CobolDataItem]:
+    """Every ``CobolDataItem`` of *record* aliased by level-66 *node*."""
+    order = [
+        item
+        for item in (record, *record.get_all_children())
+        if isinstance(item, CobolDataItem)
+    ]
+    first = _find_renames_index(order, node.renames_from, node.renames_from_qualifiers)
+    if first is None:
+        return []
+    last = first
+    if node.renames_through:
+        found = _find_renames_index(
+            order, node.renames_through, node.renames_through_qualifiers
+        )
+        if found is None or found < first:
+            return []
+        last = found
+    covered = list(order[first : last + 1])
+    covered.extend(
+        c for c in order[last].get_all_children() if isinstance(c, CobolDataItem)
+    )
+    return covered
+
+
+def _build_renames_aliases(ast: CobolProgram) -> dict[int, set[str]]:
+    """Map ``id(data_item)`` -> upper-cased level-66 RENAMES names covering it."""
+    aliases: dict[int, set[str]] = {}
+    data_div = ast.data_division
+    if data_div is None:
+        return aliases
+    for section in data_div.sections:
+        if not isinstance(section, CobolSection):
+            continue
+        last_record: CobolDataItem | None = None
+        for child in section.children:
+            if isinstance(child, CobolDataItem) and child.level == 1:
+                last_record = child
+            elif isinstance(child, RenamesItem) and child.name and last_record:
+                alias = child.name.upper()
+                for item in _record_renames_covered(child, last_record):
+                    aliases.setdefault(id(item), set()).add(alias)
+    return aliases
 
 
 def _item_capacity(item: CobolDataItem) -> Capacity | None:
@@ -861,21 +925,46 @@ class _Context:
             i += 1
         return out
 
+    @staticmethod
+    def _fold_qualified_tokens(tokens: list[str]) -> list[str]:
+        """Rejoin ``NAME OF QUAL`` / ``NAME IN QUAL`` chains into single operands."""
+        out: list[str] = []
+        i = 0
+        while i < len(tokens):
+            token = tokens[i]
+            if _NAME_RE.match(token) and token.upper() not in _FIGURATIVE:
+                parts = [token]
+                while (
+                    i + 2 < len(tokens)
+                    and tokens[i + 1].upper() in ("OF", "IN")
+                    and _NAME_RE.match(tokens[i + 2])
+                ):
+                    parts.extend((tokens[i + 1], tokens[i + 2]))
+                    i += 2
+                out.append(" ".join(parts))
+            else:
+                out.append(token)
+            i += 1
+        return out
+
     @classmethod
     def _compute_sum_operands(cls, stmt: ComputeStatement) -> list[str]:
         """The operands of a COMPUTE built only of + and -, else []."""
         expression = stmt.expression
         if not isinstance(expression, str):
             return []
-        tokens = cls._strip_special_register_tokens(
-            cls._strip_subscript_tokens(_COMPUTE_TOKEN_RE.findall(expression))
+        tokens = cls._fold_qualified_tokens(
+            cls._strip_special_register_tokens(
+                cls._strip_subscript_tokens(_COMPUTE_TOKEN_RE.findall(expression))
+            )
         )
         operands: list[str] = []
         for token in tokens:
             if token in "+-()":
                 continue
-            if _NAME_RE.match(token) and token.upper() not in _FIGURATIVE:
-                if token.upper() == "FUNCTION":
+            head = token.split(None, 1)[0]
+            if _NAME_RE.match(head) and head.upper() not in _FIGURATIVE:
+                if head.upper() == "FUNCTION":
                     return []
                 operands.append(token)
             elif _NUMERIC_LITERAL_RE.match(token):
@@ -1372,7 +1461,8 @@ class _Context:
 
     def _related_entries(self, item: CobolDataItem) -> list[Any]:
         """xref entries for *item*, its group, its subfields and condition
-        names, and anything that REDEFINES (or is REDEFINED by) them."""
+        names, level-66 RENAMES aliases, and anything that REDEFINES (or is
+        REDEFINED by) them."""
         names = {item.name.upper()}
         family = [item, *_ancestors(item), *item.get_all_children()]
         names |= {n.name.upper() for n in family}
@@ -1383,6 +1473,7 @@ class _Context:
                 for c in node.children
                 if isinstance(c, ConditionNameItem) and getattr(c, "name", None)
             }
+            names |= self.data.renames_aliases.get(id(node), set())
         for node in family:
             if node.redefines:
                 names.add(node.redefines.upper())
