@@ -546,3 +546,45 @@ Two things measured and dropped:
 The remaining cold-path cost is `ScopeDatabase.stored_facts` (2.9s, of which
 `pickle.loads` is 3.2s over 115MB of unpickled objects) and `_blob`'s
 `json.dumps` + zlib (2.8s).
+
+## reach --store-only: `_already_stored` called once, not once per path
+
+`reach --all-paths --store-only` is the other half of `results.fill`'s first
+wave, and after the `chain_key` fix it finishes within 0.01s of
+`change-scope` (24.16s vs 24.15s), so the fill's critical path is
+`max` of the two.
+
+`store_lineage_from_facts` (the first phase of `--store-only`) took 4.3–5.6s
+and stored **0 of 1,000** files. The cause was a list comprehension:
+
+```python
+todo = [
+    p
+    for p in unique
+    if p not in _already_stored(str(options.cache_dir), unique, options)
+]
+```
+
+`_already_stored` builds a digest for every path and runs one
+`SELECT digest FROM file_results WHERE digest IN (...)` — so the
+comprehension ran that 1,000-digest query **once per path**, 1,000 times.
+Instrumenting the call showed exactly 1,000 calls of ~5ms each per
+invocation. Hoisting it out of the comprehension:
+
+```python
+already = _already_stored(str(options.cache_dir), unique, options)
+todo = [p for p in unique if p not in already]
+```
+
+Interleaved A/B of the `reach --all-paths --store-only` command (3 rounds,
+parent `957d2300` in a worktree, same DB copy with `file_results` emptied):
+
+| round | parent | branch |
+|---|---|---|
+| 0 | 17.87s | **16.12s** |
+| 1 | 20.30s | **15.72s** |
+| 2 | 19.56s | **16.50s** |
+
+The phase itself went 4.5–5.6s → 0.82s (one call, 0.006s). The command's
+remaining ~15s is interpreter startup and imports, which this does not
+touch.
