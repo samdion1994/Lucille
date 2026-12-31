@@ -8,6 +8,7 @@ import json
 import re
 import shutil
 import subprocess
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -18,10 +19,41 @@ from lucille.workspace.floorplan.scan_data import load_scan
 
 CODE_VIEWER_JS = LUCILLE_UI / "98-code-viewer.js"
 
-_SCRIPT_RE = re.compile(r"<script(?:\s[^>]*)?>(.*?)</script>", re.DOTALL)
 _CSP_RE = re.compile(
     r'<meta\s+http-equiv="Content-Security-Policy"[^>]+content="([^"]+)"'
 )
+
+
+class _ScriptExtractor(HTMLParser):
+    """Collect raw inline ``<script>`` bodies without regex HTML filtering."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self._in_script = False
+        self._chunks: list[str] = []
+        self.scripts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() == "script":
+            self._in_script = True
+            self._chunks = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "script" and self._in_script:
+            self.scripts.append("".join(self._chunks))
+            self._chunks = []
+            self._in_script = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_script:
+            self._chunks.append(data)
+
+
+def _extract_scripts(html: str) -> list[str]:
+    parser = _ScriptExtractor()
+    parser.feed(html)
+    parser.close()
+    return parser.scripts
 
 
 def _node_run(script: str) -> dict[str, object]:
@@ -65,7 +97,7 @@ def test_code_viewer_bundled_and_csp_hashed(db: Path, repo: Path) -> None:
     csp = csp_match.group(1)
     assert "connect-src 'self'" in csp
 
-    script_bodies = _SCRIPT_RE.findall(html)
+    script_bodies = _extract_scripts(html)
     assert any("/* ui/98-code-viewer.js */" in body for body in script_bodies)
     for body in script_bodies:
         norm = body.replace("\r\n", "\n").replace("\r", "\n")
@@ -84,6 +116,17 @@ def test_code_viewer_static_csp_and_no_forbidden_patterns() -> None:
     assert "new Function" not in src
     assert not re.search(r"https?://", src)
     assert "</script" not in src.lower()
+
+
+def test_code_viewer_css_hidden_and_narrow_header() -> None:
+    """Drawer enforces [hidden] display:none !important and narrow-drawer header wrapping."""
+    src = CODE_VIEWER_JS.read_text("utf-8")
+    assert re.search(
+        r"#zl-code-drawer\s+\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}",
+        src,
+    )
+    assert "container-type: inline-size;" in src
+    assert "@container (max-width: 860px)" in src
 
 
 def test_code_viewer_js_syntax_valid() -> None:

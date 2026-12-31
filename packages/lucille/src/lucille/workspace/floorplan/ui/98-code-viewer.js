@@ -1293,9 +1293,11 @@
   font-family: var(--font, Inter, system-ui, -apple-system, sans-serif);
   font-size: 13px;
   overscroll-behavior: contain;
+  container-type: inline-size;
   transition: transform 180ms cubic-bezier(.22, 1, .36, 1), opacity 160ms ease;
 }
 #zl-code-drawer[hidden] { display: none !important; }
+#zl-code-drawer [hidden] { display: none !important; }
 #zl-code-drawer.is-dock-right {
   top: 0;
   right: 0;
@@ -2714,6 +2716,29 @@ mark.zl-cv-mark.is-cur {
   .zl-cv-pane.is-secondary {
     border-left: 0;
     border-top: 1px solid var(--zl-cv-border2);
+  }
+}
+
+/* Wrap header into 2 neat rows when drawer is narrow (including default right-dock) */
+@container (max-width: 860px) {
+  .zl-cv-hdr {
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    padding: 8px 10px 6px 12px;
+  }
+  .zl-cv-nav { order: 1; }
+  .zl-cv-title-wrap {
+    order: 2;
+    flex: 1 1 calc(100% - 76px);
+    min-width: 0;
+  }
+  .zl-cv-actions {
+    order: 3;
+    width: 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    border-top: 1px solid var(--zl-cv-border);
+    padding-top: 6px;
   }
 }
 
@@ -4911,6 +4936,7 @@ mark.zl-cv-mark.is-cur {
       }
     } else {
       elCtxBanner.hidden = true;
+      elOccCtrls.hidden = true;
     }
 
     if (state.offlineExcerpt) {
