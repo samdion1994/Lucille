@@ -815,3 +815,25 @@ The 5 left are 3 real stem ambiguities (a `.bms` and a `.cpy` share a stem)
 and 2 files whose stamps lie outside the root. The extra 33 files no longer
 reach the isolated re-parse workers: `reach --all-paths --store-only` on the
 same database went 8.24–8.93s → 6.48–6.58s.
+
+## reach --store-only: filter file_facts by path in SQL
+
+`_stored_blobs` read every `file_facts` payload in the scan database and
+filtered to the wanted paths in Python. It now filters with
+`f.path IN (...)` in SQL (`_rows_in`, 500 placeholders per chunk for
+SQLite's variable limit), for both `file_facts` and the `includes`
+connections.
+
+`_stored_blobs` on the examples database, by number of wanted paths:
+
+| wanted | parent | branch |
+|---|---|---|
+| 1 | 0.193s | **0.025s** |
+| 10 | 0.164s | **0.045s** |
+| 100 | 0.140s | **0.049s** |
+| 1,000 | 0.150s | **0.132s** |
+
+A full fill wants all 1,000 programs, so the end-to-end saving there is
+small (~0.02s); the win is for partial runs (`reach` on a few files, a
+`change-scope` over one program). The remaining cost of
+`store_lineage_from_facts` is unpickling the payloads (2.38s of 3.8s).
