@@ -492,20 +492,20 @@ pre code {
   background: var(--bg-subtle);
   border: 1px solid var(--rule);
   border-radius: 4px;
+  min-width: 0;
 }
 
 .clip-cmd-box code {
+  flex: 1 1 auto;
+  min-width: 0;
   background: none;
   padding: 0;
   font-size: 0.79rem;
+  line-height: 1.45;
   color: var(--ink);
-  overflow-x: auto;
-  white-space: nowrap;
-  scrollbar-width: none;
-}
-
-.clip-cmd-box code::-webkit-scrollbar {
-  display: none;
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 /* Editorial Sections */
@@ -616,10 +616,11 @@ pre code {
   flex-direction: column;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 1.05rem 1.15rem;
+  padding: 1rem 1.05rem;
   background: var(--bg-subtle);
   border: 1px solid var(--rule);
   border-radius: 5px;
+  min-width: 0;
 }
 
 .platform-card-head {
@@ -669,7 +670,7 @@ pre code {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 0.42rem 0.5rem 0.42rem 0.72rem;
+  padding: 0.44rem 0.48rem 0.44rem 0.68rem;
   background: var(--bg);
   border: 1px solid var(--rule);
   border-radius: 4px;
@@ -677,17 +678,16 @@ pre code {
 }
 
 .mini-cmd-box code {
+  flex: 1 1 auto;
+  min-width: 0;
   background: none;
   padding: 0;
-  font-size: 0.76rem;
+  font-size: 0.73rem;
+  line-height: 1.45;
   color: var(--ink);
-  overflow-x: auto;
-  white-space: nowrap;
-  scrollbar-width: none;
-}
-
-.mini-cmd-box code::-webkit-scrollbar {
-  display: none;
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 /* Benchmark Figure */

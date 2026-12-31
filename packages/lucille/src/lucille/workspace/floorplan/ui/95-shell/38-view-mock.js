@@ -37,6 +37,7 @@
     generatingProg: '',
     genStatus: '',
     progQuery: '',
+    showAllProgs: false,
     expandedCases: new Set(),
     showRawOutput: false,
   };
@@ -122,7 +123,7 @@
           ${isLiveRunner ? `
             <button type="button" class="zl-mock-primary-btn" id="zl-mock-target-gen" data-mock-gen-prog="${hk(target.path)}">
               ${ICONS.flask}
-              <span>Generate .cut Suite</span>
+              <span>Create Test</span>
             </button>
           ` : ''}
           <button type="button" class="${isLiveRunner ? 'zl-back-btn' : 'zl-mock-primary-btn'}" id="zl-mock-open-map">
@@ -144,7 +145,7 @@
         <div class="zl-mock-results-state" role="status" aria-live="polite">
           <span class="zl-mock-spinner" aria-hidden="true"></span>
           <div>
-            <div class="zl-mock-results-title">Running suite…</div>
+            <div class="zl-mock-results-title">Running tests…</div>
             <div class="zl-mono zl-cell-muted">${h(mockState.runningCut)}</div>
           </div>
         </div>
@@ -153,7 +154,7 @@
     if (mockState.runError) {
       return `
         <div class="zl-mock-error-box" role="alert">
-          <strong>Mock run failed</strong>
+          <strong>Test run failed</strong>
           <p>${h(mockState.runError)}</p>
         </div>
       `;
@@ -163,8 +164,8 @@
       return `
         <div class="zl-mock-results-empty">
           <div class="zl-mock-empty-ico">${ICONS.flask}</div>
-          <h3>No suite executed yet</h3>
-          <p>Select any discovered <code>.cut</code> test suite on the left and click <strong>Run Suite</strong> to execute COBOL unit tests and inspect assertion diffs.</p>
+          <h3>No results yet</h3>
+          <p>Select a test suite on the left and click <strong>Run</strong> to execute it and inspect results.</p>
         </div>
       `;
     }
@@ -176,7 +177,6 @@
     const failed = Number.isFinite(Number(res.failed))
       ? Number(res.failed)
       : cases.filter((c) => c.status !== 'passed').length;
-    const total = Number.isFinite(Number(res.total)) ? Number(res.total) : cases.length;
     const overallOk = Boolean(res.ok && failed === 0);
 
     const casesHtml = cases.length
@@ -185,6 +185,7 @@
             const st = String(tc.status || 'failed').toLowerCase();
             const isPass = st === 'passed';
             const badgeCls = isPass ? 'green' : (st === 'error' ? 'peach' : 'red');
+            const statusLabel = isPass ? 'Pass' : (st === 'error' ? 'Error' : 'Fail');
             const expanded = mockState.expandedCases.has(idx);
             const assertions = Array.isArray(tc.assertions) ? tc.assertions : [];
             const durText = typeof tc.durationMs === 'number' && !Number.isNaN(tc.durationMs)
@@ -217,10 +218,10 @@
             return `
               <div class="zl-mock-case-item is-${hk(st)}">
                 <button type="button" class="zl-mock-case-hdr" data-mock-case-toggle="${idx}" aria-expanded="${expanded ? 'true' : 'false'}">
-                  <span class="zl-badge ${badgeCls}">${h(st.toUpperCase())}</span>
+                  <span class="zl-badge ${badgeCls}">${h(statusLabel)}</span>
                   <span class="zl-mono zl-mock-case-name">${h(tc.name || `Case ${idx + 1}`)}</span>
                   <span class="zl-mock-case-meta">
-                    ${assertions.length ? `<span>${assertions.length} ${assertions.length === 1 ? 'assert' : 'asserts'}</span>` : ''}
+                    ${assertions.length ? `<span>${assertions.length} ${assertions.length === 1 ? 'check' : 'checks'}</span>` : ''}
                     ${durText ? `<span>${h(durText)}</span>` : ''}
                     <span class="zl-mock-case-chev">${expanded ? '▴' : '▾'}</span>
                   </span>
@@ -235,33 +236,35 @@
         </div>`
       : '<div class="zl-mock-case-empty">No test cases returned by runner.</div>';
 
+    const hasFooter = Boolean(res.command || res.output);
+
     return `
       <div class="zl-mock-res-hdr">
         <div>
           <div class="zl-mock-res-title-row">
-            <span class="zl-badge ${overallOk ? 'green' : 'red'}">${overallOk ? 'SUITE PASSED' : 'SUITE FAILED'}</span>
+            <span class="zl-badge ${overallOk ? 'green' : 'red'}">${overallOk ? 'Passed' : 'Failed'}</span>
             <span class="zl-mono zl-mock-res-file">${h(res.cutFile || '')}</span>
           </div>
           <div class="zl-mock-res-summary">
             <span class="zl-mock-pill-pass">${passed} passed</span>
+            <span class="zl-mock-stat-sep" aria-hidden="true">·</span>
             <span class="zl-mock-pill-fail">${failed} failed</span>
-            <span class="zl-mock-pill-total">${total} total</span>
           </div>
         </div>
         <div class="zl-mock-res-actions">
-          ${res.program ? `<button type="button" class="zl-back-btn" data-mock-code="${hk(res.program)}" data-mock-label="${hk(res.program.split('/').pop() || res.program)}">${ICONS.code}<span>Open Program Source</span></button>` : ''}
-          ${res.cutFile ? `<button type="button" class="zl-back-btn" data-mock-code="${hk(res.cutFile)}" data-mock-label="${hk(res.cutFile.split('/').pop() || res.cutFile)}">${ICONS.code}<span>Open .cut Source</span></button>` : ''}
-          ${res.command ? `<button type="button" class="zl-copy-btn" data-cmd="${hk(res.command)}" title="Copy runner command">Copy Command</button>` : ''}
+          ${res.program ? `<button type="button" class="zl-back-btn" data-mock-code="${hk(res.program)}" data-mock-label="${hk(res.program.split('/').pop() || res.program)}" title="View ${hk(res.program)}">${ICONS.code}<span>Program</span></button>` : ''}
+          ${res.cutFile ? `<button type="button" class="zl-back-btn" data-mock-code="${hk(res.cutFile)}" data-mock-label="${hk(res.cutFile.split('/').pop() || res.cutFile)}" title="View ${hk(res.cutFile)}">${ICONS.code}<span>.cut</span></button>` : ''}
         </div>
       </div>
       ${res.error ? `<div class="zl-mock-error-box" role="alert"><strong>Runner error:</strong> ${h(res.error)}</div>` : ''}
       ${casesHtml}
-      ${res.output ? `
+      ${hasFooter ? `
         <div class="zl-mock-raw-wrap">
-          <button type="button" class="zl-back-btn zl-mock-raw-toggle" id="zl-mock-raw-toggle" aria-expanded="${mockState.showRawOutput ? 'true' : 'false'}">
-            ${mockState.showRawOutput ? 'Hide raw output' : 'Show raw output'}
-          </button>
-          <pre class="zl-mock-raw-output" id="zl-mock-raw-output" ${mockState.showRawOutput ? '' : 'hidden'}>${h(res.output)}</pre>
+          <div class="zl-mock-res-footer">
+            ${res.command ? `<button type="button" class="zl-copy-btn" data-cmd="${hk(res.command)}" title="Copy CLI command">Copy command</button>` : ''}
+            ${res.output ? `<button type="button" class="zl-back-btn zl-mock-raw-toggle" id="zl-mock-raw-toggle" aria-expanded="${mockState.showRawOutput ? 'true' : 'false'}">${mockState.showRawOutput ? 'Hide raw output' : 'Raw output'}</button>` : ''}
+          </div>
+          ${res.output ? `<pre class="zl-mock-raw-output" id="zl-mock-raw-output" ${mockState.showRawOutput ? '' : 'hidden'}>${h(res.output)}</pre>` : ''}
         </div>
       ` : ''}
     `;
@@ -344,55 +347,81 @@
       return;
     }
 
-    // ---------- Live Interactive Mock Runner Workspace ----------
+    // ---------- Live Interactive Unit Tests Workspace ----------
     const paintRunner = () => {
-      const q = mockState.progQuery.trim().toLowerCase();
-      const filteredProgs = cobolProgs.filter((f) => {
-        if (!q) return true;
-        return String(f.name || '').toLowerCase().includes(q)
-          || String(f.p || '').toLowerCase().includes(q)
-          || String(f.d || '').toLowerCase().includes(q);
-      });
       const suites = mockState.suites || [];
       const sortedSuites = target
         ? [...suites].sort((a, b) => (a.program === target.path ? -1 : b.program === target.path ? 1 : 0))
         : suites;
 
-      const toolchainCls = mockState.toolchainReady ? 'green' : 'peach';
+      const coveredPaths = new Set();
+      const coveredNames = new Set();
+      for (const st of suites) {
+        if (st.program) coveredPaths.add(String(st.program));
+        if (st.programName) coveredNames.add(String(st.programName).toUpperCase());
+      }
+      const isProgCovered = (f) => {
+        if (coveredPaths.has(f.p)) return true;
+        const nm = String(f.name || '').toUpperCase();
+        if (nm && coveredNames.has(nm)) return true;
+        const stem = String(f.p || '').split('/').pop().replace(/\.[^.]+$/, '').toUpperCase();
+        return Boolean(stem && coveredNames.has(stem));
+      };
+      const uncoveredProgs = cobolProgs.filter((f) => !isProgCovered(f));
+      const coveredCount = cobolProgs.length - uncoveredProgs.length;
+      const baseProgs = mockState.showAllProgs ? cobolProgs : uncoveredProgs;
+
+      const q = mockState.progQuery.trim().toLowerCase();
+      const filteredProgs = baseProgs.filter((f) => {
+        if (!q) return true;
+        return String(f.name || '').toLowerCase().includes(q)
+          || String(f.p || '').toLowerCase().includes(q)
+          || String(f.d || '').toLowerCase().includes(q);
+      });
+
+      const toolchainStateCls = mockState.loadingSuites
+        ? 'is-checking'
+        : (mockState.toolchainReady ? 'is-ready' : 'is-missing');
       const toolchainLabel = mockState.loadingSuites
         ? 'Checking toolchain…'
-        : (mockState.toolchainReady ? 'GnuCOBOL ready' : (mockState.toolchainNote || 'Toolchain note'));
+        : (mockState.toolchainReady ? 'Ready to run' : (mockState.toolchainNote || 'Install GnuCOBOL to run tests'));
+
+      const progSecTitle = mockState.showAllProgs
+        ? `All Programs (${filteredProgs.length})`
+        : `Programs Without Tests (${filteredProgs.length})`;
 
       main.innerHTML = `
         <div class="zl-page" id="zl-mock-runner">
           <header class="zl-page-hdr">
             <div>
-              <h1>Interactive Mock Runner</h1>
-              <p>Discover, generate, and execute COBOL <code>.cut</code> unit tests across ${h(projectName)}</p>
+              <h1>Unit Tests</h1>
+              <p>Run and create COBOL unit tests across ${h(projectName)}</p>
             </div>
           </header>
           ${targetCardHtml}
-          <div class="zl-mock-runner-bar" role="region" aria-label="Mock runner status">
+          <div class="zl-mock-runner-bar" role="region" aria-label="Unit test status">
             <div class="zl-mock-runner-stats">
-              <span class="zl-badge blue">${cobolProgs.length} COBOL ${cobolProgs.length === 1 ? 'program' : 'programs'} eligible</span>
-              <span class="zl-badge">${suites.length} ${suites.length === 1 ? '.cut suite' : '.cut suites'}</span>
-              <span class="zl-badge ${toolchainCls}" id="zl-mock-toolchain-badge" title="${hk(mockState.toolchainNote || toolchainLabel)}">${h(toolchainLabel)}</span>
+              <span class="zl-mock-stat-text">${suites.length} ${suites.length === 1 ? 'test suite' : 'test suites'}</span>
+              <span class="zl-mock-stat-sep" aria-hidden="true">·</span>
+              <span class="zl-mock-stat-text">${cobolProgs.length} ${cobolProgs.length === 1 ? 'program' : 'programs'}</span>
+              <span class="zl-mock-stat-sep" aria-hidden="true">·</span>
+              <span class="zl-mock-toolchain-status ${toolchainStateCls}" id="zl-mock-toolchain-badge" title="${hk(mockState.toolchainNote || toolchainLabel)}">${h(toolchainLabel)}</span>
             </div>
             <button type="button" class="zl-back-btn" id="zl-mock-refresh-btn" ${mockState.loadingSuites ? 'disabled' : ''}>
               ${ICONS.refresh}
-              <span>${mockState.loadingSuites ? 'Refreshing…' : 'Refresh Suites'}</span>
+              <span>${mockState.loadingSuites ? 'Refreshing…' : 'Refresh'}</span>
             </button>
           </div>
           ${mockState.genStatus ? `<div class="zl-mock-notice" role="status">${h(mockState.genStatus)}</div>` : ''}
           <div class="zl-mock-runner-grid">
             <div class="zl-mock-runner-left">
-              <section class="zl-mock-card" aria-label="Discovered test suites">
+              <section class="zl-mock-card" aria-label="Test suites">
                 <div class="zl-mock-card-hdr">
-                  <h2>Discovered .cut Suites (${suites.length})</h2>
+                  <h2>Test Suites (${suites.length})</h2>
                 </div>
                 ${mockState.suitesError ? `<div class="zl-mock-error-box" role="alert">${h(mockState.suitesError)}</div>` : ''}
                 ${mockState.loadingSuites && !suites.length
-                  ? '<div class="zl-mock-empty-note">Scanning repository for .cut test suites…</div>'
+                  ? '<div class="zl-mock-empty-note">Scanning for .cut test suites…</div>'
                   : (sortedSuites.length
                     ? `<div class="zl-mock-suites-list">
                         ${sortedSuites.map((st) => {
@@ -410,58 +439,56 @@
                                 </div>
                                 <div class="zl-mock-suite-btns">
                                   <button type="button" class="zl-mock-primary-btn zl-mock-run-btn" data-mock-run-cut="${hk(st.cutFile)}" data-mock-run-prog="${hk(st.program || '')}" ${mockState.runningCut ? 'disabled' : ''}>
-                                    <span>${isRunning ? 'Running…' : 'Run Suite'}</span>
+                                    <span>${isRunning ? 'Running…' : 'Run'}</span>
                                   </button>
-                                  <button type="button" class="zl-inline-code-btn" data-mock-code="${hk(st.cutFile)}" data-mock-label="${hk(st.suiteName || st.cutFile)}" title="View source of ${hk(st.cutFile)}" aria-label="View source of ${hk(st.cutFile)}">${ICONS.code}</button>
+                                  <button type="button" class="zl-inline-code-btn" data-mock-code="${hk(st.cutFile)}" data-mock-label="${hk(st.suiteName || st.cutFile)}" title="View ${hk(st.cutFile)}" aria-label="View source of ${hk(st.cutFile)}">${ICONS.code}</button>
                                 </div>
                               </div>
                               <div class="zl-mock-suite-meta">
-                                ${st.programName || st.program ? `<span class="zl-badge muted">${h(st.programName || st.program)}</span>` : ''}
-                                <span class="zl-badge blue">${tcCount} ${tcCount === 1 ? 'case' : 'cases'}</span>
+                                <span class="zl-badge blue">${tcCount} ${tcCount === 1 ? 'test' : 'tests'}</span>
                                 ${bList.map((b) => `<span class="zl-badge peach">${h(b)}</span>`).join('')}
                               </div>
                             </div>
                           `;
                         }).join('')}
                       </div>`
-                    : '<div class="zl-mock-empty-note">No <code>.cut</code> suites discovered yet. Generate a suite from any eligible COBOL program below.</div>')}
+                    : '<div class="zl-mock-empty-note">No test suites yet. Create one from a program below.</div>')}
               </section>
 
-              <section class="zl-mock-card" aria-label="Eligible COBOL programs">
+              <section class="zl-mock-card" aria-label="Programs without tests">
                 <div class="zl-mock-card-hdr">
-                  <h2>Eligible COBOL Programs (${filteredProgs.length})</h2>
-                  <input type="search" id="zl-mock-prog-filter" class="zl-mock-filter-input" placeholder="Filter programs…" value="${hk(mockState.progQuery)}" aria-label="Filter eligible COBOL programs">
+                  <h2>${h(progSecTitle)}</h2>
+                  <div class="zl-mock-prog-hdr-tools">
+                    ${coveredCount > 0 ? `<button type="button" class="zl-mock-link-btn" id="zl-mock-toggle-all-progs">${mockState.showAllProgs ? 'Untested only' : `Show all ${cobolProgs.length}`}</button>` : ''}
+                    ${(baseProgs.length > 5 || mockState.progQuery) ? `<input type="search" id="zl-mock-prog-filter" class="zl-mock-filter-input" placeholder="Filter…" value="${hk(mockState.progQuery)}" aria-label="Filter COBOL programs">` : ''}
+                  </div>
                 </div>
                 ${filteredProgs.length
                   ? `<div class="zl-mock-programs-list">
                       ${filteredProgs.slice(0, 20).map((f) => {
                         const isSel = Boolean(target && f.p === target.path);
                         const isGen = mockState.generatingProg === f.p;
+                        const rowTip = f.d ? `${f.p} — ${f.d}` : f.p;
                         return `
                           <div class="zl-mock-prog-row${isSel ? ' zl-mock-row-selected' : ''}">
-                            <div class="zl-mock-prog-info">
-                              <div class="zl-mono zl-mock-prog-name" title="${hk(f.p)}">${h(f.name || f.p)}</div>
-                              <div class="zl-mock-prog-desc zl-trunc" title="${hk(f.d || f.p)}">${h(f.d || f.p)}</div>
-                            </div>
+                            <span class="zl-mono zl-mock-prog-name zl-trunc" title="${hk(rowTip)}">${h(f.name || f.p)}</span>
                             <div class="zl-mock-prog-actions">
                               <button type="button" class="zl-back-btn zl-mock-gen-btn" data-mock-gen-prog="${hk(f.p)}" ${mockState.generatingProg ? 'disabled' : ''}>
-                                <span>${isGen ? 'Generating…' : 'Generate Suite'}</span>
+                                <span>${isGen ? 'Creating…' : 'Create Test'}</span>
                               </button>
-                              <button type="button" class="zl-copy-btn" data-cmd="${hk('lu mock generate ' + S.shellArg(f.p))}" title="Copy CLI command">Copy CLI</button>
-                              <button type="button" class="zl-inline-code-btn" data-mock-map="${hk(f.p)}" title="Open ${hk(f.name || f.p)} on Map" aria-label="Open ${hk(f.name || f.p)} on Map">${ICONS.map}</button>
                               <button type="button" class="zl-inline-code-btn" data-mock-code="${hk(f.p)}" data-mock-label="${hk(f.name || f.p)}" title="View source of ${hk(f.p)}" aria-label="View source of ${hk(f.p)}">${ICONS.code}</button>
                             </div>
                           </div>
                         `;
                       }).join('')}
                     </div>`
-                  : '<div class="zl-mock-empty-note">No eligible COBOL programs match this filter.</div>'}
+                  : `<div class="zl-mock-empty-note">${q ? 'No programs match this filter.' : (coveredCount > 0 ? 'Every COBOL program already has a test suite.' : 'No COBOL programs found.')}</div>`}
               </section>
             </div>
 
-            <section class="zl-mock-runner-right zl-mock-card" id="zl-mock-results-panel" aria-label="Run results and assertion diff">
+            <section class="zl-mock-runner-right zl-mock-card" id="zl-mock-results-panel" aria-label="Test results">
               <div class="zl-mock-card-hdr">
-                <h2>Run Results &amp; Assertion Diff</h2>
+                <h2>Test Results</h2>
               </div>
               ${renderRunResultsHtml()}
             </section>
@@ -514,13 +541,10 @@
             mockState.expandedCases.add(idx);
           }
         });
-        if (cases.length && mockState.expandedCases.size === 0) {
-          mockState.expandedCases.add(0);
-        }
       } catch (err) {
         if (seq !== mockState.runSeq) return;
         mockState.runResult = null;
-        mockState.runError = err?.message || 'Mock suite execution failed.';
+        mockState.runError = err?.message || 'Test suite execution failed.';
       } finally {
         if (seq === mockState.runSeq) {
           mockState.runningCut = '';
@@ -532,7 +556,7 @@
     const generateSuite = async (progPath) => {
       if (!progPath) return;
       mockState.generatingProg = progPath;
-      mockState.genStatus = `Generating .cut suite for ${progPath}…`;
+      mockState.genStatus = `Creating test suite for ${progPath}…`;
       paintRunner();
       try {
         const res = await mockApiPost('/api/mock/generate', {
@@ -543,13 +567,13 @@
         });
         const generatedFile = res?.file || res?.cutFile || '';
         mockState.genStatus = generatedFile
-          ? `Generated ${generatedFile}`
-          : `Generated mock suite for ${progPath}`;
+          ? `Created ${generatedFile}`
+          : `Created test suite for ${progPath}`;
         mockState.generatingProg = '';
         await loadSuites();
       } catch (err) {
         mockState.generatingProg = '';
-        mockState.genStatus = `Generate failed: ${err?.message || 'Unknown error'}`;
+        mockState.genStatus = `Could not create test: ${err?.message || 'Unknown error'}`;
         paintRunner();
       }
     };
@@ -557,6 +581,10 @@
     const bindRunnerHandlers = () => {
       document.getElementById('zl-mock-refresh-btn')?.addEventListener('click', () => {
         loadSuites();
+      });
+      document.getElementById('zl-mock-toggle-all-progs')?.addEventListener('click', () => {
+        mockState.showAllProgs = !mockState.showAllProgs;
+        paintRunner();
       });
       const filterEl = document.getElementById('zl-mock-prog-filter');
       if (filterEl) {
@@ -578,11 +606,6 @@
       main.querySelectorAll('[data-mock-gen-prog]').forEach((btn) => {
         btn.addEventListener('click', () => {
           generateSuite(btn.dataset.mockGenProg);
-        });
-      });
-      main.querySelectorAll('[data-mock-map]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          openMockOnMap(btn.dataset.mockMap);
         });
       });
       main.querySelectorAll('[data-mock-case-toggle]').forEach((btn) => {

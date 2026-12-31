@@ -30,7 +30,7 @@ from lucille.cli import GROUPS, JCL_PROGRAMS, RETIRED, TOP, command_help, main, 
   * **Shared top-level verbs (`TOP`)**:
     * `mcp` -> `lucille.mcp.api.main(rest, "lu mcp", prepare_process=True)`
     * `scan` (including `--import-stats PATH` for production SMF/CICS/JCL/DB2 runtime stats), `entry-points`, `call-tree`, `metrics` -> `lucille.scan.api` (`main`, `entry_points_main`, `call_tree_main`, `metrics_main`)
-    * `floorplan`, `docs`, `testdata`, `field-impact`, `pr-impact`, `slice`, `spec`, `bench` -> `_run_workspace` -> `lucille.workspace.api` (`floorplan_main`, `docs_main`, `testdata_main`, `field_impact_main`, `pr_impact_main`, `slice_main`, `spec_main`, `bench_main`)
+    * `floorplan`, `docs`, `testdata`, `field-impact`, `pr-impact`, `slice`, `spec`, `bench` -> `_run_workspace` -> `lucille.workspace.api` (`floorplan_main`, `docs_main`, `testdata_main`, `field_impact_main`, `pr_impact_main`, `slice_main`, `spec_main`, `bench_main`; `TOP` uses plain-English one-line summaries for `field-impact`, `pr-impact`, `slice`, and `spec`)
     * `config migrate` -> `lucille.core.config.migrate_command`
     * `cache` (`info`, `clear`) -> `lucille.core.state.command`
     * `config`, `ask`, `init`, `defs` -> `_cobol_main([head, *rest], "lu")`

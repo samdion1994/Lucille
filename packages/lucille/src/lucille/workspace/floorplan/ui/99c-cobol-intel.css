@@ -402,6 +402,17 @@
   border-color: var(--frappe-lavender, #babbf1);
   color: var(--frappe-text, #c6d0f5);
 }
+.zl-intel-btn.is-primary {
+  background: rgba(140, 170, 238, .22);
+  border-color: rgba(140, 170, 238, .54);
+  color: var(--frappe-blue, #8caaee);
+  font-weight: 650;
+}
+.zl-intel-btn.is-primary:hover:not(:disabled) {
+  background: rgba(140, 170, 238, .32);
+  border-color: var(--frappe-blue, #8caaee);
+  color: var(--frappe-text, #c6d0f5);
+}
 .zl-intel-btn[aria-pressed="true"] {
   background: rgba(186, 187, 241, .18);
   border-color: var(--frappe-lavender, #babbf1);
@@ -1000,10 +1011,16 @@
   color: #1e293b;
   border-color: rgba(15, 23, 42, .20);
 }
-:root[data-theme="light"] .zl-itip-btn.is-primary {
+:root[data-theme="light"] .zl-itip-btn.is-primary,
+:root[data-theme="light"] .zl-intel-btn.is-primary {
   background: rgba(30, 64, 175, .10);
   border-color: rgba(30, 64, 175, .40);
   color: #1e40af;
+}
+:root[data-theme="light"] .zl-intel-btn.is-primary:hover:not(:disabled) {
+  background: rgba(30, 64, 175, .18);
+  border-color: #1e40af;
+  color: #1e3a8a;
 }
 :root[data-theme="light"] #zl-para-tree-modal {
   background: rgba(15, 23, 42, .42);
@@ -1088,7 +1105,7 @@
 :root[data-theme="light"] .zl-df-fpill[data-role-filter="cond"][aria-pressed="true"]  { color: #0f766e; border-color: #0f766e; }
 :root[data-theme="light"] .zl-df-fpill[data-role-filter="pass"][aria-pressed="true"]  { color: #6d28d9; border-color: #7c3aed; }
 
-/* ---------- Cross-Program Field Impact Modal ---------- */
+/* ---------- Field Change Impact Modal ---------- */
 #zl-field-impact-modal {
   position: fixed;
   inset: 0;
@@ -1110,22 +1127,53 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid var(--hair-2, rgba(198, 208, 245, .20));
+}
+.zl-fi-dialog .zl-intel-sub {
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--frappe-subtext1, #b5bfe2);
+  line-height: 1.4;
 }
 .zl-fi-bar {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 11px 16px;
   border-bottom: 1px solid var(--hair, rgba(198, 208, 245, .12));
-  background: var(--frappe-crust, #232634);
+  background: var(--frappe-mantle, #292c3c);
 }
-.zl-fi-field-input {
-  flex: 1.2 1 160px;
+.zl-fi-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
 }
-.zl-fi-newpic-input,
-.zl-fi-copy-input {
-  flex: 1 1 130px;
+.zl-fi-fg-field {
+  flex: 1.3 1 170px;
+}
+.zl-fi-fg-pic,
+.zl-fi-fg-copy {
+  flex: 1 1 140px;
+}
+.zl-fi-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  color: var(--frappe-subtext0, #a5adce);
+  line-height: 1.1;
+  user-select: none;
+}
+.zl-fi-field-group .zl-intel-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.zl-fi-submit-btn {
+  flex: none;
+  padding: 0 14px;
 }
 .zl-df-newpic-input {
   flex: 0.75 1 110px;
@@ -1177,11 +1225,11 @@
 }
 .zl-fi-sec h3 {
   margin: 0;
-  font-family: var(--mono, 'JetBrains Mono', ui-monospace, monospace);
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: .05em;
-  color: var(--frappe-subtext0, #a5adce);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: .01em;
+  color: var(--frappe-subtext1, #b5bfe2);
 }
 .zl-fi-list {
   display: flex;
@@ -1205,10 +1253,18 @@
   align-items: stretch;
   gap: 7px;
 }
+.zl-fi-prog-hdr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
 .zl-fi-row.is-risk {
   border-left: 3px solid var(--frappe-peach, #ef9f76);
 }
 .zl-fi-row-main {
+  flex: 1 1 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1242,9 +1298,56 @@
   background: rgba(140, 170, 238, .18);
   color: var(--frappe-blue, #8caaee);
 }
+.zl-fi-usage-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.zl-fi-usage-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.zl-fi-usage-chip.is-write {
+  background: rgba(166, 209, 137, .16);
+  color: var(--frappe-green, #a6d189);
+}
+.zl-fi-usage-chip.is-read {
+  background: rgba(140, 170, 238, .16);
+  color: var(--frappe-blue, #8caaee);
+}
+.zl-fi-usage-chip.is-cond {
+  background: rgba(129, 200, 190, .16);
+  color: var(--frappe-teal, #81c8be);
+}
+.zl-fi-usage-chip.is-pass {
+  background: rgba(202, 158, 230, .16);
+  color: var(--frappe-mauve, #ca9ee6);
+}
+.zl-fi-usage-chip.is-ref {
+  background: var(--frappe-surface0, #414559);
+  color: var(--frappe-subtext1, #b5bfe2);
+}
+.zl-fi-jump-btn {
+  flex: none;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  line-height: 1;
+}
 .zl-fi-ref-chips {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 5px;
 }
 .zl-fi-error {
@@ -1260,9 +1363,18 @@
   outline-offset: 2px;
 }
 
+:root[data-theme="light"] .zl-fi-dialog .zl-intel-sub {
+  color: #475569;
+}
 :root[data-theme="light"] .zl-fi-bar {
-  background: #f1f5f9;
+  background: #f8fafc;
   border-color: rgba(15, 23, 42, .12);
+}
+:root[data-theme="light"] .zl-fi-lbl {
+  color: #475569;
+}
+:root[data-theme="light"] .zl-fi-sec h3 {
+  color: #334155;
 }
 :root[data-theme="light"] .zl-fi-kpi,
 :root[data-theme="light"] .zl-fi-row,
@@ -1276,6 +1388,26 @@
 }
 :root[data-theme="light"] .zl-fi-name {
   color: #4338ca;
+}
+:root[data-theme="light"] .zl-fi-usage-chip.is-write {
+  background: rgba(22, 163, 74, .12);
+  color: #166534;
+}
+:root[data-theme="light"] .zl-fi-usage-chip.is-read {
+  background: rgba(37, 99, 235, .12);
+  color: #1e40af;
+}
+:root[data-theme="light"] .zl-fi-usage-chip.is-cond {
+  background: rgba(15, 118, 110, .12);
+  color: #0f766e;
+}
+:root[data-theme="light"] .zl-fi-usage-chip.is-pass {
+  background: rgba(124, 58, 237, .12);
+  color: #6d28d9;
+}
+:root[data-theme="light"] .zl-fi-usage-chip.is-ref {
+  background: #e2e8f0;
+  color: #334155;
 }
 
 /* ---------- Responsive Mobile Sheet ---------- */

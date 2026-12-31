@@ -492,7 +492,10 @@ def test_css_hidden_safety() -> None:
     views_css = VIEWS_CSS.read_text(encoding="utf-8")
     assert "#zl-field-impact-modal[hidden]" in intel_css
     assert ".zl-slice-panel[hidden]" in views_css
+    assert ".zl-slice-openapi-pre[hidden]" in views_css
     assert ".zl-spec-backdrop[hidden]" in views_css
+    assert ".zl-spec-pre[hidden]" in views_css
+    assert ".zl-spec-md[hidden]" in views_css
     assert ".zl-mock-case-body[hidden]" in views_css
     assert ".zl-mock-raw-output[hidden]" in views_css
 
@@ -537,6 +540,7 @@ async function runLiveScenario() {{
       project: {{ name: 'CardDemo' }},
       files: [
         {{ p: 'cbl/CBACT01C.cbl', name: 'CBACT01C', l: 'cobol', kind: 'program', d: 'Account batch reader', loc: 220 }},
+        {{ p: 'cbl/CBACT02C.cbl', name: 'CBACT02C', l: 'cobol', kind: 'program', d: 'Card balance updater', loc: 180 }},
       ],
       nodes: [],
       links: [],
@@ -611,22 +615,43 @@ async function runLiveScenario() {{
   await flushMicrotasks();
 
   const beforeRunHtml = main.innerHTML;
+  const uncoveredRows = main.querySelectorAll('.zl-mock-prog-row').map((r) => r.textContent.trim());
+  const toggleBtn = doc.getElementById('zl-mock-toggle-all-progs');
+  let allProgsRows = [];
+  let allProgsHeading = false;
+  if (toggleBtn) {{
+    toggleBtn.click();
+    allProgsRows = main.querySelectorAll('.zl-mock-prog-row').map((r) => r.textContent.trim());
+    allProgsHeading = main.innerHTML.includes('All Programs (2)');
+    doc.getElementById('zl-mock-toggle-all-progs')?.click();
+  }}
+
   const runBtn = main.querySelector('[data-mock-run-cut="tests/CBACT01C.cut"]');
-  if (!runBtn) throw new Error('Run Suite button missing');
+  if (!runBtn) throw new Error('Run button missing');
   runBtn.click();
   await flushMicrotasks();
 
   const afterRunHtml = main.innerHTML;
+  const caseBodies = main.querySelectorAll('.zl-mock-case-body');
+  const passedCollapsed = Boolean(caseBodies[0] && caseBodies[0].hidden);
+  const failedExpanded = Boolean(caseBodies[1] && !caseBodies[1].hidden);
   const openProgBtn = main.querySelector('#zl-mock-results-panel [data-mock-code="cbl/CBACT01C.cbl"]');
   if (openProgBtn) openProgBtn.click();
 
   return {{
     hasRunnerId: beforeRunHtml.includes('id="zl-mock-runner"'),
     noTeaserPill: !beforeRunHtml.includes('Coming soon in UI'),
-    hasToolchainReady: beforeRunHtml.includes('GnuCOBOL ready'),
+    hasToolchainReady: beforeRunHtml.includes('Ready to run'),
+    hasProgramsWithoutTests: beforeRunHtml.includes('Programs Without Tests (1)'),
+    hasToggleBtn: Boolean(toggleBtn),
+    uncoveredRowCount: uncoveredRows.length,
+    allProgsRowCount: allProgsRows.length,
+    allProgsHeading,
     hasSuiteName: beforeRunHtml.includes('CBACT01C Suite'),
     hasPassedSummary: afterRunHtml.includes('1 passed'),
     hasFailedSummary: afterRunHtml.includes('1 failed'),
+    passedCollapsed,
+    failedExpanded,
     hasAssertDiff: afterRunHtml.includes('WS-RC') && afterRunHtml.includes('00') && afterRunHtml.includes('12') && afterRunHtml.includes('FAIL'),
     openedCode,
     calls,
@@ -683,9 +708,16 @@ async function runFallbackScenario(codeViewer, withServer) {{
     assert live["hasRunnerId"] is True
     assert live["noTeaserPill"] is True
     assert live["hasToolchainReady"] is True
+    assert live["hasProgramsWithoutTests"] is True
+    assert live["hasToggleBtn"] is True
+    assert live["uncoveredRowCount"] == 1
+    assert live["allProgsRowCount"] == 2
+    assert live["allProgsHeading"] is True
     assert live["hasSuiteName"] is True
     assert live["hasPassedSummary"] is True
     assert live["hasFailedSummary"] is True
+    assert live["passedCollapsed"] is True
+    assert live["failedExpanded"] is True
     assert live["hasAssertDiff"] is True
     assert len(live["calls"]) == 2
     assert live["calls"][0]["url"] == "/api/mock/suites"
@@ -779,15 +811,15 @@ function runWithRuntime(hasStats) {{
 
   return {{
     progsHasRtPills: progsAllHtml.includes('id="zl-prog-rt-pills"'),
-    progsHasHotBadge: progsAllHtml.includes('>HOT<'),
-    progsHasRuns: progsAllHtml.includes('450K runs'),
-    progsHasDeadBadge: progsAllHtml.includes('DEAD IN PROD'),
+    progsHasActivityBar: progsAllHtml.includes('Activity:') && progsAllHtml.includes('High traffic') && progsAllHtml.includes('Unused'),
+    progsHasHotBadge: progsAllHtml.includes('Hot · 450K'),
+    progsHasDeadBadge: progsAllHtml.includes('data-rt-tier="dead"') && progsAllHtml.includes('>Unused<'),
     deadOnlyNames,
     hotOnlyNames,
-    metricsHasRuntimeSection: metricsHtml.includes('id="zl-runtime-reality"'),
+    metricsHasRuntimeSection: metricsHtml.includes('id="zl-runtime-reality"') && metricsHtml.includes('Production Activity'),
     metricsHasTotalExecs: metricsHtml.includes('451.2K'),
-    metricsHasDeadList: metricsHtml.includes('Dead-in-Prod Candidates') && metricsHtml.includes('DEADPGM'),
-    metricsHasTopTraffic: metricsHtml.includes('Top-Traffic Programs') && metricsHtml.includes('HOTPGM'),
+    metricsHasDeadList: metricsHtml.includes('Unused in Production') && metricsHtml.includes('DEADPGM'),
+    metricsHasTopTraffic: metricsHtml.includes('Busiest Programs') && metricsHtml.includes('HOTPGM'),
   }};
 }}
 
@@ -801,8 +833,8 @@ console.log(JSON.stringify({{
     out = _node_run(script)
     ws = out["withStats"]
     assert ws["progsHasRtPills"] is True
+    assert ws["progsHasActivityBar"] is True
     assert ws["progsHasHotBadge"] is True
-    assert ws["progsHasRuns"] is True
     assert ws["progsHasDeadBadge"] is True
     assert ws["deadOnlyNames"] == ["cbl/DEADPGM.cbl"]
     assert ws["hotOnlyNames"] == ["cbl/HOTPGM.cbl"]
@@ -813,6 +845,7 @@ console.log(JSON.stringify({{
 
     wo = out["withoutStats"]
     assert wo["progsHasRtPills"] is False
+    assert wo["progsHasActivityBar"] is False
     assert wo["progsHasHotBadge"] is False
     assert wo["progsHasDeadBadge"] is False
     assert wo["metricsHasRuntimeSection"] is False
@@ -820,7 +853,7 @@ console.log(JSON.stringify({{
 
 
 def test_sequence_view_observed_prod_dynamic_hints() -> None:
-    """99b-sequence-view.js renders Observed in prod chips only when dynamicTargets exist."""
+    """99b-sequence-view.js renders Prod targets chips with extra height only when dynamicTargets exist."""
     seq_js = (LUCILLE_UI / "99b-sequence-view.js").read_text(encoding="utf-8")
 
     script = (
@@ -883,9 +916,10 @@ function runSeq(withRuntime) {{
   const strip = doc.getElementById('zl-seq-dyn-strip');
   return {{
     dynObserved: model.dynamics?.[0]?.observedTargets || [],
-    svgHasHint: svgOut.svg.includes('Observed in prod: SUBPGM1, SUBPGM2'),
+    svgHeight: svgOut.height,
+    svgHasHint: svgOut.svg.includes('Prod targets: SUBPGM1, SUBPGM2'),
     svgHasAttr: svgOut.svg.includes('data-observed-targets="SUBPGM1,SUBPGM2"'),
-    stripHasHint: Boolean(strip && strip.innerHTML.includes('Observed in prod: SUBPGM1, SUBPGM2')),
+    stripHasHint: Boolean(strip && strip.innerHTML.includes('Prod targets: SUBPGM1, SUBPGM2')),
   }};
 }}
 
@@ -901,6 +935,7 @@ console.log(JSON.stringify({{
     assert out["withRuntime"]["svgHasHint"] is True
     assert out["withRuntime"]["svgHasAttr"] is True
     assert out["withRuntime"]["stripHasHint"] is True
+    assert out["withRuntime"]["svgHeight"] >= out["withoutRuntime"]["svgHeight"] + 24
 
     assert out["withoutRuntime"]["dynObserved"] == []
     assert out["withoutRuntime"]["svgHasHint"] is False
@@ -909,7 +944,7 @@ console.log(JSON.stringify({{
 
 
 def test_feature_gating_field_impact_slice_and_spec() -> None:
-    """Field Impact, Slice Readiness Planner, and Export Spec are gated by codeViewer+live."""
+    """Field Impact, Extraction Planner, and Program Spec are gated by codeViewer+live."""
     ctx_js = (SHELL_DIR / "00-context.js").read_text(encoding="utf-8")
     domains_js = (SHELL_DIR / "31-view-domains.js").read_text(encoding="utf-8")
     progs_js = (SHELL_DIR / "32-view-programs.js").read_text(encoding="utf-8")
@@ -976,6 +1011,7 @@ async function runIntelCase(codeViewer, withServer) {{
   await flushMicrotasks();
   const fiModal = doc.getElementById('zl-field-impact-modal');
   const fiHtml = fiModal ? fiModal.innerHTML : '';
+  const fiLabels = fiModal ? fiModal.querySelectorAll('label.zl-fi-lbl').map((el) => el.textContent.trim()) : [];
   const jumpBtn = fiModal?.querySelector('[data-act="fi-jump"]');
   if (jumpBtn && !fiModal.hidden) jumpBtn.click();
 
@@ -983,11 +1019,16 @@ async function runIntelCase(codeViewer, withServer) {{
     tipHasImpactBtn: tipHtml.includes('data-act="tip-impact"'),
     dfBtnVisible,
     fiOpen: Boolean(fiModal && !fiModal.hidden),
+    fiTitleOk: fiHtml.includes('Field Change Impact'),
+    fiLabels,
+    fiHasCheckBtn: fiHtml.includes('Check Impact'),
     requests,
     hasShifts: fiHtml.includes('CUST-NAME') && fiHtml.includes('10B → 20B'),
-    hasRedefines: fiHtml.includes('REDEFINES Collisions') && fiHtml.includes('CUST-RAW'),
+    hasRedefines: fiHtml.includes('REDEFINES overlaps') && fiHtml.includes('CUST-RAW'),
     hasTrunc: fiHtml.includes('MOVE CUST-ID (20B)'),
     hasMismatches: fiHtml.includes('DCB LRECL=80') && fiHtml.includes('CHAR(10)') && fiHtml.includes('LENGTH=10'),
+    hasUsageChips: fiHtml.includes('1 write') && fiHtml.includes('2 reads') && fiHtml.includes('1 passed'),
+    noZeroUsageCode: !fiHtml.includes('0C') && !fiHtml.includes('1W / 2R'),
     jumped,
   }};
 }}
@@ -1042,7 +1083,24 @@ async function runSliceAndSpecCase(codeViewer, withServer) {{
             }},
           ],
           openapi: url.includes('openapi=1')
-            ? {{ openapi: '3.1.0', info: {{ title: 'Billing API', version: '1.0.0' }}, paths: {{ '/billing': {{}} }} }}
+            ? {{
+                openapi: '3.1.0',
+                info: {{ title: 'Billing API', version: '1.0.0' }},
+                paths: {{
+                  '/billing': {{
+                    post: {{
+                      summary: 'Run billing calculation',
+                      requestBody: {{
+                        content: {{
+                          'application/json': {{
+                            schema: {{ properties: {{ acctId: {{ type: 'string' }}, amount: {{ type: 'number' }} }} }},
+                          }},
+                        }},
+                      }},
+                    }},
+                  }},
+                }},
+              }}
             : null,
         }}),
       }};
@@ -1053,7 +1111,7 @@ async function runSliceAndSpecCase(codeViewer, withServer) {{
         status: 200,
         text: async () => JSON.stringify({{
           target: 'cbl/BILL01.cbl',
-          markdown: '# BILL01 Living Specification\\n\\n## Business Rules\\n- Calculates invoice total.',
+          markdown: '# BILL01 Living Specification\\n\\n## Business Rules\\n| Rule | Action |\\n| --- | --- |\\n| Overdue | Apply fee |\\n\\n- Calculates invoice total.',
           spec: {{}},
         }}),
       }};
@@ -1070,6 +1128,8 @@ async function runSliceAndSpecCase(codeViewer, withServer) {{
   const sliceToggle = doc.getElementById('zl-slice-toggle-btn');
   let sliceHtml = '';
   let openapiHtml = '';
+  let rawPreHiddenInitially = false;
+  let rawPreShownAfterToggle = false;
   if (sliceToggle) {{
     sliceToggle.click();
     await flushMicrotasks();
@@ -1078,29 +1138,56 @@ async function runSliceAndSpecCase(codeViewer, withServer) {{
     if (txBtn) {{ txBtn.click(); await flushMicrotasks(); }}
     const oaBtn = doc.querySelector('#zl-slice-panel [data-slice-openapi]');
     if (oaBtn) {{ oaBtn.click(); await flushMicrotasks(); }}
-    openapiHtml = doc.getElementById('zl-slice-panel')?.innerHTML || '';
+    const panel = doc.getElementById('zl-slice-panel');
+    openapiHtml = panel?.innerHTML || '';
+    const rawPreBefore = panel?.querySelector('.zl-slice-openapi-pre');
+    rawPreHiddenInitially = Boolean(rawPreBefore && rawPreBefore.hidden);
+    const rawToggleBtn = panel?.querySelector('[data-slice-toggle-raw]');
+    if (rawToggleBtn) {{
+      rawToggleBtn.click();
+      const rawPreAfter = doc.getElementById('zl-slice-panel')?.querySelector('.zl-slice-openapi-pre');
+      rawPreShownAfterToggle = Boolean(rawPreAfter && !rawPreAfter.hidden);
+    }}
   }}
 
   win.ZL_SHELL.renderProgramDetail({{ path: 'cbl/BILL01.cbl', name: 'BILL01', lang: 'COBOL', desc: 'Billing engine', loc: 310 }});
   const specBtn = doc.getElementById('zl-prog-export-spec');
-  let specModalHtml = '';
+  let specModalHtmlFormatted = '';
+  let specModalHtmlMarkdown = '';
   let specModalVisible = false;
+  let specFormattedActiveDefault = false;
+  let specMarkdownActiveAfterToggle = false;
   if (specBtn) {{
     specBtn.click();
     await flushMicrotasks();
     const m = doc.getElementById('zl-spec-modal');
     specModalVisible = Boolean(m && !m.hidden);
-    specModalHtml = m ? m.innerHTML : '';
+    specModalHtmlFormatted = m ? m.innerHTML : '';
+    const fmtBtn = m?.querySelector('#zl-spec-view-formatted');
+    const mdBtn = m?.querySelector('#zl-spec-view-markdown');
+    specFormattedActiveDefault = Boolean(fmtBtn && fmtBtn.classList.contains('active'));
+    if (mdBtn) {{
+      mdBtn.click();
+      specModalHtmlMarkdown = m ? m.innerHTML : '';
+      specMarkdownActiveAfterToggle = Boolean(mdBtn.classList.contains('active'));
+    }}
   }}
 
   return {{
     hasSliceBtn: Boolean(sliceToggle),
-    sliceHasScore: sliceHtml.includes('84') && sliceHtml.includes('READY') && sliceHtml.includes('ACCTFILE'),
+    sliceBtnLabel: sliceToggle ? sliceToggle.textContent.trim() : '',
+    sliceHasPlannerHeading: sliceHtml.includes('Extraction Planner'),
+    sliceHasScore: sliceHtml.includes('84') && sliceHtml.includes('data-tier="ready"') && sliceHtml.includes('>Easy<') && sliceHtml.includes('ACCTFILE'),
     sliceHasDeduction: sliceHtml.includes('-16 pts'),
-    openapiRendered: openapiHtml.includes('3.1.0') && openapiHtml.includes('Billing API'),
+    openapiRendered: openapiHtml.includes('API Endpoints') && openapiHtml.includes('/billing') && openapiHtml.includes('Billing API') && openapiHtml.includes('Show raw OpenAPI JSON'),
+    rawPreHiddenInitially,
+    rawPreShownAfterToggle,
     hasSpecBtn: Boolean(specBtn),
     specModalVisible,
-    specHasMarkdown: specModalHtml.includes('# BILL01 Living Specification'),
+    specFormattedActiveDefault,
+    specHasFormattedTable: specModalHtmlFormatted.includes('<table class="zl-spec-table">') && specModalHtmlFormatted.includes('BILL01 Living Specification'),
+    specMarkdownActiveAfterToggle,
+    specHasRawMarkdown: specModalHtmlMarkdown.includes('<pre class="zl-spec-pre"># BILL01 Living Specification'),
     requests,
   }};
 }}
@@ -1124,10 +1211,15 @@ async function runSliceAndSpecCase(codeViewer, withServer) {{
     assert fi_on["tipHasImpactBtn"] is True
     assert fi_on["dfBtnVisible"] is True
     assert fi_on["fiOpen"] is True
+    assert fi_on["fiTitleOk"] is True
+    assert fi_on["fiLabels"] == ["Field", "New size (PIC)", "Copybook (optional)"]
+    assert fi_on["fiHasCheckBtn"] is True
     assert fi_on["hasShifts"] is True
     assert fi_on["hasRedefines"] is True
     assert fi_on["hasTrunc"] is True
     assert fi_on["hasMismatches"] is True
+    assert fi_on["hasUsageChips"] is True
+    assert fi_on["noZeroUsageCode"] is True
     assert (
         fi_on["requests"][0]["url"] == "/api/field-impact?field=CUST-ID&new_pic=X(20)"
     )
@@ -1142,22 +1234,29 @@ async function runSliceAndSpecCase(codeViewer, withServer) {{
         assert fi_dis["fiOpen"] is False
         assert fi_dis["requests"] == []
 
-    # Slice Planner + Export Spec enabled
+    # Extraction Planner + Program Spec enabled
     ss_on = out["ssOn"]
     assert ss_on["hasSliceBtn"] is True
+    assert "Extraction Planner" in ss_on["sliceBtnLabel"]
+    assert ss_on["sliceHasPlannerHeading"] is True
     assert ss_on["sliceHasScore"] is True
     assert ss_on["sliceHasDeduction"] is True
     assert ss_on["openapiRendered"] is True
+    assert ss_on["rawPreHiddenInitially"] is True
+    assert ss_on["rawPreShownAfterToggle"] is True
     assert ss_on["hasSpecBtn"] is True
     assert ss_on["specModalVisible"] is True
-    assert ss_on["specHasMarkdown"] is True
+    assert ss_on["specFormattedActiveDefault"] is True
+    assert ss_on["specHasFormattedTable"] is True
+    assert ss_on["specMarkdownActiveAfterToggle"] is True
+    assert ss_on["specHasRawMarkdown"] is True
     urls = [r["url"] for r in ss_on["requests"]]
     assert "/api/slice?by=domain&openapi=0" in urls
     assert "/api/slice?by=transaction&openapi=0" in urls
     assert any("openapi=1" in u for u in urls)
     assert "/api/spec?target=cbl%2FBILL01.cbl&format=markdown" in urls
 
-    # Slice Planner + Export Spec gated off when codeViewer=False or offline
+    # Extraction Planner + Program Spec gated off when codeViewer=False or offline
     for ss_dis in (out["ssOff"], out["ssOffline"]):
         assert ss_dis["hasSliceBtn"] is False
         assert ss_dis["hasSpecBtn"] is False

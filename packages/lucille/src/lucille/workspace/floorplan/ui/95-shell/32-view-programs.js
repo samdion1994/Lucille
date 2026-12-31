@@ -47,12 +47,18 @@
     return String(meta?.getAttribute?.('content') || '');
   }
 
+  function formatCount(n) {
+    const v = Number(n);
+    if (!Number.isFinite(v) || v < 0) return '';
+    if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+    if (v >= 1_000) return `${(v / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+    return v.toLocaleString();
+  }
+
   function formatRuns(n) {
     const v = Number(n);
     if (!Number.isFinite(v) || v < 0) return '';
-    if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1).replace(/\.0$/, '')}M runs`;
-    if (v >= 1_000) return `${(v / 1_000).toFixed(1).replace(/\.0$/, '')}K runs`;
-    return `${v.toLocaleString()} ${v === 1 ? 'run' : 'runs'}`;
+    return `${formatCount(v)} ${v === 1 ? 'run' : 'runs'}`;
   }
 
   function runtimeOf(fileOrProg) {
@@ -80,23 +86,176 @@
     if (!rt) return '';
     const tier = runtimeTierOf(rt);
     if (!tier) return '';
-    const labelMap = {
-      hot: 'HOT',
-      warm: 'WARM',
-      cold: 'COLD',
-      dead: 'DEAD IN PROD',
-    };
-    const runsTxt = !rt.dead && typeof rt.executions === 'number'
-      ? `<span class="zl-rt-runs zl-mono">${h(formatRuns(rt.executions))}</span>`
-      : '';
-    return `<span class="zl-rt-wrap"><span class="zl-badge zl-rt-badge zl-rt-${hk(tier)}">${h(labelMap[tier] || tier.toUpperCase())}</span>${runsTxt}</span>`;
+    const hasExec = typeof rt.executions === 'number' && Number.isFinite(rt.executions);
+    let label = '';
+    let tooltip = '';
+    if (tier === 'hot') {
+      const cnt = hasExec ? formatCount(rt.executions) : '';
+      label = cnt ? `Hot · ${cnt}` : 'Hot';
+      tooltip = hasExec ? `High traffic · ${formatRuns(rt.executions)} observed` : 'High traffic in production';
+    } else if (tier === 'warm') {
+      label = hasExec ? formatRuns(rt.executions) : 'Active';
+      tooltip = hasExec ? `${formatRuns(rt.executions)} observed in production` : 'Active in production';
+    } else if (tier === 'cold') {
+      label = hasExec ? formatRuns(rt.executions) : 'Low traffic';
+      tooltip = hasExec ? `${formatRuns(rt.executions)} observed in production` : 'Low traffic in production';
+    } else {
+      label = 'Unused';
+      tooltip = '0 production runs observed';
+    }
+    return `<span class="zl-badge zl-rt-badge zl-rt-${hk(tier)}" data-rt-tier="${hk(tier)}" title="${hk(tooltip)}">${h(label)}</span>`;
   }
 
-  // ---------- Living Spec Modal (gated by hasCodeViewer() + live server) ----------
+  // ---------- Safe Markdown-to-HTML Renderer for Program Spec Modal ----------
+  function renderInlineMd(raw) {
+    const text = String(raw ?? '');
+    const parts = text.split(/(`[^`]+`)/g);
+    return parts.map((part) => {
+      if (part.length >= 2 && part.startsWith('`') && part.endsWith('`')) {
+        return `<code class="zl-spec-inline-code">${h(part.slice(1, -1))}</code>`;
+      }
+      let safe = h(part);
+      safe = safe.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>');
+      safe = safe.replace(/(^|[\s(])\*([^\s*][^*\n]*?[^\s*]|[^\s*])\*(?=$|[\s.,;:!?)])/g, '$1<em>$2</em>');
+      return safe;
+    }).join('');
+  }
+
+  function parseMdTableRow(line) {
+    let s = String(line || '').trim();
+    if (s.startsWith('|')) s = s.slice(1);
+    if (s.endsWith('|')) s = s.slice(0, -1);
+    return s.split('|').map((c) => c.trim());
+  }
+
+  function isMdTableSep(line) {
+    const cells = parseMdTableRow(line);
+    return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+  }
+
+  function renderSpecMarkdown(md) {
+    const lines = String(md || '').split(/\r?\n/);
+    const out = [];
+    let i = 0;
+
+    while (i < lines.length) {
+      const line = lines[i];
+      const trimmed = line.trim();
+      if (!trimmed) {
+        i += 1;
+        continue;
+      }
+
+      // Fenced code block
+      if (/^```/.test(trimmed)) {
+        const buf = [];
+        i += 1;
+        while (i < lines.length && !/^```/.test(lines[i].trim())) {
+          buf.push(lines[i]);
+          i += 1;
+        }
+        if (i < lines.length) i += 1;
+        out.push(`<pre class="zl-spec-code-block"><code>${h(buf.join('\n'))}</code></pre>`);
+        continue;
+      }
+
+      // Headings (# .. ####)
+      const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+      if (hMatch) {
+        const lvl = hMatch[1].length;
+        const tag = `h${Math.min(6, lvl + 2)}`;
+        out.push(`<${tag} class="zl-spec-h${lvl}">${renderInlineMd(hMatch[2].trim())}</${tag}>`);
+        i += 1;
+        continue;
+      }
+
+      // Horizontal rule
+      if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+        out.push('<hr class="zl-spec-hr">');
+        i += 1;
+        continue;
+      }
+
+      // Markdown pipe table
+      if (trimmed.includes('|') && i + 1 < lines.length && isMdTableSep(lines[i + 1])) {
+        const headerCells = parseMdTableRow(trimmed);
+        i += 2;
+        const bodyRows = [];
+        while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+          bodyRows.push(parseMdTableRow(lines[i]));
+          i += 1;
+        }
+        const thead = `<thead><tr>${headerCells.map((c) => `<th>${renderInlineMd(c)}</th>`).join('')}</tr></thead>`;
+        const tbody = bodyRows.length
+          ? `<tbody>${bodyRows.map((row) => `<tr>${headerCells.map((_, idx) => `<td>${renderInlineMd(row[idx] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody>`
+          : '';
+        out.push(`<div class="zl-spec-table-wrap"><table class="zl-spec-table">${thead}${tbody}</table></div>`);
+        continue;
+      }
+
+      // Unordered list
+      if (/^[-*+]\s+/.test(trimmed)) {
+        const items = [];
+        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+          items.push(lines[i].replace(/^\s*[-*+]\s+/, '').trim());
+          i += 1;
+        }
+        out.push(`<ul class="zl-spec-list">${items.map((it) => `<li>${renderInlineMd(it)}</li>`).join('')}</ul>`);
+        continue;
+      }
+
+      // Ordered list
+      if (/^\d+\.\s+/.test(trimmed)) {
+        const items = [];
+        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+          items.push(lines[i].replace(/^\s*\d+\.\s+/, '').trim());
+          i += 1;
+        }
+        out.push(`<ol class="zl-spec-list">${items.map((it) => `<li>${renderInlineMd(it)}</li>`).join('')}</ol>`);
+        continue;
+      }
+
+      // Blockquote
+      if (/^>\s?/.test(trimmed)) {
+        const qLines = [];
+        while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+          qLines.push(lines[i].replace(/^\s*>\s?/, ''));
+          i += 1;
+        }
+        out.push(`<blockquote class="zl-spec-quote">${renderInlineMd(qLines.join(' '))}</blockquote>`);
+        continue;
+      }
+
+      // Paragraph
+      const pLines = [];
+      while (
+        i < lines.length
+        && lines[i].trim()
+        && !/^```/.test(lines[i].trim())
+        && !/^#{1,4}\s+/.test(lines[i].trim())
+        && !/^\s*[-*+]\s+/.test(lines[i])
+        && !/^\s*\d+\.\s+/.test(lines[i])
+        && !/^\s*>\s?/.test(lines[i])
+        && !(lines[i].includes('|') && i + 1 < lines.length && isMdTableSep(lines[i + 1]))
+      ) {
+        pLines.push(lines[i].trim());
+        i += 1;
+      }
+      if (pLines.length) {
+        out.push(`<p class="zl-spec-p">${renderInlineMd(pLines.join(' '))}</p>`);
+      } else {
+        i += 1;
+      }
+    }
+
+    return `<div class="zl-spec-md">${out.join('')}</div>`;
+  }
+
+  // ---------- Program Spec Modal (gated by hasCodeViewer() + live server) ----------
   let specModalEl = null;
   let specFetchSeq = 0;
   let specPrevFocus = null;
-  let specCurrent = { target: '', name: '', markdown: '' };
+  let specCurrent = { target: '', name: '', markdown: '', mode: 'formatted' };
 
   function closeSpecModal() {
     if (!specModalEl) return;
@@ -106,6 +265,30 @@
     if (prev && typeof prev.focus === 'function' && prev.isConnected !== false) {
       try { prev.focus(); } catch { /* ignore */ }
     }
+  }
+
+  function renderSpecBody() {
+    if (!specModalEl) return;
+    const bodyEl = specModalEl.querySelector('#zl-spec-body');
+    const fmtBtn = specModalEl.querySelector('#zl-spec-view-formatted');
+    const mdBtn = specModalEl.querySelector('#zl-spec-view-markdown');
+    const isMd = specCurrent.mode === 'markdown';
+    if (fmtBtn) {
+      fmtBtn.classList.toggle('active', !isMd);
+      fmtBtn.setAttribute('aria-pressed', String(!isMd));
+    }
+    if (mdBtn) {
+      mdBtn.classList.toggle('active', isMd);
+      mdBtn.setAttribute('aria-pressed', String(isMd));
+    }
+    if (!bodyEl) return;
+    if (!specCurrent.markdown) {
+      bodyEl.innerHTML = '<div class="zl-empty">Specification returned no content.</div>';
+      return;
+    }
+    bodyEl.innerHTML = isMd
+      ? `<pre class="zl-spec-pre">${h(specCurrent.markdown)}</pre>`
+      : renderSpecMarkdown(specCurrent.markdown);
   }
 
   function ensureSpecModal() {
@@ -124,10 +307,14 @@
         <div class="zl-spec-dialog">
           <div class="zl-spec-hdr">
             <div>
-              <h2 id="zl-spec-title">Living Specification</h2>
+              <h2 id="zl-spec-title">Program Spec</h2>
               <div class="zl-mono zl-spec-sub" id="zl-spec-sub"></div>
             </div>
             <div class="zl-spec-controls">
+              <div class="zl-spec-mode-group" role="group" aria-label="Specification view mode">
+                <button type="button" class="zl-spec-mode-btn active" id="zl-spec-view-formatted" data-spec-view="formatted" aria-pressed="true" disabled>Formatted</button>
+                <button type="button" class="zl-spec-mode-btn" id="zl-spec-view-markdown" data-spec-view="markdown" aria-pressed="false" disabled>Markdown</button>
+              </div>
               <button type="button" class="zl-copy-btn" id="zl-spec-copy" disabled>Copy Markdown</button>
               <button type="button" class="zl-back-btn" id="zl-spec-download" disabled>Download .md</button>
               <button type="button" class="zl-back-btn" id="zl-spec-close" aria-label="Close specification preview">×</button>
@@ -141,6 +328,16 @@
         if (ev.target === specModalEl) closeSpecModal();
       });
       specModalEl.querySelector('#zl-spec-close')?.addEventListener('click', closeSpecModal);
+      specModalEl.querySelector('#zl-spec-view-formatted')?.addEventListener('click', () => {
+        if (!specCurrent.markdown) return;
+        specCurrent.mode = 'formatted';
+        renderSpecBody();
+      });
+      specModalEl.querySelector('#zl-spec-view-markdown')?.addEventListener('click', () => {
+        if (!specCurrent.markdown) return;
+        specCurrent.mode = 'markdown';
+        renderSpecBody();
+      });
       specModalEl.querySelector('#zl-spec-copy')?.addEventListener('click', (ev) => {
         if (specCurrent.markdown) S.copyText(specCurrent.markdown, ev.currentTarget);
       });
@@ -177,15 +374,27 @@
     const modal = ensureSpecModal();
     if (!modal) return;
     specPrevFocus = triggerEl || document.activeElement;
-    specCurrent = { target: prog.path, name: prog.name || prog.path, markdown: '' };
+    specCurrent = { target: prog.path, name: prog.name || prog.path, markdown: '', mode: 'formatted' };
     const subEl = modal.querySelector('#zl-spec-sub');
     const bodyEl = modal.querySelector('#zl-spec-body');
     const copyBtn = modal.querySelector('#zl-spec-copy');
     const dlBtn = modal.querySelector('#zl-spec-download');
+    const fmtBtn = modal.querySelector('#zl-spec-view-formatted');
+    const mdBtn = modal.querySelector('#zl-spec-view-markdown');
     if (subEl) subEl.textContent = `${prog.name || prog.path} · ${prog.path}`;
     if (copyBtn) copyBtn.disabled = true;
     if (dlBtn) dlBtn.disabled = true;
-    if (bodyEl) bodyEl.innerHTML = '<div class="zl-spec-loading">Generating living specification…</div>';
+    if (fmtBtn) {
+      fmtBtn.disabled = true;
+      fmtBtn.classList.add('active');
+      fmtBtn.setAttribute('aria-pressed', 'true');
+    }
+    if (mdBtn) {
+      mdBtn.disabled = true;
+      mdBtn.classList.remove('active');
+      mdBtn.setAttribute('aria-pressed', 'false');
+    }
+    if (bodyEl) bodyEl.innerHTML = '<div class="zl-spec-loading">Generating program spec…</div>';
     modal.hidden = false;
     const seq = ++specFetchSeq;
     try {
@@ -209,11 +418,9 @@
       specCurrent.markdown = md;
       if (copyBtn) copyBtn.disabled = !md;
       if (dlBtn) dlBtn.disabled = !md;
-      if (bodyEl) {
-        bodyEl.innerHTML = md
-          ? `<pre class="zl-spec-pre">${h(md)}</pre>`
-          : '<div class="zl-empty">Specification returned no Markdown content.</div>';
-      }
+      if (fmtBtn) fmtBtn.disabled = !md;
+      if (mdBtn) mdBtn.disabled = !md;
+      renderSpecBody();
     } catch (err) {
       if (seq !== specFetchSeq) return;
       if (bodyEl) {
@@ -570,12 +777,14 @@
 
     const hotCount = hasRuntime ? rows.filter((r) => r.rtTier === 'hot').length : 0;
     const deadCount = hasRuntime ? rows.filter((r) => r.rtTier === 'dead').length : 0;
+    const langColCls = hasRuntime ? 'zl-col-3' : 'zl-col-2';
+    const descColCls = hasRuntime ? 'zl-col-3' : 'zl-col-4';
     const rtFilterBarHtml = hasRuntime ? `
-        <div class="zl-filter-bar zl-rt-filter-bar" id="zl-prog-rt-pills" role="group" aria-label="Production runtime filter">
-          <span class="zl-rt-filter-lbl">Runtime:</span>
-          <button type="button" class="zl-filter-pill ${activeRuntime === 'ALL' ? 'active' : ''}" aria-pressed="${activeRuntime === 'ALL' ? 'true' : 'false'}" data-rt="ALL">All (${rows.length})</button>
-          <button type="button" class="zl-filter-pill ${activeRuntime === 'HOT' ? 'active' : ''}" aria-pressed="${activeRuntime === 'HOT' ? 'true' : 'false'}" data-rt="HOT">Hot in Prod (${hotCount})</button>
-          <button type="button" class="zl-filter-pill ${activeRuntime === 'DEAD' ? 'active' : ''}" aria-pressed="${activeRuntime === 'DEAD' ? 'true' : 'false'}" data-rt="DEAD">Dead in Prod (${deadCount})</button>
+        <div class="zl-filter-bar zl-rt-filter-bar" id="zl-prog-rt-pills" role="group" aria-label="Production activity filter">
+          <span class="zl-rt-filter-lbl">Activity:</span>
+          <button type="button" class="zl-filter-pill ${activeRuntime === 'ALL' ? 'active' : ''}" aria-pressed="${activeRuntime === 'ALL' ? 'true' : 'false'}" data-rt="ALL" data-runtime-filter="all">All (${rows.length})</button>
+          <button type="button" class="zl-filter-pill ${activeRuntime === 'HOT' ? 'active' : ''}" aria-pressed="${activeRuntime === 'HOT' ? 'true' : 'false'}" data-rt="HOT" data-runtime-filter="hot">High traffic (${hotCount})</button>
+          <button type="button" class="zl-filter-pill ${activeRuntime === 'DEAD' ? 'active' : ''}" aria-pressed="${activeRuntime === 'DEAD' ? 'true' : 'false'}" data-rt="DEAD" data-runtime-filter="dead">Unused (${deadCount})</button>
         </div>
     ` : '';
 
@@ -595,8 +804,8 @@
         <div class="zl-table-scroll">
           <div class="zl-table-hdr">
             <button type="button" class="zl-sort-btn zl-col-2" data-sort="name" aria-sort="none"><span>Program</span>${ICONS.sort}</button>
-            <button type="button" class="zl-sort-btn zl-col-2" data-sort="lang" aria-sort="none"><span>Language</span>${ICONS.sort}</button>
-            <button type="button" class="zl-sort-btn zl-col-4" data-sort="desc" aria-sort="none"><span>Description</span>${ICONS.sort}</button>
+            <button type="button" class="zl-sort-btn ${langColCls}" data-sort="lang" aria-sort="none"><span>Language</span>${ICONS.sort}</button>
+            <button type="button" class="zl-sort-btn ${descColCls}" data-sort="desc" aria-sort="none"><span>Description</span>${ICONS.sort}</button>
             <button type="button" class="zl-sort-btn zl-col-1 right" data-sort="loc" aria-sort="none"><span>LOC</span>${ICONS.sort}</button>
             <button type="button" class="zl-sort-btn zl-col-1 right" data-sort="calls" aria-sort="none"><span>Calls</span>${ICONS.sort}</button>
             <div class="zl-col-2 zl-right">Action</div>
@@ -667,8 +876,8 @@
         return `
         <div class="zl-row" tabindex="0" role="button" data-pidx="${i}" data-path="${hk(r.path)}" title="${hk(r.name)} (${hk(r.path)}) — Click to inspect details">
           <div class="zl-col-2 zl-mono zl-cell-title zl-trunc" title="${hk(r.path)}">${h(r.name)}</div>
-          <div class="zl-col-2 zl-prog-lang-cell"><span class="zl-badge ${r.lang === 'COBOL' ? '' : r.lang === 'COPYBOOK' || r.lang === 'BMS' ? 'blue' : 'muted'}">${h(formatLangLabel(r.lang))}</span>${rtHtml}</div>
-          <div class="zl-col-4 zl-cell-muted zl-trunc" title="${hk(r.desc)}">${h(r.desc)}</div>
+          <div class="${langColCls} zl-prog-lang-cell"><span class="zl-badge ${r.lang === 'COBOL' ? '' : r.lang === 'COPYBOOK' || r.lang === 'BMS' ? 'blue' : 'muted'}">${h(formatLangLabel(r.lang))}</span>${rtHtml}</div>
+          <div class="${descColCls} zl-cell-muted zl-trunc" title="${hk(r.desc)}">${h(r.desc)}</div>
           <div class="zl-col-1 zl-right zl-mono zl-cell-muted">${r.loc.toLocaleString()}</div>
           <div class="zl-col-1 zl-right zl-mono zl-cell-muted">${r.calls}</div>
           <div class="zl-col-2 zl-right">

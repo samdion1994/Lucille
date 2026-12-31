@@ -21,7 +21,7 @@
     copyText,
   } = S;
 
-  // ---------- Slice Readiness Planner Helpers & State ----------
+  // ---------- Extraction Planner Helpers & State ----------
   const sliceState = {
     open: false,
     groupBy: 'domain',
@@ -34,6 +34,7 @@
     openapiError: '',
     openapiDoc: null,
     openapiSeq: 0,
+    showRawOpenApi: false,
   };
 
   function getLiveServer() {
@@ -83,12 +84,103 @@
     return nm ? `${nm}${kind}` : '';
   }
 
+  function countSchemaFields(schema, schemas) {
+    if (!schema || typeof schema !== 'object') return 0;
+    if (typeof schema.$ref === 'string') {
+      const refName = schema.$ref.replace(/^#\/components\/schemas\//, '');
+      const resolved = schemas && schemas[refName];
+      return resolved && resolved.properties ? Object.keys(resolved.properties).length : 0;
+    }
+    if (schema.properties && typeof schema.properties === 'object') {
+      const entries = Object.values(schema.properties);
+      let nestedTotal = 0;
+      let hasRefProp = false;
+      for (const prop of entries) {
+        if (prop && typeof prop === 'object' && typeof prop.$ref === 'string') {
+          hasRefProp = true;
+          nestedTotal += countSchemaFields(prop, schemas);
+        }
+      }
+      if (hasRefProp && nestedTotal > 0) return nestedTotal;
+      return entries.length;
+    }
+    return 0;
+  }
+
+  function extractOpenApiEndpoints(doc) {
+    const paths = doc && typeof doc.paths === 'object' && doc.paths ? doc.paths : {};
+    const schemas = doc?.components?.schemas || {};
+    const httpMethods = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'options']);
+    const list = [];
+    for (const [pathStr, pathItem] of Object.entries(paths)) {
+      if (!pathItem || typeof pathItem !== 'object') continue;
+      let foundMethod = false;
+      for (const [key, op] of Object.entries(pathItem)) {
+        const low = key.toLowerCase();
+        if (!httpMethods.has(low) || !op || typeof op !== 'object') continue;
+        foundMethod = true;
+        const reqSchema = op.requestBody?.content?.['application/json']?.schema;
+        const fieldCount = countSchemaFields(reqSchema, schemas);
+        list.push({
+          method: low.toUpperCase(),
+          path: pathStr,
+          summary: String(op.summary || op.description || op.operationId || ''),
+          fieldCount,
+        });
+      }
+      if (!foundMethod) {
+        list.push({ method: 'POST', path: pathStr, summary: '', fieldCount: 0 });
+      }
+    }
+    return list;
+  }
+
+  function renderOpenApiPreviewHtml(doc) {
+    const endpoints = extractOpenApiEndpoints(doc);
+    const apiVer = String(doc.openapi || '3.1.0');
+    const apiTitle = String(doc.info?.title || '').trim();
+    const rawShown = Boolean(sliceState.showRawOpenApi);
+    const listHtml = endpoints.length
+      ? `<div class="zl-slice-api-list">
+          ${endpoints.map((ep) => `
+            <div class="zl-slice-api-row">
+              <span class="zl-slice-method is-${hk(ep.method.toLowerCase())}">${h(ep.method)}</span>
+              <code class="zl-slice-api-path">${h(ep.path)}</code>
+              ${ep.summary ? `<span class="zl-slice-api-summary zl-trunc" title="${hk(ep.summary)}">${h(ep.summary)}</span>` : ''}
+              ${ep.fieldCount > 0 ? `<span class="zl-badge muted zl-slice-api-fields">${ep.fieldCount} ${ep.fieldCount === 1 ? 'field' : 'fields'}</span>` : ''}
+            </div>
+          `).join('')}
+        </div>`
+      : '<div class="zl-slice-state">No endpoints defined in this OpenAPI preview.</div>';
+
+    return `
+      <div class="zl-slice-openapi-hdr">
+        <div class="zl-slice-openapi-title">
+          <strong>API Endpoints</strong>
+          ${apiTitle ? `<span class="zl-slice-api-name">${h(apiTitle)}</span>` : ''}
+          <span class="zl-mono zl-slice-api-ver">OpenAPI ${h(apiVer)}</span>
+        </div>
+        <div class="zl-slice-openapi-controls">
+          <button type="button" class="zl-back-btn zl-slice-raw-btn" data-slice-toggle-raw="1" aria-expanded="${rawShown ? 'true' : 'false'}">${rawShown ? 'Hide raw OpenAPI JSON' : 'Show raw OpenAPI JSON'}</button>
+          <button type="button" class="zl-copy-btn" data-slice-copy-openapi="1">Copy OpenAPI JSON</button>
+        </div>
+      </div>
+      ${listHtml}
+      <pre class="zl-slice-openapi-pre" ${rawShown ? '' : 'hidden'}>${h(JSON.stringify(doc, null, 2))}</pre>
+    `;
+  }
+
   function renderSlicePanelInner() {
     const modes = [
       { key: 'domain', label: 'Domain' },
       { key: 'transaction', label: 'Transaction' },
       { key: 'batch', label: 'Batch' },
     ];
+    const tierLabels = {
+      ready: 'Easy',
+      moderate: 'Moderate',
+      coupled: 'Tightly coupled',
+    };
     const report = sliceState.report;
     const slices = Array.isArray(report?.slices) ? report.slices : [];
     const readyCount = Number.isFinite(Number(report?.summary?.ready))
@@ -103,24 +195,25 @@
 
     let bodyHtml = '';
     if (sliceState.loading) {
-      bodyHtml = '<div class="zl-slice-state">Analyzing Strangler-Fig extraction readiness…</div>';
+      bodyHtml = '<div class="zl-slice-state">Analyzing extraction readiness…</div>';
     } else if (sliceState.error) {
-      bodyHtml = `<div class="zl-mock-error-box" role="alert"><strong>Slice planner error:</strong> ${h(sliceState.error)}</div>`;
+      bodyHtml = `<div class="zl-mock-error-box" role="alert"><strong>Extraction planner error:</strong> ${h(sliceState.error)}</div>`;
     } else if (!slices.length) {
-      bodyHtml = '<div class="zl-slice-state">No candidate vertical slices found for this grouping.</div>';
+      bodyHtml = '<div class="zl-slice-state">No extraction candidates found for this grouping.</div>';
     } else {
       bodyHtml = `
         <div class="zl-slice-summary">
-          <span class="zl-badge green">${readyCount} ready</span>
+          <span class="zl-badge green">${readyCount} easy</span>
           <span class="zl-badge peach">${modCount} moderate</span>
-          <span class="zl-badge red">${coupledCount} coupled</span>
+          <span class="zl-badge red">${coupledCount} tightly coupled</span>
         </div>
         <div class="zl-slice-list">
           ${slices.map((s) => {
             const score = Math.max(0, Math.min(100, Math.round(Number(s.readinessScore ?? s.score) || 0)));
             const tier = String(s.tier || (score >= 75 ? 'ready' : score >= 45 ? 'moderate' : 'coupled')).toLowerCase();
             const tierBadgeCls = tier === 'ready' ? 'green' : (tier === 'moderate' ? 'peach' : 'red');
-            const title = s.label || s.name || s.id || 'Slice';
+            const tierLabel = tierLabels[tier] || tier;
+            const title = s.label || s.name || s.id || 'Area';
             const targetKey = s.id || s.name || title;
             const progs = Array.isArray(s.programs) ? s.programs : [];
             const copybooks = Array.isArray(s.copybooks)
@@ -131,19 +224,32 @@
             const extCallers = Array.isArray(s.externalCallers) ? s.externalCallers.length : (Number(s.metrics?.externalCallersCount) || 0);
             const extCallees = Array.isArray(s.externalCallees) ? s.externalCallees.length : (Number(s.metrics?.externalCalleesCount) || 0);
             const mockPct = s.metrics?.mockCoveragePct ?? s.mockCoveragePct;
+            const rawSummary = String(s.summary || '').trim();
+            const cleanSummary = rawSummary && !/^domain slice from node\s+/i.test(rawSummary) ? rawSummary : '';
+            const metricParts = [
+              `${progs.length} ${progs.length === 1 ? 'program' : 'programs'}`,
+              `${copybooks.length} ${copybooks.length === 1 ? 'copybook' : 'copybooks'}`,
+            ];
+            if (typeof mockPct === 'number') {
+              metricParts.push(`${Math.round(mockPct)}% tested`);
+            }
+            if (extCallers + extCallees > 0) {
+              const extTotal = extCallers + extCallees;
+              metricParts.push(`${extTotal} external ${extTotal === 1 ? 'link' : 'links'}`);
+            }
             const cliCmd = `lu slice --by ${sliceState.groupBy} --target ${shellArg(targetKey)}`;
             const isOpenApiShown = sliceState.openapiTarget === targetKey;
 
             return `
               <article class="zl-slice-card is-${hk(tier)}">
                 <div class="zl-slice-card-top">
-                  <div>
+                  <div class="zl-slice-card-head">
                     <div class="zl-slice-title-row">
                       <h3 class="zl-mono">${h(title)}</h3>
-                      <span class="zl-badge ${tierBadgeCls}">${h(tier.toUpperCase())}</span>
-                      ${s.kind ? `<span class="zl-badge muted">${h(s.kind)}</span>` : ''}
+                      <span class="zl-badge ${tierBadgeCls}" data-tier="${hk(tier)}">${h(tierLabel)}</span>
                     </div>
-                    ${s.summary ? `<p class="zl-slice-desc">${h(s.summary)}</p>` : ''}
+                    ${cleanSummary ? `<p class="zl-slice-desc">${h(cleanSummary)}</p>` : ''}
+                    <div class="zl-slice-metrics">${metricParts.map((pt, idx) => `<span>${idx ? '· ' : ''}${h(pt)}</span>`).join('')}</div>
                   </div>
                   <div class="zl-slice-score-box">
                     <span class="zl-mono zl-slice-score-num is-${hk(tier)}">${score}<small>/100</small></span>
@@ -152,15 +258,9 @@
                 <div class="zl-bar-track zl-slice-bar">
                   <div class="zl-bar-fill zl-slice-bar-fill is-${hk(tier)}" style="width:${score}%"></div>
                 </div>
-                <div class="zl-slice-meta-row">
-                  <span class="zl-badge blue">${progs.length} ${progs.length === 1 ? 'program' : 'programs'}</span>
-                  <span class="zl-badge muted">${copybooks.length} ${copybooks.length === 1 ? 'copybook' : 'copybooks'}</span>
-                  <span class="zl-badge muted">${extCallers} ext callers · ${extCallees} ext callees</span>
-                  ${typeof mockPct === 'number' ? `<span class="zl-badge muted">Mock coverage ${Math.round(mockPct)}%</span>` : ''}
-                </div>
                 ${stores.length ? `
                   <div class="zl-slice-subsec">
-                    <span class="zl-slice-subsec-lbl">Shared mutable stores (${stores.length}):</span>
+                    <span class="zl-slice-subsec-lbl">Shared data (${stores.length}):</span>
                     <div class="zl-slice-chips">
                       ${stores.slice(0, 8).map((st) => `<span class="zl-badge peach">${h(formatStoreLabel(st))}</span>`).join('')}
                     </div>
@@ -179,23 +279,19 @@
                 <div class="zl-slice-card-actions">
                   <button type="button" class="zl-back-btn" data-slice-openapi="${hk(targetKey)}" aria-expanded="${isOpenApiShown ? 'true' : 'false'}">
                     ${ICONS.code}
-                    <span>${isOpenApiShown ? 'Hide OpenAPI 3.1 Preview' : 'OpenAPI 3.1 Preview'}</span>
+                    <span>${isOpenApiShown ? 'Hide API Preview' : 'API Preview'}</span>
                   </button>
-                  <button type="button" class="zl-copy-btn" data-cmd="${hk(cliCmd)}" title="Copy lu slice CLI command">Copy lu slice CLI</button>
+                  <button type="button" class="zl-copy-btn" data-cmd="${hk(cliCmd)}" title="Copy lu slice CLI command">Copy CLI</button>
                 </div>
                 ${isOpenApiShown ? `
                   <div class="zl-slice-openapi-box">
                     ${sliceState.openapiLoading
-                      ? '<div class="zl-slice-state">Generating OpenAPI 3.1 contract…</div>'
+                      ? '<div class="zl-slice-state">Generating API preview…</div>'
                       : (sliceState.openapiError
                         ? `<div class="zl-mock-error-box" role="alert">${h(sliceState.openapiError)}</div>`
                         : (sliceState.openapiDoc
-                          ? `<div class="zl-slice-openapi-hdr">
-                               <span class="zl-mono">OpenAPI ${h(String(sliceState.openapiDoc.openapi || '3.1.0'))}</span>
-                               <button type="button" class="zl-copy-btn" data-slice-copy-openapi="1">Copy OpenAPI JSON</button>
-                             </div>
-                             <pre class="zl-slice-openapi-pre">${h(JSON.stringify(sliceState.openapiDoc, null, 2))}</pre>`
-                          : '<div class="zl-slice-state">No OpenAPI specification returned for this slice.</div>'))}
+                          ? renderOpenApiPreviewHtml(sliceState.openapiDoc)
+                          : '<div class="zl-slice-state">No API preview returned for this area.</div>'))}
                   </div>
                 ` : ''}
               </article>
@@ -208,15 +304,15 @@
     return `
       <div class="zl-slice-hdr">
         <div>
-          <h2>Strangler-Fig Slice Readiness</h2>
-          <p>Extraction readiness scores, shared mutable stores, and OpenAPI 3.1 contracts</p>
+          <h2>Extraction Planner</h2>
+          <p>How easy is each area to extract? Score 0–100, blockers, and API preview</p>
         </div>
         <div class="zl-slice-controls">
-          <div class="zl-slice-mode-pills" role="group" aria-label="Slice grouping strategy">
+          <div class="zl-slice-mode-pills" role="group" aria-label="Grouping strategy">
             ${modes.map((m) => `<button type="button" class="zl-filter-pill ${sliceState.groupBy === m.key ? 'active' : ''}" aria-pressed="${sliceState.groupBy === m.key ? 'true' : 'false'}" data-slice-by="${hk(m.key)}">${h(m.label)}</button>`).join('')}
           </div>
           <button type="button" class="zl-back-btn" id="zl-slice-refresh-btn" ${sliceState.loading ? 'disabled' : ''}>${ICONS.refresh}<span>Refresh</span></button>
-          <button type="button" class="zl-back-btn" id="zl-slice-close-btn" aria-label="Close slice readiness planner">×</button>
+          <button type="button" class="zl-back-btn" id="zl-slice-close-btn" aria-label="Close extraction planner">×</button>
         </div>
       </div>
       ${bodyHtml}
@@ -286,12 +382,12 @@
             <h1>Domains</h1>
             <p id="zl-domain-sub">Business areas across ${h(projectName)} · Showing ${items.length} of ${items.length} domains</p>
           </div>
-          <div class="zl-domain-hdr-right">
-            ${sliceEnabled ? `<button type="button" class="zl-back-btn zl-slice-toggle-btn" id="zl-slice-toggle-btn" aria-expanded="${sliceState.open ? 'true' : 'false'}" aria-controls="zl-slice-panel">${ICONS.layers}<span>Strangler-Fig Slice Readiness</span></button>` : ''}
+          <div class="zl-domain-hdr-right zl-domains-controls">
+            ${sliceEnabled ? `<button type="button" class="zl-back-btn zl-slice-toggle-btn${sliceState.open ? ' active' : ''}" id="zl-slice-toggle-btn" aria-expanded="${sliceState.open ? 'true' : 'false'}" aria-controls="zl-slice-panel">${ICONS.layers}<span>Extraction Planner</span></button>` : ''}
             ${searchBoxHtml('zl-domain-filter', 'Search domains or summaries...')}
           </div>
         </header>
-        ${sliceEnabled ? `<section class="zl-slice-panel" id="zl-slice-panel" aria-label="Strangler-Fig Slice Readiness Planner" ${sliceState.open ? '' : 'hidden'}></section>` : ''}
+        ${sliceEnabled ? `<section class="zl-slice-panel" id="zl-slice-panel" aria-label="Extraction Planner" ${sliceState.open ? '' : 'hidden'}></section>` : ''}
         <section class="zl-domain-grid" id="zl-domain-grid">
           ${items.map((it) => {
             const parts = [`${it.members} ${it.members === 1 ? 'member' : 'members'}`];
@@ -346,7 +442,10 @@
       const paintSlicePanel = () => {
         if (!panelEl) return;
         panelEl.hidden = !sliceState.open;
-        if (toggleBtn) toggleBtn.setAttribute('aria-expanded', String(sliceState.open));
+        if (toggleBtn) {
+          toggleBtn.setAttribute('aria-expanded', String(sliceState.open));
+          toggleBtn.classList.toggle('active', sliceState.open);
+        }
         if (!sliceState.open) return;
         panelEl.innerHTML = renderSlicePanelInner();
         bindSlicePanelHandlers();
@@ -359,6 +458,7 @@
         sliceState.openapiTarget = '';
         sliceState.openapiDoc = null;
         sliceState.openapiError = '';
+        sliceState.showRawOpenApi = false;
         const seq = ++sliceState.fetchSeq;
         paintSlicePanel();
         try {
@@ -368,7 +468,7 @@
         } catch (err) {
           if (seq !== sliceState.fetchSeq) return;
           sliceState.report = null;
-          sliceState.error = err?.message || 'Failed to analyze slice readiness.';
+          sliceState.error = err?.message || 'Failed to analyze extraction readiness.';
         } finally {
           if (seq === sliceState.fetchSeq) {
             sliceState.loading = false;
@@ -382,10 +482,12 @@
           sliceState.openapiTarget = '';
           sliceState.openapiDoc = null;
           sliceState.openapiError = '';
+          sliceState.showRawOpenApi = false;
           paintSlicePanel();
           return;
         }
         sliceState.openapiTarget = targetKey;
+        sliceState.showRawOpenApi = false;
         const existingSlice = (sliceState.report?.slices || []).find((s) => (s.id || s.name || s.label) === targetKey);
         if (existingSlice?.openapi) {
           sliceState.openapiDoc = existingSlice.openapi;
@@ -407,7 +509,7 @@
           sliceState.openapiDoc = data?.openapi || matched?.openapi || null;
         } catch (err) {
           if (seq !== sliceState.openapiSeq) return;
-          sliceState.openapiError = err?.message || 'Failed to load OpenAPI 3.1 contract.';
+          sliceState.openapiError = err?.message || 'Failed to load OpenAPI preview.';
         } finally {
           if (seq === sliceState.openapiSeq) {
             sliceState.openapiLoading = false;
@@ -441,6 +543,12 @@
         panelEl.querySelectorAll('[data-cmd]').forEach((btn) => {
           btn.addEventListener('click', () => {
             copyText(btn.dataset.cmd, btn);
+          });
+        });
+        panelEl.querySelectorAll('[data-slice-toggle-raw]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            sliceState.showRawOpenApi = !sliceState.showRawOpenApi;
+            paintSlicePanel();
           });
         });
         panelEl.querySelectorAll('[data-slice-copy-openapi]').forEach((btn) => {

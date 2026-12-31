@@ -1169,8 +1169,8 @@
       const line = Math.max(0, Math.floor(Number(spec.line) || 0));
       const observedTargets = getObservedDynamicTargets(idx, sourcePath, sourceLabel);
       const baseDetail = String(spec.detail || '').trim() || defaultDynamicDetail(kind, target);
-      const detail = observedTargets.length && !baseDetail.includes('Observed in prod:')
-        ? `${baseDetail} — Observed in prod: ${observedTargets.join(', ')}`
+      const detail = observedTargets.length && !baseDetail.includes('Prod targets:') && !baseDetail.includes('Observed in prod:')
+        ? `${baseDetail} — Prod targets: ${observedTargets.join(', ')}`
         : baseDetail;
       const targetKey = target.toUpperCase();
       const exactKey = `${sourcePath}|${kind}|${targetKey}|${line}`;
@@ -2331,11 +2331,24 @@
     const HEADER_Y = 16;
     const STEP_START_Y = HEADER_Y + HEADER_H + 34;
     const ROW_H = 52;
+    const PROD_HINT_EXTRA_H = 24;
     const SHOW_FOOTER_CAPS = steps.length >= 6;
     const PAD_BOTTOM = SHOW_FOOTER_CAPS ? 74 : 28;
 
+    const getObservedTargets = (st) => (
+      st.kind === 'dynamic' && Array.isArray(st.observedTargets) && st.observedTargets.length
+        ? st.observedTargets
+        : null
+    );
+    const stepYs = [];
+    let cursorY = STEP_START_Y;
+    for (let i = 0; i < steps.length; i += 1) {
+      stepYs.push(cursorY);
+      cursorY += ROW_H + (getObservedTargets(steps[i]) ? PROD_HINT_EXTRA_H : 0);
+    }
+
     const width = Math.max(540, PAD_X * 2 + lifelines.length * COL_W);
-    const stemEndY = STEP_START_Y + Math.max(1, steps.length) * ROW_H + 6;
+    const stemEndY = (steps.length ? cursorY : STEP_START_Y + ROW_H) + 6;
     const height = stemEndY + PAD_BOTTOM;
 
     const xOf = new Map();
@@ -2421,7 +2434,7 @@
       const fx = xOf.get(st.fromId);
       const tx = xOf.get(st.toId);
       if (fx === undefined || tx === undefined) return;
-      const y = STEP_START_Y + idxPos * ROW_H;
+      const y = stepYs[idxPos];
       const stepNum = idxPos + 1;
       const same = st.fromId === st.toId;
       const dir = tx >= fx ? 1 : -1;
@@ -2443,20 +2456,18 @@
       const markerId = `zl-seq-arr-${st.kind || 'call'}`;
       const aria = `Step ${stepNum}: ${st.detail || st.label}`;
       const dynAttr = st.dynamicKind ? ` data-dynamic-kind="${escAttr(st.dynamicKind)}"` : '';
-      const obsTargets = st.kind === 'dynamic' && Array.isArray(st.observedTargets) && st.observedTargets.length
-        ? st.observedTargets
-        : null;
+      const obsTargets = getObservedTargets(st);
       const obsAttr = obsTargets ? ` data-observed-targets="${escAttr(obsTargets.join(','))}"` : '';
       let obsChipSvg = '';
       if (obsTargets) {
-        const hintLabel = trunc(`Observed in prod: ${obsTargets.join(', ')}`, 36);
-        const hintW = Math.min(264, Math.max(110, hintLabel.length * 6.0 + 16));
-        const hintH = 16;
+        const hintLabel = trunc(`Prod targets: ${obsTargets.join(', ')}`, 38);
+        const hintW = Math.min(268, Math.max(110, Math.round(hintLabel.length * 6.0 + 18)));
+        const hintH = 18;
         const hintX = Math.max(8, Math.min(width - hintW - 8, Math.round(midX - hintW / 2)));
-        const hintY = y + 5;
+        const hintY = y + 7;
         obsChipSvg = `<g class="zl-seq-prod-hint">`
-          + `<rect class="zl-seq-prod-hint-bg" x="${hintX}" y="${hintY}" width="${hintW}" height="${hintH}" rx="8"/>`
-          + `<text class="zl-seq-prod-hint-txt" x="${hintX + Math.round(hintW / 2)}" y="${hintY + 11}" text-anchor="middle">${escHtml(hintLabel)}</text>`
+          + `<rect class="zl-seq-prod-hint-bg" x="${hintX}" y="${hintY}" width="${hintW}" height="${hintH}" rx="9"/>`
+          + `<text class="zl-seq-prod-hint-txt" x="${hintX + Math.round(hintW / 2)}" y="${hintY + 12.5}" text-anchor="middle">${escHtml(hintLabel)}</text>`
           + '</g>';
       }
 
@@ -2892,7 +2903,7 @@
           const loc = `${d.sourceLabel || stemOf(d.sourcePath) || 'Source'}${d.line ? `:${d.line}` : ''}`;
           const tip = `${d.detail || lbl}${d.sourcePath ? ` — ${d.sourcePath}${d.line ? `:${d.line}` : ''}` : ''}`;
           const obsHtml = Array.isArray(d.observedTargets) && d.observedTargets.length
-            ? `<span class="zl-seq-prod-chip">Observed in prod: ${escHtml(d.observedTargets.join(', '))}</span>`
+            ? `<span class="zl-seq-prod-chip">Prod targets: ${escHtml(d.observedTargets.join(', '))}</span>`
             : '';
           return `<button type="button" class="zl-seq-dyn-chip" data-dyn-idx="${idxPos}" data-kind="${escAttr(d.kind)}" title="${escAttr(tip)}">`
             + `<span class="zl-seq-dyn-chip-lbl">${escHtml(lbl)}</span>`

@@ -740,7 +740,7 @@
 
     const gotoTitle = isExternalCopy ? 'Jump to definition in copybook' : 'Jump to definition line';
     const impactBtn = isFieldImpactAvailable()
-      ? `<button type="button" class="zl-itip-btn" data-act="tip-impact" data-field="${escAttr(sym.name)}" data-copybook="${escAttr(sym.fromCopybook ? (sym.path || '') : '')}" title="Analyze cross-program field impact">Cross-Program Impact</button>`
+      ? `<button type="button" class="zl-itip-btn" data-act="tip-impact" data-field="${escAttr(sym.name)}" data-copybook="${escAttr(sym.fromCopybook ? (sym.path || '') : '')}" title="Check field change impact across programs">Field Impact</button>`
       : '';
     return (
       `<div class="zl-itip-hdr">`
@@ -1820,6 +1820,54 @@
     return `<button type="button" class="zl-df-line-btn zl-fi-jump-btn" data-act="fi-jump" data-path="${escAttr(p)}" data-line="${escAttr(String(ln))}" title="Open ${escAttr(p)} at line ${ln}">${escHtml(text)}</button>`;
   }
 
+  function renderFiUsageChips(cnt) {
+    const c = cnt && typeof cnt === 'object' ? cnt : {};
+    const writes = Number(c.writes) || 0;
+    const reads = Number(c.reads) || 0;
+    const conds = Number(c.conds) || 0;
+    const passes = Number(c.passes) || 0;
+    const chips = [];
+    if (writes > 0) {
+      chips.push(`<span class="zl-fi-usage-chip is-write">${writes} ${writes === 1 ? 'write' : 'writes'}</span>`);
+    }
+    if (reads > 0) {
+      chips.push(`<span class="zl-fi-usage-chip is-read">${reads} ${reads === 1 ? 'read' : 'reads'}</span>`);
+    }
+    if (conds > 0) {
+      chips.push(`<span class="zl-fi-usage-chip is-cond">${conds} ${conds === 1 ? 'condition' : 'conditions'}</span>`);
+    }
+    if (passes > 0) {
+      chips.push(`<span class="zl-fi-usage-chip is-pass">${passes} passed</span>`);
+    }
+    if (!chips.length) {
+      chips.push('<span class="zl-fi-usage-chip is-ref">referenced</span>');
+    }
+    return `<span class="zl-fi-usage-chips">${chips.join('')}</span>`;
+  }
+
+  function formatFiSubtitle(fieldName, curBytes, newBytes, deltaBytes, progsAffected, totalRisks, hasNewPic) {
+    const hasCur = curBytes !== null && curBytes !== undefined;
+    const hasNew = newBytes !== null && newBytes !== undefined;
+    const progWord = progsAffected === 1 ? 'program' : 'programs';
+    const riskWord = totalRisks === 1 ? 'risk' : 'risks';
+
+    if (hasCur && hasNew && newBytes !== curBytes) {
+      const deltaStr = `${deltaBytes >= 0 ? '+' : ''}${deltaBytes}B`;
+      return `Resizing ${fieldName} from ${curBytes} → ${newBytes} bytes (${deltaStr}) affects ${progsAffected} ${progWord} with ${totalRisks} ${riskWord}`;
+    }
+    if (hasNewPic && hasCur && hasNew) {
+      return `Keeping ${fieldName} at ${curBytes} bytes affects ${progsAffected} ${progWord} with ${totalRisks} ${riskWord}`;
+    }
+    if (hasCur) {
+      return totalRisks > 0
+        ? `${fieldName} (${curBytes}B) is used across ${progsAffected} ${progWord} with ${totalRisks} ${riskWord}`
+        : `${fieldName} (${curBytes}B) is used across ${progsAffected} ${progWord}`;
+    }
+    return totalRisks > 0
+      ? `${fieldName} is used across ${progsAffected} ${progWord} with ${totalRisks} ${riskWord}`
+      : `${fieldName} is used across ${progsAffected} ${progWord}`;
+  }
+
   function renderFieldImpactPanel() {
     if (!elFiScroll || !elFiBadge || !elFiSub) return;
     elFiBadge.textContent = state.fiField || 'FIELD';
@@ -1834,24 +1882,24 @@
     }
 
     if (!state.fiField) {
-      elFiSub.textContent = 'Analyze cross-program byte shifts, REDEFINES collisions, and boundary mismatches';
-      elFiScroll.innerHTML = '<div class="zl-intel-empty">Enter a COBOL field name and optional proposed <code>New PIC</code> above, then click <strong>Analyze Impact</strong>.</div>';
+      elFiSub.textContent = 'See how resizing a field affects record layouts, programs, JCL, DB2, and screens';
+      elFiScroll.innerHTML = '<div class="zl-intel-empty">Enter a field name and optional <strong>New size (PIC)</strong> above, then click <strong>Check Impact</strong>.</div>';
       return;
     }
     if (state.fiLoading) {
-      elFiSub.textContent = `Analyzing cross-program impact for ${state.fiField}…`;
-      elFiScroll.innerHTML = `<div class="zl-intel-empty">Analyzing cross-program impact for <strong>${escHtml(state.fiField)}</strong>…</div>`;
+      elFiSub.textContent = `Checking impact for ${state.fiField}…`;
+      elFiScroll.innerHTML = `<div class="zl-intel-empty">Checking impact for <strong>${escHtml(state.fiField)}</strong>…</div>`;
       return;
     }
     if (state.fiError) {
       elFiSub.textContent = state.fiField;
-      elFiScroll.innerHTML = `<div class="zl-fi-error" role="alert"><strong>Impact analysis failed:</strong> ${escHtml(state.fiError)}</div>`;
+      elFiScroll.innerHTML = `<div class="zl-fi-error" role="alert"><strong>Impact check failed:</strong> ${escHtml(state.fiError)}</div>`;
       return;
     }
     const data = state.fiData;
     if (!data) {
       elFiSub.textContent = state.fiField;
-      elFiScroll.innerHTML = '<div class="zl-intel-empty">No cross-program impact data available.</div>';
+      elFiScroll.innerHTML = '<div class="zl-intel-empty">No field impact data available.</div>';
       return;
     }
 
@@ -1877,21 +1925,30 @@
       : '—';
     const progsAffected = summary.programsAffected ?? programs.length;
     const totalRisks = summary.totalRisks ?? (redefinesRisks.length + truncationRisks.length + jclMismatches.length + db2Mismatches.length + bmsMismatches.length);
-    elFiSub.textContent = `${data.field || state.fiField} · ${sizeLabel} · ${progsAffected} ${progsAffected === 1 ? 'program' : 'programs'} · ${totalRisks} ${totalRisks === 1 ? 'risk' : 'risks'}`;
+    const hasNewPic = Boolean(state.fiNewPic || data.newPic);
+    elFiSub.textContent = formatFiSubtitle(
+      data.field || state.fiField,
+      curBytes,
+      newBytes,
+      deltaBytes,
+      progsAffected,
+      totalRisks,
+      hasNewPic,
+    );
 
     let html = `
       <div class="zl-fi-summary" data-role="fi-summary">
         <div class="zl-fi-kpi"><span class="zl-fi-kpi-lbl">Severity</span><strong class="zl-fi-sev is-${escAttr(severity)}">${escHtml(severity.toUpperCase())}</strong></div>
-        <div class="zl-fi-kpi"><span class="zl-fi-kpi-lbl">Byte Size</span><strong class="zl-mono">${escHtml(sizeLabel)}</strong></div>
-        <div class="zl-fi-kpi"><span class="zl-fi-kpi-lbl">Offset Shifts</span><strong class="zl-mono">${offsetShifts.length}</strong></div>
-        <div class="zl-fi-kpi"><span class="zl-fi-kpi-lbl">Total Risks</span><strong class="zl-mono">${totalRisks}</strong></div>
+        <div class="zl-fi-kpi"><span class="zl-fi-kpi-lbl">Field size</span><strong class="zl-mono">${escHtml(sizeLabel)}</strong></div>
+        <div class="zl-fi-kpi"><span class="zl-fi-kpi-lbl">Layout shifts</span><strong class="zl-mono">${offsetShifts.length}</strong></div>
+        <div class="zl-fi-kpi"><span class="zl-fi-kpi-lbl">Risks</span><strong class="zl-mono">${totalRisks}</strong></div>
       </div>
     `;
 
     if (offsetShifts.length) {
       html += `
         <section class="zl-fi-sec" data-role="fi-shifts">
-          <h3>Byte-Offset Shifts (${offsetShifts.length})</h3>
+          <h3>Layout shifts (${offsetShifts.length})</h3>
           <div class="zl-fi-list">
             ${offsetShifts.slice(0, 40).map((sh) => {
               const name = sh.field || sh.item || sh.name || '—';
@@ -1916,11 +1973,11 @@
     if (redefinesRisks.length) {
       html += `
         <section class="zl-fi-sec" data-role="fi-redefines">
-          <h3>REDEFINES Collisions (${redefinesRisks.length})</h3>
+          <h3>REDEFINES overlaps (${redefinesRisks.length})</h3>
           <div class="zl-fi-list">
             ${redefinesRisks.slice(0, 30).map((rk) => {
               const sev = String(rk.severity || 'high').toLowerCase();
-              const msg = rk.message || `${rk.redefinesItem || rk.item || 'REDEFINES'} collides with ${rk.targetItem || rk.redefinedBy || 'base item'}`;
+              const msg = rk.message || `${rk.redefinesItem || rk.item || 'REDEFINES'} overlaps ${rk.targetItem || rk.redefinedBy || 'base item'}`;
               return `<div class="zl-fi-row is-risk">
                 <div class="zl-fi-row-main">
                   <span class="zl-fi-sev-pill is-${escAttr(sev)}">${escHtml(sev.toUpperCase())}</span>
@@ -1938,7 +1995,7 @@
       const combined = [...truncationRisks, ...linkageHops];
       html += `
         <section class="zl-fi-sec" data-role="fi-truncations">
-          <h3>Truncation &amp; Linkage Risks (${combined.length})</h3>
+          <h3>Truncation &amp; call risks (${combined.length})</h3>
           <div class="zl-fi-list">
             ${combined.slice(0, 40).map((rk) => {
               const sev = String(rk.severity || 'high').toLowerCase();
@@ -1964,7 +2021,7 @@
     if (boundaryMismatches.length) {
       html += `
         <section class="zl-fi-sec" data-role="fi-boundaries">
-          <h3>JCL / DB2 / BMS Mismatches (${boundaryMismatches.length})</h3>
+          <h3>JCL, DB2 &amp; screen mismatches (${boundaryMismatches.length})</h3>
           <div class="zl-fi-list">
             ${boundaryMismatches.slice(0, 40).map(({ kind, item }) => {
               const sev = String(item.severity || 'high').toLowerCase();
@@ -1986,18 +2043,18 @@
     if (programs.length || directRefs.length) {
       html += `
         <section class="zl-fi-sec" data-role="fi-references">
-          <h3>Cross-Program References (${programs.length || directRefs.length})</h3>
+          <h3>Programs using this field (${programs.length || directRefs.length})</h3>
           <div class="zl-fi-list">
             ${programs.map((pg) => {
               const refs = Array.isArray(pg.references) ? pg.references : [];
-              const cnt = pg.counts || {};
-              const countStr = `${cnt.writes || 0}W / ${cnt.reads || 0}R / ${cnt.conds || 0}C / ${cnt.passes || 0}P`;
               const refChips = refs.slice(0, 8).map((ev) => renderFiJumpBtn(pg.path, ev.line, `L${ev.line}`)).join('');
               return `<div class="zl-fi-prog-card">
-                <div class="zl-fi-row-main">
-                  <span class="zl-mono zl-fi-name">${escHtml(pg.program || baseName(pg.path))}</span>
-                  <span class="zl-itip-origin">${escHtml(pg.path || '')}</span>
-                  <span class="zl-itip-meta-chip">${escHtml(countStr)}</span>
+                <div class="zl-fi-prog-hdr">
+                  <div class="zl-fi-row-main">
+                    <span class="zl-mono zl-fi-name">${escHtml(pg.program || baseName(pg.path))}</span>
+                    <span class="zl-itip-origin">${escHtml(pg.path || '')}</span>
+                  </div>
+                  ${renderFiUsageChips(pg.counts)}
                 </div>
                 <div class="zl-fi-ref-chips">
                   ${refChips || renderFiJumpBtn(pg.path, 1, 'Open source')}
@@ -2019,7 +2076,7 @@
     }
 
     if (!offsetShifts.length && !redefinesRisks.length && !truncationRisks.length && !boundaryMismatches.length && !programs.length && !directRefs.length) {
-      html += '<div class="zl-intel-empty">No cross-program layout shifts, risks, or references detected.</div>';
+      html += '<div class="zl-intel-empty">No layout shifts, risks, or program references detected.</div>';
     }
 
     elFiScroll.innerHTML = html;
@@ -2257,8 +2314,8 @@
         + '<input type="text" class="zl-intel-input zl-df-field-input" data-role="df-field-input" list="zl-df-symbols" placeholder="Field name (e.g. WS-NET-TOTAL)…" aria-label="COBOL field name">'
         + '<datalist id="zl-df-symbols"></datalist>'
         + '<button type="button" class="zl-intel-btn" data-act="df-trace-submit">Trace</button>'
-        + '<input type="text" class="zl-intel-input zl-df-newpic-input" data-role="df-new-pic" placeholder="New PIC (opt.)" aria-label="Proposed new COBOL PICTURE" hidden>'
-        + '<button type="button" class="zl-intel-btn" data-act="df-impact-open" title="Run cross-program field impact analysis" hidden>Cross-Program Impact</button>'
+        + '<input type="text" class="zl-intel-input zl-df-newpic-input" data-role="df-new-pic" placeholder="New PIC (opt.)" aria-label="New size (PIC)" hidden>'
+        + '<button type="button" class="zl-intel-btn" data-act="df-impact-open" title="Check field change impact across programs" hidden>Field Impact</button>'
         + '</div>'
         + '<div class="zl-df-trail" data-role="df-trail" hidden></div>'
         + '<div class="zl-df-scroll" data-role="df-scroll"></div>'
@@ -2362,7 +2419,7 @@
       });
     }
 
-    // 4. Cross-Program Field Impact Modal
+    // 4. Field Change Impact Modal
     elFiModal = document.getElementById('zl-field-impact-modal');
     if (!elFiModal) {
       elFiModal = document.createElement('div');
@@ -2376,20 +2433,29 @@
         + '<div class="zl-intel-hdr">'
         + '<div class="zl-intel-title-wrap">'
         + '<div class="zl-intel-title-row">'
-        + '<h2 class="zl-intel-title" id="zl-fi-title">Cross-Program Field Impact</h2>'
+        + '<h2 class="zl-intel-title" id="zl-fi-title">Field Change Impact</h2>'
         + '<span class="zl-intel-file-badge" data-role="fi-badge"></span>'
         + '</div>'
         + '<div class="zl-intel-sub" data-role="fi-sub"></div>'
         + '</div>'
         + '<div class="zl-intel-controls">'
-        + '<button type="button" class="zl-intel-btn zl-intel-close" data-act="fi-close" aria-label="Close cross-program field impact">×</button>'
+        + '<button type="button" class="zl-intel-btn zl-intel-close" data-act="fi-close" aria-label="Close field change impact">×</button>'
         + '</div>'
         + '</div>'
         + '<div class="zl-fi-bar">'
-        + '<input type="text" class="zl-intel-input zl-fi-field-input" data-role="fi-field-input" placeholder="COBOL field (e.g. CUST-ID)…" aria-label="COBOL field name">'
-        + '<input type="text" class="zl-intel-input zl-fi-newpic-input" data-role="fi-newpic-input" placeholder="New PIC (e.g. X(20))" aria-label="Proposed new COBOL PICTURE">'
-        + '<input type="text" class="zl-intel-input zl-fi-copy-input" data-role="fi-copybook-input" placeholder="Copybook (optional)" aria-label="Optional copybook filter">'
-        + '<button type="button" class="zl-intel-btn is-primary" data-act="fi-submit">Analyze Impact</button>'
+        + '<div class="zl-fi-field-group zl-fi-fg-field">'
+        + '<label class="zl-fi-lbl" for="zl-fi-field-input">Field</label>'
+        + '<input id="zl-fi-field-input" type="text" class="zl-intel-input zl-fi-field-input" data-role="fi-field-input" placeholder="e.g. WS-CUST-AMT">'
+        + '</div>'
+        + '<div class="zl-fi-field-group zl-fi-fg-pic">'
+        + '<label class="zl-fi-lbl" for="zl-fi-newpic-input">New size (PIC)</label>'
+        + '<input id="zl-fi-newpic-input" type="text" class="zl-intel-input zl-fi-newpic-input" data-role="fi-newpic-input" placeholder="e.g. 9(9)V99">'
+        + '</div>'
+        + '<div class="zl-fi-field-group zl-fi-fg-copy">'
+        + '<label class="zl-fi-lbl" for="zl-fi-copybook-input">Copybook (optional)</label>'
+        + '<input id="zl-fi-copybook-input" type="text" class="zl-intel-input zl-fi-copy-input" data-role="fi-copybook-input" placeholder="e.g. CUSTCOPY.cpy">'
+        + '</div>'
+        + '<button type="button" class="zl-intel-btn is-primary zl-fi-submit-btn" data-act="fi-submit">Check Impact</button>'
         + '</div>'
         + '<div class="zl-df-scroll zl-fi-scroll" data-role="fi-scroll"></div>'
         + '</div>'
