@@ -764,3 +764,23 @@ The 2,324 folded hashes are byte-identical (same digest).
 Also measured and dropped: batching `derived._feed_rows` into one
 `hasher.update` per cursor (a micro-benchmark said 1.6s → 1.0s, but
 end-to-end `base_fingerprint` was 1.21–1.30s vs 1.19–1.28s — neutral).
+
+## CopybookFiles: resolve with os.path.realpath, not Path.resolve
+
+`CopybookFiles._resolved` called `Path(path).resolve()`. In Python 3.15
+`Path.resolve` is `self.with_segments(os.path.realpath(self, strict=strict))`
+— the same resolution plus the `Path` wrapper. Calling `os.path.realpath`
+directly and wrapping the result in `Path` keeps the contract (same paths,
+same TOCTOU re-check before a read) and drops the wrapper.
+
+A/B of `CopybookFiles.fingerprint` over 200 programs' includes on the
+examples corpus (two runs, same process, same `CopybookFiles`):
+
+| | `Path.resolve` | `os.path.realpath` |
+|---|---|---|
+| run 1 | 0.93s | **0.54s** |
+| run 2 | 0.93s | **0.59s** |
+
+The 200 fingerprints are identical. The tests that simulate a symlink swap
+by patching `Path.resolve` now patch `os.path.realpath` instead
+(`test_scan_context_memo.py`, `test_scan_shadowed_members.py`).
