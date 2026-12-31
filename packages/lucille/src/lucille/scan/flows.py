@@ -242,18 +242,26 @@ def _carry_rows(con: DbConnection) -> Counter[str]:
         "SELECT id, kind, name, file_id, programs_json, detail_json"
         " FROM previous.entry_points ORDER BY id"
     ).fetchall()
+    # one executemany for the entry points, then one for the flow nodes:
+    # the ids are the block's, consecutive from the first, so the parent
+    # map is arithmetic instead of a lastrowid read per row (2.69M rows on
+    # the examples corpus)
+    entry_values: list[tuple[Any, ...]] = []
     for old_id, kind, name, old_file_id, programs, detail in entry_rows:
         new_file_id = new_by_path.get(old_path_by_id.get(old_file_id, ""))
         if new_file_id is None:
             continue
-        entry_map[old_id] = insert_returning_id(
-            con,
+        entry_map[old_id] = len(entry_values) + 1
+        entry_values.append((kind, name, new_file_id, programs, detail))
+        counts[kind] += 1
+    if entry_values:
+        con.executemany(
             "INSERT INTO entry_points (kind, name, file_id, programs_json,"
             " detail_json) VALUES (?, ?, ?, ?, ?)",
-            (kind, name, new_file_id, programs, detail),
+            entry_values,
         )
-        counts[kind] += 1
     parent_map: dict[int, int] = {}
+    node_values: list[tuple[Any, ...]] = []
     node_rows = con.execute(
         "SELECT id, entry_point_id, parent_id, depth, name, kind, via, file_id,"
         " resolution, seen, category, detail_json FROM previous.flow_nodes"
@@ -273,12 +281,14 @@ def _carry_rows(con: DbConnection) -> Counter[str]:
             if row[7] is not None
             else None
         )
-        parent_map[row[0]] = insert_returning_id(
-            con,
+        parent_map[row[0]] = len(node_values) + 1
+        node_values.append((entry_id, parent_id, *row[3:7], file_id, *row[8:]))
+    if node_values:
+        con.executemany(
             "INSERT INTO flow_nodes (entry_point_id, parent_id, depth, name,"
             " kind, via, file_id, resolution, seen, category, detail_json)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (entry_id, parent_id, *row[3:7], file_id, *row[8:]),
+            node_values,
         )
     return counts
 
