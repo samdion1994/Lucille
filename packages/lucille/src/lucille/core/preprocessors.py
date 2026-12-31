@@ -94,6 +94,10 @@ _PYTHON_DEPENDENCY_SUFFIXES = tuple(
 #: it does return is checked.
 Hook = Callable[[str, str], object]
 Stamp = tuple[int, int, int, int, int, int]
+#: A file's metadata: path, mtime, size, ctime, inode (never its content).
+_MetaKey = tuple[str, int, int, int, int]
+#: Marks a chain whose content stamp has not been computed yet.
+_UNSET = object()
 
 
 @dataclass(frozen=True)
@@ -198,8 +202,9 @@ _idle_runners: list[_Runner] = []
 _active_runners: set[int] = set()
 #: folder -> (when looked up, the chain or None)
 _lookups: dict[str, tuple[float, _Chain | None]] = {}
-#: config path -> (its stamp, the chain it names)
-_chains: dict[Path, tuple[Stamp | None, _Chain]] = {}
+#: config path -> (its content stamp, its metadata key, the chain it names);
+#: the stamp is :data:`_UNSET` when only the metadata key was computed
+_chains: dict[Path, tuple[object, _MetaKey | None, _Chain]] = {}
 #: module path -> (its stamp, input fingerprint, hook, failed-load timeout threshold)
 _hooks: dict[Path, tuple[Stamp | None, str, Hook | None, float | None]] = {}
 #: (module path, stamp, what failed) already warned about
@@ -685,17 +690,24 @@ def _env_timeout() -> tuple[bool, float | None]:
     return True, value
 
 
-def _read_chain(config: Path) -> _Chain:
+def _read_chain(config: Path, *, content: bool = True) -> _Chain:
     """The modules *config* lists under ``[preprocess]`` (none when it has
     no such table, or the file cannot be read: the command reading the
-    config for its own settings reports that)."""
+    config for its own settings reports that).
+
+    With *content* false the config is trusted by its metadata alone, the
+    mtime-based trade :func:`chain_key` documents; the chain is then held
+    without a content stamp, so a later content-checked read stamps it."""
     from lucille.core.config import ConfigError, read_config
 
-    stamp = _stamp(config)
+    meta = _stat_key(config)
+    stamp: object = _stamp(config) if content else _UNSET
     with _lock:
         held = _chains.get(config)
-        if held is not None and held[0] == stamp:
-            return held[1]
+        if held is not None and (
+            held[0] == stamp or (stamp is _UNSET and held[1] == meta)
+        ):
+            return held[2]
     modules: tuple[Path, ...] = ()
     try:
         table = read_config(config).table(TABLE)
@@ -728,7 +740,7 @@ def _read_chain(config: Path) -> _Chain:
         log.warning("lucille.toml: [%s] dependencies must be a list of paths", TABLE)
     chain = _Chain(config, modules, timeout, dependencies)
     with _lock:
-        _chains[config] = (stamp, chain)
+        _chains[config] = (stamp, meta, chain)
     return chain
 
 
@@ -757,8 +769,11 @@ def _find_config(folder: str) -> Path | None:
         directory = parent
 
 
-def _chain_for(folder: Path) -> _Chain | None:
-    """The preprocessors of the nearest config at or above *folder*."""
+def _chain_for(folder: Path, *, content: bool = True) -> _Chain | None:
+    """The preprocessors of the nearest config at or above *folder*.
+
+    With *content* false the config is trusted by its metadata alone (see
+    :func:`_read_chain`), which is what :func:`chain_key` needs."""
     key = str(folder)
     now = time.monotonic()
     with _lock:
@@ -766,12 +781,14 @@ def _chain_for(folder: Path) -> _Chain | None:
         cached_hit = held is not None and now - held[0] < _LOOKUP_SECONDS
         config_chain = held[1] if cached_hit and held is not None else None
     if cached_hit:
-        return None if config_chain is None else _read_chain(config_chain.config)
+        if config_chain is None:
+            return None
+        return _read_chain(config_chain.config, content=content)
     try:
         config = _find_config(key)
     except OSError:
         config = None
-    chain = None if config is None else _read_chain(config)
+    chain = None if config is None else _read_chain(config, content=content)
     with _lock:
         _lookups[key] = (now, chain)
     return chain
@@ -1149,7 +1166,7 @@ def fingerprint(folder: str | Path) -> str:
     return "" if chain is None else _fingerprint_chain(chain)
 
 
-def _stat_key(path: Path) -> tuple[str, int, int, int, int] | None:
+def _stat_key(path: Path) -> _MetaKey | None:
     try:
         info = os.stat(path)
     except OSError:
@@ -1167,7 +1184,7 @@ def chain_key(folder: str | Path) -> tuple[Any, ...] | None:
     :func:`fingerprint` itself."""
     if _disabled():
         return None
-    chain = _chain_for(Path(os.path.abspath(folder)))
+    chain = _chain_for(Path(os.path.abspath(folder)), content=False)
     if chain is None:
         return None
     return (
