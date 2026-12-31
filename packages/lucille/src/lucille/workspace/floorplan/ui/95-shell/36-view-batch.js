@@ -14,6 +14,8 @@
     bindSearchBox,
     updateSortHeaders,
     bindRowActivation,
+    hasCodeViewer,
+    openCode,
   } = S;
 
   // ---------- View: Batch ----------
@@ -129,11 +131,21 @@
       const start = (page - 1) * PAGE_SIZE;
       const slice = list.slice(start, start + PAGE_SIZE);
       empty.hidden = total > 0;
+      const cvEnabled = hasCodeViewer();
       body.innerHTML = slice.map((r, i) => {
         const fInfo = r.file ? fileByPath.get(r.file) : null;
+        const seqIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="4" x2="6" y2="20"/><line x1="18" y1="4" x2="18" y2="20"/><path d="M6 8h11m-3-3 3 3-3 3"/><path d="M18 16H7m3-3-3 3 3 3"/></svg>';
+        const seqBtn = cvEnabled
+          ? `<button type="button" class="zl-icon-btn zl-seq-icon-btn" data-batch-seq="${i}" title="${hk('Open sequence diagram for ' + r.job)}" aria-label="${hk('Open sequence diagram for ' + r.job)}">${seqIcon}</button>`
+          : '';
         const inspectBtn = fInfo
           ? `<button type="button" class="zl-icon-btn" data-batch-inspect="${i}" title="${hk('Inspect ' + r.job)}" aria-label="${hk('Inspect ' + r.job)}">${ICONS.search}</button>`
           : `<button type="button" class="zl-icon-btn" disabled title="Job details unavailable" aria-label="Job details unavailable">${ICONS.search}</button>`;
+        const codeBtn = cvEnabled
+          ? (r.file
+            ? `<button type="button" class="zl-icon-btn" data-batch-code="${i}" title="${hk('View source of ' + r.file)}" aria-label="${hk('View source of ' + r.job)}">${ICONS.code}</button>`
+            : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable" aria-label="Source path unavailable">${ICONS.code}</button>`)
+          : '';
         return `
         <div class="zl-row" tabindex="0" role="button" data-flow="${hk(r.id)}" title="${hk(r.job)} — ${r.steps} steps, ${r.programs} programs">
           <div class="zl-col-2"><span class="zl-badge zl-badge-trunc" title="${hk(r.job)}">${h(r.job)}</span></div>
@@ -144,19 +156,42 @@
           <div class="zl-col-2 zl-right zl-mono zl-cell-muted">${r.steps} ${r.steps === 1 ? 'step' : 'steps'} · ${r.programs} ${r.programs === 1 ? 'prog' : 'progs'}</div>
           <div class="zl-col-2 zl-right">
             <div class="zl-icon-actions">
+              ${seqBtn}
               <button type="button" class="zl-icon-btn" data-batch-map="${i}" title="Trace flow in map" aria-label="Trace flow in map">${ICONS.map}</button>
               ${inspectBtn}
+              ${codeBtn}
             </div>
           </div>
         </div>
       `;
       }).join('');
       bindRowActivation(body, '.zl-row', (el) => S.playInMap(el.dataset.flow));
+      body.querySelectorAll('[data-batch-seq]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const r = slice[+btn.dataset.batchSeq];
+          if (!r || typeof window.ZL_OPEN_SEQUENCE !== 'function') return;
+          window.ZL_OPEN_SEQUENCE({
+            job: r.id || r.job,
+            path: r.file || '',
+            name: r.job || r.id,
+            kind: r.kind || 'job',
+            triggerEl: btn,
+          });
+        });
+      });
       body.querySelectorAll('[data-batch-map]').forEach((btn) => {
         btn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           const r = slice[+btn.dataset.batchMap];
           if (r) S.playInMap(r.id);
+        });
+      });
+      body.querySelectorAll('[data-batch-code]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const r = slice[+btn.dataset.batchCode];
+          if (r && r.file) openCode(r.file, { label: r.job, context: `Batch · ${r.job}`, triggerEl: btn });
         });
       });
       body.querySelectorAll('[data-batch-inspect]').forEach((btn) => {

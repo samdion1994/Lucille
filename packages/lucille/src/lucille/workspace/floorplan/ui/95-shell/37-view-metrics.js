@@ -10,6 +10,7 @@
     h,
     hk,
     projectName,
+    ICONS,
     files,
     nodes,
     links,
@@ -22,12 +23,16 @@
     resourceItems,
     bindRowActivation,
     openInMap,
+    hasCodeViewer,
+    openCode,
+    resourceSourceInfo,
   } = S;
 
   // ---------- View: Metrics ----------
   function renderMetrics() {
     const main = S.main;
     if (!main) return;
+    const cvEnabled = hasCodeViewer();
     const totalFiles = files.length || 1;
     const described = files.filter((f) => f.d && !f.auto).length;
     const totalLoc = files.reduce((s, f) => s + (f.loc || 0), 0);
@@ -257,10 +262,14 @@
                         const lines = locsByRef.get(ref) || [];
                         const lineSuffix = lines.length ? ':' + lines.join(', ') : '';
                         const missing = notes[ref] || '';
+                        const isFile = ref.startsWith('f:');
+                        const codeBtn = cvEnabled && isFile
+                          ? `<button type="button" class="zl-inline-code-btn" data-metric-code="${hk(file)}" data-metric-lines="${hk(lines.join(','))}" data-metric-ctx="${hk(`Health · ${cleanTitle}`)}" title="View ${hk(file)}${hk(lineSuffix)} in source" aria-label="View source of ${hk(file)}">${ICONS.code}</button>`
+                          : '';
                         return `<div class="zl-metric-link" tabindex="0" role="button" data-ref="${hk(ref)}" title="Click to open ${hk(file)} on the map" style="display:flex;flex-direction:column;gap:2px;padding:5px 6px;border-radius:4px;cursor:pointer;font-family:var(--mono);font-size:11.5px;">
-                          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;min-width:0;">
+                          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;min-width:0;">
                             <span class="zl-trunc" style="color:var(--frappe-lavender);min-width:0;">${h(file)}${h(lineSuffix)}</span>
-                            <span style="color:var(--frappe-subtext0);flex-shrink:0;">→</span>
+                            <span style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">${codeBtn}<span style="color:var(--frappe-subtext0);">→</span></span>
                           </div>
                           ${missing ? `<div style="color:var(--frappe-peach);white-space:normal;overflow-wrap:anywhere;line-height:1.4;">${h(missing)}</div>` : ''}
                         </div>`;
@@ -307,14 +316,20 @@
               <span class="zl-mono" style="font-size:12px;color:var(--frappe-lavender)">Top ${hotspots.length}</span>
             </div>
             <div class="zl-prog-list">
-              ${hotspots.map((hp) => `
+              ${hotspots.map((hp) => {
+                const hpFile = String(hp.ref || '').startsWith('f:') ? String(hp.ref).slice(2) : '';
+                const codeBtn = cvEnabled && hpFile
+                  ? `<button type="button" class="zl-inline-code-btn" data-metric-code="${hk(hpFile)}" data-metric-label="${hk(hp.label)}" data-metric-ctx="${hk(`Hotspot · ${hp.label}${hp.cc ? ' · CC ' + hp.cc : ''}`)}" title="View source of ${hk(hp.label)}" aria-label="View source of ${hk(hp.label)}">${ICONS.code}</button>`
+                  : '';
+                return `
                 <div class="zl-prog-row-top zl-metric-link" tabindex="0" role="button" data-ref="${hk(hp.ref)}" title="Click to open ${hk(hp.label)} on the map" style="cursor:pointer;gap:8px;">
                   <span class="zl-mono" style="color:var(--frappe-text)">${h(hp.label)}</span>
-                  <span class="zl-mono" style="color:var(--frappe-subtext0);flex-shrink:0;">
-                    ${hp.loc} LOC${hp.cc ? ` · CC ${hp.cc}` : ''} · ${hp.links} links<span class="zl-hover-hint">→</span>
+                  <span class="zl-mono" style="color:var(--frappe-subtext0);flex-shrink:0;display:inline-flex;align-items:center;gap:6px;">
+                    <span>${hp.loc} LOC${hp.cc ? ` · CC ${hp.cc}` : ''} · ${hp.links} links</span>${codeBtn}<span class="zl-hover-hint">→</span>
                   </span>
                 </div>
-              `).join('') || '<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">No program hotspots recorded.</p>'}
+              `;
+              }).join('') || '<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">No program hotspots recorded.</p>'}
             </div>
           </section>
 
@@ -327,12 +342,32 @@
               <span class="zl-mono" style="font-size:12px;color:var(--frappe-blue)">${sharedBothCount} shared</span>
             </div>
             <div class="zl-prog-list">
-              ${sharedData.map((d) => `
+              ${(() => {
+                const resById = new Map();
+                const resByName = new Map();
+                if (cvEnabled) {
+                  for (const r of allRes) {
+                    const src = resourceSourceInfo(r);
+                    if (!src?.path) continue;
+                    if (r.id && !resById.has(r.id)) resById.set(r.id, src);
+                    const nm = String(r.name || '').toUpperCase();
+                    if (nm && !resByName.has(nm)) resByName.set(nm, src);
+                  }
+                }
+                const findResSrc = (ref, label) => (ref && resById.get(ref)) || resByName.get(String(label || '').toUpperCase()) || null;
+                return sharedData.map((d) => {
+                  const src = cvEnabled ? findResSrc(d.ref, d.label) : null;
+                  const codeBtn = cvEnabled && src?.path
+                    ? `<button type="button" class="zl-inline-code-btn" data-metric-code="${hk(src.path)}" data-metric-lines="${hk(String(src.line || 1))}" data-metric-label="${hk(src.label || d.label)}" data-metric-ctx="${hk(`Shared Data · ${d.label}`)}" title="View source of ${hk(src.path)}" aria-label="View source of ${hk(d.label)}">${ICONS.code}</button>`
+                    : '';
+                  return `
                 <div class="zl-prog-row-top zl-metric-link" ${d.ref ? `tabindex="0" role="button" data-ref="${hk(d.ref)}" title="Click to open ${hk(d.label)} on the map" style="cursor:pointer;gap:8px;"` : 'style="cursor:default;gap:8px;"'}>
                   <span class="zl-mono zl-trunc" style="color:var(--frappe-text)">${h(d.label)}</span>
-                  <span class="zl-mono" style="color:${d.both ? 'var(--frappe-peach)' : 'var(--frappe-blue)'};flex-shrink:0;">${h(d.summary)}${d.ref ? '<span class="zl-hover-hint">→</span>' : ''}</span>
+                  <span class="zl-mono" style="color:${d.both ? 'var(--frappe-peach)' : 'var(--frappe-blue)'};flex-shrink:0;display:inline-flex;align-items:center;gap:6px;"><span>${h(d.summary)}</span>${codeBtn}${d.ref ? '<span class="zl-hover-hint">→</span>' : ''}</span>
                 </div>
-              `).join('') || '<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">No shared datasets or tables found.</p>'}
+              `;
+                }).join('') || '<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">No shared datasets or tables found.</p>';
+              })()}
             </div>
           </section>
 
@@ -345,12 +380,24 @@
               <span class="zl-mono" style="font-size:12px;color:var(--frappe-lavender)">Top ${Math.min(5, blastItems.length)}</span>
             </div>
             <div class="zl-prog-list">
-              ${blastItems.slice(0, 5).map((b) => `
+              ${blastItems.slice(0, 5).map((b) => {
+                let bFile = cvEnabled && String(b.ref || '').startsWith('f:') ? String(b.ref).slice(2) : '';
+                let bLine = 1;
+                if (cvEnabled && !bFile && b.kind === 'Dataset') {
+                  const dsMatch = allRes.find((r) => r.dataset && String(r.name || '').toUpperCase() === String(b.name || '').toUpperCase());
+                  const src = resourceSourceInfo(dsMatch);
+                  if (src?.path) { bFile = src.path; bLine = src.line || 1; }
+                }
+                const codeBtn = cvEnabled && bFile
+                  ? `<button type="button" class="zl-inline-code-btn" data-metric-code="${hk(bFile)}" data-metric-lines="${hk(String(bLine))}" data-metric-label="${hk(b.name)}" data-metric-ctx="${hk(`Blast Radius · ${b.name} (${b.count} refs)`)}" title="View source of ${hk(b.name)}" aria-label="View source of ${hk(b.name)}">${ICONS.code}</button>`
+                  : '';
+                return `
                 <div class="zl-prog-row-top ${b.ref ? 'zl-metric-link' : ''}" ${b.ref ? `tabindex="0" role="button" data-ref="${hk(b.ref)}" title="Click to open ${hk(b.name)} on the map" style="cursor:pointer;gap:8px;"` : `title="${hk(b.name)} (external / IBM-supplied)" style="cursor:default;gap:8px;padding:4px 6px;"`}>
                   <span class="zl-mono zl-trunc" style="color:var(--frappe-text)">${h(b.name)}</span>
-                  <span class="zl-mono" style="color:var(--frappe-blue);flex-shrink:0;">${h(b.kind)} · ${b.count} refs${b.ref ? '<span class="zl-hover-hint">→</span>' : ''}</span>
+                  <span class="zl-mono" style="color:var(--frappe-blue);flex-shrink:0;display:inline-flex;align-items:center;gap:6px;"><span>${h(b.kind)} · ${b.count} refs</span>${codeBtn}${b.ref ? '<span class="zl-hover-hint">→</span>' : ''}</span>
                 </div>
-              `).join('') || '<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">No shared copybooks or datasets found.</p>'}
+              `;
+              }).join('') || '<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">No shared copybooks or datasets found.</p>'}
             </div>
           </section>
 
@@ -366,7 +413,7 @@
               ${orphans.slice(0, 5).map((f) => `
                 <div class="zl-prog-row-top zl-metric-link" tabindex="0" role="button" data-ref="${hk('f:' + f.p)}" title="Click to open ${hk(f.name || f.p)} on the map" style="cursor:pointer;gap:8px;">
                   <span class="zl-mono zl-trunc" style="color:var(--frappe-text)">${h(f.name || f.p)}</span>
-                  <span class="zl-mono" style="color:var(--frappe-yellow);flex-shrink:0;">${h((f.l || f.kind || '').toUpperCase())} · ${f.loc || 0} LOC<span class="zl-hover-hint">→</span></span>
+                  <span class="zl-mono" style="color:var(--frappe-yellow);flex-shrink:0;display:inline-flex;align-items:center;gap:6px;"><span>${h((f.l || f.kind || '').toUpperCase())} · ${f.loc || 0} LOC</span>${cvEnabled ? `<button type="button" class="zl-inline-code-btn" data-metric-code="${hk(f.p)}" data-metric-label="${hk(f.name || f.p)}" data-metric-ctx="${hk(`Orphan · ${f.name || f.p}`)}" title="View source of ${hk(f.p)}" aria-label="View source of ${hk(f.name || f.p)}">${ICONS.code}</button>` : ''}<span class="zl-hover-hint">→</span></span>
                 </div>
               `).join('') || '<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">Every program and copybook is referenced.</p>'}
             </div>
@@ -402,7 +449,7 @@
               ${ruleRows.slice(0, 5).map((r) => `
                 <div class="zl-prog-row-top zl-metric-link" tabindex="0" role="button" data-ref="${hk('f:' + r.path)}" title="Click to open ${hk(r.name)} on the map" style="cursor:pointer;gap:8px;">
                   <span class="zl-mono zl-trunc" style="color:var(--frappe-text)">${h(r.name)}</span>
-                  <span class="zl-mono" style="color:var(--frappe-green);flex-shrink:0;">${r.count} ${r.count === 1 ? 'rule' : 'rules'}<span class="zl-hover-hint">→</span></span>
+                  <span class="zl-mono" style="color:var(--frappe-green);flex-shrink:0;display:inline-flex;align-items:center;gap:6px;"><span>${r.count} ${r.count === 1 ? 'rule' : 'rules'}</span>${cvEnabled ? `<button type="button" class="zl-inline-code-btn" data-metric-code="${hk(r.path)}" data-metric-label="${hk(r.name)}" data-metric-ctx="${hk(`Business Rules · ${r.name} (${r.count})`)}" title="View source of ${hk(r.path)}" aria-label="View source of ${hk(r.name)}">${ICONS.code}</button>` : ''}<span class="zl-hover-hint">→</span></span>
                 </div>
               `).join('') || '<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">No business rules extracted in this scan.</p>'}
             </div>
@@ -456,6 +503,21 @@
       if (chev) chev.textContent = expanded ? '▴' : '▾';
     };
     bindRowActivation(main, '.zl-issue-toggle', toggleIssue);
+    main.querySelectorAll('[data-metric-code]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const rawLines = String(btn.dataset.metricLines || '').split(',').map((n) => parseInt(n, 10)).filter((n) => Number.isFinite(n) && n > 0);
+        const opts = {
+          label: btn.dataset.metricLabel || '',
+          context: btn.dataset.metricCtx || '',
+          triggerEl: btn,
+        };
+        if (rawLines.length > 1) { opts.lines = rawLines; opts.line = rawLines[0]; }
+        else if (rawLines.length === 1) opts.line = rawLines[0];
+        openCode(btn.dataset.metricCode, opts);
+      });
+    });
     bindRowActivation(main, '.zl-metric-link[data-ref]', (el, ev) => {
       if (!el.dataset.ref) return;
       ev.stopPropagation();

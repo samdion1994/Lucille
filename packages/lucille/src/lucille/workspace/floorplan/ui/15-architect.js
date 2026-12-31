@@ -41,6 +41,16 @@ html.zl-arch-on #svg, html.zl-arch-on #context, html.zl-arch-on #zoom { visibili
 #zl-arch .ac.rel { border-color: var(--accent); }
 #zl-arch.picked .ac:not(.on):not(.rel) { opacity: .42; }
 #zl-arch .hot { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+#zl-arch .ac-wrap { position: relative; display: grid; min-width: 0; }
+#zl-arch .ac-wrap > .ac { padding-right: 34px; }
+#zl-arch .zl-arch-code-btn, .zl-arch-prow .zl-arch-code-btn { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-2); cursor: pointer; flex: none; }
+#zl-arch .ac-wrap > .zl-arch-code-btn { position: absolute; top: 7px; right: 7px; z-index: 1; }
+#zl-arch .zl-arch-code-btn:hover, .zl-arch-prow .zl-arch-code-btn:hover,
+#zl-arch .zl-arch-code-btn:focus-visible, .zl-arch-prow .zl-arch-code-btn:focus-visible { color: var(--accent); background: rgba(var(--ink), .09); border-color: rgba(var(--ink), .16); }
+#zl-arch .zl-arch-code-btn:focus-visible, .zl-arch-prow .zl-arch-code-btn:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: 1px; }
+#zl-arch .zl-arch-code-btn svg, .zl-arch-prow .zl-arch-code-btn svg { width: 13px; height: 13px; }
+.zl-arch-prow { display: flex; align-items: center; gap: 4px; }
+.zl-arch-prow > a.row { flex: 1 1 auto; min-width: 0; }
 #zl-arch .more { font-size: 11.5px; color: var(--text-2); padding: 0 2px; }
 #zl-arch .ah .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: rgba(var(--ink), .06); }
 #zl-arch .ah .seg button { background: transparent; padding: 5px 10px; border-radius: 7px; color: var(--text-2); }
@@ -49,6 +59,24 @@ html.zl-arch-on #svg, html.zl-arch-on #context, html.zl-arch-on #zoom { visibili
 @media (max-width: 760px) { #zl-arch .lanes { grid-template-columns: 1fr; } }
 `;
   document.head.appendChild(style);
+
+  function hasCodeViewer() {
+    if (window.FLOORPLAN_FEATURES && typeof window.FLOORPLAN_FEATURES.codeViewer === 'boolean') {
+      return window.FLOORPLAN_FEATURES.codeViewer;
+    }
+    return typeof window.ZL_OPEN_CODE === 'function';
+  }
+  const CODE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>';
+  const codeBtn = (ref, label, ctx) => {
+    if (!hasCodeViewer() || !ref || !String(ref).startsWith('f:')) return '';
+    const p = String(ref).slice(2);
+    return `<button type="button" class="zl-arch-code-btn" data-arch-code="${hk(p)}" data-arch-label="${hk(label || p)}" data-arch-ctx="${hk(ctx || label || p)}" title="View source of ${hk(p)}" aria-label="View source of ${hk(label || p)}">${CODE_ICON}</button>`;
+  };
+  const bindArchCode = (root) => root?.querySelectorAll('[data-arch-code]').forEach((b) => b.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    window.ZL_OPEN_CODE?.(b.dataset.archCode, { label: b.dataset.archLabel || '', context: b.dataset.archCtx || '', triggerEl: b });
+  }));
 
   const stage = document.getElementById('stage');
   const board = document.createElement('div');
@@ -78,7 +106,11 @@ html.zl-arch-on #svg, html.zl-arch-on #context, html.zl-arch-on #zoom { visibili
     const online = A.online.map((a) => `<button class="ac" data-ref="${hk(a.ref)}"><b>${h(a.label)}</b><span class="s">${h(a.summary)}</span><span class="chips"><span class="chip">${fmt(a.loc)} lines</span><span class="chip">${plural(a.files, 'member')}</span></span></button>`).join('');
     const data = A.data.map((d, i) => `<button class="ac" data-d="${i}"><b>${h(d.label)}</b><span class="s">${d.both ? h(sideWords(d)) : h(d.summary.split('. ')[0])}</span><span class="chips">${d.both ? '<span class="chip both">online + batch</span>' : ''}<span class="chip">${side(d.writers.online) + side(d.writers.batch)} write</span><span class="chip">${d.users.length} use</span></span></button>`).join('');
     const batch = A.batch.map((b) => `<button class="ac" ${b.flow ? `data-flow="${h(b.flow)}"` : `data-ref="${hk(b.ref)}"`}><b>${h(b.label)}</b><span class="s">${h(b.flow ? (b.refs || []).map((r) => name(r)).join(' → ') : b.summary)}</span><span class="chips"><span class="chip">${plural(b.jobs, 'job')}</span></span></button>`).join('');
-    const hot = A.hot.map((x) => `<button class="ac" data-ref="${hk(x.ref)}"><b>${h(x.label)}</b><span class="s">${h(files.get(x.ref.slice(2))?.d || '')}</span><span class="chips"><span class="chip">${fmt(x.loc)} lines</span><span class="chip">${x.links} links</span>${x.cc ? `<span class="chip${x.cc > 50 ? ' both' : ''}" title="Highest cyclomatic complexity">CC ${x.cc}</span>` : ''}${x.sides.map((s) => `<span class="chip">${s}</span>`).join('')}</span></button>`).join('');
+    const hot = A.hot.map((x) => {
+      const btn = `<button class="ac" data-ref="${hk(x.ref)}"><b>${h(x.label)}</b><span class="s">${h(files.get(x.ref.slice(2))?.d || '')}</span><span class="chips"><span class="chip">${fmt(x.loc)} lines</span><span class="chip">${x.links} links</span>${x.cc ? `<span class="chip${x.cc > 50 ? ' both' : ''}" title="Highest cyclomatic complexity">CC ${x.cc}</span>` : ''}${x.sides.map((s) => `<span class="chip">${s}</span>`).join('')}</span></button>`;
+      const cb = codeBtn(x.ref, x.label, `Hot spot · ${x.label}`);
+      return cb ? `<div class="ac-wrap">${btn}${cb}</div>` : btn;
+    }).join('');
     const IFACE = { in: 'Comes in', out: 'Goes out', mq: 'MQ', transfer: 'Transfer' };
     const ifaces = (A.interfaces || []).map((x, i) => `<button class="ac" data-i="${i}"><b>${h(x.label)}</b><span class="s">${h(x.kind === 'in' ? 'Read here, written by nothing in this repository' : x.kind === 'out' ? 'Written here, read by nothing in this repository' : x.summary)}</span><span class="chips"><span class="chip both">${IFACE[x.kind] || h(x.kind)}</span><span class="chip">${plural(x.users.length, 'member')}</span></span></button>`).join('');
     board.innerHTML = `<div class="ah"><h2>The big picture</h2><p>${plural(c.online_programs || 0, 'online program')} and ${plural(c.batch_programs || 0, 'batch program')} (${plural(c.jobs || 0, 'job')}); ${c.shared === 1 ? 'one dataset or database is' : `${fmt(c.shared || 0)} datasets and databases are`} used by both halves.</p>${DIA() ? '<div class="seg" role="group" aria-label="Big picture view"><button type="button" data-view="diagram">Diagram</button><button type="button" data-view="cards">Cards</button></div>' : ''}<button type="button" data-map>Show the map</button></div>
@@ -96,6 +128,7 @@ html.zl-arch-on #svg, html.zl-arch-on #context, html.zl-arch-on #zoom { visibili
     board.querySelectorAll('[data-d]').forEach((b) => b.onclick = () => pick('d' + b.dataset.d));
     board.querySelectorAll('[data-i]').forEach((b) => b.onclick = () => pick('i' + b.dataset.i));
     board.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => setView(b.dataset.view));
+    bindArchCode(board);
     mark();
   }
 
@@ -138,15 +171,23 @@ html.zl-arch-on #svg, html.zl-arch-on #context, html.zl-arch-on #zoom { visibili
     });
   }
 
-  function rows(list) {
-    return (list || []).map((ref) => `<a class="row" data-zgo="${hk(ref)}"><span class="dot" style="background:var(--accent)"></span><span class="rt"><div class="rn">${h(name(ref))}</div><div class="rd">${h(files.get(ref.slice(2))?.d || '')}</div></span></a>`).join('');
+  function rows(list, ctxLabel = '') {
+    return (list || []).map((ref) => {
+      const nm = name(ref);
+      const row = `<a class="row" data-zgo="${hk(ref)}"><span class="dot" style="background:var(--accent)"></span><span class="rt"><div class="rn">${h(nm)}</div><div class="rd">${h(files.get(ref.slice(2))?.d || '')}</div></span></a>`;
+      const cb = codeBtn(ref, nm, ctxLabel ? `${ctxLabel} · ${nm}` : nm);
+      return cb ? `<div class="zl-arch-prow">${row}${cb}</div>` : row;
+    }).join('');
   }
-  function group(title, sides) {
+  function group(title, sides, ctxLabel = '') {
     const on = sides.online || [], ba = sides.batch || [];
     if (!on.length && !ba.length) return '';
-    return `<div class="sec"><h3>${h(title)} <span class="c">${new Set([...on, ...ba]).size}</span></h3>${on.length ? `<div class="rd" style="margin:4px 0">Online</div><div class="list">${rows(on)}</div>` : ''}${ba.length ? `<div class="rd" style="margin:8px 0 4px">Batch</div><div class="list">${rows(ba)}</div>` : ''}</div>`;
+    return `<div class="sec"><h3>${h(title)} <span class="c">${new Set([...on, ...ba]).size}</span></h3>${on.length ? `<div class="rd" style="margin:4px 0">Online</div><div class="list">${rows(on, `${ctxLabel} · ${title}`)}</div>` : ''}${ba.length ? `<div class="rd" style="margin:8px 0 4px">Batch</div><div class="list">${rows(ba, `${ctxLabel} · ${title}`)}</div>` : ''}</div>`;
   }
-  const toMap = (el) => el?.querySelectorAll('[data-zgo]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); hide(); SC.closePanel(); SC.reveal(a.dataset.zgo); }));
+  const toMap = (el) => {
+    el?.querySelectorAll('[data-zgo]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); hide(); SC.closePanel(); SC.reveal(a.dataset.zgo); }));
+    bindArchCode(el);
+  };
   function pick(key) {
     picked = picked === key ? null : key;
     mark();
@@ -156,14 +197,14 @@ html.zl-arch-on #svg, html.zl-arch-on #context, html.zl-arch-on #zoom { visibili
       const onMap = d.kind === 'in' || d.kind === 'out';
       SC.showPanel(`<div class="sec"><div class="ph"><span class="kind">Interface</span></div><h2 class="pt">${h(d.label)}</h2><p class="pd">${h(onMap ? `${d.summary}: ${d.kind === 'in' ? 'programs here read it, and nothing in this repository writes it, so it comes from another system or a manual load.' : 'programs here write it, and nothing in this repository reads it, so it goes to another system or a person.'}` : d.summary)}</p>
         ${onMap ? `<div class="list"><a class="row" data-zgo="${hk(d.ref)}"><span class="rt"><div class="rn">Show it on the map</div></span></a></div>` : ''}</div>
-        <div class="sec"><h3>${d.kind === 'in' ? 'Read by' : d.kind === 'out' ? 'Written by' : 'Used by'} <span class="c">${d.users.length}</span></h3><div class="list">${rows(d.users)}</div></div>`, toMap);
+        <div class="sec"><h3>${d.kind === 'in' ? 'Read by' : d.kind === 'out' ? 'Written by' : 'Used by'} <span class="c">${d.users.length}</span></h3><div class="list">${rows(d.users, `Interface · ${d.label}`)}</div></div>`, toMap);
       return;
     }
     const others = d.users.filter((u) => ![...d.writers.online, ...d.writers.batch, ...d.readers.online, ...d.readers.batch].includes(u));
     SC.showPanel(`<div class="sec"><div class="ph"><span class="kind">Shared data</span></div><h2 class="pt">${h(d.label)}</h2><p class="pd">${h(d.summary)}</p>
       <div class="list"><a class="row" data-zgo="${hk(d.ref)}"><span class="rt"><div class="rn">Show it on the map</div></span></a></div></div>
-      ${group('Writers', d.writers)}${group('Readers', d.readers)}
-      ${others.length ? `<div class="sec"><h3>Also uses it <span class="c">${others.length}</span></h3><div class="list">${rows(others)}</div></div>` : ''}`, toMap);
+      ${group('Writers', d.writers, d.label)}${group('Readers', d.readers, d.label)}
+      ${others.length ? `<div class="sec"><h3>Also uses it <span class="c">${others.length}</span></h3><div class="list">${rows(others, d.label)}</div></div>` : ''}`, toMap);
   }
 
   function place() { // the map's free area, from just under the header (the board has its own heading)

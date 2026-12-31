@@ -30,6 +30,7 @@
     : h(s).replace(/\./g, '.<wbr>')));
 
   const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
+  const CODE_ICON = C.CODE_ICON || '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>';
   const MAX_PICKER_OPTIONS = 100;
 
   const impactState = C.impactState || { target: '' };
@@ -171,7 +172,15 @@
       .join('');
   }
 
+  function hasCodeViewer() {
+    if (window.FLOORPLAN_FEATURES && typeof window.FLOORPLAN_FEATURES.codeViewer === 'boolean') {
+      return window.FLOORPLAN_FEATURES.codeViewer;
+    }
+    return typeof window.ZL_OPEN_CODE === 'function';
+  }
+
   function renderImpact(main, api) {
+    const showCode = hasCodeViewer();
     const options = choices();
     const optionByTarget = new Map(options.map((o) => [o.target, o]));
     const current = optionByTarget.get(impactState.target);
@@ -189,12 +198,14 @@
             <input id="zl-impact-input" class="zl-search-input" list="zl-impact-list" placeholder="Search program, copybook, job, or store..." value="${SC.hk(current ? current.label : '')}" autocomplete="off" spellcheck="false" aria-label="Pick a program, copybook, job, or store to analyze impact">
           </div>
           <datalist id="zl-impact-list">${impactPickerOptions(options, '')}</datalist>
+          ${showCode ? '<button type="button" class="zl-back-btn" id="zl-impact-code" hidden>View source</button>' : ''}
           <button type="button" class="zl-back-btn" id="zl-impact-map" hidden>Show on map</button>
           <button type="button" class="zl-back-btn" id="zl-impact-clear" hidden>Clear</button>
         </div>
         <div id="zl-impact-out"></div>
       </div>`;
     const out = main.querySelector('#zl-impact-out');
+    const codeBtn = main.querySelector('#zl-impact-code');
     const mapBtn = main.querySelector('#zl-impact-map');
     const clearBtn = main.querySelector('#zl-impact-clear');
     const input = main.querySelector('#zl-impact-input');
@@ -202,9 +213,27 @@
     const syncList = (query) => {
       if (listEl) listEl.innerHTML = impactPickerOptions(options, query);
     };
+    const resolveCodeTarget = (ref) => {
+      if (!ref || typeof ref !== 'string') return null;
+      if (ref.startsWith('f:')) return { path: ref.slice(2), line: 1 };
+      if (ref.startsWith('r:')) {
+        const r = (G.routes || [])[+ref.slice(2)];
+        if (r && r.f) return { path: r.f, line: r.l || 1 };
+      }
+      return null;
+    };
     function draw() {
+      const showCodeNow = hasCodeViewer();
       const pick = optionByTarget.get(impactState.target);
       const result = pick ? impactOf(pick.target) : null;
+      const targetCode = (showCodeNow && result?.target?.ref) ? resolveCodeTarget(result.target.ref) : null;
+      if (codeBtn) {
+        codeBtn.hidden = !targetCode;
+        codeBtn.onclick = targetCode ? () => {
+          const openCode = api?.openCode || window.ZL_OPEN_CODE;
+          openCode?.(targetCode.path, { line: targetCode.line, label: result.target.name, context: `Impact target · ${result.target.name}`, triggerEl: codeBtn });
+        } : null;
+      }
       mapBtn.hidden = !result || !result.total || !collectMapItems(result).items.length;
       clearBtn.hidden = !pick && !String(input.value || '').trim();
       if (!result) {
@@ -235,10 +264,28 @@
       }
       out.innerHTML = `<p class="zl-impact-summary" style="margin-top:16px">A change to <b class="zl-impact-target">${breakDots(result.target.name)}</b> may reach ${result.total} ${result.total === 1 ? 'item' : 'items'}.</p>
         <div class="zl-impact-groups">${result.groups.map((g) => `<section class="zl-impact-group"><h2>${h(g.label)}</h2><p>${g.total}${g.total > g.items.length ? `, the first ${g.items.length} listed` : ''}</p>
-          ${g.items.map((it) => (it.ref && SC.exists(it.ref)
-            ? `<button type="button" class="zl-impact-item" data-ref="${SC.hk(it.ref)}" title="${SC.hk(it.ref || it.name)}"><span>${h(it.name)}</span><span>${h(it.note.replace('_', ' '))}</span></button>`
-            : `<div class="zl-impact-item zl-impact-item-static" title="${SC.hk(it.ref || it.name)}"><span>${h(it.name)}</span><span>${h(it.note.replace('_', ' '))}</span></div>`)).join('')}</section>`).join('')}</div>`;
+          ${g.items.map((it) => {
+            const ct = showCodeNow ? resolveCodeTarget(it.ref) : null;
+            const mainItem = it.ref && SC.exists(it.ref)
+              ? `<button type="button" class="zl-impact-item" data-ref="${SC.hk(it.ref)}" title="${SC.hk(it.ref || it.name)}"><span>${h(it.name)}</span><span>${h(it.note.replace('_', ' '))}</span></button>`
+              : `<div class="zl-impact-item zl-impact-item-static" title="${SC.hk(it.ref || it.name)}"><span>${h(it.name)}</span><span>${h(it.note.replace('_', ' '))}</span></div>`;
+            if (!ct) return mainItem;
+            return `<div class="zl-impact-row">${mainItem}<button type="button" class="zl-impact-code-btn" data-impact-code="${SC.hk(ct.path)}" data-impact-line="${SC.hk(String(ct.line))}" data-impact-label="${SC.hk(it.name)}" data-impact-ctx="${SC.hk(`Impact · ${g.label} · ${it.name}`)}" title="View source of ${SC.hk(it.name)}" aria-label="View source of ${SC.hk(it.name)}">${CODE_ICON}</button></div>`;
+          }).join('')}</section>`).join('')}</div>`;
       out.querySelectorAll('[data-ref]').forEach((el) => el.addEventListener('click', () => api.openInMap(el.dataset.ref)));
+      if (showCodeNow) {
+        out.querySelectorAll('[data-impact-code]').forEach((el) => el.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const openCode = api?.openCode || window.ZL_OPEN_CODE;
+          openCode?.(el.dataset.impactCode, {
+            line: +el.dataset.impactLine || 1,
+            label: el.dataset.impactLabel || '',
+            context: el.dataset.impactCtx || '',
+            triggerEl: el,
+          });
+        }));
+      }
       mapBtn.onclick = () => showOnMap(result, () => api.setView('map', { skipFit: true }));
     }
     const commitInput = () => {

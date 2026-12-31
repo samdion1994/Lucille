@@ -209,10 +209,10 @@ html.zl-side-collapsed .zl-side-kbd {
 .zl-side-search {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
   padding: 6px 10px;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   border-radius: 7px;
   border: 1px solid var(--hair);
   background: rgba(35, 38, 52, 0.42);
@@ -223,6 +223,17 @@ html.zl-side-collapsed .zl-side-kbd {
   flex-shrink: 0;
   box-sizing: border-box;
   transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+}
+.zl-side-search.zl-side-code-search {
+  margin-bottom: 8px;
+}
+.zl-side-search .zl-nav-label {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .zl-side-search:hover {
   border-color: var(--frappe-lavender);
@@ -239,13 +250,14 @@ html.zl-side-collapsed .zl-side-kbd {
 .zl-side-kbd {
   margin-left: auto;
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 10px;
   color: var(--frappe-subtext1);
   background: rgba(65, 69, 89, 0.72);
   border-radius: 4px;
   padding: 1px 5px;
   line-height: 1.3;
   flex-shrink: 0;
+  white-space: nowrap;
 }
 html.zl-side-collapsed .zl-side-search {
   justify-content: center;
@@ -470,8 +482,16 @@ html.zl-side-collapsed .zl-map-arrow {
   overflow-y: auto;
   z-index: 40;
   font-family: var(--sans);
-  transition: left 200ms ease;
+  transition: left 200ms ease, right 180ms ease, bottom 180ms ease;
   box-sizing: border-box;
+}
+@media (min-width: 769px) {
+  body.zl-shell-active.zl-cv-open-right #zl-shell-main {
+    right: var(--zl-cv-cur-w, 0px);
+  }
+  body.zl-shell-active.zl-cv-open-bottom #zl-shell-main {
+    bottom: var(--zl-cv-cur-h, 0px);
+  }
 }
 #zl-shell-main[hidden] {
   display: none;
@@ -481,7 +501,7 @@ html.zl-side-collapsed .zl-map-arrow {
 #zl-cmd-palette {
   position: fixed;
   inset: 0;
-  z-index: 85;
+  z-index: 1020;
   background: var(--scrim);
   display: flex;
   align-items: flex-start;
@@ -521,6 +541,20 @@ html.zl-side-collapsed .zl-map-arrow {
   max-height: min(56vh, 420px);
   overflow-y: auto;
   padding: 6px;
+}
+.zl-cmd-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 7px;
+}
+.zl-cmd-row .zl-cmd-item {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.zl-cmd-row .zl-cmd-code-btn {
+  flex: 0 0 auto;
+  margin-right: 4px;
 }
 .zl-cmd-item {
   display: flex;

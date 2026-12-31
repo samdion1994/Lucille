@@ -27,6 +27,7 @@
 .mk-list { display: flex; flex-direction: column; gap: 2px; margin: 0 0 10px; }
 .mk-row { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; padding: 8px 10px; border-radius: 12px; background: rgba(var(--ink), .03); }
 .mk-row.real { background: color-mix(in srgb, var(--accent, #4f8fd6) 10%, transparent); }
+.mk-row.mk-focus { box-shadow: 0 0 0 1.5px var(--accent, #babbf1); background: color-mix(in srgb, var(--accent, #babbf1) 14%, transparent); }
 .mk-n { font-family: var(--mono); font-size: 12.5px; color: var(--text); word-break: break-all; }
 .mk-k { display: inline-block; font-family: var(--mono); font-size: 10px; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); background: rgba(var(--ink), .06); border-radius: 6px; padding: 1px 6px; margin-right: 6px; vertical-align: 1px; }
 .mk-d { grid-column: 1 / -1; font-size: 11.5px; color: var(--text-3); line-height: 1.45; }
@@ -50,13 +51,31 @@
 .mk-ok { font-size: 12.5px; line-height: 1.5; margin: 8px 0 4px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--good, #2f9e72) 12%, transparent); color: var(--text); }
 .mk-ok code, .mk-note code { font-family: var(--mono); font-size: 11.5px; }
 .mk-msgs { margin: 6px 0 0; max-height: 180px; overflow: auto; font-family: var(--mono); font-size: 11px; line-height: 1.5; background: rgba(var(--ink), .04); border-radius: 10px; padding: 8px 10px; white-space: pre-wrap; color: var(--text-2); }
-.mk-seg button:focus-visible, .mk-form select:focus-visible, .mk-link:focus-visible, [data-mk] button:focus-visible, [data-mk] summary:focus-visible { outline: 2px solid var(--ring, var(--accent, #4f8fd6)); outline-offset: 2px; }
+.mk-seg button:focus-visible, .mk-form select:focus-visible, .mk-link:focus-visible, .mk-line:focus-visible, [data-mk] button:focus-visible, [data-mk] summary:focus-visible { outline: 2px solid var(--ring, var(--accent, #4f8fd6)); outline-offset: 2px; }
+.mk-line { border: 0; background: none; padding: 0 2px; border-radius: 4px; font-family: var(--mono); font-size: inherit; color: var(--accent, #4f8fd6); cursor: pointer; text-decoration: none; }
+.mk-line:hover { text-decoration: underline; background: rgba(var(--ink), .07); }
 `;
   document.head.appendChild(style);
 
   const quote = (a) => /^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'"'"'`)}'`;
   const join = (argv) => 'lu ' + argv.map(quote).join(' ');
   const folderOf = (p) => p.split('/').slice(0, -1).join('/');
+  const resolveRelPosix = (baseDir, rel) => {
+    const raw = String(rel || '').replace(/\\/g, '/').trim();
+    if (!raw || raw.startsWith('/')) return '';
+    const parts = [String(baseDir || '').replace(/\\/g, '/'), raw].filter(Boolean).join('/').split('/');
+    const out = [];
+    for (const seg of parts) {
+      if (!seg || seg === '.') continue;
+      if (seg === '..') {
+        if (!out.length) return '';
+        out.pop();
+      } else {
+        out.push(seg);
+      }
+    }
+    return out.join('/');
+  };
   const extra = (dirs) => dirs.flatMap((d) => ['--extra-copybook-path', d]);
   const KIND = { call: 'Call', dyncall: 'Dynamic call', file: 'File', sql: 'SQL', cics: 'CICS', dli: 'DL/I', accept: 'Accept', initiate: 'Initiate', generate: 'Generate', terminate: 'Terminate' };
 
@@ -69,33 +88,94 @@
     if (v.scenarios !== 'happy') argv.push('--scenarios', v.scenarios);
     for (const d of v.list?.dependencies || []) {
       if (!v.real.has(d.id)) continue;
-      if (d.kind === 'call' && d.real.source) argv.push('--real', [folderOf(p), d.real.source].filter(Boolean).join('/'));
-      else if (d.kind === 'file') argv.push('--real-file', d.name);
+      if (d.kind === 'call' && d.real.source) {
+        const norm = resolveRelPosix(folderOf(p), d.real.source) || [folderOf(p), d.real.source].filter(Boolean).join('/');
+        argv.push('--real', norm);
+      } else if (d.kind === 'file') argv.push('--real-file', d.name);
     }
     if (force) argv.push('--force');
     return argv;
   }
 
-  function detail(d) {
-    const lines = `line${d.lines.length > 1 ? 's' : ''} ${d.lines.slice(0, 6).join(', ')}${d.lines.length > 6 ? ', …' : ''}`;
-    if (d.kind === 'file') return `${d.organization}${d.dd ? ` · DD ${d.dd}` : ''} · ${d.operations.join(', ')} · ${lines}`;
-    if (d.kind === 'call' || d.kind === 'dyncall') return `${d.mq ? 'MQ · ' : ''}${d.real.source ? `source ${d.real.source} · ` : ''}${lines}`;
-    if (d.statement) return `${d.statement} · ${lines}`;
+  function hasCodeViewer() {
+    if (window.FLOORPLAN_FEATURES && typeof window.FLOORPLAN_FEATURES.codeViewer === 'boolean') {
+      return window.FLOORPLAN_FEATURES.codeViewer;
+    }
+    return typeof window.ZL_OPEN_CODE === 'function';
+  }
+
+  function lineButtonsHtml(p, lines, ctx) {
+    if (!Array.isArray(lines) || !lines.length) return '';
+    if (!hasCodeViewer()) {
+      return `line${lines.length > 1 ? 's' : ''} ${h(lines.slice(0, 6).join(', '))}${lines.length > 6 ? ', …' : ''}`;
+    }
+    const btns = lines.slice(0, 6).map((ln) => `<button type="button" class="mk-line" data-mk-code="${hk(p)}" data-mk-line="${hk(String(ln))}" data-mk-ctx="${hk(`${ctx} · L${ln}`)}" title="View line ${hk(String(ln))} in source" aria-label="View line ${hk(String(ln))} in source">${h(String(ln))}</button>`);
+    return `line${lines.length > 1 ? 's' : ''} ${btns.join(', ')}${lines.length > 6 ? ', …' : ''}`;
+  }
+
+  function detailHtml(p, d) {
+    const ctx = `Mock · ${KIND[d.kind] || d.kind} ${d.name}`;
+    const lines = lineButtonsHtml(p, d.lines, ctx);
+    if (d.kind === 'file') return `${h(`${d.organization}${d.dd ? ` · DD ${d.dd}` : ''} · ${d.operations.join(', ')}`)} · ${lines}`;
+    if (d.kind === 'call' || d.kind === 'dyncall') {
+      const srcPath = d.real?.source ? resolveRelPosix(folderOf(p), d.real.source) : '';
+      let srcBtn = '';
+      if (d.real?.source) {
+        srcBtn = hasCodeViewer() && srcPath
+          ? `source <button type="button" class="mk-line" data-mk-code="${hk(srcPath)}" data-mk-line="1" data-mk-ctx="${hk(`Called program · ${d.name}`)}" title="View ${hk(srcPath)}">${h(d.real.source)}</button> · `
+          : `source ${h(d.real.source)} · `;
+      }
+      return `${d.mq ? 'MQ · ' : ''}${srcBtn}${lines}`;
+    }
+    if (d.statement) return `${h(d.statement)} · ${lines}`;
     return lines;
   }
 
-  function rowHtml(d, v) {
+  let focusTarget = null;
+  let pendingFocus = null;
+  let focusSeq = 0;
+
+  function matchesFocus(p, d) {
+    if (!focusTarget || focusTarget.path !== p || !d) return false;
+    const lineNum = Math.floor(Number(focusTarget.line) || 0);
+    if (lineNum > 0 && Array.isArray(d.lines) && d.lines.some((ln) => Number(ln) === lineNum)) {
+      return true;
+    }
+    const tgt = String(focusTarget.target || '').trim().toUpperCase();
+    if (tgt) {
+      const dName = String(d.name || '').trim().toUpperCase();
+      const dId = String(d.id || '').trim().toUpperCase();
+      if (dName === tgt || dId === tgt || dId.endsWith(':' + tgt)) return true;
+    }
+    const bnd = String(focusTarget.boundary || '').trim().toLowerCase();
+    if (bnd && !tgt && !lineNum) {
+      const k = String(d.kind || '').toLowerCase();
+      if (k === bnd || (bnd === 'call' && k === 'dyncall')) return true;
+    }
+    return false;
+  }
+
+  function rowHtml(p, d, v) {
     const locked = !!d.real.reason;
     const disabled = locked || v.busy;
     const real = v.real.has(d.id);
+    const focused = matchesFocus(p, d);
+    const cls = ['mk-row', real ? 'real' : '', focused ? 'mk-focus' : ''].filter(Boolean).join(' ');
     const together = d.kind === 'file' && d.partners?.length ? ` Kept real together with ${d.partners.join(', ')} (one statement opens or closes them all).` : '';
-    return `<div class="mk-row ${real ? 'real' : ''}" data-mk-id="${hk(d.id)}">
+    return `<div class="${cls}" data-mk-id="${hk(d.id)}">
       <div><span class="mk-k">${h(KIND[d.kind] || d.kind)}</span><span class="mk-n">${h(d.name)}</span></div>
       <div class="mk-seg ${locked ? 'locked' : ''}" role="group" aria-label="${h(d.name)}" ${locked ? `title="${h(d.real.reason)}"` : ''}>
         <button type="button" data-mk-mock class="${real ? '' : 'on'}" aria-pressed="${real ? 'false' : 'true'}" ${disabled ? 'disabled' : ''}>Mock</button><button type="button" data-mk-real class="${real ? 'on' : ''}" aria-pressed="${real ? 'true' : 'false'}" ${disabled ? 'disabled' : ''}>Real</button></div>
-      <div class="mk-d">${h(detail(d))}</div>
+      <div class="mk-d">${detailHtml(p, d)}</div>
       ${locked ? `<div class="mk-why">Always mocked: ${h(d.real.reason)}</div>` : together ? `<div class="mk-why">${h(together.trim())}</div>` : ''}
     </div>`;
+  }
+
+  function fileButtonHtml(rawPath, ctx) {
+    if (!hasCodeViewer()) return `<code>${h(rawPath || '')}</code>`;
+    const clean = resolveRelPosix('', rawPath);
+    if (!clean) return `<code>${h(rawPath || '')}</code>`;
+    return `<button type="button" class="mk-line" data-mk-code="${hk(clean)}" data-mk-line="1" data-mk-ctx="${hk(ctx)}" title="View ${hk(clean)} in source" aria-label="View ${hk(clean)} in source"><code>${h(rawPath)}</code></button>`;
   }
 
   function resultHtml(v) {
@@ -104,8 +184,9 @@
     if (r.error) return `<div class="mk-note mk-bad">${h(r.error)}</div>`;
     const msgs = (r.messages || []).length ? `<details><summary class="mk-note">What lu mock said (${r.messages.length})</summary><div class="mk-msgs">${h(r.messages.join('\n'))}</div></details>` : '';
     if (r.ok) {
-      const data = (r.dataFiles || []).length ? `<br>Data for the real files: ${r.dataFiles.map((f) => `<code>${h(f)}</code>`).join(', ')}` : '';
-      return `<div class="mk-ok" data-mk-done>Wrote ${h(String(r.testCases ?? 0))} test case${r.testCases === 1 ? '' : 's'} to <code>${h(r.cutFile || '')}</code>${data}<br><span class="mk-note">Ran <code>${h(r.command || '')}</code></span><br><span class="mk-note">Next: <code>${h(r.lint || 'lu mock lint')}</code>, then <code>lu mock run</code> where GnuCOBOL is installed.</span></div>${msgs}`;
+      const cutHtml = r.cutFile ? fileButtonHtml(r.cutFile, 'Generated mock suite') : '<code></code>';
+      const data = (r.dataFiles || []).length ? `<br>Data for the real files: ${r.dataFiles.map((f) => fileButtonHtml(f, 'Generated mock data')).join(', ')}` : '';
+      return `<div class="mk-ok" data-mk-done>Wrote ${h(String(r.testCases ?? 0))} test case${r.testCases === 1 ? '' : 's'} to ${cutHtml}${data}<br><span class="mk-note">Ran <code>${h(r.command || '')}</code></span><br><span class="mk-note">Next: <code>${h(r.lint || 'lu mock lint')}</code>, then <code>lu mock run</code> where GnuCOBOL is installed.</span></div>${msgs}`;
     }
     if (r.exists) return `<div class="mk-note mk-bad">${h(r.problems[0] || 'The suite already exists.')}</div><div class="actions"><button type="button" class="btn soft" data-mk-force ${v.busy ? 'disabled' : ''}>Overwrite it</button></div>${msgs}`;
     return `<div class="mk-note mk-bad">${h((r.problems || []).join(' ') || 'Generating failed.')}</div>${msgs}`;
@@ -128,11 +209,12 @@
     const deps = v.list.dependencies;
     const realable = deps.filter((d) => !d.real.reason);
     const problems = (v.list.problems || []).map((x) => `<div class="mk-note mk-bad">${h(x.message)}</div>`).join('');
-    const unsupported = (v.list.unsupported || []).length ? `<div class="mk-note">No mock covers ${v.list.unsupported.length} statement${v.list.unsupported.length > 1 ? 's' : ''}: ${v.list.unsupported.map((u) => `${h(u.label)} (line ${h(String(u.line))})`).join(', ')}. Test cases reaching them are refused.</div>` : '';
+    const cvEnabled = hasCodeViewer();
+    const unsupported = (v.list.unsupported || []).length ? `<div class="mk-note">No mock covers ${v.list.unsupported.length} statement${v.list.unsupported.length > 1 ? 's' : ''}: ${v.list.unsupported.map((u) => (cvEnabled ? `${h(u.label)} (line <button type="button" class="mk-line" data-mk-code="${hk(p)}" data-mk-line="${hk(String(u.line))}" data-mk-ctx="${hk(`Unsupported · ${u.label} · L${u.line}`)}" title="View line ${hk(String(u.line))} in source">${h(String(u.line))}</button>)` : `${h(u.label)} (line ${h(String(u.line))})`)).join(', ')}. Test cases reaching them are refused.</div>` : '';
     const sum = `${deps.length} dependenc${deps.length === 1 ? 'y' : 'ies'} · ${v.real.size} kept real · ${deps.length - v.real.size} mocked`;
     return `<p class="mk-intro">Everything is mocked unless you keep it real. ${realable.length ? `${realable.length} of these can run for real.` : 'None of these can run for real here.'}</p>
       ${problems}
-      ${deps.length ? `<div class="mk-sum">${h(sum)}${realable.length ? ` · <button type="button" class="mk-link" data-mk-all ${v.busy ? 'disabled' : ''}>keep all real</button> · <button type="button" class="mk-link" data-mk-none ${v.busy ? 'disabled' : ''}>mock all</button>` : ''}</div><div class="mk-list">${deps.map((d) => rowHtml(d, v)).join('')}</div>` : '<div class="mk-note">The program has no boundary to mock.</div>'}
+      ${deps.length ? `<div class="mk-sum">${h(sum)}${realable.length ? ` · <button type="button" class="mk-link" data-mk-all ${v.busy ? 'disabled' : ''}>keep all real</button> · <button type="button" class="mk-link" data-mk-none ${v.busy ? 'disabled' : ''}>mock all</button>` : ''}</div><div class="mk-list">${deps.map((d) => rowHtml(p, d, v)).join('')}</div>` : '<div class="mk-note">The program has no boundary to mock.</div>'}
       ${unsupported}
       <div class="mk-form"><label for="mk-sc">Test cases</label><select id="mk-sc" ${v.busy ? 'disabled' : ''}>${[['happy', 'One happy path'], ['branches', 'One per branch'], ['all', 'Branches and edge cases']].map(([k, t]) => `<option value="${k}" ${v.scenarios === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
         <button type="button" class="btn primary" data-mk-gen ${v.busy ? 'disabled' : ''}>${v.busy ? 'Generating…' : 'Generate the .cut suite'}</button></div>
@@ -168,6 +250,12 @@
     return at;
   }
 
+  function scrollMockEl(el, block = 'nearest') {
+    try { el?.scrollIntoView?.({ behavior: 'smooth', block }); } catch {
+      try { el?.scrollIntoView?.(); } catch { /* ignore */ }
+    }
+  }
+
   async function load(el, p) {
     const v = viewOf(p);
     if (v.busy) return;
@@ -176,7 +264,11 @@
     v.busy = false;
     if (r.error || !Array.isArray(r.dependencies)) v.error = r.error || 'Listing the dependencies failed.';
     else { v.list = { ...r, dirs: bookDirs(p) }; v.real = new Set(); }
-    paint(el, p);
+    const at = paint(el, p);
+    if (at && focusTarget && focusTarget.path === p) {
+      const hit = at.querySelector?.('.mk-row.mk-focus');
+      scrollMockEl(hit || at, hit ? 'nearest' : 'start');
+    }
   }
 
   async function generate(el, p, force) {
@@ -208,6 +300,7 @@
     on('[data-mk-none]', () => { if (v.busy) return; v.real.clear(); v.result = null; paint(el, p); });
     on('[data-mk-gen]', () => generate(el, p, false));
     on('[data-mk-force]', () => generate(el, p, true));
+    on('[data-mk-code]', (b) => window.ZL_OPEN_CODE?.(b.dataset.mkCode, { line: +b.dataset.mkLine || 1, context: b.dataset.mkCtx || '', triggerEl: b }));
     on('[data-mk-copy]', (b) => SC.copy(b.previousElementSibling.textContent, { select: b.previousElementSibling }).then((ok) => {
       if (!ok) return;
       b.textContent = 'Copied';
@@ -224,17 +317,91 @@
     });
   }
 
+  function activatePendingFocus(el, p) {
+    if (!pendingFocus || pendingFocus.path !== p) return;
+    pendingFocus = null;
+    const at = live(el, p);
+    if (!at) return;
+    const v = viewOf(p);
+    if (v.list) {
+      const updated = paint(at, p) || at;
+      const hit = updated.querySelector?.('.mk-row.mk-focus');
+      scrollMockEl(hit || updated, hit ? 'nearest' : 'start');
+    } else {
+      scrollMockEl(at, 'start');
+      if (canRun && !v.busy) load(at, p);
+    }
+  }
+
   const developer = () => !window.ZL_MODE || window.ZL_MODE() === 'developer';
+  const forcedPrograms = new Set();
 
   SC.addPanelSection('item', (id) => {
-    if (!developer()) return null;
     if (typeof id !== 'string' || !id.startsWith('f:') || !programs.has(id.slice(2))) return null;
     const p = id.slice(2);
+    if (!developer() && !forcedPrograms.has(p)) return null;
     return {
       html: `<div class="sec" data-mk="${hk(p)}"><h3>Unit test with mocks</h3><div data-mk-body>${bodyHtml(p, viewOf(p))}</div></div>`,
-      bind: (el) => { if (el) bind(el, p); },
+      bind: (el) => {
+        if (!el) return;
+        bind(el, p);
+        if (pendingFocus && pendingFocus.path === p) {
+          const run = () => activatePendingFocus(el, p);
+          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+          else setTimeout(run, 0);
+        }
+      },
     };
   });
 
-  window.FloorplanMocks = { programs, views };
+  function focusProgram(path, opts = {}) {
+    const p = String(path || '').replace(/^f:/, '').trim();
+    if (!p) return false;
+    const o = opts && typeof opts === 'object' ? opts : {};
+    focusTarget = {
+      path: p,
+      name: String(o.name || '').trim(),
+      line: Math.max(0, Math.floor(Number(o.line) || 0)),
+      target: String(o.target || '').trim(),
+      boundary: String(o.boundary || '').trim(),
+    };
+    const id = 'f:' + p;
+    if (programs.has(p)) forcedPrograms.add(p);
+    if (typeof document !== 'undefined') {
+      document.body?.classList?.remove('no-panel');
+      document.getElementById?.('btn-panel')?.setAttribute?.('aria-expanded', 'true');
+    }
+    const existing = live(null, p);
+    if (programs.has(p)) {
+      const seq = ++focusSeq;
+      pendingFocus = { path: p, seq };
+      setTimeout(() => { if (pendingFocus && pendingFocus.seq === seq) pendingFocus = null; }, 5000);
+      if (existing) {
+        activatePendingFocus(existing, p);
+        return true;
+      }
+      if (SC.state?.selected === id && typeof SC.refreshPanel === 'function') {
+        SC.refreshPanel();
+        return true;
+      }
+      if (typeof SC.exists === 'function' && SC.exists(id)) {
+        if (typeof SC.reveal === 'function') SC.reveal(id);
+        else SC.go?.(id);
+        return true;
+      }
+      return false;
+    }
+    if (typeof SC.exists === 'function' && SC.exists(id)) {
+      if (typeof SC.reveal === 'function') SC.reveal(id);
+      else SC.go?.(id);
+      SC.toast?.('Mock unit tests are available for COBOL programs.');
+      return true;
+    }
+    return false;
+  }
+
+  window.FloorplanMocks = { programs, views, focusProgram };
+  if (typeof window.ZL_OPEN_MOCK_FOR_PROGRAM !== 'function') {
+    window.ZL_OPEN_MOCK_FOR_PROGRAM = (path, opts) => focusProgram(path, opts || {});
+  }
 })();

@@ -284,6 +284,105 @@
     }
   }
 
+  function hasCodeViewer() {
+    if (window.FLOORPLAN_FEATURES && typeof window.FLOORPLAN_FEATURES.codeViewer === 'boolean') {
+      return window.FLOORPLAN_FEATURES.codeViewer;
+    }
+    return typeof window.ZL_OPEN_CODE === 'function';
+  }
+
+  function openCode(path, opts = {}) {
+    const clean = String(path || '').replace(/^f:/, '').trim();
+    if (!clean) return;
+    if (hasCodeViewer() && typeof window.ZL_OPEN_CODE === 'function') {
+      window.ZL_OPEN_CODE(clean, opts);
+      return;
+    }
+    const url = editorHref(clean, opts.line || 1);
+    if (url) location.href = url;
+  }
+
+  function highlightInlineCode(text, lang) {
+    if (hasCodeViewer() && typeof window.ZL_CODE_VIEWER?.highlightText === 'function') {
+      try {
+        return window.ZL_CODE_VIEWER.highlightText(String(text ?? ''), lang || '');
+      } catch { /* fall back to escaped text */ }
+    }
+    return h(text ?? '');
+  }
+
+  function resourceSourceInfo(item, layoutIdx = 0) {
+    if (!item) return null;
+    const layouts = item.dataset?.layouts || [];
+    const l = layouts[layoutIdx] || layouts.find((x) => x?.source?.path) || null;
+    if (l?.source?.path) {
+      return {
+        path: l.source.path,
+        line: l.source.line || 1,
+        label: l.source.member || l.source.path.split('/').pop() || item.name,
+        ctx: `Copybook · ${l.source.member || item.name}`,
+        embeddedText: l.source.text || '',
+        embeddedLine: l.source.line || 1,
+        kind: 'copybook',
+      };
+    }
+    const dev = item.devres || null;
+    const sc = dev?.schema || null;
+    const schemaPath = sc?.source || dev?.file || '';
+    if (schemaPath) {
+      const isDb2 = sc?.kind === 'db2' || item.type === 'DB2';
+      return {
+        path: schemaPath,
+        line: 1,
+        label: item.name,
+        ctx: `${isDb2 ? 'DB2 DDL' : 'IMS DBD'} · ${item.name}`,
+        embeddedText: sc?.text || '',
+        embeddedLine: 1,
+        kind: 'schema',
+      };
+    }
+    return null;
+  }
+
+  function ensureCodeViewerDocked() {
+    const cv = window.ZL_CODE_VIEWER;
+    if (!cv?.isOpen?.()) return;
+    if (window.matchMedia?.('(max-width: 768px)')?.matches) {
+      if (typeof cv.close === 'function') {
+        try { cv.close(false); return; } catch { /* fall through */ }
+      }
+      document.getElementById('zl-code-drawer')?.querySelector('[data-act="close"]')?.click();
+      return;
+    }
+    const drawer = document.getElementById('zl-code-drawer');
+    if (drawer?.classList.contains('is-fullscreen')) {
+      if (typeof cv.setLayout === 'function') {
+        try { cv.setLayout('right'); return; } catch { /* fall through */ }
+      }
+      drawer.querySelector('[data-act="dock-right"]')?.click();
+    }
+  }
+
+  function openMockOnMap(path, opts = {}) {
+    const clean = String(path || '').replace(/^f:/, '').trim();
+    if (!clean) return false;
+    ensureCodeViewerDocked();
+    const id = 'f:' + clean;
+    if (document.body.classList.contains('zl-shell-active')) {
+      shell.setView?.('map', { skipPush: true, skipFit: true });
+    }
+    try { SC.stopFlow?.(); } catch { /* ignore */ }
+    if (typeof window.FloorplanMocks?.focusProgram === 'function') {
+      return window.FloorplanMocks.focusProgram(clean, opts);
+    }
+    if (SC.exists?.(id)) {
+      if (SC.reveal) SC.reveal(id);
+      else SC.go?.(id);
+      return true;
+    }
+    return false;
+  }
+
   // One shell argument, for a command the user pastes.
   const shellArg = (p) => (/^[\w./:\\@+-]+$/.test(p) ? p : `"${String(p).replace(/(["$`])/g, '\\$1')}"`);
 
@@ -371,6 +470,12 @@
     bindRowActivation,
     copyText,
     editorHref,
+    hasCodeViewer,
+    openCode,
+    highlightInlineCode,
+    resourceSourceInfo,
+    ensureCodeViewerDocked,
+    openMockOnMap,
     shellArg,
     openInMap,
     playInMap,
@@ -396,5 +501,6 @@
     renderScreenDetail: null,
   };
 
+  window.ZL_HAS_CODE_VIEWER = hasCodeViewer;
   window.ZL_SHELL = shell;
 })();

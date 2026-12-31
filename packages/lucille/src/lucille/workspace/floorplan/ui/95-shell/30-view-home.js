@@ -22,6 +22,8 @@
     resourceItems,
     openInMap,
     playInMap,
+    hasCodeViewer,
+    openCode,
   } = S;
 
   // ---------- Home Ask SSE lifecycle (module-scoped so view switches abort cleanly) ----------
@@ -178,15 +180,24 @@
           .map((e) => e[2])
           .slice(0, 12);
         resBox.hidden = false;
-        resBox.innerHTML = localMatches.map((m, i) => `
-          <button type="button" class="zl-cmd-item" data-lidx="${i}">
+        const cvEnabled = hasCodeViewer();
+        resBox.innerHTML = localMatches.map((m, i) => {
+          const btn = `<button type="button" class="zl-cmd-item" data-lidx="${i}">
             <span class="zl-trunc"><strong class="zl-mono">${h(m.label)}</strong> <span class="zl-cmd-sub">${h(m.sub)}</span></span>
             <span class="zl-badge muted">${h(m.kind)}</span>
-          </button>
-        `).join('') || '<div class="zl-empty" style="padding:18px;">No matching domains, programs, datasets, or jobs.</div>';
+          </button>`;
+          if (!cvEnabled || !m.codePath) return btn;
+          return `<div class="zl-cmd-row">${btn}<button type="button" class="zl-inline-code-btn zl-cmd-code-btn" data-lcode="${i}" title="View source of ${hk(m.codePath)} (Shift+Enter)" aria-label="View source of ${hk(m.label)}">${ICONS.code}</button></div>`;
+        }).join('') || '<div class="zl-empty" style="padding:18px;">No matching domains, programs, datasets, or jobs.</div>';
         resBox.querySelectorAll('[data-lidx]').forEach((b) => b.addEventListener('click', () => {
           const item = localMatches[+b.dataset.lidx];
           if (item) item.run();
+        }));
+        resBox.querySelectorAll('[data-lcode]').forEach((b) => b.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const item = localMatches[+b.dataset.lcode];
+          if (item && item.codePath) openCode(item.codePath, { line: item.codeLine || 1, label: item.label, triggerEl: b });
         }));
       };
       input.addEventListener('input', drawLocalSearch);
@@ -195,6 +206,10 @@
           ev.preventDefault();
           input.value = '';
           drawLocalSearch();
+        } else if (ev.key === 'Enter' && ev.shiftKey && hasCodeViewer() && localMatches[0]?.codePath) {
+          ev.preventDefault();
+          const first = localMatches[0];
+          openCode(first.codePath, { line: first.codeLine || 1, label: first.label, triggerEl: input });
         }
       });
       form.addEventListener('submit', (ev) => {
@@ -227,6 +242,7 @@
     }
     const renderHomeAnswer = (ans) => {
       if (!answerBox.isConnected) return;
+      const cvEnabled = hasCodeViewer();
       const bodyHtml = SC.md ? SC.md(ans.answer || '') : `<p>${h(ans.answer || '')}</p>`;
       const ansItems = (ans.items || []).filter((it) => it && it.id);
       const followups = (ans.followups || []).filter(Boolean);
@@ -241,7 +257,13 @@
         <div class="zl-home-answer-body">${bodyHtml}</div>
         ${ansItems.length ? `<div class="zl-home-chips">${ansItems.map((it) => {
           const info = SC.info?.(it.id);
-          return `<button type="button" class="zl-sug-pill zl-ans-item" data-id="${hk(it.id)}">${h(info?.name || it.id)}</button>`;
+          const name = info?.name || it.id;
+          const mainBtn = `<button type="button" class="zl-sug-pill zl-ans-item" data-id="${hk(it.id)}">${h(name)}</button>`;
+          if (cvEnabled && typeof it.id === 'string' && it.id.startsWith('f:')) {
+            const p = it.id.slice(2);
+            return `<span class="zl-home-chip-group">${mainBtn}<button type="button" class="zl-inline-code-btn" data-home-code="${hk(p)}" data-home-label="${hk(name)}" title="View source of ${hk(p)}" aria-label="View source of ${hk(name)}">${ICONS.code}</button></span>`;
+          }
+          return mainBtn;
         }).join('')}</div>` : ''}
         ${followups.length ? `<div class="zl-home-chips">${followups.map((f) => `<button type="button" class="zl-sug-pill zl-ans-follow">${h(f)}</button>`).join('')}</div>` : ''}
       `;
@@ -250,8 +272,37 @@
         try { SC.stopFlow?.(); } catch { /* ignore */ }
         SC.showBoard?.({ kind: 'Answer', icon: 'ask', title: ans.title || 'Answer', question: ans.question || '', answer: ans.answer || '', items: ans.items || [], steps: ans.steps || [], followups: ans.followups || [] });
       });
+      answerBox.querySelectorAll('.zl-home-answer-body [data-ref]').forEach((chip) => {
+        const ref = chip.dataset.ref;
+        if (!ref) return;
+        const isFile = ref.startsWith('f:');
+        const openInCode = cvEnabled && isFile;
+        chip.setAttribute('tabindex', '0');
+        chip.setAttribute('role', 'button');
+        chip.setAttribute('title', openInCode ? `View source of ${ref.slice(2)}` : `Open ${chip.textContent.trim()} on the map`);
+        const activate = (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (openInCode) {
+            openCode(ref.slice(2), { label: chip.textContent.trim(), context: `Ask · ${ans.title || 'Answer'}`, triggerEl: chip });
+          } else {
+            openInMap(ref);
+          }
+        };
+        chip.addEventListener('click', activate);
+        chip.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') activate(ev);
+        });
+      });
       answerBox.querySelectorAll('.zl-ans-item').forEach((b) => {
         b.addEventListener('click', () => openInMap(b.dataset.id));
+      });
+      answerBox.querySelectorAll('[data-home-code]').forEach((b) => {
+        b.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          openCode(b.dataset.homeCode, { label: b.dataset.homeLabel || '', context: `Ask · ${ans.title || 'Answer'}`, triggerEl: b });
+        });
       });
       answerBox.querySelectorAll('.zl-ans-follow').forEach((b) => {
         b.addEventListener('click', () => {

@@ -11,6 +11,19 @@
 .zl-disp-more { display:inline-block; padding:0 4px; font: 600 11px/16px var(--mono, monospace); color: var(--frappe-subtext0, #a5adce); margin-left:2px; white-space:nowrap; }
 .zl-crud-btn { all: unset; cursor: pointer; }
 .zl-crud-btn:focus-visible { outline: 2px solid var(--frappe-blue, #8caaee); outline-offset: 2px; border-radius: 3px; }
+.zl-crud-code-btn { display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; padding:0; margin-left:4px; border:0; border-radius:4px; background:transparent; color: var(--frappe-subtext0, #a5adce); cursor:pointer; vertical-align:middle; opacity:0.7; transition: opacity 140ms ease, color 140ms ease, background-color 140ms ease; }
+.zl-crud-code-btn:hover, .zl-crud-code-btn:focus-visible { opacity:1; color: var(--frappe-lavender, #babbf1); background: rgba(186, 187, 241, 0.14); }
+.zl-crud-code-btn:focus-visible { outline: 2px solid var(--frappe-lavender, #babbf1); outline-offset: 1px; }
+.zl-crud-code-btn svg { width:12px; height:12px; }
+.zl-crud-cell-btn { all: unset; display:inline-flex; align-items:center; justify-content:center; padding:1px 3px; border-radius:4px; cursor:pointer; transition: background-color 120ms ease; }
+.zl-crud-cell-btn:hover { background: rgba(186, 187, 241, 0.16); }
+.zl-crud-cell-btn:focus-visible { outline: 2px solid var(--frappe-lavender, #babbf1); outline-offset: 1px; }
+.zl-impact-row { display:flex; align-items:center; gap:4px; }
+.zl-impact-row > .zl-impact-item { flex:1 1 auto; min-width:0; }
+.zl-impact-code-btn { flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; padding:0; border:1px solid transparent; border-radius:6px; background:transparent; color: var(--frappe-subtext0, #a5adce); cursor:pointer; transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease; }
+.zl-impact-code-btn:hover, .zl-impact-code-btn:focus-visible { color: var(--frappe-lavender, #babbf1); background: var(--frappe-surface0, #414559); border-color: var(--hair-2, rgba(198, 208, 245, 0.18)); }
+.zl-impact-code-btn:focus-visible { outline: 2px solid var(--frappe-lavender, #babbf1); outline-offset: 1px; }
+.zl-impact-code-btn svg { width:13px; height:13px; }
 .zl-crud-chips { margin-left:auto; white-space:nowrap; }
 .zl-crud-chips .zl-crud-l, .zl-crud-chips .zl-disp { margin-left:2px; }
 .zl-crud-page { max-width: 1400px; }

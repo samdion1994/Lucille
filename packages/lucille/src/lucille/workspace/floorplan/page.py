@@ -242,22 +242,43 @@ def _ui_source(path: Path) -> str:
     return path.read_text("utf-8")
 
 
-def _lucille_ui_paths(pattern: str) -> list[Path]:
-    return sorted(
+#: Opt-in code-viewer UI modules omitted from the HTML bundle when
+#: ``[floorplan] code_viewer`` is ``False``.
+CODE_VIEWER_UI_PATHS: frozenset[str] = frozenset(
+    {
+        "98-code-viewer.js",
+        "99-code-search.js",
+        "99b-sequence-view.js",
+        "99b-sequence-view.css",
+        "99c-cobol-intel.js",
+        "99c-cobol-intel.css",
+    }
+)
+
+
+def _lucille_ui_paths(pattern: str, *, code_viewer: bool = False) -> list[Path]:
+    paths = sorted(
         LUCILLE_UI.rglob(pattern),
         key=lambda p: p.relative_to(LUCILLE_UI).as_posix(),
     )
+    if code_viewer:
+        return paths
+    return [
+        path
+        for path in paths
+        if path.relative_to(LUCILLE_UI).as_posix() not in CODE_VIEWER_UI_PATHS
+    ]
 
 
-def _ui_styles() -> str:
+def _ui_styles(*, code_viewer: bool = False) -> str:
     return "\n".join(
         f"<style>/* ui/{path.relative_to(LUCILLE_UI).as_posix()} */\n"
         f"{style_code(path.read_text('utf-8'))}</style>"
-        for path in _lucille_ui_paths("*.css")
+        for path in _lucille_ui_paths("*.css", code_viewer=code_viewer)
     )
 
 
-def _ui_scripts() -> str:
+def _ui_scripts(*, code_viewer: bool = False) -> str:
     blocks = [
         f"<script>/* ui/{path.name} */\n"
         f"{script_code(_vendored_ui_source(path))}</script>"
@@ -267,19 +288,42 @@ def _ui_scripts() -> str:
     blocks.extend(
         f"<script>/* ui/{path.relative_to(LUCILLE_UI).as_posix()} */\n"
         f"{script_code(path.read_text('utf-8'))}</script>"
-        for path in _lucille_ui_paths("*.js")
+        for path in _lucille_ui_paths("*.js", code_viewer=code_viewer)
     )
     return "\n".join(blocks)
 
 
-def render_page(graph: dict[str, Any], server: dict[str, Any] | None = None) -> str:
+def _code_viewer_enabled(
+    server: dict[str, Any] | None, code_viewer: bool | None
+) -> bool:
+    if code_viewer is not None:
+        return bool(code_viewer)
+    if server is not None:
+        if "codeViewer" in server:
+            return bool(server["codeViewer"])
+        if "source" in server:
+            return bool(server["source"])
+    return False
+
+
+def render_page(
+    graph: dict[str, Any],
+    server: dict[str, Any] | None = None,
+    *,
+    code_viewer: bool | None = None,
+) -> str:
     """The self-contained map page for *graph*; *server* (the settings
     ``lu floorplan serve`` hands the page as ``window.FLOORPLAN_SERVER``)
-    turns on the Ask bar, saved flows and dismissals, Export and reload."""
+    turns on the Ask bar, saved flows and dismissals, Export and reload.
+    *code_viewer* toggles bundling of the opt-in code viewer, workspace search,
+    and sequence diagram UI modules (defaults to ``False``, or ``server``'s
+    ``codeViewer`` / ``source`` setting when omitted)."""
+    enabled = _code_viewer_enabled(server, code_viewer)
     template = viewer_template()
     elk = (ASSETS / "vendor" / "elk.bundled.js").read_text("utf-8")
     query = (ASSETS / "graph-query.js").read_text("utf-8")
     title = html.escape(f"{graph['project']['name']} map", quote=True)
+    scripts = _ui_scripts(code_viewer=True) if enabled else _ui_scripts()
     replacements: dict[str, str] = {
         "/*__GRAPH_QUERY__*/": script_code(query),
         "<!--__ELK_SCRIPT__-->": f"<script>{ELK_NOTICE}{script_code(elk)}</script>",
@@ -288,18 +332,21 @@ def render_page(graph: dict[str, Any], server: dict[str, Any] | None = None) -> 
         "__LUCILLE_LOGO__": _data_uri(BRAND / "logo.png"),
         "__FLOORPLAN_LOGO__": _data_uri(ASSETS / "logo.png"),
         "__FLOORPLAN_FAVICON__": _data_uri(BRAND / "favicon.png"),
-        "<!--__UI_EXTENSIONS__-->": _ui_scripts(),
+        "<!--__UI_EXTENSIONS__-->": scripts,
         "/*__FLOORPLAN_DATA__*/null": script_json(graph),
     }
-    head_inject = _ui_styles()
+    head_inject = _ui_styles(code_viewer=True) if enabled else _ui_styles()
+    head_inject += (
+        f"<script>window.FLOORPLAN_FEATURES="
+        f"{script_json({'codeViewer': enabled})};</script>"
+    )
     if server is not None:
         head_inject += (
             f"<script>window.FLOORPLAN_SERVER={script_json(server)};</script>"
         )
-    if head_inject:
-        # In the same single pass over the template, so neither inlined scripts
-        # nor server JSON can match or re-expand another placeholder.
-        replacements["</head>"] = head_inject + "</head>"
+    # In the same single pass over the template, so neither inlined scripts
+    # nor server JSON can match or re-expand another placeholder.
+    replacements["</head>"] = head_inject + "</head>"
     pattern = re.compile("|".join(re.escape(key) for key in replacements))
     page = pattern.sub(lambda match: replacements[match.group(0)], template)
     return with_policy(with_notices(page))

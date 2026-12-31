@@ -34,6 +34,7 @@ from lucille.workspace.floorplan.architecture import (
     load_architecture,
     load_descriptions,
 )
+from lucille.workspace.floorplan.config import resolve_floorplan_config
 from lucille.workspace.floorplan.graph import build_graph
 from lucille.workspace.floorplan.health import cobol_lint
 from lucille.workspace.floorplan.modes import MODES, default_mode
@@ -413,7 +414,18 @@ def _previous_snapshot(out: Path, db: Path) -> dict[str, str]:
     return {}
 
 
-def _write_map(out: Path, graph: dict[str, Any], files: dict[str, str]) -> Path:
+def _resolve_code_viewer(repo: Path, code_viewer: bool | None) -> bool:
+    if code_viewer is not None:
+        return bool(code_viewer)
+    return resolve_floorplan_config(repo).code_viewer
+
+
+def _write_map(
+    out: Path,
+    graph: dict[str, Any],
+    files: dict[str, str],
+    code_viewer: bool | None = None,
+) -> Path:
     """Write the page, the build snapshot and ``graph.json`` as one step.
 
     All three are staged first, then moved into place: the page,
@@ -431,7 +443,7 @@ def _write_map(out: Path, graph: dict[str, Any], files: dict[str, str]) -> Path:
     snapshot = out / saved.LAST_BUILD
     graph_json = out / "graph.json"
     texts = [
-        (page, render_page(graph)),
+        (page, render_page(graph, code_viewer=code_viewer)),
         (graph_json, json.dumps(graph, ensure_ascii=False, separators=(",", ":"))),
         (
             snapshot,
@@ -503,10 +515,12 @@ def build_map_artifacts(
     lint: bool = False,
     mode: str | None = None,
     progress: Callable[[str, int, int], None] | None = None,
+    code_viewer: bool | None = None,
 ) -> BuildResult:
     """Incrementally scan *repo* into *db* and atomically write *out*."""
     if not repo.is_dir():
         raise ScanDataError(f"{repo} is not a directory")
+    cv_enabled = _resolve_code_viewer(repo, code_viewer)
     before = _previous_snapshot(out, db)
     db.parent.mkdir(parents=True, exist_ok=True)
     summary = scan_api.scan_repository(
@@ -545,7 +559,7 @@ def build_map_artifacts(
         )
     if progress is not None:
         progress("publish", 0, 1)
-    page_path = _write_map(out, graph, now)
+    page_path = _write_map(out, graph, now, cv_enabled)
     _drop_stale_cache(out, db, store_results)
     changes = diff_file_snapshots(before, now)
     if progress is not None:
@@ -739,6 +753,7 @@ class RefreshManager:
         lint: bool = False,
         mode: str | None = None,
         file_count: int = 0,
+        code_viewer: bool | None = None,
     ) -> None:
         self._repo = repo
         self._out = out
@@ -750,6 +765,7 @@ class RefreshManager:
         self._watcher_backend = watcher_backend
         self._lint = lint
         self._mode = mode
+        self._code_viewer = code_viewer
         self._lock = threading.Lock()
         #: Held while a watcher is made, started or stopped, so a disable or
         #: shutdown never races a start.
@@ -1107,6 +1123,7 @@ class RefreshManager:
                     lint=self._lint,
                     mode=self._mode,
                     progress=self._on_progress,
+                    code_viewer=self._code_viewer,
                 )
             finally:
                 self._release_gate()

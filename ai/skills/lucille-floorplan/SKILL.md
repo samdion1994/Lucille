@@ -139,9 +139,9 @@ clears the highlights.
 ## Asking questions on the map
 
 `lu floorplan serve .` serves the built map on 127.0.0.1 (port 4378 or
-the next free one) and opens it. Served, the map's Ask bar answers questions
-and draws requested flows through the Claude Code CLI or the GitHub Copilot
-CLI on the person's own account, read-only (`--engine copilot` picks Copilot;
+the next free one) and opens it. Served, the map includes an Ask
+bar that answers questions and draws requested flows through the Claude Code
+CLI or the GitHub Copilot CLI on the person's own account, read-only (`--engine copilot` picks Copilot;
 by default Claude Code answers when installed, else Copilot); flows saved there and Health issues marked "not a
 problem" go into `.lucille/floorplan/custom-flows.json` and
 `.lucille/floorplan/health-dismissed.json`, which the next build keeps. Open tabs
@@ -151,6 +151,24 @@ until stopped), give the person the URL it prints, and stop it with
 question spells are looked up in it first, each answer ends with how many of
 its facts the scan confirms, and the same question on the same map gets its
 saved answer (`--no-cache` asks again).
+
+An integrated read-only code viewer (syntax highlighting, EBCDIC decoding,
+symbol outlines, clickable cross-references, whole-file and workspace-wide
+search, dual-pane split and contract views pairing caller↔callee, JCL
+DD↔ASSIGN, writer↔reader, and COPY↔copybook anchors, a compact
+ego/neighborhood strip with clickable navigation trail, bidirectional
+diagram↔code sync, interactive execution sequence diagrams, inline
+`COPY`/`INCLUDE` peek, COBOL data-item hover definitions (`PIC`, `88`-level
+values, `REDEFINES`, and copybook origin), intra-program paragraph call trees,
+field-level data-flow tracing, COBOL and JCL dynamic/runtime indirection
+callouts, COBOL paragraph caller and complexity lenses, bidirectional JCL `DD`
+↔ COBOL `ASSIGN TO` jumps, git diff gutter and inline removed lines, shareable
+deep links, Ask and Mock workflow bridges, and live reload on edits) is
+**opt-in** (off by default). Enable it by setting `[floorplan]`
+`code_viewer = true` in `lucille.toml`, setting
+`LUCILLE_FLOORPLAN_CODE_VIEWER=1`, or passing `--code-viewer` to
+`lu floorplan build` / `lu floorplan serve` (pass `--no-code-viewer` to
+override it off).
 
 To answer a question about the codebase from the map yourself:
 `lu floorplan query .lucille/floorplan overview`, `... find "<words>"`,
@@ -196,6 +214,10 @@ command (with the copybook flags you gave); drop the ones to mock.
 - `--out DIR`: the map folder (default `.lucille/floorplan/` in the checkout).
 - `--db FILE`: use an existing `lu scan` database instead of scanning.
 - `--no-progress`: no progress line on stderr.
+- `--code-viewer` / `--no-code-viewer` (build and serve): enable or disable
+  the opt-in integrated read-only code viewer, workspace search, and sequence
+  view (default: off; or `[floorplan] code_viewer = true` in `lucille.toml`,
+  or `LUCILLE_FLOORPLAN_CODE_VIEWER=1`).
 - `--mode analyst|developer|architect` (build only): which view the map opens in.
 - `--lint` (build only): for an older scan database without stored lint findings,
   run lu cobol lint on every COBOL program and list its errors and warnings in

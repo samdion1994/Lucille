@@ -63,8 +63,12 @@
 .zd .node .cp rect { stroke-width: .9; }
 .zd .node .cp text { fill: var(--text); font-size: 9.5px; font-weight: 600; }
 .zd .edge { transition: opacity .16s; }
-.zd .edge .p { fill: none; stroke-width: 1.4; }
+.zd .edge[role="button"] { cursor: pointer; }
+.zd .edge .p { fill: none; stroke-width: 1.4; transition: stroke-width .15s, stroke .15s; }
 .zd .edge .hit { fill: none; stroke: transparent; stroke-width: 10; }
+.zd .edge[role="button"] .hit { stroke-width: 14; pointer-events: stroke; cursor: pointer; }
+.zd .edge[role="button"]:hover .p, .zd .edge[role="button"]:focus-visible .p { stroke-width: 2.4; filter: drop-shadow(0 0 4px rgba(186, 187, 241, .5)); }
+.zd .edge:focus-visible { outline: none; }
 .zd .edge .lbm { fill: var(--mask); stroke: var(--lane-stroke); stroke-width: .7; }
 .zd .edge text { font-size: 8.5px; font-weight: 700; letter-spacing: .06em; }
 .zd .edge .soft { display: none; }
@@ -83,6 +87,11 @@
 .zd.focus .node:not(.on):not(.rel), .zd.focus .edge:not(.on), .zd.focus .grp { opacity: .14; }
 .zd.focus .node.on .nb { stroke-width: 2.6; }
 .zd.focus .edge.on .p { stroke-width: 2.4; }
+.zd .node.zl-sync-hi { opacity: 1 !important; }
+.zd .node.zl-sync-hi .nb { stroke: #babbf1 !important; stroke-width: 2.8 !important; filter: drop-shadow(0 0 8px rgba(186, 187, 241, .72)); }
+.zd .edge.zl-sync-hi { opacity: 1 !important; }
+.zd .edge.zl-sync-hi .p { stroke: #babbf1 !important; stroke-width: 2.8 !important; opacity: 1 !important; filter: drop-shadow(0 0 6px rgba(186, 187, 241, .72)); }
+.zd .edge.zl-sync-hi .lbm { stroke: #babbf1 !important; stroke-width: 1.4 !important; }
 .zd .off { display: none !important; }
 `;
   const style = document.createElement('style');
@@ -118,6 +127,12 @@
 .zl-pass .acts button { border: 0; border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 12px; background: rgba(var(--ink), .07); color: var(--text); cursor: pointer; }
 .zl-pass .acts button[aria-pressed="true"] { outline: 2px solid var(--accent); }
 .zl-pass .why { font-size: 12px; color: var(--text-2); margin: 6px 0 0; }
+.zl-pass .step-row { display: flex; align-items: center; gap: 4px; }
+.zl-pass .step-row > a.row { flex: 1 1 auto; min-width: 0; }
+.zl-pass .step-code-btn { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-2); cursor: pointer; flex: none; }
+.zl-pass .step-code-btn:hover, .zl-pass .step-code-btn:focus-visible { color: var(--accent); background: rgba(var(--ink), .09); border-color: rgba(var(--ink), .16); }
+.zl-pass .step-code-btn:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: 1px; }
+.zl-pass .step-code-btn svg { width: 13px; height: 13px; }
 `;
   document.head.appendChild(style);
 

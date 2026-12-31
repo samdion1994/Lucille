@@ -6,8 +6,9 @@
   const S = window.ZL_SHELL;
   if (!S) return;
   const {
-    SC, main, sidebar, openInMap, searchBoxHtml, bindSearchBox,
-    pageOf, pagerHtml, bindPager,
+    SC, SERVER, files, main, sidebar, openInMap, hasCodeViewer, openCode,
+    ensureCodeViewerDocked, openMockOnMap,
+    searchBoxHtml, bindSearchBox, pageOf, pagerHtml, bindPager,
   } = S;
 
   // ---------- View Switching & URL Hash Sync ----------
@@ -29,9 +30,55 @@
     }, 220);
   }
 
-  function parseViewHash() {
-    const m = location.hash.match(/^#view=([a-z]+)$/);
-    return m && VALID_VIEWS.has(m[1]) ? m[1] : null;
+  function parseViewHash(rawHash = location.hash) {
+    const raw = String(rawHash || '').replace(/^#/, '');
+    if (!raw) return null;
+    try {
+      const params = new URLSearchParams(raw);
+      const v = (params.get('view') || '').trim().toLowerCase();
+      return VALID_VIEWS.has(v) ? v : null;
+    } catch {
+      const m = raw.match(/(?:^|&)view=([a-z]+)(?:&|$)/i);
+      const v = m ? m[1].toLowerCase() : '';
+      return VALID_VIEWS.has(v) ? v : null;
+    }
+  }
+
+  function encodeHashParamVal(val) {
+    return encodeURIComponent(String(val)).replace(/%2F/gi, '/');
+  }
+
+  function buildViewHash(view, preserveCode = false) {
+    const parts = [`view=${encodeURIComponent(view)}`];
+    if (hasCodeViewer() && (preserveCode || window.ZL_CODE_VIEWER?.isOpen?.())) {
+      try {
+        const cur = new URLSearchParams(String(location.hash || '').replace(/^#/, ''));
+        const code = cur.get('code');
+        if (code) {
+          parts.push(`code=${encodeHashParamVal(code)}`);
+          const line = cur.get('line');
+          if (line) parts.push(`line=${encodeURIComponent(line)}`);
+          const end = cur.get('end');
+          if (end) parts.push(`end=${encodeURIComponent(end)}`);
+        }
+      } catch { /* ignore */ }
+    }
+    return '#' + parts.join('&');
+  }
+
+  function hashesEquivalent(a, b) {
+    if (a === b) return true;
+    try {
+      const pa = new URLSearchParams(String(a || '').replace(/^#/, ''));
+      const pb = new URLSearchParams(String(b || '').replace(/^#/, ''));
+      const keys = new Set([...pa.keys(), ...pb.keys()]);
+      for (const k of keys) {
+        if (pa.get(k) !== pb.get(k)) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   function setView(view, opts = {}) {
@@ -74,8 +121,8 @@
     if (!opts.fromHash && !opts.skipPush) {
       const hasDeepMapHash = /[#&](v|s|c|f)=/.test(location.hash);
       if (!isMap || !hasDeepMapHash) {
-        const targetHash = '#view=' + view;
-        if (location.hash !== targetHash) {
+        const targetHash = buildViewHash(view, Boolean(opts.preserveCode));
+        if (!hashesEquivalent(location.hash, targetHash)) {
           try {
             if (opts.replace) history.replaceState(null, '', targetHash);
             else history.pushState(null, '', targetHash);
@@ -100,6 +147,7 @@
       window.ZL_EXTRA_VIEWS[view](main, {
         setView,
         openInMap,
+        openCode,
         searchBoxHtml,
         bindSearchBox,
         pageOf,
@@ -114,11 +162,114 @@
   S.scheduleMapFit = scheduleMapFit;
   window.ZL_SHOW_VIEW = (view) => setView(view);
 
-  // Every entry the shell writes is #view=<name>; any other entry (a map
-  // selection, or the map's root, which has no fragment) is the map's.
+  // ---------- Code Viewer -> Ask & Mock Workflow Bridges ----------
+  function formatCodeSelectionPrompt(payload, isMultiline) {
+    if (typeof window.ZL_FORMAT_CODE_PROMPT === 'function') {
+      return window.ZL_FORMAT_CODE_PROMPT(payload, isMultiline);
+    }
+    const p = payload && typeof payload === 'object' ? payload : {};
+    const path = String(p.path || '').replace(/^f:/, '').trim();
+    const name = String(p.name || path.split('/').pop() || 'code selection').trim();
+    const startLine = Math.max(0, Math.floor(Number(p.startLine) || 0));
+    const rawEnd = Math.floor(Number(p.endLine) || 0);
+    const endLine = rawEnd >= startLine ? rawEnd : startLine;
+    const paragraph = String(p.paragraph || '').trim();
+    const rawSnippet = String(p.snippet || '').replace(/\r\n?/g, '\n').trim();
+    const loc = path || name;
+    const lineRef = startLine > 0
+      ? (endLine > startLine ? ` L${startLine}-L${endLine}` : ` L${startLine}`)
+      : '';
+    const paraRef = paragraph ? ` (${paragraph})` : '';
+    const head = `Explain ${loc}${lineRef}${paraRef}`;
+    if (!rawSnippet) return `${head}?`;
+    const clipped = rawSnippet.slice(0, 1200);
+    if (isMultiline) return `${head}:\n\`\`\`\n${clipped}\n\`\`\``;
+    const flat = clipped.replace(/\s*\n+\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    return flat ? `${head}: ${flat}` : `${head}?`;
+  }
+
+  window.ZL_ASK_CODE_SELECTION = (payload) => {
+    const p = payload && typeof payload === 'object' ? payload : {};
+    const path = String(p.path || '').replace(/^f:/, '').trim();
+    const label = String(p.name || path.split('/').pop() || 'selection').trim();
+    ensureCodeViewerDocked();
+    if (document.body.classList.contains('zl-shell-active')) {
+      if (currentView !== 'home') setView('home');
+      const input = document.getElementById('zl-home-ask-input');
+      if (input) {
+        const prompt = formatCodeSelectionPrompt(p, input.tagName === 'TEXTAREA');
+        input.value = prompt;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        try {
+          input.focus();
+          if (typeof input.setSelectionRange === 'function') {
+            input.setSelectionRange(prompt.length, prompt.length);
+          }
+          input.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+        } catch { /* ignore */ }
+        const canAskNow = !!(SERVER && SERVER.token && !SC.exported);
+        SC.toast?.(canAskNow
+          ? `Prompt pre-filled for ${label} — press Enter to ask`
+          : `Prompt pre-filled for ${label} (run lu floorplan serve for live Ask)`);
+        return true;
+      }
+    }
+    if (typeof window.ZL_ASK_MAP_SELECTION === 'function') {
+      return window.ZL_ASK_MAP_SELECTION(p);
+    }
+    const askWrap = document.getElementById('ask');
+    if (askWrap) askWrap.hidden = false;
+    const mapInput = document.getElementById('ask-input') || document.getElementById('ask-q');
+    if (!mapInput) return false;
+    const prompt = formatCodeSelectionPrompt(p, mapInput.tagName === 'TEXTAREA');
+    mapInput.value = prompt;
+    mapInput.dispatchEvent(new Event('input', { bubbles: true }));
+    if (!mapInput.disabled) {
+      try {
+        mapInput.focus();
+        if (typeof mapInput.setSelectionRange === 'function') {
+          mapInput.setSelectionRange(prompt.length, prompt.length);
+        }
+      } catch { /* ignore */ }
+    }
+    SC.toast?.(`Prompt pre-filled for ${label} — press Enter to ask`);
+    return true;
+  };
+
+  window.ZL_OPEN_MOCK_FOR_PROGRAM = (path, opts = {}) => {
+    const clean = String(path || '').replace(/^f:/, '').trim();
+    if (!clean) return false;
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const fileRec = files.find((f) => f.p === clean);
+    const ctx = {
+      path: clean,
+      name: String(o.name || fileRec?.name || clean.split('/').pop() || clean).trim(),
+      line: Math.max(0, Math.floor(Number(o.line) || 0)),
+      target: String(o.target || '').trim(),
+      boundary: String(o.boundary || '').trim(),
+    };
+    window._zlMockTarget = ctx;
+    if (document.body.classList.contains('zl-shell-active')) {
+      ensureCodeViewerDocked();
+      setView('mock');
+      return true;
+    }
+    return openMockOnMap(clean, ctx);
+  };
+
+  // Every entry the shell writes carries view=<name> (plus optional code/line/end);
+  // map entries carry v/s/c/f or an empty fragment.
   const followHistory = () => {
-    const target = parseViewHash() || 'map';
-    if (target !== currentView) setView(target, { fromHash: true });
+    const rawHash = String(location.hash || '').replace(/^#/, '');
+    const viewFromHash = parseViewHash(location.hash);
+    if (viewFromHash) {
+      if (viewFromHash !== currentView) setView(viewFromHash, { fromHash: true });
+      return;
+    }
+    const hasMapParam = /(?:^|&)(v|s|c|f)=/.test(rawHash);
+    const hasCodeParam = hasCodeViewer() && /(?:^|&)code=/.test(rawHash);
+    if (hasCodeParam && !hasMapParam) return;
+    if (currentView !== 'map') setView('map', { fromHash: true });
   };
   window.addEventListener('hashchange', followHistory);
   window.addEventListener('popstate', followHistory);
@@ -147,8 +298,10 @@
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (S.cmdPal?.hidden) S.openCmdPalette?.();
-      else S.closeCmdPalette?.(true);
+      if (S.cmdPal?.hidden) {
+        if (hasCodeViewer() && window.ZL_CODE_SEARCH?.isOpen?.()) window.ZL_CODE_SEARCH.close?.(false);
+        S.openCmdPalette?.();
+      } else S.closeCmdPalette?.(true);
       return;
     }
     if (S.cmdPal && !S.cmdPal.hidden) {
@@ -184,6 +337,28 @@
         e.stopPropagation();
       }
       return;
+    }
+    if (hasCodeViewer()) {
+      // Global code search modal gets priority over the code viewer (Esc closes search
+      // before viewer, and Ctrl/Cmd+Shift+F works globally from any view including Map)
+      if (window.ZL_CODE_SEARCH && window.ZL_CODE_SEARCH.handleKeydown && window.ZL_CODE_SEARCH.handleKeydown(e)) {
+        return;
+      }
+      // Sequence view gets priority over the code viewer so Escape closes
+      // Sequence View before closing the code viewer
+      if (window.ZL_SEQUENCE_VIEW && window.ZL_SEQUENCE_VIEW.handleKeydown && window.ZL_SEQUENCE_VIEW.handleKeydown(e)) {
+        return;
+      }
+      // COBOL Intelligence modals/tooltips get priority over the code viewer so Escape
+      // closes Para Tree / Data Flow cleanly before closing the code viewer
+      if (window.ZL_COBOL_INTEL && window.ZL_COBOL_INTEL.handleKeydown && window.ZL_COBOL_INTEL.handleKeydown(e)) {
+        return;
+      }
+      // Integrated code viewer gets priority for Esc, Ctrl/Cmd+F, Ctrl/Cmd+G,
+      // viewer history, and input protection before lineage fullscreen or shell/map hotkeys
+      if (window.ZL_CODE_VIEWER && window.ZL_CODE_VIEWER.handleKeydown && window.ZL_CODE_VIEWER.handleKeydown(e)) {
+        return;
+      }
     }
     // Esc leaves a view's full-screen layer (the lineage diagram) before
     // anything else; the guard below would stop it reaching the view
@@ -233,10 +408,12 @@
   // Open deep links or #view=... hash; otherwise start on the Stitch Starting Page
   const initialHashView = parseViewHash();
   const hasMapHash = /[#&](v|s|c|f)=/.test(location.hash);
+  const hasCodeHash = hasCodeViewer() && /[#&]code=/.test(location.hash);
   // the first entry is replaced, not pushed: Back must not reach an entry
   // with no fragment, which reads as the map's root
   setView(initialHashView || (hasMapHash ? 'map' : 'home'), {
     fromHash: !!initialHashView || hasMapHash,
+    preserveCode: hasCodeHash,
     replace: true,
     skipFit: hasMapHash,
   });

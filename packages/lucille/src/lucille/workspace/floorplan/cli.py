@@ -19,6 +19,7 @@ from lucille.workspace.floorplan.architecture import (
     load_architecture,
     load_descriptions,
 )
+from lucille.workspace.floorplan.config import resolve_floorplan_config
 from lucille.workspace.floorplan.describe import write_worksheets
 from lucille.workspace.floorplan.describe_fill import (
     DEFAULT_BATCH_SIZE,
@@ -78,6 +79,13 @@ def _common(verb: argparse.ArgumentParser) -> None:
     )
 
 
+_CODE_VIEWER_HELP = (
+    "enable or disable the integrated read-only code viewer, workspace search, "
+    "and sequence view (default: off; set [floorplan] code_viewer = true in "
+    "lucille.toml or LUCILLE_FLOORPLAN_CODE_VIEWER=1 to opt in)"
+)
+
+
 def _parser(prog: str) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=prog,
@@ -118,6 +126,12 @@ def _parser(prog: str) -> argparse.ArgumentParser:
         "(online and batch, shared data, hot spots); default: from "
         "architecture.json's audience, else analyst. Viewers can switch, and "
         "the map remembers each viewer's choice",
+    )
+    build.add_argument(
+        "--code-viewer",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=_CODE_VIEWER_HELP,
     )
     _describe_verb(verbs)
     _query_verb(verbs)
@@ -163,6 +177,12 @@ def _describe_verb(verbs: Any) -> None:
         default=DEFAULT_BATCH_SIZE,
         metavar="N",
         help=f"members per AI CLI call with --fill (default: {DEFAULT_BATCH_SIZE})",
+    )
+    describe.add_argument(
+        "--code-viewer",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=_CODE_VIEWER_HELP,
     )
     add_ai_flags(describe)
 
@@ -277,6 +297,12 @@ def _serve_verb(verbs: Any) -> None:
         help="watch the repository for file changes and rebuild the map automatically",
     )
     serve.add_argument(
+        "--code-viewer",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=_CODE_VIEWER_HELP,
+    )
+    serve.add_argument(
         "--no-open", action="store_true", help="do not open the map in a browser"
     )
     serve.add_argument(
@@ -299,7 +325,7 @@ def _scan(
             line.close()
 
 
-def _write(out: Path, graph: dict[str, Any]) -> Path:
+def _write(out: Path, graph: dict[str, Any], *, code_viewer: bool = False) -> Path:
     from lucille.workspace.floorplan.refresh import write_atomic_text
 
     out.mkdir(parents=True, exist_ok=True)
@@ -311,7 +337,7 @@ def _write(out: Path, graph: dict[str, Any]) -> Path:
         json.dumps(graph, ensure_ascii=False, separators=(",", ":")),
     )
     page = out / "index.html"
-    write_atomic_text(page, render_page(graph))
+    write_atomic_text(page, render_page(graph, code_viewer=code_viewer))
     return page
 
 
@@ -466,6 +492,9 @@ def _scanned_root(db: Path | str) -> str | None:
 
 def _build(args: argparse.Namespace, prog: str) -> str:
     repo, out, scan = _prepare(args, prog)
+    cfg = resolve_floorplan_config(
+        repo, cli_code_viewer=getattr(args, "code_viewer", None)
+    )
     warnings: list[str] = []
     found = load_descriptions(out)
     graph = build_graph(
@@ -486,7 +515,7 @@ def _build(args: argparse.Namespace, prog: str) -> str:
 
     # the page, graph and snapshot as one step against a serve refresh
     with map_lock(out):
-        page = _write(out, graph)
+        page = _write(out, graph, code_viewer=cfg.code_viewer)
         saved.save_snapshot(out, now)
     return _report(graph, page, warnings)
 
@@ -539,8 +568,14 @@ def _format_fill_report(report: FillReport, out: Path, rebuilt: bool) -> list[st
 
 
 def _rebuild_after_fill(
-    repo: Path, out: Path, scan: ScanData, now: dict[str, str]
+    repo: Path,
+    out: Path,
+    scan: ScanData,
+    now: dict[str, str],
+    *,
+    cli_code_viewer: bool | None = None,
 ) -> str:
+    cfg = resolve_floorplan_config(repo, cli_code_viewer=cli_code_viewer)
     warnings: list[str] = []
     found = load_descriptions(out)
     graph = build_graph(scan, repo, load_architecture(out), found, warnings)
@@ -551,7 +586,7 @@ def _rebuild_after_fill(
     from lucille.workspace.floorplan.refresh import map_lock
 
     with map_lock(out):
-        page = _write(out, graph)
+        page = _write(out, graph, code_viewer=cfg.code_viewer)
         saved.save_snapshot(out, now)
     return _report(graph, page, warnings)
 
@@ -575,6 +610,7 @@ def _describe_fill(
 ) -> str:
     if args.batch_size <= 0:
         raise ScanDataError("--batch-size must be a positive integer")
+    cli_code_viewer: bool | None = getattr(args, "code_viewer", None)
     need_arch = (
         bool(args.architecture)
         and bool(graph.get("files"))
@@ -585,7 +621,9 @@ def _describe_fill(
             return "\n".join(
                 [
                     "every file and transaction is described",
-                    _rebuild_after_fill(repo, out, scan, now),
+                    _rebuild_after_fill(
+                        repo, out, scan, now, cli_code_viewer=cli_code_viewer
+                    ),
                 ]
             )
         return "every file and transaction is described"
@@ -610,7 +648,9 @@ def _describe_fill(
     )
     lines = _format_fill_report(report, out, rebuilt=bool(args.build))
     if args.build:
-        lines.append(_rebuild_after_fill(repo, out, scan, now))
+        lines.append(
+            _rebuild_after_fill(repo, out, scan, now, cli_code_viewer=cli_code_viewer)
+        )
     return "\n".join(lines)
 
 
@@ -713,6 +753,9 @@ def _serve(args: argparse.Namespace, prog: str) -> str:
             f"a map server already serves this map at {already}: open it, or "
             f"stop it first with lu floorplan serve {repo} --stop"
         )
+    fp_cfg = resolve_floorplan_config(
+        repo, cli_code_viewer=getattr(args, "code_viewer", None)
+    )
     ai_cfg = resolve_ai_config(
         start_dir=repo,
         engine=args.engine,
@@ -738,6 +781,7 @@ def _serve(args: argparse.Namespace, prog: str) -> str:
         cache=not args.no_cache,
         given={"claude": ai_cfg.claude, "copilot": ai_cfg.copilot},
         auto_refresh=args.auto_refresh,
+        code_viewer=fp_cfg.code_viewer,
     )
     label = agents.LABELS[engine]
 

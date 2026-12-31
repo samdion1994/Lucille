@@ -65,6 +65,9 @@ html:not(.zl-analyst) #tour { display: none !important; }
 .zl-tree { font-family: var(--mono); font-size: 12px; line-height: 1.7; color: var(--text-2); white-space: pre; overflow-x: auto; margin: 0; }
 .zl-tree a { color: var(--text); cursor: pointer; text-decoration: none; }
 .zl-tree a:hover { text-decoration: underline; }
+.zl-line-btn { border: 0; background: none; padding: 0 2px; border-radius: 4px; font-family: var(--mono); font-size: inherit; color: var(--accent, var(--frappe-lavender, #babbf1)); cursor: pointer; text-decoration: none; }
+.zl-line-btn:hover { text-decoration: underline; background: rgba(var(--ink), .07); }
+.zl-line-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 `;
   document.head.appendChild(style);
 
@@ -111,9 +114,22 @@ html:not(.zl-analyst) #tour { display: none !important; }
   window.addEventListener('zl-mode', quietTour);
 
   // ---------- Developer: what a program calls, copies and reads or writes ----------
+  function hasCodeViewer() {
+    if (window.FLOORPLAN_FEATURES && typeof window.FLOORPLAN_FEATURES.codeViewer === 'boolean') {
+      return window.FLOORPLAN_FEATURES.codeViewer;
+    }
+    return typeof window.ZL_OPEN_CODE === 'function';
+  }
   const CODE = G.code || {};
   const files = new Map((G.files || []).map((f) => [f.p, f]));
-  const lines = (ls) => (ls || []).length ? (ls.length > 3 ? `${ls.slice(0, 3).join(', ')} +${ls.length - 3}` : ls.join(', ')) : '';
+  const lineLinks = (path, ls, ctx = '') => {
+    if (!(ls || []).length) return '';
+    if (!hasCodeViewer()) {
+      return h(ls.length > 3 ? `${ls.slice(0, 3).join(', ')} +${ls.length - 3}` : ls.join(', '));
+    }
+    const btns = ls.slice(0, 3).map((ln) => `<button type="button" class="zl-line-btn" data-cv-path="${hk(path)}" data-cv-line="${hk(String(ln))}" data-cv-ctx="${hk(ctx ? `${ctx} · L${ln}` : `L${ln}`)}" title="View source at line ${hk(String(ln))}" aria-label="View source at line ${hk(String(ln))}">${h(String(ln))}</button>`);
+    return btns.join(', ') + (ls.length > 3 ? ` +${ls.length - 3}` : '');
+  };
   const KIND_WORD = { cics_file: 'CICS file', dataset: 'dataset', file: 'file', table: 'DB2 table', database: 'IMS database', ims_segment: 'IMS segment', cursor: 'cursor', dbd: 'IMS DBD' };
   const link = (name, target) => target && files.has(target) ? `<a data-go="f:${hk(target)}">${h(name)}</a>` : h(name);
 
@@ -125,7 +141,7 @@ html:not(.zl-analyst) #tour { display: none !important; }
     calls.forEach((x, i) => {
       const last = i === calls.length - 1 && !(c.copies || []).length;
       const verb = x[3] || 'CALL';
-      out.push(`${last ? '└─' : '├─'} ${h(verb)} ${link(x[0], x[2])}${x[1].length ? `  :${h(lines(x[1]))}` : ''}`);
+      out.push(`${last ? '└─' : '├─'} ${h(verb)} ${link(x[0], x[2])}${x[1].length ? `  :${lineLinks(path, x[1], `${verb} ${x[0]}`)}` : ''}`);
       const deeper = ((CODE[x[2]] || {}).calls || []).filter((y) => y[2] !== x[2] && y[2] !== path).slice(0, 4);
       deeper.forEach((y, j) => out.push(`${last ? '   ' : '│  '}${j === deeper.length - 1 ? '└─' : '├─'} ${h(y[3] || 'CALL')} ${link(y[0], y[2])}`));
     });
@@ -145,7 +161,12 @@ html:not(.zl-analyst) #tour { display: none !important; }
     let html = '';
     const cx = c.complexity;
     if (cx && cx.max) {
-      html += `<div class="sec"><h3>Complexity</h3><p class="pd" style="margin:0">Highest cyclomatic complexity <b>${h(cx.max)}</b>${cx.worst ? `, in <span class="zl-m">${h(cx.worst)}</span>` : ''}; ${h(cx.total)} over ${SC.plural(cx.procedures || 0, 'paragraph')}.${cx.max > 50 ? ' Over 50 is hard to test and to change safely.' : cx.max > 20 ? ' Over 20 is worth splitting.' : ''}</p></div>`;
+      const worstHtml = cx.worst
+        ? (hasCodeViewer()
+          ? `, in <button type="button" class="zl-line-btn" data-cv-path="${hk(path)}" data-cv-query="${hk(cx.worst)}" data-cv-ctx="${hk('Paragraph · ' + cx.worst)}" title="Find ${hk(cx.worst)} in source">${h(cx.worst)}</button>`
+          : `, in <span class="zl-m">${h(cx.worst)}</span>`)
+        : '';
+      html += `<div class="sec"><h3>Complexity</h3><p class="pd" style="margin:0">Highest cyclomatic complexity <b>${h(cx.max)}</b>${worstHtml}; ${h(cx.total)} over ${SC.plural(cx.procedures || 0, 'paragraph')}.${cx.max > 50 ? ' Over 50 is hard to test and to change safely.' : cx.max > 20 ? ' Over 20 is worth splitting.' : ''}</p></div>`;
     }
     const mt = c.metrics;
     if (mt) {
@@ -155,13 +176,28 @@ html:not(.zl-analyst) #tour { display: none !important; }
     }
     if ((c.data || []).length) {
       html += `<div class="sec"><h3>Files and tables <span class="c">${c.data.length}</span></h3><table class="zl-code"><tr><th>Name</th><th>Access</th><th>Lines</th></tr>${
-        c.data.map((d) => `<tr><td><span class="m">${h(d[0])}</span><div class="rd">${h(KIND_WORD[d[1]] || d[1].replace(/_/g, ' '))}</div></td><td>${h(d[2])}</td><td class="m">${h(lines(d[3]))}</td></tr>`).join('')
+        c.data.map((d) => `<tr><td><span class="m">${h(d[0])}</span><div class="rd">${h(KIND_WORD[d[1]] || d[1].replace(/_/g, ' '))}</div></td><td>${h(d[2])}</td><td class="m">${lineLinks(path, d[3], `${d[0]} · ${d[2]}`)}</td></tr>`).join('')
       }</table></div>`;
     }
     if ((c.calls || []).length || (c.copies || []).length) {
       html += `<div class="sec"><h3>Calls and copybooks <span class="c">${(c.calls || []).length + (c.copies || []).length}</span></h3><pre class="zl-tree">${tree(path)}</pre></div>`;
     }
-    return html ? { html, top: true } : null;
+    return html ? {
+      html,
+      top: true,
+      bind: (el) => {
+        el?.querySelectorAll('[data-cv-path]').forEach((b) => {
+          b.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            const opts = { context: b.dataset.cvCtx || '', triggerEl: b };
+            if (b.dataset.cvLine) opts.line = +b.dataset.cvLine;
+            if (b.dataset.cvQuery) opts.query = b.dataset.cvQuery;
+            window.ZL_OPEN_CODE?.(b.dataset.cvPath, opts);
+          });
+        });
+      },
+    } : null;
   });
 
   // ---------- the overview says which mode this is ----------
