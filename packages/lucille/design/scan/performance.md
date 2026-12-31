@@ -739,3 +739,28 @@ two interleaved processes, parent `f9359c1b` in a worktree):
 
 The carried rows are byte-identical: 2,694,080 `flow_nodes` and 1,757
 `entry_points`, same digests, same counts per kind.
+
+## CopybookFiles: the preprocessor fingerprint once per folder
+
+`CopybookFiles.__init__` folded each copybook's preprocessor fingerprint
+into its hash through `content_sha(path, sha)`, which called
+`preprocessors.fingerprint(dirname)` per file. The examples corpus has
+2,324 copybooks in one folder, so the same `lucille.toml`, module and
+dependency were stamped **6,972 times** (2,324 × 3) for 3 distinct files.
+
+`content_sha` now takes an optional `tag`, and `__init__` computes the
+fingerprint once per folder and passes it. `_stamp` calls 6,972 → 90.
+
+Interleaved A/B of `CopybookFiles.__init__` on the examples corpus (4
+rounds per process, two interleaved processes, parent `33e52b43` in a
+worktree):
+
+| | parent | branch |
+|---|---|---|
+| rounds 1–2 | 1.55–1.61s | **0.58–0.67s** |
+
+The 2,324 folded hashes are byte-identical (same digest).
+
+Also measured and dropped: batching `derived._feed_rows` into one
+`hasher.update` per cursor (a micro-benchmark said 1.6s → 1.0s, but
+end-to-end `base_fingerprint` was 1.21–1.30s vs 1.19–1.28s — neutral).
