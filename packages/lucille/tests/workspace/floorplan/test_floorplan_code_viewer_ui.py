@@ -4188,3 +4188,749 @@ const refreshListeners = windowListeners.get('zl-refresh') || [];
         "viewportHasUpdatedText": True,
         "primaryUpdatedLine": '       CALL "ORDCALC" UPDATED.',
     }
+
+
+def test_code_viewer_cobol_intel_bridge_hooks_and_buttons() -> None:
+    """ZL_CODE_VIEWER exposes getState, setFlowHighlights, zl-code-loaded, intel triggers, and keydown yield."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+window.FLOORPLAN_SERVER = { token: 'tok-intel', source: true, graphSha: 'sha-intel-1' };
+
+const dispatched = [];
+sandbox.CustomEvent = function MockCustomEvent(type, init) {
+  this.type = type;
+  this.detail = init ? init.detail : null;
+};
+window.dispatchEvent = (ev) => {
+  dispatched.push({ type: ev.type, detail: ev.detail });
+  return true;
+};
+
+const bigCobolLines = Array.from({ length: 650 }, (_, idx) => {
+  const ln = idx + 1;
+  if (ln === 2) return '       MOVE 10 TO WS-AMT.';
+  if (ln === 3) return '       IF WS-AMT > 0';
+  if (ln === 4) return '       DISPLAY WS-AMT.';
+  if (ln === 5) return '       CALL "ORDCALC" USING WS-AMT.';
+  if (ln === 520) return '       ADD 1 TO WS-AMT.';
+  return `       CONTINUE. *> L${ln}`;
+});
+
+sandbox.fetch = (url) => {
+  if (url.includes('ORDJOB.jcl')) {
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({
+        path: 'jcl/ORDJOB.jcl',
+        name: 'ORDJOB',
+        language: 'JCL',
+        kind: 'job',
+        inMap: true,
+        totalLines: 2,
+        startLine: 1,
+        endLine: 2,
+        hasMore: false,
+        truncated: false,
+        lines: ['//ORDJOB JOB CLASS=A', '//S1 EXEC PGM=ORDMAIN'],
+        outline: [],
+        analysis: { dynamics: [] },
+      }),
+    });
+  }
+  if (url.includes('ORDCALC.cbl')) {
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({
+        path: 'cbl/ORDCALC.cbl',
+        name: 'ORDCALC',
+        language: 'COBOL',
+        kind: 'program',
+        inMap: true,
+        totalLines: 2,
+        startLine: 1,
+        endLine: 2,
+        hasMore: false,
+        truncated: false,
+        lines: ['       IDENTIFICATION DIVISION.', '       GOBACK.'],
+        outline: [],
+        analysis: { paragraphs: [], dynamics: [] },
+      }),
+    });
+  }
+  return Promise.resolve({
+    ok: true,
+    status: 200,
+    json: () => Promise.resolve({
+      path: 'cbl/ORDMAIN.cbl',
+      name: 'ORDMAIN',
+      language: 'COBOL',
+      kind: 'program',
+      inMap: true,
+      totalLines: bigCobolLines.length,
+      startLine: 1,
+      endLine: bigCobolLines.length,
+      hasMore: false,
+      truncated: false,
+      lines: bigCobolLines,
+      outline: [],
+      analysis: {
+        paragraphs: [
+          {
+            name: '1000-MAIN',
+            line: 1,
+            complexity: 4,
+            performedBy: [],
+            performs: [{ target: '2000-CALC', thru: '', line: 5, kind: 'perform' }],
+            fallthrough: null,
+          },
+        ],
+        dynamics: [],
+      },
+    }),
+  });
+};
+
+// Track hydrated chunks for large-file viewport rendering (> 600 lines)
+const drawer = document.getElementById('zl-code-drawer');
+const viewport = drawer.querySelector('[data-role="viewport"]');
+const hydratedChunks = [];
+const mockRows = [2, 3, 4, 5].map((ln) => {
+  const row = makeEl('div');
+  row.dataset.line = String(ln);
+  row.classList.add('zl-cv-row');
+  return row;
+});
+viewport.querySelector = (sel) => {
+  if (sel === '[data-slot="above"]') return makeEl('div');
+  if (sel === '[data-slot="below"]') return makeEl('div');
+  if (sel === '[data-slot="body"]') {
+    return {
+      insertAdjacentHTML(_pos, html) { hydratedChunks.push(String(html)); },
+    };
+  }
+  return null;
+};
+viewport.querySelectorAll = (sel) => (sel === '.zl-cv-row[data-line]' ? mockRows : []);
+
+const paraTreeBtn = drawer.querySelector('[data-act="para-tree"]');
+const dataFlowBtn = drawer.querySelector('[data-act="data-flow"]');
+
+const clickDrawerAct = (act) => {
+  const target = {
+    dataset: { act },
+    closest(sel) {
+      if (sel === '[data-act]') return this;
+      return null;
+    },
+  };
+  for (const fn of (drawer._listeners.get('click') || [])) {
+    fn({ target, shiftKey: false, preventDefault() {}, stopPropagation() {} });
+  }
+};
+
+(async () => {
+  // 1. Without ZL_COBOL_INTEL, para-tree & data-flow stay hidden even on COBOL
+  window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl', { line: 2 });
+  await new Promise((r) => setTimeout(r, 25));
+  const hiddenWithoutIntel = {
+    paraTree: paraTreeBtn.hidden,
+    dataFlow: dataFlowBtn.hidden,
+  };
+
+  // 2. Register ZL_COBOL_INTEL & open split pane -> check getState() snapshot + zl-code-loaded
+  const intelCalls = [];
+  let intelOpen = false;
+  window.ZL_COBOL_INTEL = {
+    openParaTree(opts) { intelCalls.push(['para-tree', Boolean(opts)]); },
+    openDataFlow(field, opts) { intelCalls.push(['data-flow', field, Boolean(opts)]); },
+    close() { intelOpen = false; },
+    isOpen() { return intelOpen; },
+    handleKeydown() { return false; },
+    clearCache() {},
+    lookupSymbol() { return null; },
+  };
+  window.ZL_CODE_VIEWER.openSplit('cbl/ORDCALC.cbl', { line: 1 });
+  await new Promise((r) => setTimeout(r, 25));
+  window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl', { line: 2 });
+  await new Promise((r) => setTimeout(r, 25));
+
+  const visibleOnCobol = {
+    paraTree: paraTreeBtn.hidden,
+    dataFlow: dataFlowBtn.hidden,
+  };
+
+  const snap = window.ZL_CODE_VIEWER.getState();
+  const snapKeys = Object.keys(snap).sort();
+  // Mutating snapshot arrays must not mutate viewer state
+  snap.lines.push('MUTATED');
+  snap.splitLines.push('MUTATED');
+  const snapAfterMut = window.ZL_CODE_VIEWER.getState();
+
+  // Trigger header buttons
+  clickDrawerAct('para-tree');
+  clickDrawerAct('data-flow');
+
+  // 3. setFlowHighlights applies live DOM classes + preserves across large-file chunk hydration
+  window.ZL_CODE_VIEWER.setFlowHighlights([
+    { line: 2, role: 'read' },
+    { line: 2, role: 'write' }, // higher rank wins on same line
+    { line: 3, role: 'cond' },
+    { line: 4, role: 'read' },
+    { line: 5, role: 'pass' },
+    { line: 520, role: 'write' },
+  ]);
+  const liveRowClasses = mockRows.map((r) => ({
+    line: Number(r.dataset.line),
+    write: r.classList.contains('is-flow-write'),
+    read: r.classList.contains('is-flow-read'),
+    cond: r.classList.contains('is-flow-cond'),
+    pass: r.classList.contains('is-flow-pass'),
+  }));
+
+  // Same-file jump preserves flowHighlights across chunk hydration (line 520 hydrated in chunk!)
+  hydratedChunks.length = 0;
+  window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl', { line: 4 });
+  await new Promise((r) => setTimeout(r, 25));
+  const hydratedHtml = hydratedChunks.join('\n');
+  const preservedInHydration = hydratedHtml.includes('is-flow-write') && hydratedHtml.includes('data-line="520"');
+
+  // Clearing with null removes all row classes
+  window.ZL_CODE_VIEWER.setFlowHighlights(null);
+  const clearedRowClasses = mockRows.every(
+    (r) => !r.classList.contains('is-flow-write')
+      && !r.classList.contains('is-flow-read')
+      && !r.classList.contains('is-flow-cond')
+      && !r.classList.contains('is-flow-pass')
+  );
+
+  // Re-apply and verify file switch to JCL clears flowHighlights & hides para-tree/data-flow
+  window.ZL_CODE_VIEWER.setFlowHighlights([{ line: 2, role: 'write' }]);
+  const sizeBeforeSwitch = window.ZL_CODE_VIEWER._internal.getState().flowHighlights.size;
+  window.ZL_OPEN_CODE('jcl/ORDJOB.jcl', { line: 1 });
+  await new Promise((r) => setTimeout(r, 25));
+  const sizeAfterSwitch = window.ZL_CODE_VIEWER._internal.getState().flowHighlights.size;
+  const hiddenOnJcl = {
+    paraTree: paraTreeBtn.hidden,
+    dataFlow: dataFlowBtn.hidden,
+  };
+
+  // 4. handleKeydown yields when ZL_COBOL_INTEL.isOpen() is true
+  intelOpen = true;
+  const escEv1 = {
+    key: 'Escape',
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    preventDefault() {},
+    stopPropagation() {},
+    stopImmediatePropagation() {},
+  };
+  const consumedWhenIntelOpen = window.ZL_CODE_VIEWER.handleKeydown(escEv1);
+  const stillOpenAfterYield = window.ZL_CODE_VIEWER.isOpen();
+
+  // Re-apply highlights and verify close() clears them once intel is closed
+  window.ZL_CODE_VIEWER.setFlowHighlights([{ line: 1, role: 'read' }]);
+  intelOpen = false;
+  const escEv2 = {
+    key: 'Escape',
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    preventDefault() {},
+    stopPropagation() {},
+    stopImmediatePropagation() {},
+  };
+  const consumedWhenIntelClosed = window.ZL_CODE_VIEWER.handleKeydown(escEv2);
+  const closedAfterEsc = !window.ZL_CODE_VIEWER.isOpen();
+  const sizeAfterClose = window.ZL_CODE_VIEWER._internal.getState().flowHighlights.size;
+
+  console.log(JSON.stringify({
+    hiddenWithoutIntel,
+    visibleOnCobol,
+    hiddenOnJcl,
+    snapKeys,
+    snapSummary: {
+      open: snap.open,
+      path: snap.path,
+      name: snap.name,
+      language: snap.language,
+      kind: snap.kind,
+      lineCount: snapAfterMut.lines.length,
+      startLine: snap.startLine,
+      endLine: snap.endLine,
+      paraCount: snap.analysis.paragraphs.length,
+      splitOpen: snap.splitOpen,
+      splitPath: snap.splitPath,
+      splitLanguage: snap.splitLanguage,
+      splitLineCount: snapAfterMut.splitLines.length,
+      splitStartLine: snap.splitStartLine,
+    },
+    dispatched,
+    intelCalls,
+    liveRowClasses,
+    preservedInHydration,
+    clearedRowClasses,
+    sizeBeforeSwitch,
+    sizeAfterSwitch,
+    consumedWhenIntelOpen,
+    stillOpenAfterYield,
+    consumedWhenIntelClosed,
+    closedAfterEsc,
+    sizeAfterClose,
+  }));
+})();
+"""
+    )
+    out = _node_run(script)
+
+    assert out["hiddenWithoutIntel"] == {"paraTree": True, "dataFlow": True}
+    assert out["visibleOnCobol"] == {"paraTree": False, "dataFlow": False}
+    assert out["hiddenOnJcl"] == {"paraTree": True, "dataFlow": True}
+    assert out["snapKeys"] == sorted(
+        [
+            "open",
+            "path",
+            "name",
+            "language",
+            "kind",
+            "lines",
+            "startLine",
+            "endLine",
+            "analysis",
+            "splitOpen",
+            "splitPath",
+            "splitLanguage",
+            "splitLines",
+            "splitStartLine",
+        ]
+    )
+    assert out["snapSummary"] == {
+        "open": True,
+        "path": "cbl/ORDMAIN.cbl",
+        "name": "ORDMAIN",
+        "language": "COBOL",
+        "kind": "program",
+        "lineCount": 650,
+        "startLine": 1,
+        "endLine": 650,
+        "paraCount": 1,
+        "splitOpen": True,
+        "splitPath": "cbl/ORDCALC.cbl",
+        "splitLanguage": "COBOL",
+        "splitLineCount": 2,
+        "splitStartLine": 1,
+    }
+    dispatched = out["dispatched"]
+    assert any(
+        ev
+        == {
+            "type": "zl-code-loaded",
+            "detail": {"path": "cbl/ORDMAIN.cbl", "language": "COBOL"},
+        }
+        for ev in dispatched
+    )
+    assert any(
+        ev
+        == {
+            "type": "zl-code-loaded",
+            "detail": {"path": "jcl/ORDJOB.jcl", "language": "JCL"},
+        }
+        for ev in dispatched
+    )
+    assert out["intelCalls"] == [["para-tree", True], ["data-flow", "", True]]
+    assert out["liveRowClasses"] == [
+        {"line": 2, "write": True, "read": False, "cond": False, "pass": False},
+        {"line": 3, "write": False, "read": False, "cond": True, "pass": False},
+        {"line": 4, "write": False, "read": True, "cond": False, "pass": False},
+        {"line": 5, "write": False, "read": False, "cond": False, "pass": True},
+    ]
+    assert out["preservedInHydration"] is True
+    assert out["clearedRowClasses"] is True
+    assert out["sizeBeforeSwitch"] == 1
+    assert out["sizeAfterSwitch"] == 0
+    assert out["consumedWhenIntelOpen"] is False
+    assert out["stillOpenAfterYield"] is True
+    assert out["consumedWhenIntelClosed"] is True
+    assert out["closedAfterEsc"] is True
+    assert out["sizeAfterClose"] == 0
+
+
+def test_code_viewer_router_keydown_priority_for_cobol_intel() -> None:
+    """95-shell/90-router.js routes Escape to ZL_COBOL_INTEL before ZL_CODE_VIEWER when codeViewer is enabled."""
+    router_js = LUCILLE_UI / "95-shell" / "90-router.js"
+    script = (
+        f"const ROUTER_PATH = {json.dumps(str(router_js))};\n"
+        + r"""
+const fs = require('fs');
+const vm = require('vm');
+
+const winListeners = new Map();
+const calls = [];
+let codeViewerEnabled = true;
+let intelConsumes = true;
+
+const makeBtn = () => ({
+  dataset: {},
+  classList: { toggle() {}, contains() { return false; } },
+  setAttribute() {},
+  removeAttribute() {},
+  addEventListener() {},
+});
+
+const window = {
+  location: { hash: '#view=home' },
+  history: { pushState() {}, replaceState() {} },
+  matchMedia() { return { matches: false }; },
+  addEventListener(ev, fn) {
+    if (!winListeners.has(ev)) winListeners.set(ev, []);
+    winListeners.get(ev).push(fn);
+  },
+  ZL_SHELL: {
+    SC: { toast() {}, fit() {} },
+    SERVER: {},
+    files: [],
+    main: { hidden: false, scrollTop: 0, querySelector() { return null; } },
+    sidebar: { querySelectorAll() { return []; } },
+    openInMap() {},
+    hasCodeViewer: () => codeViewerEnabled,
+    openCode() {},
+    ensureCodeViewerDocked() {},
+    openMockOnMap() {},
+    searchBoxHtml() { return ''; },
+    bindSearchBox() {},
+    pageOf(x) { return x; },
+    pagerHtml() { return ''; },
+    bindPager() {},
+    views: { home() {} },
+  },
+  ZL_CODE_SEARCH: { handleKeydown() { calls.push('search'); return false; } },
+  ZL_SEQUENCE_VIEW: { handleKeydown() { calls.push('sequence'); return false; } },
+  ZL_COBOL_INTEL: { handleKeydown() { calls.push('cobol-intel'); return intelConsumes; } },
+  ZL_CODE_VIEWER: { handleKeydown() { calls.push('code-viewer'); return true; } },
+};
+
+const document = {
+  body: { classList: { toggle() {}, add() {}, contains() { return true; } } },
+  activeElement: { tagName: 'BODY' },
+  getElementById() { return makeBtn(); },
+};
+
+const sandbox = {
+  window,
+  document,
+  location: window.location,
+  history: window.history,
+  URLSearchParams,
+  Set,
+  Map,
+  RegExp,
+  Number,
+  String,
+  Boolean,
+  Math,
+  encodeURIComponent,
+  setTimeout,
+  clearTimeout,
+  console,
+};
+
+vm.runInNewContext(fs.readFileSync(ROUTER_PATH, 'utf8'), sandbox);
+const onKeydown = (winListeners.get('keydown') || [])[0];
+const mkEsc = () => ({
+  key: 'Escape',
+  ctrlKey: false,
+  metaKey: false,
+  altKey: false,
+  shiftKey: false,
+  preventDefault() {},
+  stopPropagation() {},
+  stopImmediatePropagation() {},
+});
+
+// 1. Intel consumes Escape before code viewer
+calls.length = 0;
+onKeydown(mkEsc());
+const orderWhenIntelConsumes = calls.slice();
+
+// 2. When intel does not consume, falls through to code viewer
+intelConsumes = false;
+calls.length = 0;
+onKeydown(mkEsc());
+const orderWhenIntelPasses = calls.slice();
+
+// 3. When code viewer feature flag is disabled, neither intel nor code viewer runs
+codeViewerEnabled = false;
+intelConsumes = true;
+calls.length = 0;
+onKeydown(mkEsc());
+const orderWhenDisabled = calls.slice();
+
+console.log(JSON.stringify({
+  orderWhenIntelConsumes,
+  orderWhenIntelPasses,
+  orderWhenDisabled,
+}));
+"""
+    )
+    out = _node_run(script)
+    assert out == {
+        "orderWhenIntelConsumes": ["search", "sequence", "cobol-intel"],
+        "orderWhenIntelPasses": ["search", "sequence", "cobol-intel", "code-viewer"],
+        "orderWhenDisabled": [],
+    }
+
+
+def test_code_viewer_dynamic_indirection_callouts_cobol_and_jcl() -> None:
+    """analysis.dynamics renders amber ⚡ gutter markers, ⚡ N dynamic pill cycling, annotation cards, and Ego Strip chips for COBOL & JCL."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+window.FLOORPLAN_SERVER = { token: 'tok-dyn', source: true, graphSha: 'sha-dyn-1' };
+
+const cobolDynamics = [
+  { kind: 'dynamic_call', target: 'WS-PGM', line: 3, detail: 'Dynamic CALL resolved at runtime' },
+  { kind: 'dynamic_cics', target: 'WS-CICS-PGM', line: 5, detail: 'Dynamic CICS transfer resolved at runtime' },
+  { kind: 'dynamic_sql', target: 'SQL', line: 7, detail: 'Dynamic SQL built at runtime <script>' },
+];
+
+const jclDynamics = [
+  { kind: 'jcl_cond', target: 'COND=(4,LT)', line: 2, detail: 'Conditional JCL execution (COND=/IF)' },
+  { kind: 'utility_control_card', target: 'IKJEFT01', line: 4, detail: 'Utility driven by SYSIN/SYSTSIN runtime control cards' },
+  { kind: 'jcl_symbolic', target: '&ENV', line: 5, detail: 'JCL symbolic parameter substituted at submit time' },
+];
+
+sandbox.fetch = (url) => {
+  if (url.includes('ORDJOB.jcl')) {
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({
+        path: 'jcl/ORDJOB.jcl',
+        name: 'ORDJOB',
+        language: 'JCL',
+        kind: 'job',
+        inMap: true,
+        totalLines: 6,
+        startLine: 1,
+        endLine: 6,
+        hasMore: false,
+        truncated: false,
+        lines: [
+          '//ORDJOB JOB CLASS=A',
+          '//STEP010 EXEC PGM=ORDMAIN,COND=(4,LT)',
+          '//STEP020 EXEC PGM=ORDCALC',
+          '//STEP030 EXEC PGM=IKJEFT01',
+          '//INFILE DD DSN=&ENV..ORDERS,DISP=SHR',
+          '//SYSTSIN DD *',
+        ],
+        outline: [],
+        analysis: { dynamics: jclDynamics },
+      }),
+    });
+  }
+  if (url.includes('ORDCALC.cbl')) {
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({
+        path: 'cbl/ORDCALC.cbl',
+        name: 'ORDCALC',
+        language: 'COBOL',
+        kind: 'program',
+        inMap: true,
+        totalLines: 2,
+        startLine: 1,
+        endLine: 2,
+        hasMore: false,
+        truncated: false,
+        lines: ['       IDENTIFICATION DIVISION.', '       GOBACK.'],
+        outline: [],
+        analysis: { dynamics: [] },
+      }),
+    });
+  }
+  return Promise.resolve({
+    ok: true,
+    status: 200,
+    json: () => Promise.resolve({
+      path: 'cbl/ORDMAIN.cbl',
+      name: 'ORDMAIN',
+      language: 'COBOL',
+      kind: 'program',
+      inMap: true,
+      totalLines: 8,
+      startLine: 1,
+      endLine: 8,
+      hasMore: false,
+      truncated: false,
+      lines: [
+        '       IDENTIFICATION DIVISION.',
+        '       PROCEDURE DIVISION.',
+        '           CALL WS-PGM.',
+        '           CONTINUE.',
+        '           EXEC CICS LINK PROGRAM(WS-CICS-PGM) END-EXEC.',
+        '           CONTINUE.',
+        '           EXEC SQL EXECUTE IMMEDIATE :WS-STMT END-EXEC.',
+        '           GOBACK.',
+      ],
+      outline: [],
+      analysis: { dynamics: cobolDynamics },
+    }),
+  });
+};
+
+const drawer = document.getElementById('zl-code-drawer');
+const elBadges = drawer.querySelector('[data-role="badges"]');
+const elViewport = drawer.querySelector('[data-role="viewport"]');
+const elAnnCard = drawer.querySelector('[data-role="ann-card"]');
+const elEgo = drawer.querySelector('[data-role="ego"]');
+
+const clickDrawer = (selMap) => {
+  const target = {
+    dataset: selMap.dataset || {},
+    closest(sel) {
+      return selMap.matches && selMap.matches.includes(sel) ? this : null;
+    },
+  };
+  for (const fn of (drawer._listeners.get('click') || [])) {
+    fn({ target, shiftKey: false, preventDefault() {}, stopPropagation() {} });
+  }
+};
+
+(async () => {
+  // 1. Open COBOL file with 3 dynamic boundaries
+  window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl', { line: 1 });
+  await new Promise((r) => setTimeout(r, 25));
+
+  const cobolAnn = window.ZL_CODE_VIEWER._internal.buildLineAnnotations('cbl/ORDMAIN.cbl');
+  const otherAnn = window.ZL_CODE_VIEWER._internal.buildLineAnnotations('cbl/ORDCALC.cbl');
+  const cobolBadgesHtml = elBadges.innerHTML;
+  const cobolViewportHtml = elViewport.innerHTML;
+  const cobolEgoCollapsed = elEgo.innerHTML;
+
+  // Cycle through dynamic boundaries via header pill data-act="next-dyn"
+  clickDrawer({ dataset: { act: 'next-dyn' }, matches: ['[data-act]', '[data-act="next-dyn"]'] });
+  const afterNext1 = {
+    hlStart: window.ZL_CODE_VIEWER._internal.getState().hlStart,
+    annCardHidden: elAnnCard.hidden,
+    annCardHtml: elAnnCard.innerHTML,
+  };
+  clickDrawer({ dataset: { act: 'next-dyn' }, matches: ['[data-act]', '[data-act="next-dyn"]'] });
+  const hlAfterNext2 = window.ZL_CODE_VIEWER._internal.getState().hlStart;
+  clickDrawer({ dataset: { act: 'next-dyn' }, matches: ['[data-act]', '[data-act="next-dyn"]'] });
+  const afterNext3 = {
+    hlStart: window.ZL_CODE_VIEWER._internal.getState().hlStart,
+    annCardHtml: elAnnCard.innerHTML,
+  };
+
+  // Expand Ego Strip +N dynamic overflow, then click a dynamic chip to jump to line 5
+  clickDrawer({ dataset: { act: 'ego-more-dyn' }, matches: ['[data-act]'] });
+  const cobolEgoExpanded = elEgo.innerHTML;
+  clickDrawer({ dataset: { jumpLine: '5' }, matches: ['[data-jump-line]'] });
+  const hlAfterChipJump = window.ZL_CODE_VIEWER._internal.getState().hlStart;
+
+  // 2. Open JCL file with COND=, IKJEFT01, &ENV dynamics
+  window.ZL_OPEN_CODE('jcl/ORDJOB.jcl', { line: 1 });
+  await new Promise((r) => setTimeout(r, 25));
+  const jclAnn = window.ZL_CODE_VIEWER._internal.buildLineAnnotations('jcl/ORDJOB.jcl');
+  const jclBadgesHtml = elBadges.innerHTML;
+  const jclViewportHtml = elViewport.innerHTML;
+  const jclEgoCollapsed = elEgo.innerHTML;
+
+  // 3. Open file with 0 dynamics -> no next-dyn pill and no Runtime ego section
+  window.ZL_OPEN_CODE('cbl/ORDCALC.cbl', { line: 1 });
+  await new Promise((r) => setTimeout(r, 25));
+  const zeroBadgesHtml = elBadges.innerHTML;
+  const zeroEgoHtml = elEgo.innerHTML;
+
+  console.log(JSON.stringify({
+    cobolDynCount: cobolAnn.dynCount,
+    cobolDynLines: cobolAnn.dynLines,
+    otherDynCount: otherAnn.dynCount,
+    cobolBadgesHtml,
+    cobolViewportHtml,
+    cobolEgoCollapsed,
+    cobolEgoExpanded,
+    afterNext1,
+    hlAfterNext2,
+    afterNext3,
+    hlAfterChipJump,
+    jclDynCount: jclAnn.dynCount,
+    jclDynLines: jclAnn.dynLines,
+    jclBadgesHtml,
+    jclViewportHtml,
+    jclEgoCollapsed,
+    zeroBadgesHtml,
+    zeroEgoHtml,
+  }));
+})();
+"""
+    )
+    out = _node_run(script)
+
+    # COBOL dynamics annotations & cache isolation
+    assert out["cobolDynCount"] == 3
+    assert out["cobolDynLines"] == [3, 5, 7]
+    assert out["otherDynCount"] == 0
+
+    # Header badge pill ⚡ 3 dynamic (data-act="next-dyn")
+    cobol_badges = str(out["cobolBadgesHtml"])
+    assert 'data-act="next-dyn"' in cobol_badges
+    assert "⚡ 3 dynamic" in cobol_badges
+
+    # Crisp amber ⚡ gutter marker (zl-cv-ann-dyn) on dynamic lines
+    cobol_vp = str(out["cobolViewportHtml"])
+    assert "zl-cv-ann-dyn" in cobol_vp
+    assert 'data-ann-line="3"' in cobol_vp
+    assert ">⚡</button>" in cobol_vp
+
+    # Cycling next-dyn jumps through [3, 5, 7] and renders annotation card with static caveat & XSS escaping
+    assert out["afterNext1"]["hlStart"] == 3
+    assert out["afterNext1"]["annCardHidden"] is False
+    card1 = str(out["afterNext1"]["annCardHtml"])
+    assert "DYNAMIC · DYNAMIC CALL" in card1
+    assert "WS-PGM" in card1
+    assert "Static analysis cannot prove the runtime target." in card1
+
+    assert out["hlAfterNext2"] == 5
+    assert out["afterNext3"]["hlStart"] == 7
+    card3 = str(out["afterNext3"]["annCardHtml"])
+    assert "<script>" not in card3
+    assert "&lt;script&gt;" in card3
+
+    # Ego Strip dynamic boundary chips: capped at 2 with +1 overflow, expands cleanly, click jumps to line
+    ego_col = str(out["cobolEgoCollapsed"])
+    assert "zl-cv-ego-chip is-dyn" in ego_col
+    assert "CALL WS-PGM" in ego_col
+    assert "CICS WS-CICS-PGM" in ego_col
+    assert "DYNAMIC SQL" not in ego_col
+    assert 'data-act="ego-more-dyn"' in ego_col
+    assert "+1</button>" in ego_col
+
+    ego_exp = str(out["cobolEgoExpanded"])
+    assert "DYNAMIC SQL" in ego_exp
+    assert "−less</button>" in ego_exp
+    assert out["hlAfterChipJump"] == 5
+
+    # JCL dynamics: COND=, IKJEFT01, &ENV
+    assert out["jclDynCount"] == 3
+    assert out["jclDynLines"] == [2, 4, 5]
+    assert 'data-act="next-dyn"' in str(out["jclBadgesHtml"])
+    assert "⚡ 3 dynamic" in str(out["jclBadgesHtml"])
+    assert "zl-cv-ann-dyn" in str(out["jclViewportHtml"])
+    jcl_ego = str(out["jclEgoCollapsed"])
+    assert "COND=(4,LT)" in jcl_ego
+    assert "IKJEFT01" in jcl_ego
+    assert "&amp;ENV" not in jcl_ego  # capped at 2
+    assert "+1</button>" in jcl_ego
+
+    # 0 dynamics -> pill and Runtime ego section omitted
+    assert 'data-act="next-dyn"' not in str(out["zeroBadgesHtml"])
+    assert "is-dynamics" not in str(out["zeroEgoHtml"])

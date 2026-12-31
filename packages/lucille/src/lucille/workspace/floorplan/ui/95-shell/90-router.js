@@ -349,6 +349,11 @@
       if (window.ZL_SEQUENCE_VIEW && window.ZL_SEQUENCE_VIEW.handleKeydown && window.ZL_SEQUENCE_VIEW.handleKeydown(e)) {
         return;
       }
+      // COBOL Intelligence modals/tooltips get priority over the code viewer so Escape
+      // closes Para Tree / Data Flow cleanly before closing the code viewer
+      if (window.ZL_COBOL_INTEL && window.ZL_COBOL_INTEL.handleKeydown && window.ZL_COBOL_INTEL.handleKeydown(e)) {
+        return;
+      }
       // Integrated code viewer gets priority for Esc, Ctrl/Cmd+F, Ctrl/Cmd+G,
       // viewer history, and input protection before lineage fullscreen or shell/map hotkeys
       if (window.ZL_CODE_VIEWER && window.ZL_CODE_VIEWER.handleKeydown && window.ZL_CODE_VIEWER.handleKeydown(e)) {

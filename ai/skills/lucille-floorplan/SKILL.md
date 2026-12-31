@@ -158,11 +158,14 @@ search, dual-pane split and contract views pairing caller↔callee, JCL
 DD↔ASSIGN, writer↔reader, and COPY↔copybook anchors, a compact
 ego/neighborhood strip with clickable navigation trail, bidirectional
 diagram↔code sync, interactive execution sequence diagrams, inline
-`COPY`/`INCLUDE` peek, COBOL paragraph caller and complexity lenses,
-bidirectional JCL `DD` ↔ COBOL `ASSIGN TO` jumps, git diff gutter and inline
-removed lines, shareable deep links, Ask and Mock workflow bridges, and live
-reload on edits) is **opt-in** (off by default). Enable it by setting
-`[floorplan]` `code_viewer = true` in `lucille.toml`, setting
+`COPY`/`INCLUDE` peek, COBOL data-item hover definitions (`PIC`, `88`-level
+values, `REDEFINES`, and copybook origin), intra-program paragraph call trees,
+field-level data-flow tracing, COBOL and JCL dynamic/runtime indirection
+callouts, COBOL paragraph caller and complexity lenses, bidirectional JCL `DD`
+↔ COBOL `ASSIGN TO` jumps, git diff gutter and inline removed lines, shareable
+deep links, Ask and Mock workflow bridges, and live reload on edits) is
+**opt-in** (off by default). Enable it by setting `[floorplan]`
+`code_viewer = true` in `lucille.toml`, setting
 `LUCILLE_FLOORPLAN_CODE_VIEWER=1`, or passing `--code-viewer` to
 `lu floorplan build` / `lu floorplan serve` (pass `--no-code-viewer` to
 override it off).

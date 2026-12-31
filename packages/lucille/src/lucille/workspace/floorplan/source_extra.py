@@ -1,7 +1,8 @@
-"""Workspace-wide source search, git diff, and contract resolution helpers.
+"""Workspace-wide source search, git diff, contract, symbol, and dataflow helpers.
 
 Provides the backends for ``GET /api/source/grep``, ``GET /api/source/git``,
-and ``GET /api/source/contract``, reusing :mod:`lucille.workspace.floorplan.source`
+``GET /api/source/contract``, ``GET /api/source/symbols``, and
+``GET /api/source/dataflow``, reusing :mod:`lucille.workspace.floorplan.source`
 for path normalization, containment, secret denylisting, ``exclude_dirs``
 enforcement, bounded regular-file reads, binary/EBCDIC decoding, line splitting,
 and O(N) source analysis.
@@ -13,7 +14,7 @@ import logging
 import re
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -1004,4 +1005,696 @@ def resolve_source_contract(
             "line": r_line,
             "label": r_lbl,
         },
+    }
+
+
+# ---- COBOL data-item symbols & field-level dataflow ----
+
+#: Maximum copybooks resolved per ``GET /api/source/symbols`` request.
+MAX_SYMBOL_COPYBOOKS = 16
+#: Maximum nested COPY/INCLUDE resolution depth.
+MAX_COPYBOOK_DEPTH = 2
+#: Maximum procedure-division events returned by ``GET /api/source/dataflow``.
+MAX_DATAFLOW_EVENTS = 300
+#: Maximum peer variable identifiers extracted per dataflow event.
+MAX_DATAFLOW_PEERS = 4
+
+_FIELD_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+_COBOL_IDENT_RE = re.compile(r"(?<![A-Z0-9-])([A-Z][A-Z0-9-]*)(?![A-Z0-9-])", re.I)
+_COBOL_STR_MASK_RE = re.compile(r"'[^']*'|\"[^\"]*\"")
+_SQL_HOST_VAR_RE = re.compile(r":([A-Z][A-Z0-9-]*)(?![A-Z0-9-])", re.IGNORECASE)
+_DF_PARA_RE = re.compile(r"^ {0,3}([A-Z0-9][A-Z0-9-]*)\s*\.\s*(?:\*>.*)?$", re.I)
+_DF_SEC_RE = re.compile(r"^\s*([A-Z0-9][A-Z0-9-]*)\s+SECTION\s*\.", re.IGNORECASE)
+_DF_EXEC_START_RE = re.compile(r"(?<![A-Z0-9-])EXEC\s+(SQL|CICS)(?![A-Z0-9-])", re.I)
+_DF_PERIOD_RE = re.compile(r"\.(?:\s|$)")
+_DF_NON_PARAS = frozenset(
+    {
+        "EXIT",
+        "GOBACK",
+        "CONTINUE",
+        "ELSE",
+        "END-IF",
+        "END-PERFORM",
+        "END-EVALUATE",
+        "END-READ",
+        "END-WRITE",
+        "END-REWRITE",
+        "END-DELETE",
+        "END-CALL",
+        "END-EXEC",
+        "END-SEARCH",
+        "END-STRING",
+        "END-UNSTRING",
+        "END-COMPUTE",
+        "END-ADD",
+        "END-SUBTRACT",
+        "END-MULTIPLY",
+        "END-DIVIDE",
+        "EJECT",
+        "SKIP1",
+        "SKIP2",
+        "SKIP3",
+    }
+)
+_DF_VERB_START_RE = re.compile(
+    r"^\s*(?:MOVE|COMPUTE|ADD|SUBTRACT|MULTIPLY|DIVIDE|SET|STRING|UNSTRING|"
+    r"ACCEPT|INITIALIZE|READ|WRITE|REWRITE|DELETE|CALL|IF|ELSE|END-IF|"
+    r"EVALUATE|WHEN|END-EVALUATE|PERFORM|END-PERFORM|DISPLAY|INSPECT|"
+    r"SEARCH|OPEN|CLOSE|GOBACK|STOP|EXIT|GO|CONTINUE)\b",
+    re.IGNORECASE,
+)
+_DF_STMT_VERB_RE = re.compile(
+    r"(?<![A-Z0-9-])(MOVE|COMPUTE|ADD|SUBTRACT|MULTIPLY|DIVIDE|SET|STRING|"
+    r"UNSTRING|ACCEPT|INITIALIZE|READ|WRITE|REWRITE|DELETE|CALL|IF|EVALUATE|"
+    r"WHEN|PERFORM|DISPLAY|INSPECT|SEARCH)(?![A-Z0-9-])",
+    re.IGNORECASE,
+)
+_DF_CALL_LIT_RE = re.compile(
+    r"(?<![A-Z0-9-])CALL\s+['\"]([A-Z0-9@#$][A-Z0-9@#$_-]*)['\"]",
+    re.IGNORECASE,
+)
+_DF_CICS_COMMAREA_RE = re.compile(
+    r"(?<![A-Z0-9-])COMMAREA\s*\(\s*([^)]+)\)",
+    re.IGNORECASE,
+)
+_DF_CICS_INTO_RE = re.compile(
+    r"(?<![A-Z0-9-])INTO\s*\(\s*([^)]+)\)",
+    re.IGNORECASE,
+)
+_DF_SQL_INTO_RE = re.compile(
+    r"(?<![A-Z0-9-])INTO\s+(?=:[A-Z])(.*?)"
+    r"(?:(?<![A-Z0-9-])(?:FROM|WHERE|ORDER|GROUP|HAVING|FOR|WITH|VALUES|END-EXEC)\b|$)",
+    re.IGNORECASE | re.DOTALL,
+)
+_DF_SQL_TBL_RE = re.compile(
+    r"(?<![A-Z0-9-])(?:FROM|JOIN|INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+"
+    r'"?([A-Z@#$][A-Z0-9_.@#$]*)"?',
+    re.IGNORECASE,
+)
+_ARITH_TARGET_KW = {
+    "ADD": "TO",
+    "SUBTRACT": "FROM",
+    "MULTIPLY": "BY",
+    "DIVIDE": "INTO",
+}
+_ROLE_PRIORITY = {"write": 4, "pass": 3, "cond": 2, "read": 1}
+
+
+def _build_graph_file_index(
+    graph: dict[str, Any] | None,
+) -> tuple[dict[str, str], dict[str, str]]:
+    copy_idx: dict[str, str] = {}
+    all_idx: dict[str, str] = {}
+    for entry in (graph or {}).get("files") or []:
+        if not isinstance(entry, dict):
+            continue
+        raw_p = entry.get("p")
+        if not isinstance(raw_p, str) or not raw_p:
+            continue
+        pure = PurePosixPath(raw_p)
+        is_copy = (
+            str(entry.get("kind") or "").lower() == "copybook"
+            or pure.suffix.lower() in _COPYBOOK_EXTS
+        )
+        keys = (
+            pure.stem.upper(),
+            pure.name.upper(),
+            str(entry.get("name") or "").strip().upper(),
+        )
+        for key in keys:
+            if not key:
+                continue
+            all_idx.setdefault(key, raw_p)
+            if is_copy:
+                copy_idx.setdefault(key, raw_p)
+    return copy_idx, all_idx
+
+
+def _merge_copybook_symbols(
+    repo: Path,
+    rel_posix: str,
+    initial_copies: list[dict[str, Any]],
+    symbols: dict[str, dict[str, Any]],
+    copy_idx: dict[str, str],
+    all_idx: dict[str, str],
+    exclude_dirs: tuple[Path, ...],
+) -> list[str]:
+    loaded: list[str] = []
+    visited: set[str] = {rel_posix}
+    queue: list[tuple[dict[str, Any], int]] = [(c, 1) for c in initial_copies]
+    while (
+        queue
+        and len(loaded) < MAX_SYMBOL_COPYBOOKS
+        and len(symbols) < source.MAX_DATA_SYMBOLS
+    ):
+        copy_ref, depth = queue.pop(0)
+        member = str(copy_ref.get("member") or "").upper()
+        cand = copy_idx.get(member) or all_idx.get(member)
+        if not cand or cand in visited:
+            continue
+        visited.add(cand)
+        cpy_loaded = _read_copybook_safe(repo, cand, rel_posix, exclude_dirs)
+        if cpy_loaded is None:
+            continue
+        cpy_rel, cpy_lines = cpy_loaded
+        visited.add(cpy_rel)
+        cpy_data = source.extract_cobol_data_items(
+            cpy_lines,
+            cpy_rel,
+            default_section=str(copy_ref.get("section") or ""),
+            default_parent=str(copy_ref.get("parent") or ""),
+            assume_data=True,
+            from_copybook=True,
+        )
+        for sym_name, sym_info in cpy_data["symbols"].items():
+            if len(symbols) >= source.MAX_DATA_SYMBOLS:
+                break
+            symbols.setdefault(sym_name, sym_info)
+        loaded.append(cpy_rel)
+        if depth < MAX_COPYBOOK_DEPTH:
+            queue.extend((nested, depth + 1) for nested in cpy_data["copies"])
+    return loaded
+
+
+def _read_copybook_safe(
+    repo: Path,
+    cand: str,
+    parent_path: str,
+    exclude_dirs: tuple[Path, ...],
+) -> tuple[str, list[str]] | None:
+    try:
+        cpy_rel, _resolved = source.resolve_safe_path(
+            repo, cand, exclude_dirs=exclude_dirs
+        )
+        cpy_rel, cpy_lines, _enc = source.read_source_lines(
+            repo, cpy_rel, exclude_dirs=exclude_dirs
+        )
+    except (source.SourceError, OSError):
+        logger.debug("skipping copybook %s for %s", cand, parent_path, exc_info=True)
+        return None
+    return cpy_rel, cpy_lines
+
+
+def read_source_symbols(
+    repo: Path,
+    graph: dict[str, Any] | None,
+    raw_path: str,
+    *,
+    exclude_dirs: tuple[Path, ...] = (),
+) -> dict[str, Any]:
+    """Extract COBOL data-item symbols and resolved copybook definitions."""
+    rel_posix, _resolved = source.resolve_safe_path(
+        repo, raw_path, exclude_dirs=exclude_dirs
+    )
+    rel_posix, lines, _enc = source.read_source_lines(
+        repo, rel_posix, exclude_dirs=exclude_dirs
+    )
+    _name, language, _kind, _in_map = source.file_metadata(rel_posix, graph)
+    if language.lower() != "cobol":
+        return {
+            "path": rel_posix,
+            "language": language,
+            "symbols": {},
+            "copybooksLoaded": [],
+            "count": 0,
+        }
+    extracted = source.extract_cobol_data_items(lines, rel_posix)
+    symbols: dict[str, dict[str, Any]] = dict(extracted["symbols"])
+    copy_idx, all_idx = _build_graph_file_index(graph)
+    loaded = _merge_copybook_symbols(
+        repo,
+        rel_posix,
+        extracted["copies"],
+        symbols,
+        copy_idx,
+        all_idx,
+        exclude_dirs,
+    )
+    return {
+        "path": rel_posix,
+        "language": language,
+        "symbols": symbols,
+        "copybooksLoaded": loaded,
+        "count": len(symbols),
+    }
+
+
+def _collect_related_names(
+    target: str,
+    definition: dict[str, Any] | None,
+    symbols: dict[str, dict[str, Any]],
+) -> list[str]:
+    if definition is None:
+        return []
+    related: list[str] = []
+    seen: set[str] = {target}
+
+    def _add(name: str) -> None:
+        up = name.strip().upper()
+        if up and up not in seen:
+            seen.add(up)
+            related.append(up)
+
+    for cond in definition.get("conditions") or []:
+        _add(str(cond.get("name") or ""))
+    if definition.get("level") == "88" and definition.get("parent"):
+        _add(str(definition["parent"]))
+    _add_parent_01(definition, symbols, _add)
+    if definition.get("redefines"):
+        _add(str(definition["redefines"]))
+    for sym in symbols.values():
+        if str(sym.get("redefines") or "").upper() == target:
+            _add(str(sym.get("name") or ""))
+    return related
+
+
+def _add_parent_01(
+    definition: dict[str, Any],
+    symbols: dict[str, dict[str, Any]],
+    add_fn: Any,
+) -> None:
+    cur: dict[str, Any] | None = definition
+    visited: set[str] = set()
+    while cur is not None:
+        parent_name = str(cur.get("parent") or "").upper()
+        if not parent_name or parent_name in visited:
+            break
+        visited.add(parent_name)
+        parent_sym = symbols.get(parent_name)
+        if parent_sym is None:
+            add_fn(parent_name)
+            break
+        if parent_sym.get("level") == "01":
+            add_fn(parent_name)
+            break
+        cur = parent_sym
+
+
+def _initial_field_boundaries(
+    target: str, definition: dict[str, Any] | None
+) -> list[dict[str, Any]]:
+    if definition is None:
+        return []
+    boundaries: list[dict[str, Any]] = []
+    sec = str(definition.get("section") or "").upper()
+    path = str(definition.get("path") or "")
+    line = int(definition.get("line") or 1)
+    if sec == "LINKAGE":
+        boundaries.append(
+            {
+                "kind": "linkage",
+                "target": target,
+                "path": path,
+                "line": line,
+                "label": f"LINKAGE SECTION ({target})",
+            }
+        )
+    if definition.get("fromCopybook"):
+        pure = PurePosixPath(path)
+        boundaries.append(
+            {
+                "kind": "copybook",
+                "target": pure.stem.upper(),
+                "path": path,
+                "line": line,
+                "label": f"Copybook {pure.name}",
+            }
+        )
+    if sec == "FILE":
+        rec = str(definition.get("parent") or target)
+        boundaries.append(
+            {
+                "kind": "file",
+                "target": rec,
+                "path": path,
+                "line": line,
+                "label": f"FILE SECTION ({rec})",
+            }
+        )
+    return boundaries
+
+
+@dataclass(frozen=True)
+class _ProcStmt:
+    paragraph: str
+    exec_kind: str
+    rows: tuple[tuple[int, str, str], ...]
+
+
+def _mask_strings(code: str) -> str:
+    return _COBOL_STR_MASK_RE.sub(lambda m: " " * len(m.group(0)), code)
+
+
+@dataclass
+class _ProcWalk:
+    para: str = "PROCEDURE DIVISION"
+    exec_kind: str = ""
+    buf: list[tuple[int, str, str]] = field(default_factory=list)
+    stmts: list[_ProcStmt] = field(default_factory=list)
+
+    def flush(self, kind: str = "") -> None:
+        if self.buf:
+            self.stmts.append(
+                _ProcStmt(paragraph=self.para, exec_kind=kind, rows=tuple(self.buf))
+            )
+            self.buf.clear()
+
+
+def _consume_proc_line(walk: _ProcWalk, lineno: int, code: str) -> None:
+    masked = _mask_strings(code)
+    if walk.exec_kind:
+        walk.buf.append((lineno, code, masked))
+        if _END_EXEC_RE.search(masked):
+            walk.flush(walk.exec_kind)
+            walk.exec_kind = ""
+        return
+    new_para = _detect_proc_heading(code)
+    if new_para is not None:
+        walk.flush()
+        walk.para = new_para
+        return
+    m_exec = _DF_EXEC_START_RE.search(masked)
+    if m_exec:
+        walk.flush()
+        walk.exec_kind = m_exec.group(1).upper()
+        walk.buf.append((lineno, code, masked))
+        if _END_EXEC_RE.search(masked, m_exec.end()):
+            walk.flush(walk.exec_kind)
+            walk.exec_kind = ""
+        return
+    if walk.buf and _DF_VERB_START_RE.match(masked):
+        walk.flush()
+    walk.buf.append((lineno, code, masked))
+    if _DF_PERIOD_RE.search(masked):
+        walk.flush()
+
+
+def _iter_proc_statements(lines: list[str]) -> list[_ProcStmt]:
+    walk = _ProcWalk()
+    in_proc = False
+    for lineno, code in source.cobol_code_lines(lines):
+        if not in_proc:
+            if _PROC_DIV_RE.match(code):
+                in_proc = True
+            continue
+        _consume_proc_line(walk, lineno, code)
+    walk.flush(walk.exec_kind)
+    return walk.stmts
+
+
+def _detect_proc_heading(code: str) -> str | None:
+    m_sec = _DF_SEC_RE.match(code)
+    if m_sec:
+        return m_sec.group(1)
+    m_para = _DF_PARA_RE.match(code)
+    if m_para and m_para.group(1).upper() not in _DF_NON_PARAS:
+        return m_para.group(1)
+    return None
+
+
+def _kw_in(keyword: str, text: str) -> bool:
+    return bool(re.search(rf"(?<![A-Z0-9-]){keyword}(?![A-Z0-9-])", text, re.I))
+
+
+def _classify_arithmetic(verb: str, clause: str, before: str) -> tuple[str, str]:
+    if _kw_in("GIVING", clause) or (verb == "DIVIDE" and _kw_in("REMAINDER", clause)):
+        is_wr = _kw_in("GIVING", before) or (
+            verb == "DIVIDE" and _kw_in("REMAINDER", before)
+        )
+        return ("write" if is_wr else "read"), verb
+    target_kw = _ARITH_TARGET_KW[verb]
+    return ("write" if _kw_in(target_kw, before) else "read"), verb
+
+
+def _classify_clause(verb: str, clause: str, rel_pos: int) -> tuple[str, str]:
+    before = clause[:rel_pos]
+    if verb in ("IF", "EVALUATE", "WHEN"):
+        return "cond", verb
+    if verb == "PERFORM":
+        return ("cond", "UNTIL") if _kw_in("UNTIL", before) else ("read", "PERFORM")
+    if verb in _ARITH_TARGET_KW:
+        return _classify_arithmetic(verb, clause, before)
+    if verb == "MOVE":
+        return ("write" if _kw_in("TO", before) else "read"), "MOVE"
+    if verb == "COMPUTE":
+        return ("write" if "=" not in before else "read"), "COMPUTE"
+    if verb == "SET":
+        is_wr = not (_kw_in("TO", before) or _kw_in("BY", before))
+        return ("write" if is_wr else "read"), "SET"
+    if verb == "CALL":
+        is_pass = _kw_in("USING", before) or _kw_in("RETURNING", before)
+        return ("pass" if is_pass else "read"), "CALL"
+    return _classify_other_verb(verb, clause, before)
+
+
+def _classify_other_verb(verb: str, clause: str, before: str) -> tuple[str, str]:
+    if verb in ("STRING", "UNSTRING"):
+        is_wr = (
+            _kw_in("INTO", before)
+            or _kw_in("POINTER", before)
+            or _kw_in("TALLYING", before)
+        )
+        return ("write" if is_wr else "read"), verb
+    if verb == "ACCEPT":
+        return ("write" if not _kw_in("FROM", before) else "read"), "ACCEPT"
+    if verb == "INITIALIZE":
+        return "write", "INITIALIZE"
+    if verb == "READ":
+        return ("write" if _kw_in("INTO", before) else "read"), "READ"
+    if verb == "INSPECT":
+        is_wr = _kw_in("TALLYING", before) or (
+            _kw_in("REPLACING", clause) and not _kw_in("REPLACING", before)
+        )
+        return ("write" if is_wr else "read"), "INSPECT"
+    return "read", verb
+
+
+def _classify_exec_match(
+    exec_kind: str, joined_masked: str, name: str, pos: int
+) -> tuple[str, str]:
+    if exec_kind == "SQL":
+        for m_into in _DF_SQL_INTO_RE.finditer(joined_masked):
+            if m_into.start(1) <= pos < m_into.end(1):
+                return "write", "SQL INTO"
+        return "read", "EXEC SQL"
+    for m_cm in _DF_CICS_COMMAREA_RE.finditer(joined_masked):
+        if _kw_in(re.escape(name), m_cm.group(1)):
+            return "pass", "CICS COMMAREA"
+    for m_in in _DF_CICS_INTO_RE.finditer(joined_masked):
+        if _kw_in(re.escape(name), m_in.group(1)):
+            return "write", "EXEC CICS"
+    return "read", "EXEC CICS"
+
+
+def _classify_normal_match(joined_masked: str, pos: int) -> tuple[str, str]:
+    verbs = list(_DF_STMT_VERB_RE.finditer(joined_masked))
+    chosen: re.Match[str] | None = None
+    next_start = len(joined_masked)
+    for idx, vm in enumerate(verbs):
+        if vm.start() <= pos:
+            chosen = vm
+            next_start = (
+                verbs[idx + 1].start() if idx + 1 < len(verbs) else len(joined_masked)
+            )
+        else:
+            break
+    if chosen is None:
+        return "read", "REF"
+    clause = joined_masked[chosen.start() : next_start]
+    return _classify_clause(chosen.group(1).upper(), clause, pos - chosen.start())
+
+
+def _extract_peers(
+    joined_masked: str, target: str, symbols: dict[str, dict[str, Any]]
+) -> list[str]:
+    peers: list[str] = []
+    seen: set[str] = {target}
+    for m in _COBOL_IDENT_RE.finditer(joined_masked):
+        tok = m.group(1).upper()
+        if tok not in seen and tok in symbols:
+            seen.add(tok)
+            peers.append(tok)
+            if len(peers) >= MAX_DATAFLOW_PEERS:
+                break
+    return peers
+
+
+def _stmt_line_offsets(
+    rows: tuple[tuple[int, str, str], ...],
+) -> tuple[str, list[tuple[int, int, int, str]]]:
+    parts: list[str] = []
+    spans: list[tuple[int, int, int, str]] = []
+    offset = 0
+    for lineno, raw_code, masked in rows:
+        if parts:
+            parts.append(" ")
+            offset += 1
+        start = offset
+        parts.append(masked)
+        offset += len(masked)
+        spans.append((start, offset, lineno, raw_code))
+    return "".join(parts), spans
+
+
+def _line_for_offset(
+    pos: int, spans: list[tuple[int, int, int, str]]
+) -> tuple[int, str]:
+    for start, end, lineno, raw_code in spans:
+        if start <= pos < end:
+            return lineno, raw_code
+    _, _, lineno, raw_code = spans[-1]
+    return lineno, raw_code
+
+
+def _record_stmt_boundaries(
+    stmt: _ProcStmt,
+    joined_masked: str,
+    rel_posix: str,
+    match_names: set[str],
+    all_idx: dict[str, str],
+    boundaries: list[dict[str, Any]],
+    seen_bounds: set[tuple[str, str, int]],
+) -> None:
+    first_line = stmt.rows[0][0]
+    if stmt.exec_kind == "SQL":
+        host_vars = {
+            m.group(1).upper() for m in _SQL_HOST_VAR_RE.finditer(joined_masked)
+        }
+        if host_vars & match_names:
+            m_tbl = _DF_SQL_TBL_RE.search(joined_masked)
+            tbl = m_tbl.group(1).upper() if m_tbl else "DB2"
+            key = ("sql", tbl, first_line)
+            if key not in seen_bounds:
+                seen_bounds.add(key)
+                boundaries.append(
+                    {
+                        "kind": "sql",
+                        "target": tbl,
+                        "path": rel_posix,
+                        "line": first_line,
+                        "label": f"EXEC SQL ({tbl})",
+                    }
+                )
+        return
+    raw_joined = " ".join(r[1] for r in stmt.rows)
+    m_call = _DF_CALL_LIT_RE.search(raw_joined)
+    if m_call and _kw_in("USING", joined_masked):
+        pgm = m_call.group(1).upper()
+        key = ("call", pgm, first_line)
+        if key not in seen_bounds:
+            seen_bounds.add(key)
+            boundaries.append(
+                {
+                    "kind": "call",
+                    "target": pgm,
+                    "path": all_idx.get(pgm, ""),
+                    "line": first_line,
+                    "label": f"CALL '{pgm}' USING",
+                }
+            )
+
+
+def _scan_stmt_events(
+    stmt: _ProcStmt,
+    target: str,
+    match_names: set[str],
+    symbols: dict[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], str]:
+    joined_masked, spans = _stmt_line_offsets(stmt.rows)
+    by_line: dict[int, tuple[str, str, str]] = {}
+    for m in _COBOL_IDENT_RE.finditer(joined_masked):
+        tok = m.group(1).upper()
+        if tok not in match_names:
+            continue
+        lineno, raw_code = _line_for_offset(m.start(), spans)
+        role, op = (
+            _classify_exec_match(stmt.exec_kind, joined_masked, tok, m.start())
+            if stmt.exec_kind
+            else _classify_normal_match(joined_masked, m.start())
+        )
+        prev = by_line.get(lineno)
+        if prev is None or _ROLE_PRIORITY[role] > _ROLE_PRIORITY[prev[0]]:
+            by_line[lineno] = (role, op, raw_code.strip())
+    if not by_line:
+        return [], joined_masked
+    peers = _extract_peers(joined_masked, target, symbols)
+    events = [
+        {
+            "line": lineno,
+            "paragraph": stmt.paragraph,
+            "role": role,
+            "op": op,
+            "text": text[:240],
+            "peers": peers,
+        }
+        for lineno, (role, op, text) in sorted(by_line.items())
+    ]
+    return events, joined_masked
+
+
+def trace_cobol_field_flow(
+    repo: Path,
+    graph: dict[str, Any] | None,
+    raw_path: str,
+    field_name: str,
+    *,
+    exclude_dirs: tuple[Path, ...] = (),
+) -> dict[str, Any]:
+    """Trace COBOL field writes, reads, conditions, passes, and boundaries."""
+    if not isinstance(field_name, str) or not _FIELD_NAME_RE.match(field_name.strip()):
+        raise source.SourceError(
+            "field must be a valid COBOL identifier", code="bad_request", status=400
+        )
+    target = field_name.strip().upper()
+    sym_payload = read_source_symbols(repo, graph, raw_path, exclude_dirs=exclude_dirs)
+    rel_posix = str(sym_payload["path"])
+    _rel, lines, _enc = source.read_source_lines(
+        repo, rel_posix, exclude_dirs=exclude_dirs
+    )
+    symbols: dict[str, dict[str, Any]] = sym_payload["symbols"]
+    definition = symbols.get(target)
+    related_names = _collect_related_names(target, definition, symbols)
+    match_names: set[str] = {target, *related_names}
+    boundaries = _initial_field_boundaries(target, definition)
+    seen_bounds: set[tuple[str, str, int]] = set()
+    _copy_idx, all_idx = _build_graph_file_index(graph)
+
+    events: list[dict[str, Any]] = []
+    counts = {"writes": 0, "reads": 0, "conds": 0, "passes": 0}
+    role_key = {"write": "writes", "read": "reads", "cond": "conds", "pass": "passes"}
+    truncated = False
+
+    for stmt in _iter_proc_statements(lines):
+        stmt_events, joined_masked = _scan_stmt_events(
+            stmt, target, match_names, symbols
+        )
+        if not stmt_events:
+            continue
+        _record_stmt_boundaries(
+            stmt,
+            joined_masked,
+            rel_posix,
+            match_names,
+            all_idx,
+            boundaries,
+            seen_bounds,
+        )
+        for ev in stmt_events:
+            if len(events) >= MAX_DATAFLOW_EVENTS:
+                truncated = True
+                break
+            events.append(ev)
+            counts[role_key[ev["role"]]] += 1
+        if truncated:
+            break
+
+    return {
+        "path": rel_posix,
+        "field": target,
+        "definition": definition,
+        "relatedNames": related_names,
+        "events": events,
+        "boundaries": boundaries,
+        "counts": counts,
+        "truncated": truncated,
     }

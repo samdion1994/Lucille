@@ -1188,6 +1188,8 @@
     ego: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><circle cx="4" cy="7" r="2"/><circle cx="4" cy="17" r="2"/><circle cx="20" cy="7" r="2"/><circle cx="20" cy="17" r="2"/><line x1="6" y1="8" x2="9.4" y2="10.4"/><line x1="6" y1="16" x2="9.4" y2="13.6"/><line x1="14.6" y1="10.4" x2="18" y2="8"/><line x1="14.6" y1="13.6" x2="18" y2="16"/></svg>',
     sequence: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="5" height="4" rx="1"/><rect x="16" y="3" width="5" height="4" rx="1"/><line x1="5.5" y1="7" x2="5.5" y2="21"/><line x1="18.5" y1="7" x2="18.5" y2="21"/><line x1="6" y1="11.5" x2="17.5" y2="11.5"/><polyline points="14.5 9.5 17.5 11.5 14.5 13.5"/><line x1="18" y1="17" x2="6.5" y2="17"/><polyline points="9.5 15 6.5 17 9.5 19"/></svg>',
     contract: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 8 3 12 7 16"/><polyline points="17 8 21 12 17 16"/><line x1="3" y1="12" x2="21" y2="12"/></svg>',
+    paraTree: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="4" rx="1"/><rect x="14" y="10" width="7" height="4" rx="1"/><rect x="14" y="17" width="7" height="4" rx="1"/><path d="M6.5 7v12h7.5"/><path d="M6.5 12h7.5"/></svg>',
+    dataFlow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.5 6h9"/><path d="m14 3.8 2.5 2.2-2.5 2.2"/><path d="M6.3 8.2 10.6 15.8"/><path d="M17.7 8.2 13.4 15.8"/></svg>',
   };
 
   // ---------- Inject CSS (Catppuccin Frappé + Light theme, WCAG AA >= 4.5:1) ----------
@@ -1487,11 +1489,18 @@ body:not(.zl-has-sidebar) #zl-code-drawer.is-dock-bottom { left: 0; }
   background: rgba(186, 187, 241, .14);
 }
 .zl-cv-badge.is-pill.is-issue:hover { filter: brightness(1.12); }
+.zl-cv-badge.is-pill.is-dyn {
+  color: var(--frappe-yellow, #e5c890);
+  border-color: rgba(229, 200, 144, .42);
+  background: rgba(229, 200, 144, .14);
+}
+.zl-cv-badge.is-pill.is-dyn:hover { background: rgba(229, 200, 144, .24); }
 :root[data-theme="light"] .zl-cv-badge.is-outside { color: #b45309; background: rgba(180, 83, 9, .10); border-color: rgba(180, 83, 9, .28); }
 :root[data-theme="light"] .zl-cv-badge.is-pill.is-rule { color: #0f766e; background: rgba(15, 118, 110, .10); border-color: rgba(15, 118, 110, .28); }
 :root[data-theme="light"] .zl-cv-badge.is-pill.is-issue { color: #b45309; background: rgba(180, 83, 9, .10); border-color: rgba(180, 83, 9, .28); }
 :root[data-theme="light"] .zl-cv-badge.is-pill.is-issue.is-sev-high { color: #dc2626; background: rgba(220, 38, 38, .10); border-color: rgba(220, 38, 38, .28); }
 :root[data-theme="light"] .zl-cv-badge.is-pill.is-issue.is-sev-low { color: #4f46e5; background: rgba(79, 70, 229, .10); border-color: rgba(79, 70, 229, .28); }
+:root[data-theme="light"] .zl-cv-badge.is-pill.is-dyn { color: #b45309; background: rgba(217, 119, 6, .11); border-color: rgba(217, 119, 6, .32); }
 .zl-cv-actions {
   display: inline-flex;
   align-items: center;
@@ -1809,6 +1818,38 @@ body:not(.zl-has-sidebar) #zl-code-drawer.is-dock-bottom { left: 0; }
   background: rgba(140, 170, 238, .09);
   border-left-color: rgba(140, 170, 238, .45);
 }
+.zl-cv-row.is-flow-write {
+  background: rgba(166, 209, 137, .14);
+  border-left-color: var(--frappe-green, #a6d189);
+}
+.zl-cv-row.is-flow-read {
+  background: rgba(140, 170, 238, .13);
+  border-left-color: var(--frappe-blue, #8caaee);
+}
+.zl-cv-row.is-flow-cond {
+  background: rgba(129, 200, 190, .14);
+  border-left-color: var(--frappe-teal, #81c8be);
+}
+.zl-cv-row.is-flow-pass {
+  background: rgba(202, 158, 230, .14);
+  border-left-color: var(--frappe-mauve, #ca9ee6);
+}
+:root[data-theme="light"] .zl-cv-row.is-flow-write {
+  background: rgba(22, 163, 74, .10);
+  border-left-color: #16a34a;
+}
+:root[data-theme="light"] .zl-cv-row.is-flow-read {
+  background: rgba(37, 99, 235, .09);
+  border-left-color: #2563eb;
+}
+:root[data-theme="light"] .zl-cv-row.is-flow-cond {
+  background: rgba(15, 118, 110, .10);
+  border-left-color: #0f766e;
+}
+:root[data-theme="light"] .zl-cv-row.is-flow-pass {
+  background: rgba(124, 58, 237, .10);
+  border-left-color: #7c3aed;
+}
 .zl-cv-row.is-hl {
   background: var(--zl-cv-hl-bg);
   border-left-color: var(--zl-cv-hl-border);
@@ -2039,12 +2080,14 @@ mark.zl-cv-mark.is-cur {
 .zl-cv-ann-btn.is-sev-high { background: var(--frappe-red, #e78284); }
 .zl-cv-ann-btn.is-sev-medium { background: var(--frappe-peach, #ef9f76); }
 .zl-cv-ann-btn.is-sev-low { background: var(--frappe-lavender, #babbf1); }
+.zl-cv-ann-btn.zl-cv-ann-dyn.is-dyn { background: var(--frappe-yellow, #e5c890); color: #232634; }
 :root[data-theme="light"] .zl-cv-ann-btn { color: #ffffff; }
 :root[data-theme="light"] .zl-cv-ann-btn.is-rule-check { background: #2563eb; }
 :root[data-theme="light"] .zl-cv-ann-btn.is-rule-calc { background: #0f766e; }
 :root[data-theme="light"] .zl-cv-ann-btn.is-sev-high { background: #dc2626; }
 :root[data-theme="light"] .zl-cv-ann-btn.is-sev-medium { background: #d97706; }
 :root[data-theme="light"] .zl-cv-ann-btn.is-sev-low { background: #4f46e5; }
+:root[data-theme="light"] .zl-cv-ann-btn.zl-cv-ann-dyn.is-dyn { background: #d97706; color: #ffffff; }
 
 /* Floating anchored annotation card */
 .zl-cv-ann-card {
@@ -2084,6 +2127,8 @@ mark.zl-cv-mark.is-cur {
   border: 1px solid var(--zl-cv-border);
   margin-bottom: 6px;
 }
+.zl-cv-ann-entry.is-dyn { border-color: rgba(229, 200, 144, .30); }
+:root[data-theme="light"] .zl-cv-ann-entry.is-dyn { border-color: rgba(217, 119, 6, .30); }
 .zl-cv-ann-entry:last-child { margin-bottom: 0; }
 .zl-cv-ann-entry-top {
   display: flex;
@@ -2105,6 +2150,8 @@ mark.zl-cv-mark.is-cur {
 .zl-cv-ann-tag.is-sev-high { color: var(--frappe-red, #e78284); }
 .zl-cv-ann-tag.is-sev-medium { color: var(--frappe-peach, #ef9f76); }
 .zl-cv-ann-tag.is-sev-low { color: var(--frappe-lavender, #babbf1); }
+.zl-cv-ann-tag.is-dyn { color: var(--frappe-yellow, #e5c890); background: rgba(229, 200, 144, .14); }
+:root[data-theme="light"] .zl-cv-ann-tag.is-dyn { color: #b45309; background: rgba(217, 119, 6, .12); }
 .zl-cv-ann-meta { font-size: 11px; color: var(--zl-cv-muted); font-family: var(--mono, monospace); }
 .zl-cv-ann-body { color: var(--zl-cv-text); }
 .zl-cv-ann-detail { color: var(--zl-cv-muted); font-size: 11.5px; margin-top: 3px; }
@@ -2863,6 +2910,25 @@ mark.zl-cv-mark.is-cur {
 .zl-cv-ego-chip.is-screen { border-color: rgba(202, 158, 230, .34); }
 .zl-cv-ego-chip.is-copy { border-color: rgba(129, 200, 190, .34); }
 .zl-cv-ego-chip.is-data { border-color: rgba(166, 209, 137, .34); }
+.zl-cv-ego-chip.is-dyn {
+  border-color: rgba(229, 200, 144, .48);
+  background: rgba(229, 200, 144, .10);
+}
+.zl-cv-ego-chip.is-dyn .zl-cv-ego-chip-btn,
+.zl-cv-ego-chip.is-dyn .zl-cv-ego-chip-tag,
+.zl-cv-ego-lbl.is-dyn { color: var(--frappe-yellow, #e5c890); }
+.zl-cv-ego-more.is-dyn {
+  border-color: rgba(229, 200, 144, .45);
+  color: var(--frappe-yellow, #e5c890);
+}
+:root[data-theme="light"] .zl-cv-ego-chip.is-dyn {
+  border-color: rgba(217, 119, 6, .40);
+  background: rgba(217, 119, 6, .09);
+}
+:root[data-theme="light"] .zl-cv-ego-chip.is-dyn .zl-cv-ego-chip-btn,
+:root[data-theme="light"] .zl-cv-ego-chip.is-dyn .zl-cv-ego-chip-tag,
+:root[data-theme="light"] .zl-cv-ego-lbl.is-dyn,
+:root[data-theme="light"] .zl-cv-ego-more.is-dyn { color: #b45309; }
 .zl-cv-ego-chip-btn {
   display: inline-flex;
   align-items: center;
@@ -3232,20 +3298,60 @@ mark.zl-cv-mark.is-cur {
     return (cpy || list[0]).p || '';
   }
 
+  const DYN_KIND_LABELS = {
+    dynamic_call: 'DYNAMIC CALL',
+    dynamic_cics: 'DYNAMIC CICS',
+    dynamic_sql: 'DYNAMIC SQL',
+    cics_queue: 'CICS QUEUE',
+    mq: 'IBM MQ',
+    jcl_cond: 'JCL COND/IF',
+    jcl_symbolic: 'JCL SYMBOLIC',
+    utility_control_card: 'UTILITY CONTROL CARD',
+  };
+
+  function formatDynKindLabel(kind) {
+    const k = String(kind || '').trim().toLowerCase();
+    return DYN_KIND_LABELS[k] || String(kind || 'RUNTIME').replace(/_/g, ' ').toUpperCase();
+  }
+
+  function formatDynamicEgoLabel(d) {
+    const kind = String(d?.kind || '').trim().toLowerCase();
+    const target = String(d?.target || '').trim();
+    if (kind === 'dynamic_call') return target ? `CALL ${target}` : 'CALL (dynamic)';
+    if (kind === 'dynamic_cics') return target ? `CICS ${target}` : 'CICS (dynamic)';
+    if (kind === 'dynamic_sql') return target && target.toUpperCase() !== 'SQL' ? `SQL ${target}` : 'DYNAMIC SQL';
+    if (kind === 'cics_queue') return target ? `QUEUE ${target}` : 'CICS QUEUE';
+    if (kind === 'mq') return target || 'MQ';
+    if (kind === 'jcl_cond') {
+      if (!target) return 'COND=';
+      return /^(?:COND\b|IF\b)/i.test(target) ? target : `COND= ${target}`;
+    }
+    if (kind === 'jcl_symbolic') return target || '&SYM';
+    if (kind === 'utility_control_card') return target || 'UTILITY';
+    return target || formatDynKindLabel(kind);
+  }
+
   function buildLineAnnotations(path) {
     checkCacheValidity();
     const norm = normalizePath(path);
     if (!norm) {
-      return { byLine: new Map(), ruleLines: [], issueLines: [], ruleCount: 0, issueCount: 0, topSev: 'medium' };
+      return { byLine: new Map(), ruleLines: [], issueLines: [], dynLines: [], ruleCount: 0, issueCount: 0, dynCount: 0, topSev: 'medium' };
     }
     const G = getGraph();
     const dismissSig = healthDismissedSignature(G);
+    const rawDynamics = (normalizePath(state.path) === norm && state.analysis && Array.isArray(state.analysis.dynamics))
+      ? state.analysis.dynamics
+      : [];
+    const dynSig = rawDynamics.length
+      ? rawDynamics.map((d) => `${d?.line || 0}:${d?.kind || ''}:${d?.target || ''}:${d?.detail || ''}`).join('|')
+      : '';
+    const cacheSig = `${dismissSig}||${dynSig}`;
     const cachedAnn = annCache.get(norm);
-    if (cachedAnn && cachedAnn.sig === dismissSig) return cachedAnn.result;
+    if (cachedAnn && cachedAnn.sig === cacheSig) return cachedAnn.result;
     ensureFileIndex();
     const byLine = new Map();
     const ensureEntry = (ln) => {
-      if (!byLine.has(ln)) byLine.set(ln, { rules: [], issues: [] });
+      if (!byLine.has(ln)) byLine.set(ln, { rules: [], issues: [], dynamics: [] });
       return byLine.get(ln);
     };
 
@@ -3315,10 +3421,32 @@ mark.zl-cv-mark.is-cur {
       }
     }
 
+    // 3. Dynamic / runtime-only indirection boundaries from state.analysis.dynamics (COBOL & JCL)
+    const seenDyn = new Set();
+    for (const d of rawDynamics) {
+      if (!d || typeof d !== 'object') continue;
+      const ln = Math.floor(Number(d.line) || 0);
+      const kind = String(d.kind || '').trim();
+      const target = String(d.target || '').trim();
+      const detail = String(d.detail || '').trim();
+      if (ln < 1 || (!kind && !target && !detail)) continue;
+      const key = `${ln}|${kind}|${target}`;
+      if (seenDyn.has(key)) continue;
+      seenDyn.add(key);
+      ensureEntry(ln).dynamics.push({
+        kind: kind || 'dynamic',
+        target,
+        line: ln,
+        detail,
+      });
+    }
+
     const ruleLines = [];
     const issueLines = [];
+    const dynLines = [];
     let ruleCount = 0;
     let issueCount = 0;
+    let dynCount = 0;
     for (const [ln, entry] of [...byLine.entries()].sort((a, b) => a[0] - b[0])) {
       if (entry.rules.length) {
         ruleLines.push(ln);
@@ -3328,9 +3456,13 @@ mark.zl-cv-mark.is-cur {
         issueLines.push(ln);
         issueCount += entry.issues.length;
       }
+      if (entry.dynamics.length) {
+        dynLines.push(ln);
+        dynCount += entry.dynamics.length;
+      }
     }
-    const result = { byLine, ruleLines, issueLines, ruleCount, issueCount, topSev };
-    annCache.set(norm, { sig: dismissSig, result });
+    const result = { byLine, ruleLines, issueLines, dynLines, ruleCount, issueCount, dynCount, topSev };
+    annCache.set(norm, { sig: cacheSig, result });
     return result;
   }
 
@@ -3561,6 +3693,7 @@ mark.zl-cv-mark.is-cur {
     egoPref: typeof egoStored === 'boolean' ? egoStored : null, // null = ON desktop (>768px), OFF mobile (<=768px)
     egoExpandIn: false,
     egoExpandOut: false,
+    egoExpandDyn: false,
     outlineOpen: false,
     sideTab: 'outline', // 'outline' | 'relations'
     findOpen: false,
@@ -3571,6 +3704,7 @@ mark.zl-cv-mark.is-cur {
     annLine: 0,
     annRuleCycle: -1,
     annIssueCycle: -1,
+    annDynCycle: -1,
     popoverOpen: false,
     moreMenuOpen: false,
     prevFocus: null,
@@ -3606,6 +3740,7 @@ mark.zl-cv-mark.is-cur {
     occIdx: 0,
     selStart: 0,
     selEnd: 0,
+    flowHighlights: new Map(), // lineNo -> 'write'|'read'|'cond'|'pass'
     context: '',
     query: '',
     assignDd: '',
@@ -3721,6 +3856,8 @@ mark.zl-cv-mark.is-cur {
       </div>
       <div class="zl-cv-actions">
         <button type="button" class="zl-cv-btn" data-act="mock-prog" title="Open COBOL unit-test mock setup for this program" aria-label="Mock program" hidden>${ICO.flask}<span class="zl-cv-btn-txt">Mock</span></button>
+        <button type="button" class="zl-cv-btn" data-act="para-tree" title="Paragraph call tree" aria-label="Paragraph call tree" hidden>${ICO.paraTree}<span class="zl-cv-btn-txt">Tree</span></button>
+        <button type="button" class="zl-cv-btn" data-act="data-flow" title="Trace field data flow" aria-label="Trace field data flow" hidden>${ICO.dataFlow}<span class="zl-cv-btn-txt">Data Flow</span></button>
         <button type="button" class="zl-cv-btn" data-act="sequence" title="Execution sequence diagram" aria-label="Execution sequence diagram" hidden>${ICO.sequence}<span class="zl-cv-btn-txt">Flow</span></button>
         <button type="button" class="zl-cv-btn" data-act="neighborhood" title="Toggle neighborhood strip" aria-label="Toggle neighborhood strip" aria-pressed="false">${ICO.ego}</button>
         <button type="button" class="zl-cv-btn" data-act="search-repo" title="Search workspace code (Ctrl+Shift+F)" aria-label="Search workspace code">${ICO.searchRepo}</button>
@@ -4434,6 +4571,30 @@ mark.zl-cv-mark.is-cur {
       });
     }
 
+    const dynamics = [];
+    const dynSeen = new Set();
+    if (normalizePath(state.path) === norm && state.analysis && Array.isArray(state.analysis.dynamics)) {
+      for (const d of state.analysis.dynamics) {
+        if (!d || typeof d !== 'object') continue;
+        const ln = Math.floor(Number(d.line) || 0);
+        if (ln < 1) continue;
+        const label = formatDynamicEgoLabel(d);
+        const key = `${ln}:${d.kind || ''}:${d.target || ''}`;
+        if (dynSeen.has(key)) continue;
+        dynSeen.add(key);
+        dynamics.push({
+          kind: 'dyn',
+          dynKind: String(d.kind || '').trim(),
+          tag: '⚡',
+          name: label,
+          target: String(d.target || '').trim(),
+          detail: String(d.detail || '').trim(),
+          path: '',
+          line: ln,
+        });
+      }
+    }
+
     return {
       current: {
         path: norm,
@@ -4443,15 +4604,20 @@ mark.zl-cv-mark.is-cur {
       },
       inputs,
       outputs,
+      dynamics,
     };
   }
+
+  const EGO_DYN_LIMIT = 2;
 
   function renderEgoChipHtml(item, side) {
     const kindCls = item.kind ? ` is-${hk(item.kind)}` : '';
     const hasPath = Boolean(item.path);
     const titleBase = hasPath
       ? `Open ${item.path} (Shift+Click for Contract Split)`
-      : (item.line ? `Jump to L${item.line}` : item.name);
+      : (item.line
+        ? (item.detail ? `L${item.line}: ${item.detail}` : `Jump to L${item.line}`)
+        : item.name);
     const mainAttr = hasPath
       ? `data-ego-path="${hk(item.path)}" data-ego-side="${side}" data-ego-kind="${hk(item.kind)}" data-ego-target="${hk(item.target || item.name)}" data-ego-line="${Number(item.line) || 0}"`
       : (item.line ? `data-jump-line="${Number(item.line)}"` : '');
@@ -4497,12 +4663,26 @@ mark.zl-cv-mark.is-cur {
             ? `<button type="button" class="zl-cv-ego-more" data-act="ego-more-out" title="Show fewer outputs">−less</button>` : ''))
       : '<span class="zl-cv-ego-empty">none</span>';
 
+    const dynAll = Array.isArray(ego.dynamics) ? ego.dynamics : [];
+    const dynShown = state.egoExpandDyn ? dynAll : dynAll.slice(0, EGO_DYN_LIMIT);
+    const dynMore = dynAll.length - dynShown.length;
+    const dynHtml = dynAll.length
+      ? `<div class="zl-cv-ego-side is-dynamics"><span class="zl-cv-ego-lbl is-dyn">Runtime</span>`
+        + dynShown.map((it) => renderEgoChipHtml(it, 'dyn')).join('')
+        + (dynMore > 0
+          ? `<button type="button" class="zl-cv-ego-more is-dyn" data-act="ego-more-dyn" title="Show all ${dynAll.length} dynamic runtime boundaries">+${dynMore}</button>`
+          : (state.egoExpandDyn && dynAll.length > EGO_DYN_LIMIT
+            ? `<button type="button" class="zl-cv-ego-more is-dyn" data-act="ego-more-dyn" title="Show fewer dynamic runtime boundaries">−less</button>` : ''))
+        + `</div>`
+      : '';
+
     const curLabel = (ego.current && ego.current.name) || state.label || state.path;
     elEgo.innerHTML = `<div class="zl-cv-ego-side is-inputs"><span class="zl-cv-ego-lbl">In</span>${inHtml}</div>`
       + `<span class="zl-cv-ego-arrow" aria-hidden="true">→</span>`
       + `<span class="zl-cv-ego-current" title="${hk(state.path)}">${h(curLabel)}</span>`
       + `<span class="zl-cv-ego-arrow" aria-hidden="true">→</span>`
-      + `<div class="zl-cv-ego-side is-outputs"><span class="zl-cv-ego-lbl">Out</span>${outHtml}</div>`;
+      + `<div class="zl-cv-ego-side is-outputs"><span class="zl-cv-ego-lbl">Out</span>${outHtml}</div>`
+      + dynHtml;
   }
 
   function toggleNeighborhood() {
@@ -4603,7 +4783,8 @@ mark.zl-cv-mark.is-cur {
   function openAnnCard(lineNo, anchorEl) {
     const ann = buildLineAnnotations(state.path);
     const entry = ann.byLine.get(lineNo);
-    if (!entry || (!entry.rules.length && !entry.issues.length)) {
+    const dynList = entry && Array.isArray(entry.dynamics) ? entry.dynamics : [];
+    if (!entry || (!entry.rules.length && !entry.issues.length && !dynList.length)) {
       closeAnnCard();
       return;
     }
@@ -4620,6 +4801,23 @@ mark.zl-cv-mark.is-cur {
         + `</div>`
       );
     }
+    for (const d of dynList) {
+      const kindLbl = formatDynKindLabel(d.kind);
+      const detailText = d.detail || 'Runtime-resolved indirection.';
+      const caveat = 'Static analysis cannot prove the runtime target.';
+      const fullDetail = /static analysis|cannot prove/i.test(detailText)
+        ? detailText
+        : `${detailText} — ${caveat}`;
+      items.push(
+        `<div class="zl-cv-ann-entry is-dyn">`
+        + `<div class="zl-cv-ann-entry-top"><span class="zl-cv-ann-tag is-dyn">⚡ DYNAMIC · ${h(kindLbl)}</span>`
+        + (d.target ? `<span class="zl-cv-ann-meta">${h(d.target)}</span>` : '')
+        + `</div>`
+        + (d.target ? `<div class="zl-cv-ann-body">${h(d.target)}</div>` : '')
+        + `<div class="zl-cv-ann-detail">${h(fullDetail)}</div>`
+        + `</div>`
+      );
+    }
     for (const r of entry.rules) {
       const badge = r.kind === 'calculation' ? 'CALC' : 'RULE';
       items.push(
@@ -4632,8 +4830,9 @@ mark.zl-cv-mark.is-cur {
         + `</div>`
       );
     }
+    const totalCount = entry.issues.length + dynList.length + entry.rules.length;
     elAnnCard.innerHTML = `<div class="zl-cv-ann-card-hdr">`
-      + `<span>Line ${lineNo} · ${entry.issues.length + entry.rules.length} annotation${entry.issues.length + entry.rules.length === 1 ? '' : 's'}</span>`
+      + `<span>Line ${lineNo} · ${totalCount} annotation${totalCount === 1 ? '' : 's'}</span>`
       + `<button type="button" class="zl-cv-btn" data-act="ann-close" aria-label="Close annotations" title="Close (Esc)">${ICO.close}</button>`
       + `</div>${items.join('')}`;
     elAnnCard.hidden = false;
@@ -6344,6 +6543,9 @@ mark.zl-cv-mark.is-cur {
     if (ann.issueCount > 0) {
       badges.push(`<button type="button" class="zl-cv-badge is-pill is-issue is-sev-${hk(ann.topSev)}" data-act="cycle-issue" title="Jump through ${ann.issueCount} health finding${ann.issueCount === 1 ? '' : 's'}">${ann.issueCount} ${ann.issueCount === 1 ? 'issue' : 'issues'}</button>`);
     }
+    if (ann.dynCount > 0) {
+      badges.push(`<button type="button" class="zl-cv-badge is-pill is-dyn" data-act="next-dyn" title="Jump through ${ann.dynCount} dynamic / runtime-only ${ann.dynCount === 1 ? 'boundary' : 'boundaries'}">⚡ ${ann.dynCount} dynamic</button>`);
+    }
     const gd = state.gitDiff;
     if (gd && gd.status !== 'clean' && (gd.hunks.length > 0 || gd.addedCount > 0 || gd.modifiedCount > 0 || gd.deletedCount > 0)) {
       const dParts = [];
@@ -6357,6 +6559,11 @@ mark.zl-cv-mark.is-cur {
 
     const mockBtn = $a('mock-prog');
     if (mockBtn) mockBtn.hidden = !isCobolProgram() || !state.path;
+    const hasCobolIntel = Boolean(window.ZL_COBOL_INTEL && state.lang === 'COBOL' && state.path);
+    const paraTreeBtn = $a('para-tree');
+    if (paraTreeBtn) paraTreeBtn.hidden = !hasCobolIntel;
+    const dataFlowBtn = $a('data-flow');
+    if (dataFlowBtn) dataFlowBtn.hidden = !hasCobolIntel;
     const seqBtn = $a('sequence');
     if (seqBtn) seqBtn.hidden = typeof window.ZL_OPEN_SEQUENCE !== 'function' || !state.path;
     const egoBtn = $a('neighborhood');
@@ -6612,9 +6819,10 @@ mark.zl-cv-mark.is-cur {
   }
 
   function buildAnnGutterHtml(lineNo, ann) {
-    if (!ann || (!ann.ruleCount && !ann.issueCount)) return '';
+    if (!ann || (!ann.ruleCount && !ann.issueCount && !ann.dynCount)) return '';
     const entry = ann.byLine.get(lineNo);
-    if (!entry || (!entry.rules.length && !entry.issues.length)) {
+    const dynList = entry && Array.isArray(entry.dynamics) ? entry.dynamics : [];
+    if (!entry || (!entry.rules.length && !entry.issues.length && !dynList.length)) {
       return '<span class="zl-cv-ann-slot" aria-hidden="true"></span>';
     }
     let cls = 'is-rule-check';
@@ -6626,11 +6834,16 @@ mark.zl-cv-mark.is-cur {
       }
       cls = `is-sev-${top}`;
       glyph = '!';
+      if (dynList.length) cls += ' zl-cv-ann-dyn';
+    } else if (dynList.length) {
+      cls = 'zl-cv-ann-dyn is-dyn';
+      glyph = '⚡';
     } else if (entry.rules.some((r) => r.kind === 'calculation')) {
       cls = 'is-rule-calc';
     }
     const parts = [];
     if (entry.issues.length) parts.push(`${entry.issues.length} health finding${entry.issues.length === 1 ? '' : 's'}`);
+    if (dynList.length) parts.push(`${dynList.length} dynamic runtime ${dynList.length === 1 ? 'boundary' : 'boundaries'}`);
     if (entry.rules.length) parts.push(`${entry.rules.length} business rule${entry.rules.length === 1 ? '' : 's'}`);
     const label = `Line ${lineNo}: ${parts.join(', ')}`;
     return `<span class="zl-cv-ann-slot"><button type="button" class="zl-cv-ann-btn ${cls}" data-ann-line="${lineNo}" title="${hk(label)}" aria-label="${hk(label)}">${glyph}</button></span>`;
@@ -6643,6 +6856,8 @@ mark.zl-cv-mark.is-cur {
     const selA = Math.min(state.selStart, state.selEnd || state.selStart);
     const selB = Math.max(state.selStart, state.selEnd || state.selStart);
     const isSel = state.selStart > 0 && lineNo >= selA && lineNo <= selB;
+    const flowRole = state.flowHighlights.get(lineNo) || '';
+    const flowCls = flowRole ? ` is-flow-${flowRole}` : '';
     const gd = state.gitDiff;
     const isGitAdd = Boolean(gd && gd.addedSet.has(lineNo));
     const isGitMod = Boolean(gd && !isGitAdd && gd.modifiedSet.has(lineNo));
@@ -6652,7 +6867,7 @@ mark.zl-cv-mark.is-cur {
     const codeHtml = buildRowCodeHtml(lineIdx, ctx);
     const annHtml = buildAnnGutterHtml(lineNo, ann);
     const gitBarHtml = gd ? '<span class="zl-cv-git-bar" aria-hidden="true"></span>' : '';
-    const cls = `zl-cv-row${isOcc ? ' is-occ' : ''}${isHl ? ' is-hl' : ''}${isSel ? ' is-selected' : ''}${isSync ? ' is-sync-match' : ''}${isGitAdd ? ' is-git-added' : ''}${isGitMod ? ' is-git-modified' : ''}${isGitDelBefore ? ' is-git-deleted-before' : ''}${isGitDelAfter ? ' is-git-deleted-after' : ''}`;
+    const cls = `zl-cv-row${isOcc ? ' is-occ' : ''}${flowCls}${isHl ? ' is-hl' : ''}${isSel ? ' is-selected' : ''}${isSync ? ' is-sync-match' : ''}${isGitAdd ? ' is-git-added' : ''}${isGitMod ? ' is-git-modified' : ''}${isGitDelBefore ? ' is-git-deleted-before' : ''}${isGitDelAfter ? ' is-git-deleted-after' : ''}`;
     let out = '';
     if (state.gitDiffOpen && gd && gd.removedBefore.has(lineNo)) {
       out += buildRemovedLinesHtml(gd.removedBefore.get(lineNo));
@@ -6833,6 +7048,68 @@ mark.zl-cv-mark.is-cur {
     });
     renderFooter();
     syncUrlHash();
+  }
+
+  const FLOW_ROLE_RANK = { write: 4, pass: 3, cond: 2, read: 1 };
+
+  function applyFlowHighlightClasses() {
+    const rows = elViewport.querySelectorAll ? elViewport.querySelectorAll('.zl-cv-row[data-line]') : [];
+    rows.forEach((row) => {
+      const ln = Number(row.dataset?.line || (row.getAttribute && row.getAttribute('data-line'))) || 0;
+      const role = ln ? (state.flowHighlights.get(ln) || '') : '';
+      row.classList.toggle('is-flow-write', role === 'write');
+      row.classList.toggle('is-flow-read', role === 'read');
+      row.classList.toggle('is-flow-cond', role === 'cond');
+      row.classList.toggle('is-flow-pass', role === 'pass');
+    });
+  }
+
+  function setFlowHighlights(events) {
+    state.flowHighlights.clear();
+    if (Array.isArray(events)) {
+      for (const ev of events) {
+        if (!ev || typeof ev !== 'object') continue;
+        const ln = Math.floor(Number(ev.line) || 0);
+        const role = String(ev.role || '').trim().toLowerCase();
+        if (ln < 1 || !FLOW_ROLE_RANK[role]) continue;
+        const prev = state.flowHighlights.get(ln);
+        if (!prev || FLOW_ROLE_RANK[role] >= FLOW_ROLE_RANK[prev]) {
+          state.flowHighlights.set(ln, role);
+        }
+      }
+    }
+    applyFlowHighlightClasses();
+  }
+
+  function emitCodeLoaded() {
+    if (typeof window.dispatchEvent !== 'function') return;
+    const detail = { path: state.path, language: state.lang };
+    try {
+      if (typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('zl-code-loaded', { detail }));
+      } else {
+        window.dispatchEvent({ type: 'zl-code-loaded', detail });
+      }
+    } catch { /* ignore */ }
+  }
+
+  function getPublicState() {
+    return {
+      open: Boolean(state.open),
+      path: state.path,
+      name: state.label,
+      language: state.lang,
+      kind: state.kind,
+      lines: Array.isArray(state.lines) ? state.lines.slice() : [],
+      startLine: state.startLine,
+      endLine: state.endLine,
+      analysis: state.analysis,
+      splitOpen: Boolean(state.split.open),
+      splitPath: state.split.path,
+      splitLanguage: state.split.lang,
+      splitLines: Array.isArray(state.split.lines) ? state.split.lines.slice() : [],
+      splitStartLine: state.split.startLine,
+    };
   }
 
   // ---------- Offline Metadata Summary & Error Views ----------
@@ -7352,6 +7629,7 @@ mark.zl-cv-mark.is-cur {
 
     upsertTab(state.path, state.label, jumpLine || 1);
     renderHeader();
+    renderEgoStrip();
     renderBanners();
     renderOutline();
     if (state.findOpen && state.findQuery && !opts.preserveFind) {
@@ -7360,6 +7638,7 @@ mark.zl-cv-mark.is-cur {
     renderCodeViewport(jumpLine || state.startLine);
     syncUrlHash();
     if (isSourceGitEnabled()) fetchGitDiff(state.path);
+    emitCodeLoaded();
     announce(`Opened ${state.label}${jumpLine ? ` at line ${jumpLine}` : ''}`);
   }
 
@@ -7463,6 +7742,7 @@ mark.zl-cv-mark.is-cur {
       state.hlStart = prevHlStart && maxL ? Math.min(prevHlStart, maxL) : 0;
       state.hlEnd = prevHlEnd && maxL ? Math.min(prevHlEnd, maxL) : 0;
       renderHeader();
+      renderEgoStrip();
       renderBanners();
       renderOutline();
       if (state.findOpen && state.findQuery) computeFindMatches(false);
@@ -7471,6 +7751,7 @@ mark.zl-cv-mark.is-cur {
       elViewport.scrollTop = prevScrollTop;
       if (typeof elViewport.scrollLeft === 'number') elViewport.scrollLeft = prevScrollLeft;
       if (isSourceGitEnabled()) fetchGitDiff(reqPath);
+      emitCodeLoaded();
       SC.toast?.(`Reloaded ${state.label}`);
       announce(`Reloaded ${state.label}`);
     } catch (err) {
@@ -7623,11 +7904,16 @@ mark.zl-cv-mark.is-cur {
     state.diagramSync = null;
     state.egoExpandIn = false;
     state.egoExpandOut = false;
+    state.egoExpandDyn = false;
     if (!internalOpts.preserveContract && state.contract.active && path !== state.contract.leftPath) {
       clearContractState(false);
     }
 
     const wasOpen = state.open;
+    const prevPath = state.path;
+    if (!wasOpen || path !== prevPath) {
+      state.flowHighlights.clear();
+    }
     if (opts.triggerEl && opts.triggerEl.focus) {
       state.prevFocus = opts.triggerEl;
     } else if (!wasOpen && document.activeElement && !drawer.contains(document.activeElement)) {
@@ -7690,6 +7976,7 @@ mark.zl-cv-mark.is-cur {
     }
     state.annRuleCycle = -1;
     state.annIssueCycle = -1;
+    state.annDynCycle = -1;
 
     if (!internalOpts.fromHistory) {
       pushHistory({
@@ -7773,10 +8060,12 @@ mark.zl-cv-mark.is-cur {
         }
       }
       renderHeader();
+      renderEgoStrip();
       renderBanners();
       renderOutline();
       renderCodeViewport(state.hlStart || state.startLine);
       syncUrlHash();
+      emitCodeLoaded();
       announce(`Opened static excerpt of ${state.label}`);
     } else {
       state.offlineExcerpt = null;
@@ -7801,6 +8090,7 @@ mark.zl-cv-mark.is-cur {
     clearTimeout(findTimer);
     clearCodeSync();
     state.diagramSync = null;
+    state.flowHighlights.clear();
     if (state.fetchCtrl) {
       try { state.fetchCtrl.abort(); } catch {}
       state.fetchCtrl = null;
@@ -7853,12 +8143,13 @@ mark.zl-cv-mark.is-cur {
   function handleKeydown(e) {
     if (!state.open || !e) return false;
     if (handledEvents.has(e)) return true;
-    // Yield to command palette, engine menu, sequence view, and workspace code search when open above the docked viewer
+    // Yield to command palette, engine menu, sequence view, COBOL intel, and workspace code search when open above the docked viewer
     const cmdPal = document.getElementById('zl-cmd-palette');
     if (cmdPal && !cmdPal.hidden) return false;
     const engMenu = document.getElementById('zl-engine-menu');
     if (engMenu && !engMenu.hidden) return false;
     if (window.ZL_SEQUENCE_VIEW?.isOpen?.()) return false;
+    if (window.ZL_COBOL_INTEL?.isOpen?.()) return false;
     if (window.ZL_CODE_SEARCH?.isOpen?.()) return false;
     const codeSearchEl = document.getElementById('zl-code-search');
     if (codeSearchEl && !codeSearchEl.hidden) return false;
@@ -8060,7 +8351,7 @@ mark.zl-cv-mark.is-cur {
     if (state.switcherOpen && !e.target.closest('[data-role="switcher"]') && !e.target.closest('[data-act="switcher"]')) {
       closeSwitcher(false);
     }
-    if (state.annLine > 0 && !e.target.closest('[data-role="ann-card"]') && !e.target.closest('[data-ann-line]') && !e.target.closest('[data-act="cycle-rule"]') && !e.target.closest('[data-act="cycle-issue"]')) {
+    if (state.annLine > 0 && !e.target.closest('[data-role="ann-card"]') && !e.target.closest('[data-ann-line]') && !e.target.closest('[data-act="cycle-rule"]') && !e.target.closest('[data-act="cycle-issue"]') && !e.target.closest('[data-act="next-dyn"]')) {
       closeAnnCard();
     }
     if (state.popoverOpen && !e.target.closest('[data-role="popover"]') && !e.target.closest('[data-para-lens]') && !e.target.closest('[data-cobol-bind-line]')) {
@@ -8287,6 +8578,9 @@ mark.zl-cv-mark.is-cur {
       else if (act === 'neighborhood') toggleNeighborhood();
       else if (act === 'ego-more-in') { state.egoExpandIn = !state.egoExpandIn; renderEgoStrip(); }
       else if (act === 'ego-more-out') { state.egoExpandOut = !state.egoExpandOut; renderEgoStrip(); }
+      else if (act === 'ego-more-dyn') { state.egoExpandDyn = !state.egoExpandDyn; renderEgoStrip(); }
+      else if (act === 'para-tree') { window.ZL_COBOL_INTEL?.openParaTree?.({ triggerEl: actEl }); }
+      else if (act === 'data-flow') { window.ZL_COBOL_INTEL?.openDataFlow?.('', { triggerEl: actEl }); }
       else if (act === 'sequence') {
         if (typeof window.ZL_OPEN_SEQUENCE === 'function' && state.path) {
           window.ZL_OPEN_SEQUENCE({
@@ -8337,6 +8631,14 @@ mark.zl-cv-mark.is-cur {
         if (ann.issueLines.length) {
           state.annIssueCycle = (state.annIssueCycle + 1) % ann.issueLines.length;
           const ln = ann.issueLines[state.annIssueCycle];
+          jumpToLine(ln);
+          openAnnCard(ln, elViewport.querySelector(`[data-ann-line="${ln}"]`));
+        }
+      } else if (act === 'next-dyn') {
+        const ann = buildLineAnnotations(state.path);
+        if (ann.dynLines.length) {
+          state.annDynCycle = (state.annDynCycle + 1) % ann.dynLines.length;
+          const ln = ann.dynLines[state.annDynCycle];
           jumpToLine(ln);
           openAnnCard(ln, elViewport.querySelector(`[data-ann-line="${ln}"]`));
         }
@@ -8978,6 +9280,8 @@ mark.zl-cv-mark.is-cur {
     openContract: (spec) => openContract(spec || {}),
     close,
     isOpen,
+    getState: getPublicState,
+    setFlowHighlights,
     handleKeydown,
     clearCache,
     highlightText,

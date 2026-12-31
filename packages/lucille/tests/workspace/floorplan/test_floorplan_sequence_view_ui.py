@@ -332,14 +332,20 @@ function makeEl(tag, initialAttrs) {
         const dialog = makeEl('div', { class: 'zl-seq-dialog' });
         const title = makeEl('h2', { id: 'zl-seq-title', class: 'zl-seq-title' });
         const badge = makeEl('span', { id: 'zl-seq-mode-badge', class: 'zl-seq-mode-badge' });
+        const dynPill = makeEl('button', { id: 'zl-seq-dyn-pill', class: 'zl-seq-dyn-pill', 'aria-pressed': 'false', 'aria-expanded': 'false' });
+        dynPill.hidden = true;
         const sub = makeEl('div', { id: 'zl-seq-subtitle', class: 'zl-seq-subtitle' });
         const sel = makeEl('select', { id: 'zl-seq-flow-select', class: 'zl-seq-select' });
         const ioBtn = makeEl('button', { id: 'zl-seq-io-toggle', class: 'zl-seq-btn', 'aria-pressed': 'true' });
         const expBtn = makeEl('button', { id: 'zl-seq-export-btn', class: 'zl-seq-btn' });
         const closeBtn = makeEl('button', { id: 'zl-seq-close-btn', class: 'zl-seq-btn zl-seq-close' });
+        const dynStrip = makeEl('div', { id: 'zl-seq-dyn-strip', class: 'zl-seq-dyn-strip' });
+        dynStrip.hidden = true;
         const stage = makeEl('div', { id: 'zl-seq-stage', class: 'zl-seq-stage' });
         const cnt = makeEl('span', { id: 'zl-seq-count' });
-        [title, badge, sub, sel, ioBtn, expBtn, closeBtn, stage, cnt].forEach((c) => dialog.appendChild(c));
+        const legDynamic = makeEl('span', { id: 'zl-seq-leg-dynamic', class: 'zl-seq-leg-item zl-seq-leg-dynamic' });
+        legDynamic.hidden = true;
+        [title, badge, dynPill, sub, sel, ioBtn, expBtn, closeBtn, dynStrip, stage, cnt, legDynamic].forEach((c) => dialog.appendChild(c));
         el.appendChild(dialog);
       } else if (el.id === 'zl-seq-stage') {
         // Hydrate interactive <g class="zl-seq-lifeline|zl-seq-step"> nodes from SVG HTML
@@ -352,6 +358,15 @@ function makeEl(tag, initialAttrs) {
             const gEl = makeEl('g', parsed);
             el.appendChild(gEl);
           }
+        }
+      } else if (el.id === 'zl-seq-dyn-strip') {
+        const btnRe = /<button\s+([^>]*)>([\s\S]*?)<\/button>/g;
+        let m;
+        while ((m = btnRe.exec(el._innerHTML)) !== null) {
+          const parsed = parseAttrs(m[1]);
+          const btnEl = makeEl('button', parsed);
+          btnEl.textContent = m[2].replace(/<[^>]+>/g, ' ').trim();
+          el.appendChild(btnEl);
         }
       } else if (el.id === 'zl-seq-flow-select') {
         const optRe = /<option\s+([^>]*)>([^<]*)<\/option>/g;
@@ -1042,17 +1057,19 @@ console.log(JSON.stringify({ stageHtml, selectHtml, exportedSvg }));
 
 def test_live_source_enrichment_and_backdrop_close_sync_clear() -> None:
     """Opening a JCL job when FLOORPLAN_SERVER.source is true enriches steps
-    from /api/source, and backdrop click closes the modal and clears hover sync."""
+    and participating program dynamics from /api/source, and backdrop click
+    closes the modal and clears hover sync."""
     script = _build_node_script(
         _RICH_GRAPH,
         r"""
-const fetchedUrls = [];
 window.ZL_OPEN_SEQUENCE({ job: 'ORDJOB' });
-await new Promise((r) => setTimeout(r, 15));
+await new Promise((r) => setTimeout(r, 20));
 
 const modal = document.getElementById('zl-sequence-modal');
 const stage = document.getElementById('zl-seq-stage');
 const firstStep = stage.querySelectorAll('.zl-seq-step')[0];
+const dynSteps = stage.querySelectorAll('.zl-seq-step').filter((el) => el.getAttribute('data-kind') === 'dynamic');
+const dynPill = document.getElementById('zl-seq-dyn-pill');
 // Hover a step so zl-diagram-sync is active, then click modal backdrop to close
 firstStep.dispatch('mouseover', { target: firstStep });
 modal.click({ target: modal });
@@ -1066,27 +1083,57 @@ console.log(JSON.stringify({
   syncActiveStates: syncEvents.map((s) => s.active),
   step1Title: firstStep.getAttribute('aria-label'),
   fetchedUrls: globalThis.__FETCHED_URLS || [],
+  stageHtml: stage.innerHTML,
+  dynTargets: dynSteps.map((el) => el.getAttribute('data-target')),
+  dynPillText: dynPill.textContent,
 }));
 """,
         server_cfg={"token": "tok", "source": True},
         mock_fetch_js=r"""(url) => {
   globalThis.__FETCHED_URLS = globalThis.__FETCHED_URLS || [];
   globalThis.__FETCHED_URLS.push(url);
-  return {
-    analysis: {
-      steps: [
-        { step: 'STEP010', pgm: 'ORDMAIN', line: 7, dds: [] },
-        { step: 'STEP020', pgm: 'BILLRPT', line: 19, dds: [] },
-      ],
-    },
-  };
+  if (url.includes('ORDJOB.jcl')) {
+    return {
+      analysis: {
+        steps: [
+          { step: 'STEP010', pgm: 'ORDMAIN', line: 7, dds: [] },
+          { step: 'STEP020', pgm: 'BILLRPT', line: 19, dds: [] },
+        ],
+        dynamics: [
+          { kind: 'jcl_cond', target: 'COND=(4,LT)', line: 19, detail: 'Conditional JCL execution (COND=(4,LT))' },
+        ],
+      },
+    };
+  }
+  if (url.includes('ORDMAIN.cbl')) {
+    return {
+      analysis: {
+        dynamics: [
+          { kind: 'dynamic_call', target: 'WS-PGM-NAME', line: 55, detail: 'Dynamic CALL resolved at runtime' },
+          { kind: 'cics_queue', target: 'ORDQ', line: 71, detail: 'CICS runtime queue (TSQ/TDQ)' },
+        ],
+      },
+    };
+  }
+  return { analysis: { dynamics: [] } };
 }""",
     )
     res = _node_run(script)
     assert res["isOpenAfterBackdrop"] is False
     assert res["syncActiveStates"] == [True, False]
     assert "line 7" in str(res["step1Title"])
-    assert res["fetchedUrls"] == ["/api/source?path=jcl%2FORDJOB.jcl&outline=1"]
+    fetched = res["fetchedUrls"]
+    assert isinstance(fetched, list)
+    assert "/api/source?path=jcl%2FORDJOB.jcl&outline=1" in fetched
+    assert "/api/source?path=cbl%2FORDMAIN.cbl&outline=1" in fetched
+    assert "/api/source?path=cbl%2FBILLRPT.cbl&outline=1" in fetched
+    # Participating program live dynamics AND JCL COND= rendered without duplicating COND=
+    assert set(res["dynTargets"]) == {"WS-PGM-NAME", "ORDQ", "COND=(4,LT)"}
+    assert "⚡ COND=(4,LT)" in str(res["stageHtml"])
+    assert "COND= COND=" not in str(res["stageHtml"])
+    assert "⚡ Dynamic CALL WS-PGM-NAME" in str(res["stageHtml"])
+    assert "⚡ CICS TSQ/TDQ ORDQ" in str(res["stageHtml"])
+    assert res["dynPillText"] == "⚡ 3 runtime boundaries"
 
 
 def test_contract_kind_mapping_and_file_dataset_deduplication() -> None:
@@ -1167,67 +1214,445 @@ def test_zl_refresh_and_graph_swap_invalidate_live_cache() -> None:
         r"""
 const stage = document.getElementById('zl-seq-stage');
 
-// 1. Initial open fetches v1 JCL analysis (STEP010 at line 7)
+// 1. Initial open fetches v1 JCL analysis (STEP010 at line 7) + participating programs
 window.ZL_OPEN_SEQUENCE({ job: 'ORDJOB' });
-await new Promise((r) => setTimeout(r, 20));
+await new Promise((r) => setTimeout(r, 25));
 const titleV1 = stage.querySelectorAll('.zl-seq-step')[0].getAttribute('aria-label');
-const fetchesAfterV1 = (globalThis.__FETCH_COUNT || 0);
+const jclFetchesAfterV1 = (globalThis.__JCL_FETCH_COUNT || 0);
+const totalFetchesAfterV1 = (globalThis.__TOTAL_FETCH_COUNT || 0);
 
-// 2. Re-opening without refresh uses liveCache (no second fetch)
+// 2. Re-opening without refresh uses liveCache (zero additional fetches)
 window.ZL_OPEN_SEQUENCE({ job: 'ORDJOB' });
 await new Promise((r) => setTimeout(r, 20));
-const fetchesAfterCacheHit = (globalThis.__FETCH_COUNT || 0);
+const jclFetchesAfterCacheHit = (globalThis.__JCL_FETCH_COUNT || 0);
+const totalFetchesAfterCacheHit = (globalThis.__TOTAL_FETCH_COUNT || 0);
 
 // 3. zl-refresh 'running' must NOT clear cache or refetch
 window.dispatchEvent(new CustomEvent('zl-refresh', { detail: { state: 'running' } }));
 await new Promise((r) => setTimeout(r, 20));
-const fetchesAfterRunning = (globalThis.__FETCH_COUNT || 0);
+const jclFetchesAfterRunning = (globalThis.__JCL_FETCH_COUNT || 0);
+const totalFetchesAfterRunning = (globalThis.__TOTAL_FETCH_COUNT || 0);
 
 // 4. zl-refresh 'idle' clears liveCache and re-enriches the open modal with v2 (line 11)
 window.dispatchEvent(new CustomEvent('zl-refresh', { detail: { state: 'idle' } }));
 await new Promise((r) => setTimeout(r, 25));
 const titleV2 = stage.querySelectorAll('.zl-seq-step')[0].getAttribute('aria-label');
-const fetchesAfterIdle = (globalThis.__FETCH_COUNT || 0);
+const jclFetchesAfterIdle = (globalThis.__JCL_FETCH_COUNT || 0);
 
 // 5. Updating graphSha without a zl-refresh event also invalidates liveCache on next load (v3, line 33)
 window.FLOORPLAN_SERVER.graphSha = 'sha-v2';
 window.ZL_OPEN_SEQUENCE({ job: 'ORDJOB' });
 await new Promise((r) => setTimeout(r, 25));
 const titleV3 = stage.querySelectorAll('.zl-seq-step')[0].getAttribute('aria-label');
-const fetchesAfterShaSwap = (globalThis.__FETCH_COUNT || 0);
+const jclFetchesAfterShaSwap = (globalThis.__JCL_FETCH_COUNT || 0);
 
 console.log(JSON.stringify({
   titleV1,
-  fetchesAfterV1,
-  fetchesAfterCacheHit,
-  fetchesAfterRunning,
+  jclFetchesAfterV1,
+  totalFetchesAfterV1,
+  jclFetchesAfterCacheHit,
+  totalFetchesAfterCacheHit,
+  jclFetchesAfterRunning,
+  totalFetchesAfterRunning,
   titleV2,
-  fetchesAfterIdle,
+  jclFetchesAfterIdle,
   titleV3,
-  fetchesAfterShaSwap,
+  jclFetchesAfterShaSwap,
 }));
 """,
         server_cfg={"token": "tok", "source": True, "graphSha": "sha-v1"},
-        mock_fetch_js=r"""() => {
-  globalThis.__FETCH_COUNT = (globalThis.__FETCH_COUNT || 0) + 1;
-  const n = globalThis.__FETCH_COUNT;
-  const line = n === 1 ? 7 : (n === 2 ? 11 : 33);
-  return {
-    analysis: {
-      steps: [
-        { step: 'STEP010', pgm: 'ORDMAIN', line, dds: [] },
-        { step: 'STEP020', pgm: 'BILLRPT', line: line + 12, dds: [] },
-      ],
-    },
-  };
+        mock_fetch_js=r"""(url) => {
+  globalThis.__TOTAL_FETCH_COUNT = (globalThis.__TOTAL_FETCH_COUNT || 0) + 1;
+  if (url.includes('ORDJOB.jcl')) {
+    globalThis.__JCL_FETCH_COUNT = (globalThis.__JCL_FETCH_COUNT || 0) + 1;
+    const n = globalThis.__JCL_FETCH_COUNT;
+    const line = n === 1 ? 7 : (n === 2 ? 11 : 33);
+    return {
+      analysis: {
+        steps: [
+          { step: 'STEP010', pgm: 'ORDMAIN', line, dds: [] },
+          { step: 'STEP020', pgm: 'BILLRPT', line: line + 12, dds: [] },
+        ],
+      },
+    };
+  }
+  return { analysis: { dynamics: [] } };
 }""",
     )
     res = _node_run(script)
-    assert res["fetchesAfterV1"] == 1
+    assert res["jclFetchesAfterV1"] == 1
+    assert res["totalFetchesAfterV1"] >= 2
     assert "line 7" in str(res["titleV1"])
-    assert res["fetchesAfterCacheHit"] == 1
-    assert res["fetchesAfterRunning"] == 1
-    assert res["fetchesAfterIdle"] == 2
+    assert res["jclFetchesAfterCacheHit"] == 1
+    assert res["totalFetchesAfterCacheHit"] == res["totalFetchesAfterV1"]
+    assert res["jclFetchesAfterRunning"] == 1
+    assert res["totalFetchesAfterRunning"] == res["totalFetchesAfterV1"]
+    assert res["jclFetchesAfterIdle"] == 2
     assert "line 11" in str(res["titleV2"])
-    assert res["fetchesAfterShaSwap"] == 3
+    assert res["jclFetchesAfterShaSwap"] == 3
     assert "line 33" in str(res["titleV3"])
+
+
+def test_dynamic_runtime_boundaries_jcl_utilities_and_live_analysis() -> None:
+    """JCL control-card utility steps (IKJEFT01/SORT), static dynamic/MQ/queue/health
+    signals, and live analysis.dynamics render the rightmost Runtime / Dynamic
+    lifeline, amber dashed arrows, header pill + summary strip, legend, standalone
+    SVG styles, and click-to-jump via ZL_OPEN_CODE."""
+    dyn_graph: dict[str, object] = {
+        "project": {"name": "runtime-shop"},
+        "files": [
+            {"p": "jcl/DYNJOB.jcl", "name": "DYNJOB", "kind": "job", "l": "JCL"},
+            {
+                "p": "cbl/DISPATCH.cbl",
+                "name": "DISPATCH",
+                "kind": "program",
+                "l": "COBOL",
+            },
+            {
+                "p": "cbl/CLEANPGM.cbl",
+                "name": "CLEANPGM",
+                "kind": "program",
+                "l": "COBOL",
+            },
+        ],
+        "flows": [
+            {
+                "id": "job.DYNJOB",
+                "title": "Job DYNJOB",
+                "about": "jcl/DYNJOB.jcl",
+                "steps": [
+                    {"ref": "f:jcl/DYNJOB.jcl", "note": "Job DYNJOB runs 3 steps."},
+                    {
+                        "ref": "f:cbl/DISPATCH.cbl",
+                        "note": "Step STEP010 runs DISPATCH.",
+                    },
+                    {"ref": "", "note": "Step STEP020 runs IKJEFT01."},
+                    {"ref": "", "note": "Step STEP030 runs SORT."},
+                ],
+            }
+        ],
+        "more_flows": [],
+        "code": {
+            "cbl/DISPATCH.cbl": {
+                "calls": [
+                    ["WS-HANDLER", [42], None, "CALL"],
+                    ["MQPUT", [75], None, "CALL"],
+                ],
+                "data": [
+                    ["WORKTSQ", "tsq", "WRITEQ", [60]],
+                ],
+            },
+            "cbl/CLEANPGM.cbl": {
+                "calls": [],
+                "data": [],
+            },
+        },
+        "health": {
+            "issues": [
+                {
+                    "id": "dyn-sql-1",
+                    "kind": "dynamic_sql",
+                    "title": "Dynamic SQL EXECUTE IMMEDIATE",
+                    "detail": "Dynamic SQL constructed at runtime",
+                    "locations": [{"file": "cbl/DISPATCH.cbl", "line": 91}],
+                }
+            ]
+        },
+        "routes": [],
+        "screens": [],
+        "links": [],
+    }
+
+    script = _build_node_script(
+        dyn_graph,
+        r"""
+const api = window.ZL_SEQUENCE_VIEW;
+
+// 1. Open flow with live JCL + COBOL analysis.dynamics (including overlapping
+//    IKJEFT01 and WS-HANDLER entries to verify deduplication & line enrichment!)
+window.ZL_OPEN_SEQUENCE({
+  job: 'DYNJOB',
+  liveAnalysis: {
+    steps: [
+      { step: 'STEP010', pgm: 'DISPATCH', line: 10, dds: [] },
+      { step: 'STEP020', pgm: 'IKJEFT01', line: 22, dds: [] },
+      { step: 'STEP030', pgm: 'SORT', line: 34, dds: [] },
+    ],
+    dynamics: [
+      { kind: 'utility_control_card', target: 'IKJEFT01', line: 22, detail: 'Utility driven by SYSIN/SYSTSIN runtime control cards' },
+      { kind: 'jcl_cond', target: 'STEP030', line: 34, detail: 'Conditional JCL execution (COND=(4,LT))' },
+      { kind: 'jcl_symbolic', target: '&ENV', line: 4, detail: 'JCL symbolic parameter substituted at submit time' },
+    ],
+  },
+  liveAnalyses: {
+    'cbl/DISPATCH.cbl': {
+      dynamics: [
+        { kind: 'dynamic_call', target: 'WS-HANDLER', line: 42, detail: 'Dynamic CALL resolved at runtime' },
+        { kind: 'cics_queue', target: 'AUDITTDQ', line: 68, detail: 'CICS runtime queue (TSQ/TDQ)' },
+      ],
+    },
+  },
+});
+
+const model = api.buildSequenceModel(GRAPH, {
+  job: 'DYNJOB',
+  liveAnalysis: {
+    steps: [
+      { step: 'STEP010', pgm: 'DISPATCH', line: 10, dds: [] },
+      { step: 'STEP020', pgm: 'IKJEFT01', line: 22, dds: [] },
+      { step: 'STEP030', pgm: 'SORT', line: 34, dds: [] },
+    ],
+    dynamics: [
+      { kind: 'utility_control_card', target: 'IKJEFT01', line: 22, detail: 'Utility driven by SYSIN/SYSTSIN runtime control cards' },
+      { kind: 'jcl_cond', target: 'STEP030', line: 34, detail: 'Conditional JCL execution (COND=(4,LT))' },
+      { kind: 'jcl_symbolic', target: '&ENV', line: 4, detail: 'JCL symbolic parameter substituted at submit time' },
+    ],
+  },
+  liveAnalyses: {
+    'cbl/DISPATCH.cbl': {
+      dynamics: [
+        { kind: 'dynamic_call', target: 'WS-HANDLER', line: 42, detail: 'Dynamic CALL resolved at runtime' },
+        { kind: 'cics_queue', target: 'AUDITTDQ', line: 68, detail: 'CICS runtime queue (TSQ/TDQ)' },
+      ],
+    },
+  },
+});
+
+const dynPill = document.getElementById('zl-seq-dyn-pill');
+const dynStrip = document.getElementById('zl-seq-dyn-strip');
+const legDynamic = document.getElementById('zl-seq-leg-dynamic');
+const stage = document.getElementById('zl-seq-stage');
+
+const pillHiddenWithDyn = dynPill.hidden;
+const pillText = dynPill.textContent;
+const legHiddenWithDyn = legDynamic.hidden;
+const stripHiddenBeforeClick = dynStrip.hidden;
+
+// Toggle header pill ON -> focuses dynamics & opens summary strip
+dynPill.click();
+const focusClassOn = stage.classList.contains('is-dyn-focus');
+const stripHiddenAfterClick = dynStrip.hidden;
+const pillPressedOn = dynPill.getAttribute('aria-pressed');
+const chipCount = dynStrip.querySelectorAll('.zl-seq-dyn-chip').length;
+
+// Export dark & light standalone SVG and check dynamic styles + marker
+const darkSvg = api._internal.exportCurrentSvg();
+document.documentElement._theme = 'light';
+const lightSvg = api._internal.renderSequenceSvg(model, { standalone: true, theme: 'light' }).svg;
+document.documentElement._theme = 'dark';
+
+// Click a dashed-amber dynamic arrow (WS-HANDLER at line 42) -> ZL_OPEN_CODE
+const dynStepEls = stage.querySelectorAll('.zl-seq-step').filter((el) => el.getAttribute('data-kind') === 'dynamic');
+const wsCallStepEl = dynStepEls.find((el) => el.getAttribute('data-target') === 'WS-HANDLER');
+wsCallStepEl.click();
+const openAfterDynArrowClick = api.isOpen();
+
+// Re-open, open summary strip, click COND= chip -> ZL_OPEN_CODE on jcl/DYNJOB.jcl line 34
+window.ZL_OPEN_SEQUENCE({
+  job: 'DYNJOB',
+  liveAnalysis: {
+    steps: [
+      { step: 'STEP010', pgm: 'DISPATCH', line: 10, dds: [] },
+      { step: 'STEP020', pgm: 'IKJEFT01', line: 22, dds: [] },
+      { step: 'STEP030', pgm: 'SORT', line: 34, dds: [] },
+    ],
+    dynamics: [
+      { kind: 'jcl_cond', target: 'STEP030', line: 34, detail: 'Conditional JCL execution (COND=(4,LT))' },
+    ],
+  },
+});
+document.getElementById('zl-seq-dyn-pill').click();
+const condChip = document.getElementById('zl-seq-dyn-strip')
+  .querySelectorAll('.zl-seq-dyn-chip')
+  .find((el) => el.getAttribute('data-kind') === 'jcl_cond');
+condChip.click();
+
+// Switch to clean program with 0 dynamics -> pill & dynamic legend hidden
+window.ZL_OPEN_SEQUENCE({ flowId: 'prog.cbl/CLEANPGM.cbl' });
+const pillHiddenClean = document.getElementById('zl-seq-dyn-pill').hidden;
+const legHiddenClean = document.getElementById('zl-seq-leg-dynamic').hidden;
+
+console.log(JSON.stringify({
+  lastLifeline: model.lifelines[model.lifelines.length - 1],
+  lifelineIds: model.lifelines.map((l) => l.id),
+  dynamics: model.dynamics,
+  dynamicSteps: model.steps.filter((s) => s.kind === 'dynamic').map((s) => ({
+    fromId: s.fromId,
+    toId: s.toId,
+    label: s.label,
+    dynamicKind: s.dynamicKind,
+    leftPath: s.leftPath,
+    leftLine: s.leftLine,
+  })),
+  pillHiddenWithDyn,
+  pillText,
+  legHiddenWithDyn,
+  stripHiddenBeforeClick,
+  focusClassOn,
+  stripHiddenAfterClick,
+  pillPressedOn,
+  chipCount,
+  darkHasDynStyle: darkSvg.includes('.zl-seq-life-dynamic') && darkSvg.includes('.zl-seq-kind-dynamic') && darkSvg.includes('id="zl-seq-arr-dynamic"'),
+  lightHasDynStyle: lightSvg.includes('.zl-seq-life-dynamic') && lightSvg.includes('#b45309') && lightSvg.includes('id="zl-seq-arr-dynamic"'),
+  openAfterDynArrowClick,
+  codeCalls,
+  pillHiddenClean,
+  legHiddenClean,
+}));
+""",
+    )
+    res = _node_run(script)
+
+    # Rightmost lifeline is Runtime / Dynamic
+    assert res["lastLifeline"] == {
+        "id": "dyn:runtime",
+        "label": "Runtime / Dynamic",
+        "sublabel": "Unresolved statically",
+        "kind": "dynamic",
+        "path": "",
+    }
+    # Dynamic/MQ calls did not spawn fake static external-program lifelines
+    assert "pgm:WS-HANDLER" not in res["lifelineIds"]
+    assert "pgm:MQPUT" not in res["lifelineIds"]
+
+    dynamics = res["dynamics"]
+    assert isinstance(dynamics, list)
+    dyn_kinds = [d["kind"] for d in dynamics]
+    assert "dynamic_call" in dyn_kinds
+    assert "mq" in dyn_kinds
+    assert "cics_queue" in dyn_kinds
+    assert "dynamic_sql" in dyn_kinds
+    assert "utility_control_card" in dyn_kinds
+    assert "jcl_cond" in dyn_kinds
+    assert "jcl_symbolic" in dyn_kinds
+    # Deduplicated: IKJEFT01 and WS-HANDLER each appear exactly once
+    assert sum(1 for d in dynamics if d["target"] == "IKJEFT01") == 1
+    assert sum(1 for d in dynamics if d["target"] == "WS-HANDLER") == 1
+    # SORT control-card utility detected statically too
+    assert any(
+        d["kind"] == "utility_control_card" and d["target"] == "SORT" for d in dynamics
+    )
+
+    dyn_steps = res["dynamicSteps"]
+    assert isinstance(dyn_steps, list)
+    labels = [s["label"] for s in dyn_steps]
+    assert "⚡ Dynamic CALL WS-HANDLER" in labels
+    assert "⚡ MQPUT" in labels
+    assert "⚡ IKJEFT01 · SYSIN/SYSTSIN" in labels
+    assert "⚡ SORT · SYSIN/SYSTSIN" in labels
+    assert any(lbl.startswith("⚡ COND=") for lbl in labels)
+    assert any(lbl.startswith("⚡ CICS TSQ/TDQ") for lbl in labels)
+
+    # Header pill, focus mode, summary strip, legend, and standalone SVG styles
+    assert res["pillHiddenWithDyn"] is False
+    assert res["pillText"] == f"⚡ {len(dynamics)} runtime boundaries"
+    assert res["legHiddenWithDyn"] is False
+    assert res["stripHiddenBeforeClick"] is True
+    assert res["focusClassOn"] is True
+    assert res["stripHiddenAfterClick"] is False
+    assert res["pillPressedOn"] == "true"
+    assert res["chipCount"] == len(dynamics)
+    assert res["darkHasDynStyle"] is True
+    assert res["lightHasDynStyle"] is True
+    assert res["openAfterDynArrowClick"] is False
+
+    # Clicking dynamic arrow and summary strip chip both invoke ZL_OPEN_CODE cleanly
+    code_calls = res["codeCalls"]
+    assert isinstance(code_calls, list) and len(code_calls) == 2
+    assert code_calls[0]["path"] == "cbl/DISPATCH.cbl"
+    assert code_calls[0]["opts"]["line"] == 42
+    assert code_calls[0]["opts"]["context"].startswith("Runtime boundary · ")
+    assert "Dynamic CALL resolved at runtime" in code_calls[0]["opts"]["context"]
+
+    assert code_calls[1]["path"] == "jcl/DYNJOB.jcl"
+    assert code_calls[1]["opts"]["line"] == 34
+    assert code_calls[1]["opts"]["context"].startswith("Runtime boundary · ")
+    assert "COND=(4,LT)" in code_calls[1]["opts"]["context"]
+
+    # Clean program with no dynamics hides pill & dynamic legend
+    assert res["pillHiddenClean"] is True
+    assert res["legHiddenClean"] is True
+
+
+def test_live_source_enrichment_cobol_program_dynamics_and_xss_safety() -> None:
+    """Opening a CICS/COBOL flow with FLOORPLAN_SERVER.source=true fetches
+    /api/source for the entry program and participating subprograms, renders
+    live analysis.dynamics (dynamic_call, cics_queue, mq), escapes untrusted
+    targets/details, and jumps to exact source lines on click."""
+    script = _build_node_script(
+        _RICH_GRAPH,
+        r"""
+window.ZL_OPEN_SEQUENCE({ tran: 'ORD1' });
+await new Promise((r) => setTimeout(r, 25));
+
+const dynPill = document.getElementById('zl-seq-dyn-pill');
+const dynStrip = document.getElementById('zl-seq-dyn-strip');
+const stage = document.getElementById('zl-seq-stage');
+const stateSnap = window.ZL_SEQUENCE_VIEW._internal.getState();
+
+// Click live-enriched MQPUT arrow
+const mqStep = stage.querySelectorAll('.zl-seq-step')
+  .find((el) => el.getAttribute('data-kind') === 'dynamic' && el.getAttribute('data-dynamic-kind') === 'mq');
+mqStep.click();
+
+console.log(JSON.stringify({
+  fetchedUrls: globalThis.__FETCHED_URLS || [],
+  pillHidden: dynPill.hidden,
+  pillText: dynPill.textContent,
+  dynamicCount: stateSnap.dynamicCount,
+  stageHtml: stage.innerHTML,
+  stripHtml: dynStrip.innerHTML,
+  codeCalls,
+}));
+""",
+        server_cfg={"token": "tok", "source": True},
+        mock_fetch_js=r"""(url) => {
+  globalThis.__FETCHED_URLS = globalThis.__FETCHED_URLS || [];
+  globalThis.__FETCHED_URLS.push(url);
+  if (url.includes('ONLINE1.cbl')) {
+    return {
+      analysis: {
+        dynamics: [
+          { kind: 'dynamic_call', target: 'WS-ROUTER<img src=x onerror=alert(1)>', line: 35, detail: 'Dynamic CALL <script>bad()</script>' },
+          { kind: 'cics_queue', target: 'ORDTSQ', line: 52, detail: 'CICS runtime queue (TSQ/TDQ)' },
+          { kind: 'mq', target: 'MQPUT', line: 84, detail: 'IBM MQ runtime messaging boundary' },
+        ],
+      },
+    };
+  }
+  if (url.includes('SUBA.cbl')) {
+    return {
+      analysis: {
+        dynamics: [
+          { kind: 'dynamic_sql', target: 'SQL', line: 18, detail: 'Dynamic SQL built at runtime' },
+        ],
+      },
+    };
+  }
+  return { analysis: { dynamics: [] } };
+}""",
+    )
+    res = _node_run(script)
+    fetched = res["fetchedUrls"]
+    assert isinstance(fetched, list)
+    assert "/api/source?path=cbl%2FONLINE1.cbl&outline=1" in fetched
+    assert "/api/source?path=cbl%2FSUBA.cbl&outline=1" in fetched
+    assert res["pillHidden"] is False
+    assert res["pillText"] == "⚡ 4 runtime boundaries"
+    assert res["dynamicCount"] == 4
+
+    # Strict XSS escaping in both SVG stage and summary strip
+    for key in ("stageHtml", "stripHtml"):
+        html_blob = str(res[key])
+        assert "<script>" not in html_blob
+        assert "<img " not in html_blob
+
+    code_calls = res["codeCalls"]
+    assert isinstance(code_calls, list) and len(code_calls) == 1
+    assert code_calls[0] == {
+        "path": "cbl/ONLINE1.cbl",
+        "opts": {
+            "line": 84,
+            "context": "Runtime boundary · IBM MQ runtime messaging boundary",
+        },
+    }

@@ -213,7 +213,9 @@ def test_cobol_analysis_paragraphs_callers_complexity_and_assigns(
         "calls",
         "sqlOps",
         "fileOps",
+        "dynamics",
     }
+    assert analysis["dynamics"] == []
     assert analysis["linkageLine"] is None
     assert analysis["procLine"] == 18
     assert analysis["procUsingLine"] is None
@@ -409,6 +411,7 @@ def test_jcl_analysis_and_other_language_analysis(
                 ],
             },
         ],
+        "dynamics": [],
     }
 
     # Non-COBOL / non-JCL returns empty analysis dict

@@ -28,6 +28,42 @@
   const MAX_LIFELINES = 18;
   const DATA_IO_KINDS = new Set(['read', 'write', 'sql']);
   const STORE_LIFE_KINDS = new Set(['dataset', 'table']);
+  const DYNAMIC_LIFELINE_ID = 'dyn:runtime';
+
+  const CONTROL_CARD_UTILITIES = new Set([
+    'IKJEFT01',
+    'IKJEFT1A',
+    'IKJEFT1B',
+    'DFSORT',
+    'SORT',
+    'ICETOOL',
+    'IDCAMS',
+    'IEBGENER',
+  ]);
+
+  const MQ_CALL_NAMES = new Set([
+    'MQPUT',
+    'MQGET',
+    'MQOPEN',
+    'MQPUT1',
+    'MQCLOSE',
+    'MQCONN',
+    'MQCONNX',
+    'MQDISC',
+    'MQINQ',
+    'MQSET',
+  ]);
+
+  const VALID_DYNAMIC_KINDS = new Set([
+    'dynamic_call',
+    'dynamic_cics',
+    'dynamic_sql',
+    'cics_queue',
+    'mq',
+    'jcl_cond',
+    'jcl_symbolic',
+    'utility_control_card',
+  ]);
 
   const MODE_LABELS = {
     jcl: 'Batch JCL Flow',
@@ -43,6 +79,7 @@
     table: 'DB2',
     screen: 'MAP',
     copybook: 'CPY',
+    dynamic: 'DYN',
   };
 
   const EXPORT_PALETTES = {
@@ -62,6 +99,10 @@
       table: '#e5c890',
       screen: '#81c8be',
       copybook: '#babbf1',
+      dynamic: '#f59e0b',
+      dynamicFill: 'rgba(245,158,11,0.12)',
+      dynamicText: '#fde68a',
+      dynamicStem: 'rgba(245,158,11,0.45)',
       exec: '#ca9ee6',
       call: '#8caaee',
       read: '#81c8be',
@@ -86,6 +127,10 @@
       table: '#a16207',
       screen: '#0f766e',
       copybook: '#4338ca',
+      dynamic: '#b45309',
+      dynamicFill: '#fffbeb',
+      dynamicText: '#92400e',
+      dynamicStem: 'rgba(180,83,9,0.40)',
       exec: '#6d28d9',
       call: '#1e40af',
       read: '#0f766e',
@@ -809,15 +854,46 @@
       return entry;
     }
 
+    function ensureDynamicLifeline() {
+      if (lifeMap.has(DYNAMIC_LIFELINE_ID)) {
+        return lifeMap.get(DYNAMIC_LIFELINE_ID);
+      }
+      const entry = {
+        id: DYNAMIC_LIFELINE_ID,
+        label: 'Runtime / Dynamic',
+        sublabel: 'Unresolved statically',
+        kind: 'dynamic',
+        path: '',
+      };
+      lifelines.push(entry);
+      lifeMap.set(DYNAMIC_LIFELINE_ID, entry);
+      return entry;
+    }
+
+    function finalizeDynamicLifeline() {
+      const idxPos = lifelines.findIndex((l) => l.id === DYNAMIC_LIFELINE_ID);
+      if (idxPos < 0) return;
+      const hasDynStep = steps.some((s) => s.toId === DYNAMIC_LIFELINE_ID || s.fromId === DYNAMIC_LIFELINE_ID);
+      if (!hasDynStep) {
+        lifelines.splice(idxPos, 1);
+        lifeMap.delete(DYNAMIC_LIFELINE_ID);
+        return;
+      }
+      if (idxPos !== lifelines.length - 1) {
+        const [entry] = lifelines.splice(idxPos, 1);
+        lifelines.push(entry);
+      }
+    }
+
     function addStep(spec) {
       if (steps.length >= MAX_STEPS) {
         truncated = true;
-        return false;
+        return null;
       }
       if (!spec.fromId || !spec.toId || !lifeMap.has(spec.fromId) || !lifeMap.has(spec.toId)) {
-        return false;
+        return null;
       }
-      steps.push({
+      const stepRec = {
         index: steps.length + 1,
         fromId: spec.fromId,
         toId: spec.toId,
@@ -829,11 +905,294 @@
         target: String(spec.target || ''),
         leftLine: Math.max(0, Math.floor(Number(spec.leftLine) || 0)),
         rightLine: Math.max(0, Math.floor(Number(spec.rightLine) || 0)),
-      });
-      return true;
+      };
+      if (spec.dynamicKind) stepRec.dynamicKind = String(spec.dynamicKind);
+      steps.push(stepRec);
+      return stepRec;
     }
 
-    return { lifelines, lifeMap, steps, ensureLifeline, addStep, isTruncated: () => truncated };
+    return {
+      lifelines,
+      lifeMap,
+      steps,
+      ensureLifeline,
+      ensureDynamicLifeline,
+      finalizeDynamicLifeline,
+      addStep,
+      isTruncated: () => truncated,
+    };
+  }
+
+  // ---------- Dynamic / Runtime Boundary Helpers ----------
+  function normalizeDynamicKind(raw) {
+    const k = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    return VALID_DYNAMIC_KINDS.has(k) ? k : 'dynamic_call';
+  }
+
+  function formatDynamicLabel(kind, target) {
+    const k = normalizeDynamicKind(kind);
+    const t = String(target || '').trim();
+    const tUp = t.toUpperCase();
+    if (k === 'dynamic_call') return t ? `⚡ Dynamic CALL ${t}` : '⚡ Dynamic CALL';
+    if (k === 'dynamic_cics') return t ? `⚡ Dynamic CICS ${t}` : '⚡ Dynamic CICS transfer';
+    if (k === 'dynamic_sql') return t && tUp !== 'SQL' ? `⚡ Dynamic SQL ${t}` : '⚡ Dynamic SQL';
+    if (k === 'cics_queue') return t && tUp !== 'TS' && tUp !== 'TD' && tUp !== 'TSQ/TDQ' ? `⚡ CICS TSQ/TDQ ${t}` : '⚡ CICS TSQ/TDQ';
+    if (k === 'mq') return t ? `⚡ ${t}` : '⚡ IBM MQ';
+    if (k === 'jcl_cond') {
+      if (!t || tUp === 'COND' || tUp === 'IF') return '⚡ COND= conditional step';
+      if (/^(COND\s*=|IF\b)/i.test(t)) return `⚡ ${t}`;
+      return `⚡ COND= ${t}`;
+    }
+    if (k === 'jcl_symbolic') {
+      const sym = t ? (t.startsWith('&') ? t : `&${t}`) : '&SYM';
+      return `⚡ Symbolic ${sym}`;
+    }
+    if (k === 'utility_control_card') return t ? `⚡ ${t} · SYSIN/SYSTSIN` : '⚡ Utility · SYSIN/SYSTSIN';
+    return t ? `⚡ ${t}` : '⚡ Runtime boundary';
+  }
+
+  function defaultDynamicDetail(kind, target) {
+    const k = normalizeDynamicKind(kind);
+    const t = String(target || '').trim();
+    if (k === 'dynamic_call') return `Dynamic CALL resolved at runtime${t ? ` (${t})` : ''}`;
+    if (k === 'dynamic_cics') return `Dynamic CICS transfer resolved at runtime${t ? ` (${t})` : ''}`;
+    if (k === 'dynamic_sql') return 'Dynamic SQL built at runtime';
+    if (k === 'cics_queue') return `CICS runtime queue (TSQ/TDQ)${t ? ` · ${t}` : ''}`;
+    if (k === 'mq') return `IBM MQ runtime messaging boundary${t ? ` (${t})` : ''}`;
+    if (k === 'jcl_cond') return `Conditional JCL execution (COND=/IF)${t ? ` · ${t}` : ''}`;
+    if (k === 'jcl_symbolic') return `JCL symbolic parameter substituted at submit time${t ? ` (${t})` : ''}`;
+    if (k === 'utility_control_card') return `${t || 'Utility'} driven by SYSIN/SYSTSIN runtime control cards`;
+    return 'Runtime / dynamic indirection boundary';
+  }
+
+  function classifyStaticCallDynamic(callRec) {
+    if (!callRec || callRec.path) return null;
+    const name = String(callRec.name || '').trim().toUpperCase();
+    const via = String(callRec.via || '').trim().toUpperCase();
+    if (!name) return null;
+    if (MQ_CALL_NAMES.has(name)) {
+      return {
+        kind: 'mq',
+        target: name,
+        line: callRec.firstLine || 0,
+        detail: `IBM MQ runtime messaging boundary (${name})`,
+      };
+    }
+    const looksLikeVar = /^(WS|LS|WK)-/i.test(name);
+    const viaDynamic = /DYNAMIC|DYN/.test(via);
+    if (looksLikeVar || viaDynamic) {
+      const isCics = /CICS|LINK|XCTL/.test(via);
+      return {
+        kind: isCics ? 'dynamic_cics' : 'dynamic_call',
+        target: name,
+        line: callRec.firstLine || 0,
+        detail: isCics
+          ? `Dynamic CICS transfer resolved at runtime (${name})`
+          : `Dynamic CALL resolved at runtime (${name})`,
+      };
+    }
+    return null;
+  }
+
+  function classifyStaticDataDynamic(name, kindRaw, accessRaw, firstLine) {
+    const k = String(kindRaw || '').trim().toLowerCase();
+    const accUp = String(accessRaw || '').trim().toUpperCase();
+    const nUp = String(name || '').trim().toUpperCase();
+    if (/^(tsq|tdq|cics[_-]?queue|cics[_-]?tsq|cics[_-]?tdq|queue)$/.test(k)
+      || /\b(WRITEQ|READQ|DELETEQ)\b/.test(accUp)) {
+      return {
+        kind: 'cics_queue',
+        target: nUp || 'TSQ/TDQ',
+        line: firstLine || 0,
+        detail: `CICS runtime queue (TSQ/TDQ) · ${nUp || 'QUEUE'}`,
+      };
+    }
+    if (/^(mq|mq[_-]?queue|ibm[_-]?mq)$/.test(k)
+      || /\b(MQPUT|MQGET|MQOPEN|MQPUT1)\b/.test(accUp)) {
+      return {
+        kind: 'mq',
+        target: nUp || 'MQ',
+        line: firstLine || 0,
+        detail: `IBM MQ runtime messaging boundary · ${nUp || 'MQ'}`,
+      };
+    }
+    if (/dynamic[_-]?sql/.test(k) || /\b(EXECUTE\s+IMMEDIATE|PREPARE)\b/.test(accUp)) {
+      return {
+        kind: 'dynamic_sql',
+        target: nUp || 'SQL',
+        line: firstLine || 0,
+        detail: `Dynamic SQL built at runtime${nUp && nUp !== 'SQL' ? ` · ${nUp}` : ''}`,
+      };
+    }
+    return null;
+  }
+
+  function classifyHealthIssueDynamic(issue) {
+    const hay = `${issue?.kind || ''} ${issue?.id || ''} ${issue?.title || ''} ${issue?.detail || ''}`;
+    if (/dynamic[_\s-]?cics|cics[_\s-]?(link|xctl).*dynamic/i.test(hay)) return 'dynamic_cics';
+    if (/dynamic[_\s-]?call|call[_\s-]?by[_\s-]?var|unresolved[_\s-]?dynamic/i.test(hay)) return 'dynamic_call';
+    if (/dynamic[_\s-]?sql|execute\s+immediate/i.test(hay)) return 'dynamic_sql';
+    if (/cics[_\s-]?(queue|tsq|tdq)|\b(tsq|tdq|writeq|readq)\b/i.test(hay)) return 'cics_queue';
+    if (/\b(mqput|mqget|mqopen|mqput1|ibm\s*mq|mq[_\s-]?queue)\b/i.test(hay)) return 'mq';
+    if (/jcl[_\s-]?cond|\bcond=/i.test(hay)) return 'jcl_cond';
+    if (/jcl[_\s-]?symbolic/i.test(hay)) return 'jcl_symbolic';
+    if (/control[_\s-]?card|utility[_\s-]?control/i.test(hay)) return 'utility_control_card';
+    return '';
+  }
+
+  function getHealthDynamicsForPath(idx, filePath) {
+    const norm = normalizePath(filePath);
+    if (!norm) return [];
+    const health = idx.graph?.health;
+    const issues = health && Array.isArray(health.issues) ? health.issues : [];
+    if (!issues.length) return [];
+    const out = [];
+    for (const issue of issues) {
+      if (!issue) continue;
+      if (SC && typeof SC.healthDismissed === 'function') {
+        try { if (SC.healthDismissed(issue)) continue; } catch { /* ignore */ }
+      }
+      const dKind = classifyHealthIssueDynamic(issue);
+      if (!dKind) continue;
+      const locs = Array.isArray(issue.locations) && issue.locations.length
+        ? issue.locations
+        : (issue.file ? [{ file: issue.file, line: issue.line }] : []);
+      for (const loc of locs) {
+        if (!loc || normalizePath(loc.file) !== norm) continue;
+        out.push({
+          kind: dKind,
+          target: String(loc.target || issue.target || issue.title || dKind).trim(),
+          line: Math.max(0, Math.floor(Number(loc.line) || 0)),
+          detail: String(issue.detail || issue.title || defaultDynamicDetail(dKind, '')).trim(),
+        });
+      }
+    }
+    return out;
+  }
+
+  function buildLiveAnalysisMap(opts, primaryPath) {
+    const map = new Map();
+    const put = (rawPath, analysis) => {
+      if (!analysis || typeof analysis !== 'object') return;
+      const p = normalizePath(rawPath);
+      if (!p) return;
+      if (!map.has(p)) map.set(p, analysis);
+    };
+    const sources = [opts?.liveAnalyses, opts?.liveAnalysisByPath];
+    for (const src of sources) {
+      if (!src) continue;
+      if (src instanceof Map) {
+        for (const [k, v] of src.entries()) put(k, v);
+      } else if (typeof src === 'object') {
+        for (const [k, v] of Object.entries(src)) put(k, v);
+      }
+    }
+    if (opts?.liveAnalysis && typeof opts.liveAnalysis === 'object') {
+      const p = normalizePath(primaryPath || opts.path || '');
+      if (p) map.set(p, opts.liveAnalysis);
+      else map.set('*', opts.liveAnalysis);
+    }
+    return map;
+  }
+
+  function getLiveDynamicsForPath(liveMap, filePath, allowFallback) {
+    const norm = normalizePath(filePath);
+    const analysis = (norm && liveMap.get(norm)) || (allowFallback ? liveMap.get('*') : null);
+    if (!analysis || !Array.isArray(analysis.dynamics)) return [];
+    return analysis.dynamics
+      .filter((d) => d && typeof d === 'object')
+      .map((d) => {
+        const kind = normalizeDynamicKind(d.kind);
+        const target = String(d.target || '').trim();
+        const line = Math.max(0, Math.floor(Number(d.line) || 0));
+        const detail = String(d.detail || '').trim() || defaultDynamicDetail(kind, target);
+        const explicitPath = normalizePath(d.sourcePath || d.path || '');
+        return {
+          kind,
+          target,
+          line,
+          detail,
+          sourcePath: explicitPath || norm,
+        };
+      });
+  }
+
+  function createDynamicTracker(col) {
+    const dynamics = [];
+    const byExact = new Map();
+    const bySoft = new Map();
+
+    function record(spec) {
+      if (!spec || !spec.fromId || !col.lifeMap.has(spec.fromId)) return null;
+      const kind = normalizeDynamicKind(spec.kind);
+      const target = String(spec.target || '').trim();
+      const sourcePath = normalizePath(spec.sourcePath || '');
+      const sourceLabel = String(spec.sourceLabel || stemOf(sourcePath) || 'Source').trim();
+      const line = Math.max(0, Math.floor(Number(spec.line) || 0));
+      const detail = String(spec.detail || '').trim() || defaultDynamicDetail(kind, target);
+      const targetKey = target.toUpperCase();
+      const exactKey = `${sourcePath}|${kind}|${targetKey}|${line}`;
+      const softKey = `${sourcePath}|${kind}|${targetKey}`;
+
+      if (byExact.has(exactKey)) {
+        const ex = byExact.get(exactKey);
+        if (spec.preferDetail && detail) {
+          ex.dyn.detail = detail;
+          if (ex.step) ex.step.detail = detail;
+        }
+        return ex.dyn;
+      }
+
+      // Merge line=0 static entry with line>0 live entry for the same target
+      if (bySoft.has(softKey)) {
+        const prev = bySoft.get(softKey);
+        if (line > 0 && prev.dyn.line === 0) {
+          prev.dyn.line = line;
+          if (detail) prev.dyn.detail = detail;
+          if (prev.step) {
+            prev.step.leftLine = line;
+            if (detail) prev.step.detail = detail;
+          }
+          byExact.set(exactKey, prev);
+          return prev.dyn;
+        }
+        if (line === 0 && prev.dyn.line > 0) {
+          return prev.dyn;
+        }
+      }
+
+      const label = formatDynamicLabel(kind, target);
+      col.ensureDynamicLifeline();
+      const step = col.addStep({
+        fromId: spec.fromId,
+        toId: DYNAMIC_LIFELINE_ID,
+        label,
+        detail,
+        kind: 'dynamic',
+        dynamicKind: kind,
+        leftPath: sourcePath,
+        rightPath: '',
+        target: target || kind,
+        leftLine: line,
+        rightLine: 0,
+      });
+
+      const dyn = {
+        kind,
+        target,
+        sourcePath,
+        sourceLabel,
+        line,
+        detail,
+      };
+      dynamics.push(dyn);
+      const entry = { dyn, step };
+      byExact.set(exactKey, entry);
+      if (!bySoft.has(softKey)) bySoft.set(softKey, entry);
+      return dyn;
+    }
+
+    return { dynamics, record };
   }
 
   // ---------- Program Code Event Helpers ----------
@@ -849,7 +1208,7 @@
       const lines = Array.isArray(c) && Array.isArray(c[1])
         ? c[1].map(Number).filter((n) => Number.isFinite(n) && n > 0)
         : (Array.isArray(c?.lines) ? c.lines.map(Number).filter((n) => Number.isFinite(n) && n > 0) : []);
-      let targetPath = normalizePath(Array.isArray(c) ? (c[2] || '') : (c?.path || ''));
+      let targetPath = normalizePath(Array.isArray(c) ? (c[2] || '') : (c?.path || c?.target_path || ''));
       if (!targetPath) {
         const found = resolveFileByName(idx, name, 'program') || resolveFileByName(idx, name);
         if (found) targetPath = normalizePath(found.p);
@@ -879,6 +1238,26 @@
     return out;
   }
 
+  function getProgramDataDynamics(idx, progPath) {
+    const norm = normalizePath(progPath);
+    if (!norm) return [];
+    const code = idx.codeByPath.get(norm) || {};
+    const out = [];
+    for (const d of Array.isArray(code.data) ? code.data : []) {
+      const name = String(Array.isArray(d) ? d[0] : (d?.name || '')).trim().toUpperCase();
+      if (!name) continue;
+      const kind = String(Array.isArray(d) ? (d[1] || '') : (d?.kind || ''));
+      const access = String(Array.isArray(d) ? (d[2] || '') : (d?.access || ''));
+      const lines = Array.isArray(d) && Array.isArray(d[3])
+        ? d[3].map(Number).filter((n) => Number.isFinite(n) && n > 0)
+        : (Array.isArray(d?.lines) ? d.lines.map(Number).filter((n) => Number.isFinite(n) && n > 0) : []);
+      const firstLine = lines.length ? Math.min(...lines) : 0;
+      const dyn = classifyStaticDataDynamic(name, kind, access, firstLine);
+      if (dyn) out.push(dyn);
+    }
+    return out;
+  }
+
   function getProgramDataAccesses(idx, progPath) {
     const norm = normalizePath(progPath);
     if (!norm) return [];
@@ -895,6 +1274,7 @@
         ? d[3].map(Number).filter((n) => Number.isFinite(n) && n > 0)
         : (Array.isArray(d?.lines) ? d.lines.map(Number).filter((n) => Number.isFinite(n) && n > 0) : []);
       const firstLine = lines.length ? Math.min(...lines) : 0;
+      if (classifyStaticDataDynamic(name, kind, access, firstLine)) continue;
       const rawKind = kind.trim().toLowerCase();
       const cls = classifyAccess(access, kind);
       const key = `${name}|${cls.verb}`;
@@ -1223,9 +1603,17 @@
     const jobLifeId = `job:${jclPath || jobName}`;
     col.ensureLifeline(jobLifeId, jobName, jclPath || 'JCL Job', 'job', jclPath);
 
-    const orderedSteps = collectJclSteps(idx, item, opts?.liveAnalysis || null);
+    const liveMap = buildLiveAnalysisMap(opts || {}, jclPath);
+    const jclLiveAnalysis = (jclPath && liveMap.get(jclPath)) || opts?.liveAnalysis || null;
+    const orderedSteps = collectJclSteps(idx, item, jclLiveAnalysis);
+    const dynTracker = createDynamicTracker(col);
 
-    for (const st of orderedSteps) {
+    const liveJclDynamics = getLiveDynamicsForPath(liveMap, jclPath, true)
+      .map((d) => ({ ...d, consumed: false }));
+
+    for (let stepIdx = 0; stepIdx < orderedSteps.length; stepIdx += 1) {
+      const st = orderedSteps[stepIdx];
+      const nextStepLine = orderedSteps[stepIdx + 1]?.line || 0;
       const pgmKey = st.pgmPath || st.pgmName;
       const pgmLifeId = `pgm:${pgmKey}`;
       const pgmLife = col.ensureLifeline(
@@ -1250,6 +1638,63 @@
         leftLine: st.line || 0,
         rightLine: 0,
       });
+
+      // 1b. JCL step-level dynamic/runtime boundaries (control-card utilities, COND=/IF, symbolics)
+      const pgmUp = String(st.pgmName || '').toUpperCase();
+      const stepUp = String(st.stepName || '').toUpperCase();
+      let matchedLiveUtil = false;
+      for (const ld of liveJclDynamics) {
+        if (ld.consumed) continue;
+        if (ld.kind === 'utility_control_card' && ld.target.toUpperCase() === pgmUp) {
+          const lineFits = !st.line || !ld.line || ld.line === st.line
+            || (ld.line >= st.line && (!nextStepLine || ld.line < nextStepLine));
+          if (lineFits) {
+            ld.consumed = true;
+            matchedLiveUtil = true;
+            dynTracker.record({
+              fromId: pgmLifeId,
+              kind: 'utility_control_card',
+              target: ld.target || pgmUp,
+              sourcePath: ld.sourcePath || jclPath,
+              sourceLabel: jobName,
+              line: ld.line || st.line || 0,
+              detail: ld.detail,
+              preferDetail: true,
+            });
+            break;
+          }
+        }
+      }
+      if (!matchedLiveUtil && CONTROL_CARD_UTILITIES.has(pgmUp)) {
+        dynTracker.record({
+          fromId: pgmLifeId,
+          kind: 'utility_control_card',
+          target: pgmUp,
+          sourcePath: jclPath,
+          sourceLabel: jobName,
+          line: st.line || 0,
+          detail: `${st.stepName} · ${pgmUp} driven by SYSIN/SYSTSIN control cards`,
+        });
+      }
+      for (const ld of liveJclDynamics) {
+        if (ld.consumed) continue;
+        if (ld.kind !== 'jcl_cond' && ld.kind !== 'jcl_symbolic') continue;
+        const targetUp = ld.target.toUpperCase();
+        const matchesStep = (stepUp && targetUp === stepUp)
+          || (st.line > 0 && ld.line >= st.line && (!nextStepLine || ld.line < nextStepLine));
+        if (!matchesStep) continue;
+        ld.consumed = true;
+        dynTracker.record({
+          fromId: jobLifeId,
+          kind: ld.kind,
+          target: ld.target || st.stepName,
+          sourcePath: ld.sourcePath || jclPath,
+          sourceLabel: jobName,
+          line: ld.line || st.line || 0,
+          detail: ld.detail,
+          preferDetail: true,
+        });
+      }
 
       // Merge program-level G.code[pgmPath].data into reads & writes (especially DB2 SQL tables!)
       const codeData = st.pgmPath ? getProgramDataAccesses(idx, st.pgmPath) : [];
@@ -1334,6 +1779,19 @@
         }
       }
       for (const c of calls) {
+        const dynCall = classifyStaticCallDynamic(c);
+        if (dynCall) {
+          dynTracker.record({
+            fromId: pgmLifeId,
+            kind: dynCall.kind,
+            target: dynCall.target,
+            sourcePath: st.pgmPath,
+            sourceLabel: st.pgmName,
+            line: dynCall.line,
+            detail: dynCall.detail,
+          });
+          continue;
+        }
         const calleeId = `pgm:${c.path || c.name}`;
         const calleeLife = col.ensureLifeline(
           calleeId,
@@ -1357,7 +1815,7 @@
           rightLine: 0,
         });
 
-        // Include direct data accesses of called subprogram (1 hop)
+        // Include direct data accesses & dynamic boundaries of called subprogram (1 hop)
         if (c.path) {
           for (const da of getProgramDataAccesses(idx, c.path).slice(0, 4)) {
             const storeId = `store:${da.name}`;
@@ -1382,6 +1840,52 @@
               rightLine: 0,
             });
           }
+          const subDyns = [
+            ...getLiveDynamicsForPath(liveMap, c.path, false).map((d) => ({ ...d, preferDetail: true })),
+            ...getProgramDataDynamics(idx, c.path).map((d) => ({ ...d, preferDetail: false })),
+            ...getHealthDynamicsForPath(idx, c.path).map((d) => ({ ...d, preferDetail: false })),
+          ];
+          subDyns.sort((a, b) => (a.line || 999999) - (b.line || 999999));
+          for (const sd of subDyns) {
+            dynTracker.record({
+              fromId: calleeId,
+              kind: sd.kind,
+              target: sd.target,
+              sourcePath: sd.sourcePath || c.path,
+              sourceLabel: c.name,
+              line: sd.line,
+              detail: sd.detail,
+              preferDetail: sd.preferDetail,
+            });
+          }
+        }
+      }
+
+      // 3b. Step program-level dynamic/runtime boundaries (live analysis, CICS/MQ data, health issues)
+      if (st.pgmPath) {
+        const pgmDyns = [
+          ...getLiveDynamicsForPath(liveMap, st.pgmPath, false).map((d) => ({ ...d, preferDetail: true })),
+          ...getProgramDataDynamics(idx, st.pgmPath).map((d) => ({ ...d, preferDetail: false })),
+          ...getHealthDynamicsForPath(idx, st.pgmPath).map((d) => ({ ...d, preferDetail: false })),
+        ];
+        for (const ld of liveJclDynamics) {
+          if (!ld.consumed && ld.sourcePath === st.pgmPath) {
+            ld.consumed = true;
+            pgmDyns.push({ ...ld, preferDetail: true });
+          }
+        }
+        pgmDyns.sort((a, b) => (a.line || 999999) - (b.line || 999999));
+        for (const pd of pgmDyns) {
+          dynTracker.record({
+            fromId: pgmLifeId,
+            kind: pd.kind,
+            target: pd.target,
+            sourcePath: pd.sourcePath || st.pgmPath,
+            sourceLabel: st.pgmName,
+            line: pd.line,
+            detail: pd.detail,
+            preferDetail: pd.preferDetail,
+          });
         }
       }
 
@@ -1418,6 +1922,34 @@
       }
     }
 
+    // 5. Remaining job-level JCL dynamics (JOB-level COND=, unmatched symbolics, JCL health issues)
+    for (const ld of liveJclDynamics) {
+      if (ld.consumed) continue;
+      dynTracker.record({
+        fromId: jobLifeId,
+        kind: ld.kind,
+        target: ld.target,
+        sourcePath: ld.sourcePath || jclPath,
+        sourceLabel: jobName,
+        line: ld.line,
+        detail: ld.detail,
+        preferDetail: true,
+      });
+    }
+    for (const hd of getHealthDynamicsForPath(idx, jclPath)) {
+      dynTracker.record({
+        fromId: jobLifeId,
+        kind: hd.kind,
+        target: hd.target,
+        sourcePath: jclPath,
+        sourceLabel: jobName,
+        line: hd.line,
+        detail: hd.detail,
+      });
+    }
+
+    col.finalizeDynamicLifeline();
+
     const baseSub = `${jclPath || jobName} · ${orderedSteps.length} ${orderedSteps.length === 1 ? 'JCL step' : 'JCL steps'}`;
     return {
       title: `Job ${jobName}`,
@@ -1425,17 +1957,21 @@
       mode: 'jcl',
       lifelines: col.lifelines,
       steps: col.steps,
+      dynamics: dynTracker.dynamics,
       jclPath,
+      rootPath: jclPath,
     };
   }
 
   // ---------- CICS / Online & Program Call Chain Builder (BFS <= 4, cycle-safe) ----------
-  function buildCallChainSequence(idx, item) {
+  function buildCallChainSequence(idx, item, opts) {
     const col = createSequenceCollector();
     const isCics = item.mode === 'cics';
     const rootPath = normalizePath(isCics ? item.entryPath : item.progPath);
     const rootName = String(isCics ? item.entryName : item.progName || stemOf(rootPath) || 'PROGRAM').toUpperCase();
     const rootLifeId = `pgm:${rootPath || rootName}`;
+    const liveMap = buildLiveAnalysisMap(opts || {}, rootPath);
+    const dynTracker = createDynamicTracker(col);
 
     if (isCics) {
       const tranId = `tran:${item.tranCode}`;
@@ -1470,7 +2006,7 @@
       const cur = queue.shift();
       const events = [];
 
-      // Collect screens, calls, and data accesses for this program
+      // Collect screens, calls, data accesses, and dynamic/runtime boundaries for this program
       for (const sc of getProgramScreens(idx, cur.path, cur.name)) {
         events.push({ type: 'screen', line: sc.firstLine || 0, order: 0, data: sc });
       }
@@ -1478,7 +2014,41 @@
         events.push({ type: 'data', line: da.firstLine || 0, order: da.isWrite ? 2 : 1, data: da });
       }
       for (const cl of getProgramCalls(idx, cur.path)) {
-        events.push({ type: 'call', line: cl.firstLine || 0, order: 1, data: cl });
+        const dynCall = classifyStaticCallDynamic(cl);
+        if (dynCall) {
+          events.push({
+            type: 'dynamic',
+            line: dynCall.line || 0,
+            order: 1,
+            data: { ...dynCall, sourcePath: cur.path, sourceLabel: cur.name, preferDetail: false },
+          });
+        } else {
+          events.push({ type: 'call', line: cl.firstLine || 0, order: 1, data: cl });
+        }
+      }
+      for (const dd of getProgramDataDynamics(idx, cur.path)) {
+        events.push({
+          type: 'dynamic',
+          line: dd.line || 0,
+          order: 1,
+          data: { ...dd, sourcePath: cur.path, sourceLabel: cur.name, preferDetail: false },
+        });
+      }
+      for (const ld of getLiveDynamicsForPath(liveMap, cur.path, cur.depth === 0)) {
+        events.push({
+          type: 'dynamic',
+          line: ld.line || 0,
+          order: 1,
+          data: { ...ld, sourcePath: ld.sourcePath || cur.path, sourceLabel: cur.name, preferDetail: true },
+        });
+      }
+      for (const hd of getHealthDynamicsForPath(idx, cur.path)) {
+        events.push({
+          type: 'dynamic',
+          line: hd.line || 0,
+          order: 2,
+          data: { ...hd, sourcePath: cur.path, sourceLabel: cur.name, preferDetail: false },
+        });
       }
 
       // Source line order ascending (line-numbered events first, then unnumbered by order)
@@ -1525,6 +2095,18 @@
             leftLine: da.firstLine || 0,
             rightLine: 0,
           });
+        } else if (ev.type === 'dynamic') {
+          const dd = ev.data;
+          dynTracker.record({
+            fromId: cur.lifeId,
+            kind: dd.kind,
+            target: dd.target,
+            sourcePath: dd.sourcePath || cur.path,
+            sourceLabel: dd.sourceLabel || cur.name,
+            line: dd.line,
+            detail: dd.detail,
+            preferDetail: dd.preferDetail,
+          });
         } else if (ev.type === 'call') {
           const cl = ev.data;
           const calleeKey = cl.path || cl.name;
@@ -1559,6 +2141,8 @@
       }
     }
 
+    col.finalizeDynamicLifeline();
+
     const title = isCics ? `${item.tranKind || 'CICS'} Tran ${item.tranCode}` : `Program ${rootName}`;
     const baseSub = isCics
       ? `Entry ${rootName}${rootPath ? ` (${rootPath})` : ''} · BFS depth ≤ ${MAX_BFS_DEPTH}`
@@ -1569,7 +2153,9 @@
       mode: isCics ? 'cics' : 'program',
       lifelines: col.lifelines,
       steps: col.steps,
+      dynamics: dynTracker.dynamics,
       jclPath: '',
+      rootPath,
     };
   }
 
@@ -1594,12 +2180,13 @@
         activeFlowId: '',
         lifelines: [],
         steps: [],
+        dynamics: [],
       };
     }
 
     const built = selected.mode === 'jcl'
       ? buildJclSequence(idx, selected, opts || {})
-      : buildCallChainSequence(idx, selected);
+      : buildCallChainSequence(idx, selected, opts || {});
 
     return {
       title: built.title,
@@ -1609,7 +2196,9 @@
       activeFlowId: selected.id,
       lifelines: built.lifelines,
       steps: built.steps,
+      dynamics: built.dynamics || [],
       _jclPath: built.jclPath || '',
+      _rootPath: built.rootPath || '',
     };
   }
 
@@ -1644,6 +2233,7 @@
       `.zl-seq-svg { background: ${p.bg}; font-family: Inter, system-ui, -apple-system, sans-serif; }`,
       `.zl-seq-life-card { fill: ${p.card}; stroke: ${p.cardStroke}; stroke-width: 1.25; }`,
       `.zl-seq-life-stem { stroke: ${p.stem}; stroke-width: 1.4; stroke-dasharray: 5 5; }`,
+      `.zl-seq-stem-dynamic { stroke: ${p.dynamicStem}; stroke-width: 1.6; stroke-dasharray: 5 4; }`,
       `.zl-seq-life-tag { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 9.5px; font-weight: 700; letter-spacing: .06em; }`,
       `.zl-seq-life-name { fill: ${p.text}; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px; font-weight: 600; }`,
       `.zl-seq-life-sub { fill: ${p.sub}; font-size: 10px; }`,
@@ -1654,6 +2244,8 @@
       `.zl-seq-life-table .zl-seq-life-accent, .zl-seq-life-table .zl-seq-life-tag { fill: ${p.table}; }`,
       `.zl-seq-life-screen .zl-seq-life-accent, .zl-seq-life-screen .zl-seq-life-tag { fill: ${p.screen}; }`,
       `.zl-seq-life-copybook .zl-seq-life-accent, .zl-seq-life-copybook .zl-seq-life-tag { fill: ${p.copybook}; }`,
+      `.zl-seq-life-dynamic .zl-seq-life-card { fill: ${p.dynamicFill}; stroke: ${p.dynamic}; stroke-width: 1.5; stroke-dasharray: 5 3; }`,
+      `.zl-seq-life-dynamic .zl-seq-life-accent, .zl-seq-life-dynamic .zl-seq-life-tag { fill: ${p.dynamic}; }`,
       `.zl-seq-hit { fill: none; stroke: transparent; stroke-width: 18; }`,
       `.zl-seq-arrow { fill: none; stroke-width: 2; }`,
       `.zl-seq-kind-exec .zl-seq-arrow { stroke: ${p.exec}; }`,
@@ -1663,10 +2255,15 @@
       `.zl-seq-kind-sql .zl-seq-arrow { stroke: ${p.sql}; }`,
       `.zl-seq-kind-screen .zl-seq-arrow { stroke: ${p.tran}; }`,
       `.zl-seq-kind-copy .zl-seq-arrow { stroke: ${p.copy}; stroke-dasharray: 4 3; }`,
+      `.zl-seq-kind-dynamic .zl-seq-arrow { stroke: ${p.dynamic}; stroke-dasharray: 6 4; stroke-width: 2.2; }`,
       `.zl-seq-pill { fill: ${p.card}; stroke: ${p.cardStroke}; stroke-width: 1; }`,
       `.zl-seq-pill-txt { fill: ${p.text}; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 10.5px; font-weight: 500; }`,
+      `.zl-seq-kind-dynamic .zl-seq-pill { fill: ${p.dynamicFill}; stroke: ${p.dynamic}; stroke-dasharray: 4 2; }`,
+      `.zl-seq-kind-dynamic .zl-seq-pill-txt { fill: ${p.dynamicText}; font-weight: 600; }`,
       `.zl-seq-num-bg { fill: ${p.numBg}; stroke: ${p.cardStroke}; stroke-width: 1; }`,
       `.zl-seq-num-txt { fill: ${p.numText}; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 9.5px; font-weight: 700; }`,
+      `.zl-seq-kind-dynamic .zl-seq-num-bg { fill: ${p.dynamicFill}; stroke: ${p.dynamic}; }`,
+      `.zl-seq-kind-dynamic .zl-seq-num-txt { fill: ${p.dynamicText}; }`,
     ].join('\n');
   }
 
@@ -1708,6 +2305,7 @@
       ['sql', pal.sql],
       ['screen', pal.tran],
       ['copy', pal.copy],
+      ['dynamic', pal.dynamic],
       ['hi', pal.hi],
     ].map(([k, color]) => (
       `<marker id="zl-seq-arr-${k}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">`
@@ -1734,8 +2332,9 @@
     parts.push('<g class="zl-seq-stems">');
     for (const l of lifelines) {
       const cx = xOf.get(l.id);
+      const stemCls = l.kind === 'dynamic' ? 'zl-seq-life-stem zl-seq-stem-dynamic' : 'zl-seq-life-stem';
       parts.push(
-        `<line class="zl-seq-life-stem" data-stem-for="${escAttr(l.id)}" x1="${cx}" y1="${HEADER_Y + HEADER_H}" x2="${cx}" y2="${stemEndY}"/>`,
+        `<line class="${stemCls}" data-stem-for="${escAttr(l.id)}" x1="${cx}" y1="${HEADER_Y + HEADER_H}" x2="${cx}" y2="${stemEndY}"/>`,
       );
     }
     parts.push('</g>');
@@ -1797,9 +2396,10 @@
       const badgeY = y;
       const markerId = `zl-seq-arr-${st.kind || 'call'}`;
       const aria = `Step ${stepNum}: ${st.detail || st.label}`;
+      const dynAttr = st.dynamicKind ? ` data-dynamic-kind="${escAttr(st.dynamicKind)}"` : '';
 
       parts.push(
-        `<g class="zl-seq-step zl-seq-kind-${escAttr(st.kind)}" data-step-idx="${idxPos}" data-step-num="${stepNum}" data-kind="${escAttr(st.kind)}" data-left-path="${escAttr(st.leftPath || '')}" data-right-path="${escAttr(st.rightPath || '')}" data-target="${escAttr(st.target || '')}" tabindex="0" role="button" aria-label="${escAttr(aria)}">`
+        `<g class="zl-seq-step zl-seq-kind-${escAttr(st.kind)}" data-step-idx="${idxPos}" data-step-num="${stepNum}" data-kind="${escAttr(st.kind)}"${dynAttr} data-left-path="${escAttr(st.leftPath || '')}" data-right-path="${escAttr(st.rightPath || '')}" data-target="${escAttr(st.target || '')}" tabindex="0" role="button" aria-label="${escAttr(aria)}">`
         + `<title>${escHtml(st.detail || st.label)}</title>`
         + `<path class="zl-seq-hit" d="${pathD}"/>`
         + `<path class="zl-seq-arrow" d="${pathD}" marker-end="url(#${escAttr(markerId)})"/>`
@@ -1851,6 +2451,7 @@
   const state = {
     open: false,
     showDataIo: true,
+    focusDynamics: false,
     model: null,
     visibleSteps: [],
     visibleLifelines: [],
@@ -1882,6 +2483,8 @@
   let elDialog = null;
   let elTitle = null;
   let elModeBadge = null;
+  let elDynPill = null;
+  let elDynStrip = null;
   let elSubtitle = null;
   let elFlowSelect = null;
   let elIoToggle = null;
@@ -1889,6 +2492,7 @@
   let elCloseBtn = null;
   let elStage = null;
   let elCount = null;
+  let elLegDynamic = null;
   let hoveredEl = null;
 
   const handledEvents = new WeakSet();
@@ -1911,6 +2515,7 @@
       '      <div class="zl-seq-title-row">',
       '        <h2 class="zl-seq-title" id="zl-seq-title">Execution Sequence</h2>',
       '        <span class="zl-seq-mode-badge" id="zl-seq-mode-badge" data-mode="program">Program Flow</span>',
+      '        <button type="button" class="zl-seq-dyn-pill" id="zl-seq-dyn-pill" hidden aria-pressed="false" aria-expanded="false" aria-controls="zl-seq-dyn-strip" title="Highlight runtime / dynamic boundaries and list jump targets"></button>',
       '      </div>',
       '      <div class="zl-seq-subtitle" id="zl-seq-subtitle"></div>',
       '    </div>',
@@ -1921,6 +2526,7 @@
       '      <button type="button" class="zl-seq-btn zl-seq-close" id="zl-seq-close-btn" aria-label="Close execution sequence diagram" title="Close (Esc)">×</button>',
       '    </div>',
       '  </header>',
+      '  <div class="zl-seq-dyn-strip" id="zl-seq-dyn-strip" hidden role="region" aria-label="Runtime and dynamic boundaries"></div>',
       '  <div class="zl-seq-stage" id="zl-seq-stage"></div>',
       '  <footer class="zl-seq-foot">',
       '    <span class="zl-seq-foot-hint">Click any interaction arrow to open Dual-Pane Contract View · Click any lifeline to view source</span>',
@@ -1932,6 +2538,7 @@
       '        <span class="zl-seq-leg-item zl-seq-leg-read"><i class="zl-seq-leg-line dashed"></i>READ</span>',
       '        <span class="zl-seq-leg-item zl-seq-leg-write"><i class="zl-seq-leg-line"></i>WRITE</span>',
       '        <span class="zl-seq-leg-item zl-seq-leg-sql"><i class="zl-seq-leg-line"></i>SQL</span>',
+      '        <span class="zl-seq-leg-item zl-seq-leg-dynamic" id="zl-seq-leg-dynamic" hidden><i class="zl-seq-leg-line dashed"></i>⚡ Runtime / Dynamic</span>',
       '      </span>',
       '    </span>',
       '  </footer>',
@@ -1943,6 +2550,8 @@
     elDialog = modal.querySelector('.zl-seq-dialog');
     elTitle = modal.querySelector('#zl-seq-title');
     elModeBadge = modal.querySelector('#zl-seq-mode-badge');
+    elDynPill = modal.querySelector('#zl-seq-dyn-pill');
+    elDynStrip = modal.querySelector('#zl-seq-dyn-strip');
     elSubtitle = modal.querySelector('#zl-seq-subtitle');
     elFlowSelect = modal.querySelector('#zl-seq-flow-select');
     elIoToggle = modal.querySelector('#zl-seq-io-toggle');
@@ -1950,6 +2559,7 @@
     elCloseBtn = modal.querySelector('#zl-seq-close-btn');
     elStage = modal.querySelector('#zl-seq-stage');
     elCount = modal.querySelector('#zl-seq-count');
+    elLegDynamic = modal.querySelector('#zl-seq-leg-dynamic');
 
     wireEvents();
     if (typeof window !== 'undefined' && window.ZL_UTIL?.bindDragPan) {
@@ -1971,8 +2581,29 @@
     return 'auto';
   }
 
+  function openDynamicBoundary(dyn) {
+    if (!dyn) return;
+    const srcPath = normalizePath(dyn.sourcePath || '');
+    if (srcPath && typeof window.ZL_OPEN_CODE === 'function') {
+      close(false);
+      window.ZL_OPEN_CODE(srcPath, {
+        line: dyn.line || 1,
+        context: `Runtime boundary · ${dyn.detail || dyn.target || 'Dynamic indirection'}`,
+      });
+    }
+  }
+
   function openStepContract(step) {
     if (!step) return;
+    if (step.kind === 'dynamic') {
+      openDynamicBoundary({
+        sourcePath: step.leftPath || step.rightPath || '',
+        line: step.leftLine || step.rightLine || 1,
+        detail: step.detail || step.label || step.target || '',
+        target: step.target || '',
+      });
+      return;
+    }
     const left = normalizePath(step.leftPath || '');
     const right = normalizePath(step.rightPath || '');
     if (left && right && typeof window.ZL_OPEN_CONTRACT === 'function') {
@@ -2036,6 +2667,21 @@
     };
   }
 
+  function syncDynamicsFocusUi() {
+    const dynamics = Array.isArray(state.model?.dynamics) ? state.model.dynamics : [];
+    const active = state.focusDynamics && dynamics.length > 0;
+    if (elDynPill) {
+      elDynPill.setAttribute('aria-pressed', active ? 'true' : 'false');
+      elDynPill.setAttribute('aria-expanded', active ? 'true' : 'false');
+    }
+    if (elDynStrip) {
+      elDynStrip.hidden = !active;
+    }
+    if (elStage && elStage.classList) {
+      elStage.classList.toggle('is-dyn-focus', active);
+    }
+  }
+
   function wireEvents() {
     elCloseBtn.addEventListener('click', () => close(true));
 
@@ -2054,6 +2700,28 @@
       elIoToggle.setAttribute('aria-pressed', state.showDataIo ? 'true' : 'false');
       renderCurrent();
     });
+
+    if (elDynPill) {
+      elDynPill.addEventListener('click', () => {
+        const dynamics = Array.isArray(state.model?.dynamics) ? state.model.dynamics : [];
+        if (!dynamics.length) return;
+        state.focusDynamics = !state.focusDynamics;
+        syncDynamicsFocusUi();
+      });
+    }
+
+    if (elDynStrip) {
+      elDynStrip.addEventListener('click', (e) => {
+        const target = e.target;
+        if (!target || typeof target.closest !== 'function') return;
+        const chip = target.closest('.zl-seq-dyn-chip');
+        if (!chip) return;
+        const idx = Number(chip.getAttribute?.('data-dyn-idx') ?? chip.dataset?.dynIdx);
+        const dynamics = Array.isArray(state.model?.dynamics) ? state.model.dynamics : [];
+        const dyn = Number.isFinite(idx) ? dynamics[idx] : null;
+        if (dyn) openDynamicBoundary(dyn);
+      });
+    }
 
     elExportBtn.addEventListener('click', () => exportCurrentSvg());
 
@@ -2144,6 +2812,33 @@
     elModeBadge.textContent = MODE_LABELS[m.mode] || 'Execution Flow';
     elModeBadge.setAttribute('data-mode', m.mode || 'program');
 
+    // Runtime / Dynamic callout pill & collapsible summary strip
+    const dynamics = Array.isArray(m.dynamics) ? m.dynamics : [];
+    const hasDynamics = dynamics.length > 0;
+    if (!hasDynamics) state.focusDynamics = false;
+    if (elDynPill) {
+      elDynPill.hidden = !hasDynamics;
+      if (hasDynamics) {
+        elDynPill.textContent = `⚡ ${dynamics.length} runtime ${dynamics.length === 1 ? 'boundary' : 'boundaries'}`;
+      }
+    }
+    if (elDynStrip) {
+      elDynStrip.innerHTML = hasDynamics
+        ? dynamics.map((d, idxPos) => {
+          const lbl = formatDynamicLabel(d.kind, d.target);
+          const loc = `${d.sourceLabel || stemOf(d.sourcePath) || 'Source'}${d.line ? `:${d.line}` : ''}`;
+          const tip = `${d.detail || lbl}${d.sourcePath ? ` — ${d.sourcePath}${d.line ? `:${d.line}` : ''}` : ''}`;
+          return `<button type="button" class="zl-seq-dyn-chip" data-dyn-idx="${idxPos}" data-kind="${escAttr(d.kind)}" title="${escAttr(tip)}">`
+            + `<span class="zl-seq-dyn-chip-lbl">${escHtml(lbl)}</span>`
+            + `<span class="zl-seq-dyn-chip-loc">${escHtml(loc)}</span>`
+            + '</button>';
+        }).join('')
+        : '';
+    }
+    if (elLegDynamic) {
+      elLegDynamic.hidden = !hasDynamics;
+    }
+
     // Flow switcher <select>
     const flowOpts = Array.isArray(m.flows) ? m.flows : [];
     elFlowSelect.innerHTML = flowOpts.length
@@ -2168,6 +2863,8 @@
       elStage.innerHTML = rendered.svg;
       elExportBtn.disabled = false;
     }
+
+    syncDynamicsFocusUi();
 
     elCount.textContent = `${rendered.stepCount} ${rendered.stepCount === 1 ? 'step' : 'steps'} · ${rendered.lifelineCount} ${rendered.lifelineCount === 1 ? 'lifeline' : 'lifelines'}`;
   }
@@ -2200,20 +2897,54 @@
     return rendered.svg;
   }
 
-  async function maybeEnrichJcl(jclPath, flowId, opts, reqSeq) {
-    if (!jclPath) return;
-    ensureLiveCacheFresh();
-    const server = typeof window !== 'undefined' ? window.FLOORPLAN_SERVER : null;
-    if (!server || server.source !== true) return;
-    const cached = state.liveCache.get(jclPath);
-    if (cached) {
-      if (state.open && state.fetchSeq === reqSeq && state.model?.activeFlowId === flowId) {
-        state.model = buildSequenceModel(getGraph(), { ...opts, flowId, liveAnalysis: cached });
-        renderCurrent();
+  function buildMergedLiveAnalyses(o) {
+    const merged = new Map(state.liveCache);
+    const extra = o?.liveAnalyses || o?.liveAnalysisByPath;
+    if (extra instanceof Map) {
+      for (const [k, v] of extra.entries()) {
+        const norm = normalizePath(k);
+        if (norm && v) merged.set(norm, v);
       }
-      return;
+    } else if (extra && typeof extra === 'object') {
+      for (const [k, v] of Object.entries(extra)) {
+        const norm = normalizePath(k);
+        if (norm && v) merged.set(norm, v);
+      }
     }
-    const url = `/api/source?path=${encodeURIComponent(jclPath)}&outline=1`;
+    return merged;
+  }
+
+  const MAX_ENRICH_PROGRAMS = 6;
+
+  function collectEnrichPaths(model) {
+    if (!model) return [];
+    const out = [];
+    const seen = new Set();
+    const add = (raw) => {
+      const p = normalizePath(raw);
+      if (!p || seen.has(p)) return;
+      seen.add(p);
+      out.push(p);
+    };
+    if (model.mode === 'jcl' && model._jclPath) {
+      add(model._jclPath);
+    } else if (model._rootPath) {
+      add(model._rootPath);
+    }
+    let pgmCount = 0;
+    for (const life of Array.isArray(model.lifelines) ? model.lifelines : []) {
+      if (!life || life.kind !== 'program' || !life.path) continue;
+      const p = normalizePath(life.path);
+      if (!p || seen.has(p)) continue;
+      if (pgmCount >= MAX_ENRICH_PROGRAMS) break;
+      pgmCount += 1;
+      add(p);
+    }
+    return out;
+  }
+
+  async function fetchSourceAnalysis(normPath, server) {
+    const url = `/api/source?path=${encodeURIComponent(normPath)}&outline=1`;
     try {
       let payload = null;
       if (typeof window.ZL_UTIL?.apiFetch === 'function') {
@@ -2223,29 +2954,79 @@
         const res = await fetch(url, { headers, cache: 'no-store' });
         if (res.ok) payload = await res.json();
       }
-      if (!payload || !payload.analysis) return;
-      if (state.fetchSeq !== reqSeq) return;
-      state.liveCache.set(jclPath, payload.analysis);
-      if (state.open && state.model?.activeFlowId === flowId) {
-        state.model = buildSequenceModel(getGraph(), { ...opts, flowId, liveAnalysis: payload.analysis });
-        renderCurrent();
-      }
+      return payload && payload.analysis ? payload.analysis : null;
     } catch {
-      /* offline or endpoint unavailable: keep graph-derived sequence */
+      return null;
     }
+  }
+
+  async function maybeEnrichFlow(model, opts, reqSeq) {
+    if (!model) return;
+    ensureLiveCacheFresh();
+    const server = typeof window !== 'undefined' ? window.FLOORPLAN_SERVER : null;
+    if (!server || server.source !== true) return;
+    const flowId = model.activeFlowId;
+    const primaryPath = normalizePath(model.mode === 'jcl' ? model._jclPath : model._rootPath);
+
+    const fetchMissing = async (paths) => {
+      const missing = paths.filter((p) => !state.liveCache.has(p));
+      if (!missing.length) return false;
+      const results = await Promise.all(
+        missing.map(async (p) => [p, await fetchSourceAnalysis(p, server)]),
+      );
+      if (state.fetchSeq !== reqSeq) return false;
+      let added = false;
+      for (const [p, analysis] of results) {
+        if (analysis) {
+          state.liveCache.set(p, analysis);
+          added = true;
+        }
+      }
+      return added;
+    };
+
+    const rebuildWithCache = () => {
+      if (!state.open || state.fetchSeq !== reqSeq || state.model?.activeFlowId !== flowId) return false;
+      const liveAnalyses = buildMergedLiveAnalyses(opts);
+      const primaryAnalysis = (primaryPath && liveAnalyses.get(primaryPath)) || opts?.liveAnalysis || null;
+      const nextOpts = { ...opts, flowId, liveAnalyses };
+      if (primaryAnalysis) nextOpts.liveAnalysis = primaryAnalysis;
+      state.model = buildSequenceModel(getGraph(), nextOpts);
+      renderCurrent();
+      return true;
+    };
+
+    const initialPaths = collectEnrichPaths(model);
+    if (!initialPaths.length) return;
+    const fetchedInitial = await fetchMissing(initialPaths);
+    if (state.fetchSeq !== reqSeq) return;
+    if (!fetchedInitial) return;
+    if (!rebuildWithCache()) return;
+
+    // If live JCL analysis.steps revealed new participating programs, enrich those too (bounded)
+    const discoveredPaths = collectEnrichPaths(state.model);
+    const fetchedDiscovered = await fetchMissing(discoveredPaths);
+    if (fetchedDiscovered) rebuildWithCache();
   }
 
   function loadFlow(opts) {
     ensureLiveCacheFresh();
     const o = opts && typeof opts === 'object' ? opts : {};
+    const prevFlowId = state.model?.activeFlowId || '';
     state.lastOpts = { ...o };
-    const cachedAnalysis = o.liveAnalysis || (o.path && state.liveCache.get(normalizePath(o.path))) || null;
-    state.model = buildSequenceModel(getGraph(), cachedAnalysis ? { ...o, liveAnalysis: cachedAnalysis } : o);
+    const liveAnalyses = buildMergedLiveAnalyses(o);
+    const cachedAnalysis = o.liveAnalysis || (o.path && liveAnalyses.get(normalizePath(o.path))) || null;
+    const modelOpts = { ...o, liveAnalyses };
+    if (cachedAnalysis) modelOpts.liveAnalysis = cachedAnalysis;
+    state.model = buildSequenceModel(getGraph(), modelOpts);
+    if (state.model.activeFlowId !== prevFlowId) {
+      state.focusDynamics = false;
+    }
     renderCurrent();
 
-    if (state.model.mode === 'jcl' && state.model._jclPath) {
+    if (collectEnrichPaths(state.model).length) {
       const reqSeq = ++state.fetchSeq;
-      maybeEnrichJcl(state.model._jclPath, state.model.activeFlowId, o, reqSeq);
+      maybeEnrichFlow(state.model, o, reqSeq);
     }
   }
 
@@ -2262,6 +3043,8 @@
     if (state.open) {
       const reloadOpts = { ...state.lastOpts };
       delete reloadOpts.liveAnalysis;
+      delete reloadOpts.liveAnalyses;
+      delete reloadOpts.liveAnalysisByPath;
       if (state.model?.activeFlowId && !reloadOpts.flowId) {
         reloadOpts.flowId = state.model.activeFlowId;
       }
@@ -2289,6 +3072,7 @@
   function close(restoreFocus = true) {
     if (!state.open) return;
     state.open = false;
+    state.focusDynamics = false;
     if (hoveredEl) {
       hoveredEl.classList?.remove('is-hovered');
       hoveredEl = null;
@@ -2370,14 +3154,17 @@
         filterModelForView,
         exportCurrentSvg,
         openStepContract,
+        openDynamicBoundary,
         openLifelineSource,
         getState: () => ({
           open: state.open,
           showDataIo: state.showDataIo,
+          focusDynamics: state.focusDynamics,
           activeFlowId: state.model?.activeFlowId || '',
           mode: state.model?.mode || '',
           stepCount: state.visibleSteps.length,
           lifelineCount: state.visibleLifelines.length,
+          dynamicCount: (state.model?.dynamics || []).length,
         }),
       }),
     });

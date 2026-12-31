@@ -250,6 +250,8 @@ CODE_VIEWER_UI_PATHS: frozenset[str] = frozenset(
         "99-code-search.js",
         "99b-sequence-view.js",
         "99b-sequence-view.css",
+        "99c-cobol-intel.js",
+        "99c-cobol-intel.css",
     }
 )
 

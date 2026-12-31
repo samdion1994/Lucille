@@ -302,6 +302,8 @@ class MapServer:
             "sourceGrep": self.code_viewer,
             "sourceGit": self.code_viewer,
             "sourceContract": self.code_viewer,
+            "sourceSymbols": self.code_viewer,
+            "sourceDataflow": self.code_viewer,
         }
 
     def _agent_for(self, engine: str) -> tuple[Agent | None, str | None]:
@@ -690,6 +692,29 @@ class MapServer:
             right,
             kind=kind,
             target=target,
+            exclude_dirs=(self.out,),
+        )
+
+    def source_symbols(self, path: str) -> dict[str, Any]:
+        """Extract COBOL data-item symbols and copybooks for ``GET /api/source/symbols``."""
+        with self.lock:
+            graph = self.graph
+        return source_extra.read_source_symbols(
+            self.repo,
+            graph,
+            path,
+            exclude_dirs=(self.out,),
+        )
+
+    def source_dataflow(self, path: str, field: str) -> dict[str, Any]:
+        """Trace COBOL field-level data flow for ``GET /api/source/dataflow``."""
+        with self.lock:
+            graph = self.graph
+        return source_extra.trace_cobol_field_flow(
+            self.repo,
+            graph,
+            path,
+            field,
             exclude_dirs=(self.out,),
         )
 
@@ -1629,6 +1654,31 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._json(payload, status=200)
 
+    def source_symbols(self) -> None:
+        if not self._require_code_viewer():
+            return
+        params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        raw_path = (params.get("path") or [""])[0]
+        try:
+            payload = self.server.map.source_symbols(raw_path)
+        except source.SourceError as exc:
+            self._json(exc.payload(), status=exc.status)
+            return
+        self._json(payload, status=200)
+
+    def source_dataflow(self) -> None:
+        if not self._require_code_viewer():
+            return
+        params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        raw_path = (params.get("path") or [""])[0]
+        raw_field = (params.get("field") or [""])[0]
+        try:
+            payload = self.server.map.source_dataflow(raw_path, raw_field)
+        except source.SourceError as exc:
+            self._json(exc.payload(), status=exc.status)
+            return
+        self._json(payload, status=200)
+
 
 def _parse_source_line(params: dict[str, list[str]], name: str) -> int | None:
     raw = (params.get(name) or [""])[0].strip()
@@ -1679,6 +1729,8 @@ _ROUTES: dict[tuple[str, str], Callable[[Handler], None]] = {
     ("GET", "/api/source/grep"): Handler.source_grep,
     ("GET", "/api/source/git"): Handler.source_git,
     ("GET", "/api/source/contract"): Handler.source_contract,
+    ("GET", "/api/source/symbols"): Handler.source_symbols,
+    ("GET", "/api/source/dataflow"): Handler.source_dataflow,
     ("GET", "/api/flows"): Handler.flows,
     ("POST", "/api/flows"): Handler.flows,
     ("DELETE", "/api/flows"): Handler.flows,
