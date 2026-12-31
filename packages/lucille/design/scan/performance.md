@@ -449,3 +449,46 @@ warm-up loads the whole `ScanGraph` (spawn ~1.7s, 8 warm-ups ~3.7s), which
 `full-results@j16` on `examples` (machine loaded, two runs each, best pair):
 **166.30s (write.flows 17.47s)** vs parent `b2d298e8` **172.74s
 (write.flows 20.64s)** — `write.flows` −3.2s (−15%), wall −3.7%.
+
+## results.fill: stamp memo and relation detail cache
+
+`results.fill` was 53.0s of a 134.7s scan. Two passes inside
+`results.write_tables` were re-doing the same work per row:
+
+* **`_stamps_current` re-stamped the same paths thousands of times.** The
+  1,000 stored results carry 39,943 stamp entries over only 3,354 distinct
+  paths — 32 copybook folders stamped 30,784 times, once per program.
+  `_stamps_current` now takes an optional `seen` memo dict and
+  `_insert_table_rows` passes one for the whole pass.
+* **`json.dumps(r.detail, sort_keys=True)` ran 1,001,375 times for 2,414
+  distinct detail dicts** (empty for most, a few keys for the rest).
+  `relations._relation_rows` serializes each distinct detail once, the same
+  trick `flows._tree_rows` uses.
+
+Interleaved A/B on the `examples` DB (3 rounds each, parent `0bbbc5ff` in a
+worktree, same DB copy):
+
+| pass | parent | branch |
+|---|---|---|
+| `_insert_table_rows` | 7.53–7.64s | **6.00–6.04s** (−21%) |
+| `write_relations` | 20.68–20.94s | **18.24–18.41s** (−12%) |
+| both, in one transaction | 30.18–30.50s | **25.95–26.48s** (−14%) |
+
+The cyclic collector stays on for the relations write. Turning it off
+around `derive_relations` measured 2.1s faster in isolation (9.9s → 7.8s)
+but 1.2s *slower* end to end — a 2×2 A/B of GC on/off × plain/cached rows
+(5 rounds, medians):
+
+| | plain rows | cached rows |
+|---|---|---|
+| GC on | 14.47s | **12.95s** |
+| GC off | 15.78s | 14.12s |
+
+The million `DataRelation`s and row tuples pile up with the collector off
+and it then runs during the insert. `flows.py` keeps its collector-off walk
+(measured a clear win there); the shared helper is `scan/gc.py::no_gc`.
+
+`full-results@j16` on `examples` could not be paired this round: the machine
+load swung between runs (parent 132.11s and 171.41s, branch 156.47s and
+149.84s, with untouched `write.flows` moving 12.6s → 18.5s), so the stage
+numbers above are the measurement.
