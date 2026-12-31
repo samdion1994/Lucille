@@ -909,3 +909,42 @@ does).
 `change-scope` still unpickles `payload` (it needs `derived.scope` and
 `derived.statements`), so it does not benefit from this column yet; the same
 trick would need a second compact column for the scope/statement facts.
+
+## Equivalence check: the optimised tree against the baseline
+
+Full rebuilds of `examples` (`lu scan --jobs 16`, one with `--no-results`)
+at the pre-optimisation commit (`7f54c340`) and at the branch tip were
+diffed table by table, normalising only the worktree's own
+`src/lucille/.../system_copybooks` path (it shows up in 70
+`lint_findings.path` values and 2 `extract_json` rows when the baseline is
+checked out elsewhere).
+
+* `--no-results`: every table identical.
+* With results: 25 of 29 shared tables byte-identical, including
+  `data_relations` (1,001,375 rows, digest `dc4d03c4d9556a38`),
+  `flow_nodes` (2,694,080) and `field_flows` (193,635); `data_items`
+  107,463. The `scope_*` tables match row for row once keyed by
+  `scope_files.path` (the batching assigns ids in a different order).
+  `file_facts` is new (schema 14, expected).
+* Found and fixed here: 1,601 `statements.text` values were `""` for
+  copybook-sourced statements when the scan ran from a cwd other than the
+  root (`bd9b6758`). `scan/cobol.py::_read_lines_for` resolved only the main
+  file's display spelling against `path`, so a copybook's root-relative
+  name was read relative to the process cwd. With the fix the branch's
+  `statements` matches the baseline exactly (0 empty rows).
+* `file_results.facts` (2,000 rows) differs in presentation only: path and
+  `source_file` spellings (`C:\...\examples\cobol\...` vs `./cobol/...`),
+  the copybook search-path text inside `unresolved` messages (absolute vs
+  relative), 3 `parse_caveats` and 2 `unexpanded_copybooks` keys the
+  baseline's per-question parse emitted and `file_facts` does not, and the
+  `origin` field on nested COPY edges in the `graph` namespace (382 of 1,000
+  rows): the scan's `CodebaseGraphBuilder` is built without
+  `LUCILLE_COPYBOOK_ORDER=nearest`, so `CopyEdge.origin` is left unset. The
+  assembled graph answers identically — `programs_using(transitive=True)`
+  matches for all 2,570 members of the `scan-speed` corpus, and the edge
+  count is unchanged (30,566); the field only disambiguates chains resolved
+  under nearest order.
+
+So: the database is equivalent. `SCHEMA_VERSION` (12 -> 14) and
+`FACTS_VERSION` ("15" -> "16") mean the next `--incremental` scan after
+either bump falls back to a full rebuild once.
