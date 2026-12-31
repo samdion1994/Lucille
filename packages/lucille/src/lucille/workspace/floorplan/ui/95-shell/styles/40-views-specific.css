@@ -696,3 +696,15 @@
   font-size: 12px;
   color: var(--frappe-subtext0);
 }
+
+/* Compact Sequence View icon buttons in Batch & Transactions rows */
+.zl-seq-icon-btn {
+  color: var(--frappe-lavender);
+}
+.zl-seq-icon-btn:hover,
+.zl-seq-icon-btn:focus-visible {
+  color: var(--accent-hover);
+  border-color: rgba(186, 187, 241, 0.45);
+  background: rgba(186, 187, 241, 0.14);
+}
+

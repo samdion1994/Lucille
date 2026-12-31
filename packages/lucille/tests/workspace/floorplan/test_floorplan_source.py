@@ -1261,3 +1261,165 @@ def test_source_search_timeout_returns_truncated(
     res_mid = source.search_source(repo, "cbl/SLOW.cbl", "MOVE", timeout_s=5.0)
     assert res_mid["truncated"] is True
     assert res_mid["totalMatches"] == 1
+
+
+def test_cobol_and_jcl_enriched_analysis_fields() -> None:
+    cobol_lines = [
+        "       IDENTIFICATION DIVISION.",
+        "       PROGRAM-ID. ENRICH1.",
+        "       ENVIRONMENT DIVISION.",
+        "       INPUT-OUTPUT SECTION.",
+        "       FILE-CONTROL.",
+        "           SELECT ORD-FILE ASSIGN TO UT-S-ORDMAST.",
+        "           SELECT RPT-FILE ASSIGN TO RPTOUT.",
+        "       DATA DIVISION.",
+        "       FILE SECTION.",
+        "       FD  ORD-FILE.",
+        "       01  ORD-REC PIC X(80).",
+        "       FD  RPT-FILE.",
+        "       01  RPT-REC PIC X(80).",
+        "       SD  SORT-FILE.",
+        "       WORKING-STORAGE SECTION.",
+        "           EXEC SQL DECLARE C1 CURSOR FOR",
+        "               SELECT ID FROM PROD.ORDERS FOR UPDATE OF ID",
+        "           END-EXEC.",
+        "       LINKAGE SECTION.",
+        "       01  LK-AREA PIC X(10).",
+        "       PROCEDURE DIVISION",
+        "           USING LK-AREA.",
+        "       0000-MAIN.",
+        "           OPEN INPUT ORD-FILE WITH NO REWIND OUTPUT RPT-FILE.",
+        "           OPEN INPUT ORD-FILE MOVE 'A' TO LK-AREA.",
+        "           MOVE OPEN TO LK-AREA.",
+        "           DISPLAY 'CALL \"FAKE\" EXEC SQL DELETE FROM FAKE'.",
+        "           CALL 'SUBONE'.",
+        '           CALL "SUBTWO" USING LK-AREA.',
+        "           EXEC CICS LINK PROGRAM('CICS1') END-EXEC.",
+        "           EXEC CICS XCTL",
+        '               PROGRAM("CICS2")',
+        "           END-EXEC.",
+        "           EXEC CICS RETURN END-EXEC.",
+        "           EXEC CICS LINK PROGRAM(WS-DYN) END-EXEC.",
+        "           EXEC SQL INSERT INTO ORDERS (A) VALUES (1) END-EXEC.",
+        "           EXEC SQL",
+        "               -- update order status",
+        '               UPDATE "PROD"."ORDERS"',
+        "                  SET STATUS = 'SELECT FROM FAKE'",
+        "           END-EXEC.",
+        "           EXEC SQL",
+        "               DELETE FROM ORDERS",
+        "                WHERE ID IN (SELECT ID FROM ARCHIVE JOIN AUDIT ON 1=1)",
+        "           END-EXEC.",
+        "           READ ORD-FILE INTO ORD-REC AT END CONTINUE.",
+        "           READ FROM.",
+        "           WRITE RPT-REC FROM ORD-REC.",
+        "           REWRITE ORD-REC.",
+        "           DELETE ORD-FILE.",
+        "           EXEC SQL SELECT X FROM UNCLOSED",
+    ]
+    ana = source.extract_analysis(cobol_lines, "COBOL")
+    assert ana["linkageLine"] == 19
+    assert ana["procLine"] == 21
+    assert ana["procUsingLine"] == 22
+    assert ana["fds"] == [
+        {"fileName": "ORD-FILE", "line": 10},
+        {"fileName": "RPT-FILE", "line": 12},
+    ]
+    assert ana["calls"] == [
+        {"target": "SUBONE", "kind": "CALL", "line": 28},
+        {"target": "SUBTWO", "kind": "CALL", "line": 29},
+        {"target": "CICS1", "kind": "CICS_LINK", "line": 30},
+        {"target": "CICS2", "kind": "CICS_XCTL", "line": 31},
+    ]
+    assert ana["sqlOps"] == [
+        {"table": "PROD.ORDERS", "op": "SELECT", "line": 16},
+        {"table": "ORDERS", "op": "INSERT", "line": 36},
+        {"table": "PROD.ORDERS", "op": "UPDATE", "line": 37},
+        {"table": "ORDERS", "op": "DELETE", "line": 42},
+        {"table": "ARCHIVE", "op": "SELECT", "line": 42},
+        {"table": "AUDIT", "op": "SELECT", "line": 42},
+        {"table": "UNCLOSED", "op": "SELECT", "line": 51},
+    ]
+    assert ana["fileOps"] == [
+        {"fileName": "ORD-FILE", "op": "OPEN", "line": 24},
+        {"fileName": "RPT-FILE", "op": "OPEN", "line": 24},
+        {"fileName": "ORD-FILE", "op": "OPEN", "line": 25},
+        {"fileName": "ORD-FILE", "op": "READ", "line": 46},
+        {"fileName": "RPT-REC", "op": "WRITE", "line": 48},
+        {"fileName": "ORD-REC", "op": "REWRITE", "line": 49},
+        {"fileName": "ORD-FILE", "op": "DELETE", "line": 50},
+    ]
+
+    # Single-line PROCEDURE DIVISION USING, and PROCEDURE DIVISION without USING
+    ana_one = source.extract_analysis(
+        ["       PROCEDURE DIVISION USING LK-1.", "       GOBACK."], "COBOL"
+    )
+    assert ana_one["procLine"] == 1
+    assert ana_one["procUsingLine"] == 1
+    ana_nouse = source.extract_analysis(
+        ["       PROCEDURE DIVISION", "           RETURNING WS-RC.", "       GOBACK."],
+        "COBOL",
+    )
+    assert ana_nouse["procLine"] == 1
+    assert ana_nouse["procUsingLine"] is None
+
+    # cobol_code_lines helper strips comments & blank lines
+    code_rows = source.cobol_code_lines(["      * COMMENT", "", "       01  A PIC X."])
+    assert len(code_rows) == 1 and code_rows[0][0] == 3
+
+    # JCL steps + DISP mode inference + multi-line DSN/DISP in either order
+    jcl_lines = [
+        "//PREDD    DD  DSN=PROD.PRE.FILE,DISP=SHR",
+        "//S1       EXEC PGM=ORDWRT",
+        "//OUT1     DD  DSN=PROD.OUT.ONE,",
+        "//             DISP=(NEW,CATLG,DELETE)",
+        "//MOD1     DD  DISP=MOD,DSN=PROD.LOG.DATA",
+        "//OLD1     DD  DISP=(OLD,KEEP),",
+        "//             UNIT=SYSDA,",
+        "//             DSN=PROD.UPD.DATA",
+        "//DEF1     DD  DSN=PROD.DEFAULT.DATA",
+        "//S2       EXEC POSPROC,PARM='A'",
+        "//S3       EXEC COND=(0,NE)",
+    ]
+    jcl_ana = source.extract_analysis(jcl_lines, "JCL")
+    assert len(jcl_ana["dds"]) == 5
+    assert jcl_ana["steps"] == [
+        {
+            "step": "S1",
+            "pgm": "ORDWRT",
+            "proc": "",
+            "line": 2,
+            "dds": [
+                {
+                    "dd": "OUT1",
+                    "dsn": "PROD.OUT.ONE",
+                    "disp": "(NEW,CATLG,DELETE)",
+                    "mode": "write",
+                    "line": 3,
+                },
+                {
+                    "dd": "MOD1",
+                    "dsn": "PROD.LOG.DATA",
+                    "disp": "MOD",
+                    "mode": "write",
+                    "line": 5,
+                },
+                {
+                    "dd": "OLD1",
+                    "dsn": "PROD.UPD.DATA",
+                    "disp": "(OLD,KEEP)",
+                    "mode": "both",
+                    "line": 6,
+                },
+                {
+                    "dd": "DEF1",
+                    "dsn": "PROD.DEFAULT.DATA",
+                    "disp": "",
+                    "mode": "read",
+                    "line": 9,
+                },
+            ],
+        },
+        {"step": "S2", "pgm": "", "proc": "POSPROC", "line": 10, "dds": []},
+        {"step": "S3", "pgm": "", "proc": "", "line": 11, "dds": []},
+    ]

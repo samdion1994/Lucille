@@ -277,7 +277,9 @@
         const b = pos.get(i);
         return `<path class="wire" d="${wire(st.x + STEP_W, midY, b.x - 4, b.y + NODE_H / 2)}" marker-end="url(#zl-lin-arrow${isSel ? '-sel' : ''})"/>`;
       }).join('');
-      return `<g class="${cls}" data-edge-pair="${hk(st.key)}" tabindex="0" role="button" aria-label="${hk(stepAria)}" aria-expanded="${isSel ? 'true' : 'false'}">${ins}${outs}${stepBox(st)}</g>`;
+      const cleanRef = (r) => (r ? String(r).replace(/^f:/, '') : '');
+      const touchedStores = [...new Set([...st.ins, ...st.outs])].map((i) => stores[i].name).join('|');
+      return `<g class="${cls}" data-edge-pair="${hk(st.key)}" data-prog="${hk(e.p || '')}" data-prog-path="${hk(cleanRef(e.pf))}" data-job="${hk(e.j || '')}" data-job-path="${hk(cleanRef(e.jf))}" data-stores="${hk(touchedStores)}" tabindex="0" role="button" aria-label="${hk(stepAria)}" aria-expanded="${isSel ? 'true' : 'false'}">${ins}${outs}${stepBox(st)}</g>`;
     }).join('');
 
     // step boxes: the program (or utility) and its job step
@@ -288,7 +290,7 @@
       const tip = st.list.map((x) => `${stores[x.s].name} → ${stores[x.t].name}`).join('\n');
       const extra = st.list.length > 1 ? ` · ${st.list.length} links` : '';
       return `<g class="zl-lin-proc" transform="translate(${st.x},${st.y})">
-        <title>${h(stepTitle(e))}${e.j ? ` in job ${h(e.j)}${e.st ? ' step ' + h(e.st) : ''}` : ''} (${h(VIA_LABELS[e.v] || e.v)})\nThe wires show the files this step reads and writes; the pairs it links:\n${h(tip)}\nClick for the evidence</title>
+        <title>${h(stepTitle(e))}${e.j ? ` in job ${h(e.j)}${e.st ? ' step ' + h(e.st) : ''}` : ''} (${h(VIA_LABELS[e.v] || e.v)})\nThe wires show the files this step reads and writes; the pairs it links:\n${h(tip)}\nClick for the evidence (Shift+Click for Contract Split)</title>
         <rect class="box" width="${STEP_W}" height="${STEP_H}" rx="6"/>
         <rect x="8" y="8" width="${tagW}" height="14" rx="4" fill="rgba(239, 159, 118, .18)"/>
         <text x="${8 + tagW / 2}" y="18.5" text-anchor="middle" fill="#ef9f76" font-size="8.5" font-weight="700" letter-spacing="0.04em">${h(tag)}</text>
@@ -313,16 +315,19 @@
       const isSel = sel === key;
       const tip = g.list.map((e) => `${stores[e.s].name} → ${stores[e.t].name} via ${e.p || e.v}${e.j ? ` (${e.j}${e.st ? '.' + e.st : ''})` : ''}`).join('\n');
       const aria = `Cycle ${stores[g.s].name} to ${stores[g.t].name} via ${getPairLabel(g.list)}, show evidence`;
-      return { key, g, lbl, pillW, lx, apexY, d, isSel, tip, aria };
+      const first = g.list[0] || {};
+      const cleanRef = (ref) => (ref ? String(ref).replace(/^f:/, '') : '');
+      const syncAttrs = `data-prog="${hk(first.p || '')}" data-prog-path="${hk(cleanRef(first.pf))}" data-job="${hk(first.j || '')}" data-job-path="${hk(cleanRef(first.jf))}" data-stores="${hk(`${stores[g.s].name}|${stores[g.t].name}`)}"`;
+      return { key, g, lbl, pillW, lx, apexY, d, isSel, tip, aria, syncAttrs };
     });
     const backWiresSvg = backMeta.length
-      ? `<g class="zl-lin-back-wires">${backMeta.map(({ key, g, d, isSel, tip }) => `<g class="zl-lin-edge-g back ${g.side}${isSel ? ' selected' : ''}" data-edge-pair="${hk(key)}">
+      ? `<g class="zl-lin-back-wires">${backMeta.map(({ key, g, d, isSel, tip, syncAttrs }) => `<g class="zl-lin-edge-g back ${g.side}${isSel ? ' selected' : ''}" data-edge-pair="${hk(key)}" ${syncAttrs}>
         <title>${h(tip)}</title>
         <path class="wire" d="${d}" marker-end="url(#zl-lin-arrow${isSel ? '-sel' : ''})"/>
       </g>`).join('')}</g>`
       : '';
     const backPillsSvg = backMeta.length
-      ? `<g class="zl-lin-back-pills">${backMeta.map(({ key, g, lbl, pillW, lx, apexY, isSel, tip, aria }) => `<g class="zl-lin-edge-g back ${g.side}${isSel ? ' selected' : ''}" data-edge-pair="${hk(key)}" tabindex="0" role="button" aria-label="${hk(aria)}" aria-expanded="${isSel ? 'true' : 'false'}">
+      ? `<g class="zl-lin-back-pills">${backMeta.map(({ key, g, lbl, pillW, lx, apexY, isSel, tip, aria, syncAttrs }) => `<g class="zl-lin-edge-g back ${g.side}${isSel ? ' selected' : ''}" data-edge-pair="${hk(key)}" ${syncAttrs} tabindex="0" role="button" aria-label="${hk(aria)}" aria-expanded="${isSel ? 'true' : 'false'}">
         <title>${h(tip)}</title>
         <rect class="pill" x="${lx - pillW / 2}" y="${apexY - 9.5}" width="${pillW}" height="19" rx="9"/>
         <text x="${lx}" y="${apexY + 3.5}" text-anchor="middle" fill="var(--text-2, #b5bfe2)" font-family="var(--mono)" font-size="10">${h(lbl)}</text>
@@ -344,7 +349,7 @@
       const nodeAria = isCenter
         ? `${s.name} (${m.label}), selected store`
         : `${s.name} (${m.label}), center lineage here`;
-      return `<g class="zl-lin-node" data-node-idx="${idx}" tabindex="0" role="button" aria-label="${hk(nodeAria)}" transform="translate(${p.x},${p.y})">
+      return `<g class="zl-lin-node" data-node-idx="${idx}" data-store-name="${hk(s.name)}" data-store-kind="${hk(s.kind)}" tabindex="0" role="button" aria-label="${hk(nodeAria)}" transform="translate(${p.x},${p.y})">
         <title>${h(s.name)} (${h(m.label)})${isCenter ? ' — selected store' : ' — click to center lineage here'}</title>
         <rect class="zl-lin-card" width="${NODE_W}" height="${NODE_H}" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="${strokeW}"/>
         <rect x="0" y="0" width="5" height="${NODE_H}" rx="2.5" fill="${m.color}"/>
@@ -370,7 +375,7 @@
       height: totalH,
       centerPos: centerP ? { x: centerP.x, y: centerP.y, w: NODE_W, h: NODE_H } : null,
       hidden: [...more.values()].reduce((a, b) => a + b, 0),
-      svg: `<svg class="zl-lin-svg" width="${w}" height="${ht}" viewBox="0 0 ${totalW} ${totalH}" xmlns="http://www.w3.org/2000/svg">
+      svg: `<svg id="zl-lin-svg" class="zl-lin-svg" width="${w}" height="${ht}" viewBox="0 0 ${totalW} ${totalH}" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <marker id="zl-lin-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
             <path d="M 0 1 L 10 5 L 0 9 z" fill="rgba(140, 170, 238, .75)"/>

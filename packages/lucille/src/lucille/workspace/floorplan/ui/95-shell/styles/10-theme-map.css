@@ -335,3 +335,51 @@ body.zl-has-sidebar #ask-input {
 header .hr #hdr-ext {
   display: none !important;
 }
+
+/* Map edge inspector Contract Split button & bidirectional code-sync highlights */
+#panel .zl-contract-split-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--frappe-lavender);
+  color: var(--on-text);
+  border-color: var(--frappe-lavender);
+  font-weight: 600;
+}
+#panel .zl-contract-split-btn:hover,
+#panel .zl-contract-split-btn:focus-visible {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+#panel .zl-contract-split-btn svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+#stage .node.zl-sync-hi .card {
+  background: var(--surface-hover);
+  box-shadow: 0 0 0 2px var(--frappe-lavender), 0 0 0 6px rgba(186, 187, 241, 0.22), 0 0 18px rgba(186, 187, 241, 0.36);
+}
+#stage .node.zl-sync-hi .card.external {
+  box-shadow: inset 0 0 0 1.5px var(--frappe-lavender), 0 0 0 2px var(--frappe-lavender), 0 0 0 6px rgba(186, 187, 241, 0.22);
+}
+#stage .edge.zl-sync-hi {
+  opacity: 1 !important;
+}
+#stage .edge.zl-sync-hi .trace {
+  stroke: var(--frappe-lavender) !important;
+  stroke-opacity: 1 !important;
+  stroke-width: 3.2px !important;
+  filter: drop-shadow(0 0 6px rgba(186, 187, 241, 0.72));
+}
+#stage .edge.zl-sync-hi .flow {
+  stroke: var(--frappe-lavender) !important;
+  opacity: 0.95 !important;
+  animation: flow 0.95s linear infinite;
+}
+#stage .edge.zl-sync-hi .port {
+  stroke: var(--frappe-lavender) !important;
+  fill: var(--frappe-lavender) !important;
+}
+

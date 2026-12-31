@@ -17,6 +17,7 @@
   const getGraph = () => SC.graph || {};
   const isLiveSource = () => Boolean(window.FLOORPLAN_SERVER && window.FLOORPLAN_SERVER.source === true);
   const isSourceGitEnabled = () => Boolean(window.FLOORPLAN_SERVER && window.FLOORPLAN_SERVER.sourceGit === true);
+  const isSourceContractEnabled = () => Boolean(window.FLOORPLAN_SERVER && window.FLOORPLAN_SERVER.sourceContract === true);
 
   // ---------- Pure Helpers (paths, language detection, syntax highlighting, cross-refs) ----------
   function normalizePath(raw) {
@@ -1184,6 +1185,9 @@
     flask: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/><path d="M8.5 14h7"/></svg>',
     searchRepo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/><line x1="8" y1="11" x2="14" y2="11"/><line x1="11" y1="8" x2="11" y2="14"/></svg>',
     more: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>',
+    ego: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><circle cx="4" cy="7" r="2"/><circle cx="4" cy="17" r="2"/><circle cx="20" cy="7" r="2"/><circle cx="20" cy="17" r="2"/><line x1="6" y1="8" x2="9.4" y2="10.4"/><line x1="6" y1="16" x2="9.4" y2="13.6"/><line x1="14.6" y1="10.4" x2="18" y2="8"/><line x1="14.6" y1="13.6" x2="18" y2="16"/></svg>',
+    sequence: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="5" height="4" rx="1"/><rect x="16" y="3" width="5" height="4" rx="1"/><line x1="5.5" y1="7" x2="5.5" y2="21"/><line x1="18.5" y1="7" x2="18.5" y2="21"/><line x1="6" y1="11.5" x2="17.5" y2="11.5"/><polyline points="14.5 9.5 17.5 11.5 14.5 13.5"/><line x1="18" y1="17" x2="6.5" y2="17"/><polyline points="9.5 15 6.5 17 9.5 19"/></svg>',
+    contract: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 8 3 12 7 16"/><polyline points="17 8 21 12 17 16"/><line x1="3" y1="12" x2="21" y2="12"/></svg>',
   };
 
   // ---------- Inject CSS (Catppuccin Frappé + Light theme, WCAG AA >= 4.5:1) ----------
@@ -2710,6 +2714,298 @@ mark.zl-cv-mark.is-cur {
   border: 0;
 }
 
+/* Diagram -> Code live sync highlight (subtle lavender, never jerks scroll) */
+.zl-cv-row.is-sync-match {
+  background: rgba(186, 187, 241, .16);
+  border-left-color: var(--frappe-lavender, #babbf1);
+  box-shadow: inset 0 0 0 1px rgba(186, 187, 241, .28);
+}
+:root[data-theme="light"] .zl-cv-row.is-sync-match {
+  background: rgba(99, 102, 241, .11);
+  border-left-color: #6366f1;
+  box-shadow: inset 0 0 0 1px rgba(99, 102, 241, .22);
+}
+
+/* Split pane anchor label badge */
+.zl-cv-split-badge {
+  flex: none;
+  max-width: 44%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--frappe-lavender, #babbf1);
+  border-color: rgba(186, 187, 241, .34);
+  background: rgba(186, 187, 241, .12);
+}
+:root[data-theme="light"] .zl-cv-split-badge {
+  color: #4f46e5;
+  border-color: rgba(79, 70, 229, .26);
+  background: rgba(79, 70, 229, .09);
+}
+
+/* Clickable Navigation Trail (single-line multi-hop breadcrumb) */
+.zl-cv-trail {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 12px;
+  min-height: 26px;
+  background: var(--zl-cv-surface);
+  border-bottom: 1px solid var(--zl-cv-border);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  flex: none;
+  white-space: nowrap;
+  font-family: var(--mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 11px;
+}
+.zl-cv-trail-hop {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--zl-cv-muted);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+}
+.zl-cv-trail-hop:hover {
+  color: var(--zl-cv-text);
+  background: var(--zl-cv-surface2);
+  border-color: var(--zl-cv-border);
+}
+.zl-cv-trail-hop.is-active {
+  color: var(--zl-cv-text);
+  background: rgba(186, 187, 241, .16);
+  border-color: rgba(186, 187, 241, .36);
+  font-weight: 600;
+}
+.zl-cv-trail-hop.is-forward { opacity: .58; }
+.zl-cv-trail-hop.is-forward:hover { opacity: 1; }
+.zl-cv-trail-ln { color: var(--zl-cv-ln); font-size: 10px; }
+.zl-cv-trail-sep { color: var(--zl-cv-ln); user-select: none; flex: none; }
+:root[data-theme="light"] .zl-cv-trail-hop.is-active {
+  background: rgba(79, 70, 229, .10);
+  border-color: rgba(79, 70, 229, .28);
+  color: #1e293b;
+}
+
+/* Compact Ego / Neighborhood Strip (Inputs -> [Current] -> Outputs) */
+.zl-cv-ego {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  min-height: 34px;
+  background: var(--zl-cv-bg);
+  border-bottom: 1px solid var(--zl-cv-border);
+  flex: none;
+  flex-wrap: wrap;
+  font-size: 11px;
+  line-height: 1.2;
+}
+.zl-cv-ego-side {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.zl-cv-ego-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--zl-cv-ln);
+  flex: none;
+  margin-right: 1px;
+}
+.zl-cv-ego-arrow {
+  color: var(--zl-cv-ln);
+  font-size: 11px;
+  user-select: none;
+  flex: none;
+}
+.zl-cv-ego-current {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(140, 170, 238, .16);
+  border: 1px solid rgba(140, 170, 238, .38);
+  color: var(--frappe-blue, #8caaee);
+  font-family: var(--mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex: none;
+}
+:root[data-theme="light"] .zl-cv-ego-current {
+  background: rgba(37, 99, 235, .10);
+  border-color: rgba(37, 99, 235, .30);
+  color: #1d4ed8;
+}
+.zl-cv-ego-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  border: 1px solid var(--zl-cv-border);
+  background: var(--zl-cv-surface);
+  overflow: hidden;
+  max-width: 190px;
+}
+.zl-cv-ego-chip:hover { border-color: var(--frappe-lavender, #babbf1); }
+.zl-cv-ego-chip.is-jcl { border-color: rgba(239, 159, 118, .34); }
+.zl-cv-ego-chip.is-tran,
+.zl-cv-ego-chip.is-screen { border-color: rgba(202, 158, 230, .34); }
+.zl-cv-ego-chip.is-copy { border-color: rgba(129, 200, 190, .34); }
+.zl-cv-ego-chip.is-data { border-color: rgba(166, 209, 137, .34); }
+.zl-cv-ego-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--zl-cv-text);
+  font-family: var(--mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 11px;
+  line-height: 1.3;
+  cursor: pointer;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.zl-cv-ego-chip-btn:hover { background: var(--zl-cv-surface2); }
+.zl-cv-ego-chip-tag {
+  font-family: var(--font, Inter, system-ui, sans-serif);
+  font-size: 9.5px;
+  color: var(--zl-cv-muted);
+  text-transform: uppercase;
+  flex: none;
+}
+.zl-cv-ego-split {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 5px;
+  border: 0;
+  border-left: 1px solid var(--zl-cv-border);
+  background: transparent;
+  color: var(--zl-cv-muted);
+  font-size: 11px;
+  line-height: 1.2;
+  cursor: pointer;
+  flex: none;
+}
+.zl-cv-ego-split:hover {
+  background: rgba(186, 187, 241, .18);
+  color: var(--frappe-lavender, #babbf1);
+}
+.zl-cv-ego-more {
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px dashed var(--zl-cv-border2);
+  background: transparent;
+  color: var(--zl-cv-muted);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.zl-cv-ego-more:hover { color: var(--zl-cv-text); border-color: var(--frappe-lavender, #babbf1); }
+.zl-cv-ego-empty { color: var(--zl-cv-ln); font-style: italic; font-size: 11px; }
+
+/* Dual-Pane Contract Header Banner */
+.zl-cv-contract-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 12px;
+  min-height: 34px;
+  background: rgba(186, 187, 241, .12);
+  border-bottom: 1px solid rgba(186, 187, 241, .28);
+  color: var(--zl-cv-text);
+  font-size: 11.5px;
+  flex: none;
+  flex-wrap: wrap;
+}
+:root[data-theme="light"] .zl-cv-contract-bar {
+  background: rgba(79, 70, 229, .08);
+  border-bottom-color: rgba(79, 70, 229, .22);
+}
+.zl-cv-contract-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+}
+.zl-cv-contract-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(186, 187, 241, .20);
+  color: var(--frappe-lavender, #babbf1);
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .03em;
+  flex: none;
+}
+.zl-cv-contract-tag svg { width: 12px; height: 12px; }
+:root[data-theme="light"] .zl-cv-contract-tag {
+  background: rgba(79, 70, 229, .14);
+  color: #4f46e5;
+}
+.zl-cv-contract-title {
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.zl-cv-contract-anchors {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 11px;
+  flex: none;
+}
+.zl-cv-contract-anchor {
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--zl-cv-border2);
+  background: var(--zl-cv-surface);
+  color: var(--zl-cv-text);
+  font: inherit;
+  cursor: pointer;
+}
+.zl-cv-contract-anchor:hover { border-color: var(--frappe-lavender, #babbf1); }
+.zl-cv-contract-link { color: var(--frappe-lavender, #babbf1); font-weight: 700; }
+.zl-cv-contract-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.zl-cv-contract-acts .zl-cv-btn {
+  height: 24px;
+  min-width: 24px;
+  padding: 0 7px;
+  font-size: 11px;
+  border-color: var(--zl-cv-border);
+  background: var(--zl-cv-surface);
+}
+
 /* Stack split panes vertically on narrow viewports (< 900px) */
 @media (max-width: 900px) {
   .zl-cv-panes { flex-direction: column; }
@@ -3179,9 +3475,9 @@ mark.zl-cv-mark.is-cur {
             includedBySeen.add(sp);
             includedBy.push({ name: sName, path: sp, meta: 'import', lines: [] });
           }
-        } else if (!calledBySeen.has(sp)) {
+        } else if ((l.k === 'call' || l.k === 'exec') && !calledBySeen.has(sp)) {
           calledBySeen.add(sp);
-          calledBy.push({ name: sName, path: sp, meta: l.k || '', lines: [] });
+          calledBy.push({ name: sName, path: sp, meta: l.k, lines: [] });
         }
       }
     }
@@ -3251,6 +3547,8 @@ mark.zl-cv-mark.is-cur {
   const store = SC.store || { get: (_, d) => d, set: () => {} };
   const isMobile = () => window.matchMedia && window.matchMedia('(max-width: 768px)').matches;
 
+  const egoStored = store.get('cv-ego', null);
+
   const state = {
     open: false,
     layout: store.get('cv-dock', 'right') === 'bottom' ? 'bottom' : 'right',
@@ -3260,6 +3558,9 @@ mark.zl-cv-mark.is-cur {
     fontSize: clampFontSize(store.get('cv-fs', FONT_SIZE_DEFAULT)),
     colGuidesPref: store.get('cv-col-guides', null), // null = auto for fixed-format COBOL
     wrap: Boolean(store.get('cv-wrap', false)),
+    egoPref: typeof egoStored === 'boolean' ? egoStored : null, // null = ON desktop (>768px), OFF mobile (<=768px)
+    egoExpandIn: false,
+    egoExpandOut: false,
     outlineOpen: false,
     sideTab: 'outline', // 'outline' | 'relations'
     findOpen: false,
@@ -3317,10 +3618,31 @@ mark.zl-cv-mark.is-cur {
     findRemoteTruncated: false,
     findMatches: [], // [{ lineNo, start, end }]
     findIdx: -1,
-    // History & Tabs
+    // History, Tabs & Navigation Trail
     history: [],
     histIdx: -1,
     tabs: [], // [{ path, name, line }] max 6
+    trail: [], // [{ path, name, line }] max 8
+    trailIdx: -1,
+    // Dual-pane Contract View metadata
+    contract: {
+      active: false,
+      loading: false,
+      kind: '',
+      title: '',
+      summary: '',
+      target: '',
+      leftPath: '',
+      leftName: '',
+      leftLine: 0,
+      leftLabel: '',
+      rightPath: '',
+      rightName: '',
+      rightLine: 0,
+      rightLabel: '',
+    },
+    // Active Diagram -> Code sync highlight payload
+    diagramSync: null,
     // Split secondary pane
     split: {
       open: false,
@@ -3328,6 +3650,7 @@ mark.zl-cv-mark.is-cur {
       pickerItems: [],
       path: '',
       label: '',
+      splitLabel: '',
       lang: 'TEXT',
       kind: '',
       isFixedCobol: false,
@@ -3346,10 +3669,16 @@ mark.zl-cv-mark.is-cur {
     fetchCtrl: null,
     searchCtrl: null,
     gitCtrl: null,
+    contractCtrl: null,
     renderGen: 0,
     chunkRaf: 0,
     hydratedRanges: [],
   };
+
+  function isEgoVisible() {
+    if (typeof state.egoPref === 'boolean') return state.egoPref;
+    return !isMobile();
+  }
 
   function getLineHeightPx() {
     return lineHeightFor(state.fontSize);
@@ -3391,6 +3720,8 @@ mark.zl-cv-mark.is-cur {
       </div>
       <div class="zl-cv-actions">
         <button type="button" class="zl-cv-btn" data-act="mock-prog" title="Open COBOL unit-test mock setup for this program" aria-label="Mock program" hidden>${ICO.flask}<span class="zl-cv-btn-txt">Mock</span></button>
+        <button type="button" class="zl-cv-btn" data-act="sequence" title="Execution sequence diagram" aria-label="Execution sequence diagram" hidden>${ICO.sequence}<span class="zl-cv-btn-txt">Flow</span></button>
+        <button type="button" class="zl-cv-btn" data-act="neighborhood" title="Toggle neighborhood strip" aria-label="Toggle neighborhood strip" aria-pressed="false">${ICO.ego}</button>
         <button type="button" class="zl-cv-btn" data-act="search-repo" title="Search workspace code (Ctrl+Shift+F)" aria-label="Search workspace code">${ICO.searchRepo}</button>
         <button type="button" class="zl-cv-btn" data-act="reload" title="Reload file from disk" aria-label="Reload file from disk" hidden>${ICO.reload}</button>
         <button type="button" class="zl-cv-btn" data-act="find" title="Find in file (Ctrl+F)" aria-label="Find in file" aria-pressed="false">${ICO.find}</button>
@@ -3415,6 +3746,9 @@ mark.zl-cv-mark.is-cur {
       <ul class="zl-cv-switcher-list" data-role="switcher-list" role="listbox" aria-label="Matching files"></ul>
     </div>
     <div class="zl-cv-tabs" data-role="tabs" role="tablist" aria-label="Recent files" hidden></div>
+    <nav class="zl-cv-trail" data-role="trail" aria-label="Navigation trail" hidden></nav>
+    <div class="zl-cv-ego" data-role="ego" aria-label="Component neighborhood" hidden></div>
+    <div class="zl-cv-contract-bar" data-role="contract-bar" hidden></div>
     <div class="zl-cv-banner is-context" data-role="ctx-banner" hidden>
       <div class="zl-cv-banner-msg"><span class="zl-cv-banner-dot" aria-hidden="true"></span><span data-role="ctx-text"></span></div>
       <div class="zl-cv-banner-ctrls" data-role="occ-ctrls" hidden>
@@ -3461,6 +3795,7 @@ mark.zl-cv-mark.is-cur {
         <div class="zl-cv-pane is-secondary" data-role="split-pane" hidden>
           <div class="zl-cv-split-hdr">
             <button type="button" class="zl-cv-crumb zl-cv-split-crumb" data-act="split-pick" data-role="split-crumb" title="Choose file for split pane"></button>
+            <span class="zl-cv-badge zl-cv-split-badge" data-role="split-badge" hidden></span>
             <div class="zl-cv-split-acts">
               <button type="button" class="zl-cv-btn" data-act="split-swap" title="Swap with primary pane" aria-label="Swap with primary pane">${ICO.swap}</button>
               <button type="button" class="zl-cv-btn" data-act="split-close" title="Close split pane" aria-label="Close split pane">${ICO.close}</button>
@@ -3508,6 +3843,9 @@ mark.zl-cv-mark.is-cur {
   const elSwitcherInput = $r('switcher-input');
   const elSwitcherList = $r('switcher-list');
   const elTabs = $r('tabs');
+  const elTrail = $r('trail');
+  const elEgo = $r('ego');
+  const elContractBar = $r('contract-bar');
   const elCtxBanner = $r('ctx-banner');
   const elCtxText = $r('ctx-text');
   const elOccCtrls = $r('occ-ctrls');
@@ -3528,6 +3866,7 @@ mark.zl-cv-mark.is-cur {
   const elViewport = $r('viewport');
   const elSplitPane = $r('split-pane');
   const elSplitCrumb = $r('split-crumb');
+  const elSplitBadge = $r('split-badge');
   const elSplitPicker = $r('split-picker');
   const elSplitPickerInput = $r('split-picker-input');
   const elSplitPickerList = $r('split-picker-list');
@@ -3668,9 +4007,12 @@ mark.zl-cv-mark.is-cur {
     if (state.open && desktop && state.layout === 'right') {
       document.body.classList.add('zl-cv-open-right');
       document.body.classList.remove('zl-cv-open-bottom');
+      const fallbackW = state.split.open
+        ? Math.min(1080, Math.round((window.innerWidth || 1280) * 0.84))
+        : Math.min(680, Math.round((window.innerWidth || 1280) * 0.54));
       const w = state.width >= 320
         ? state.width
-        : (Math.round(drawer.getBoundingClientRect().width) || Math.min(680, Math.round((window.innerWidth || 1280) * 0.54)));
+        : (Math.round(drawer.getBoundingClientRect().width) || fallbackW);
       rootStyle?.setProperty('--zl-cv-cur-w', `${w}px`);
       rootStyle?.removeProperty('--zl-cv-cur-h');
     } else if (state.open && desktop && state.layout === 'bottom') {
@@ -3720,6 +4062,7 @@ mark.zl-cv-mark.is-cur {
     }
     syncOverlayLayer();
     syncShellLayout();
+    renderEgoStrip();
   }
 
   function colGuidesActive() {
@@ -3796,7 +4139,7 @@ mark.zl-cv-mark.is-cur {
     applyLayout();
   });
 
-  // ---------- Tabs & History ----------
+  // ---------- Tabs, History & Navigation Trail ----------
   function upsertTab(path, name, line) {
     const idx = state.tabs.findIndex((t) => t.path === path);
     const label = name || path.split('/').pop() || path;
@@ -3819,6 +4162,10 @@ mark.zl-cv-mark.is-cur {
     if (cur && cur.path === state.path) {
       cur.line = ln;
       cur.endLine = endLn;
+    }
+    const curHop = state.trail[state.trailIdx];
+    if (curHop && curHop.path === state.path) {
+      curHop.line = ln;
     }
   }
 
@@ -3855,6 +4202,313 @@ mark.zl-cv-mark.is-cur {
     if (state.history.length > 50) state.history.shift();
     state.histIdx = state.history.length - 1;
     syncNavButtons();
+  }
+
+  const MAX_TRAIL_HOPS = 8;
+
+  function recordTrailHop(path, name, line, internalOpts = {}) {
+    const norm = normalizePath(path);
+    if (!norm) return;
+    const base = norm.split('/').pop() || name || norm;
+    const hopLine = Math.max(1, Math.floor(Number(line) || 1));
+
+    if (internalOpts.fromTrail && typeof internalOpts.trailIdx === 'number') {
+      if (internalOpts.trailIdx >= 0 && internalOpts.trailIdx < state.trail.length) {
+        state.trailIdx = internalOpts.trailIdx;
+        renderTrail();
+        return;
+      }
+    }
+
+    if (internalOpts.fromHistory) {
+      if (state.trailIdx > 0 && state.trail[state.trailIdx - 1]?.path === norm) {
+        state.trailIdx -= 1;
+        renderTrail();
+        return;
+      }
+      if (state.trailIdx + 1 < state.trail.length && state.trail[state.trailIdx + 1]?.path === norm) {
+        state.trailIdx += 1;
+        renderTrail();
+        return;
+      }
+    }
+
+    const cur = state.trail[state.trailIdx];
+    if (cur && cur.path === norm) {
+      cur.name = base;
+      if (line) cur.line = hopLine;
+      renderTrail();
+      return;
+    }
+
+    // Branching trims forward hops only when navigating to a new file
+    state.trail = state.trail.slice(0, state.trailIdx + 1);
+    state.trail.push({ path: norm, name: base, line: hopLine });
+    if (state.trail.length > MAX_TRAIL_HOPS) {
+      state.trail.shift();
+    }
+    state.trailIdx = state.trail.length - 1;
+    renderTrail();
+  }
+
+  function renderTrail() {
+    if (!elTrail) return;
+    if (state.trail.length <= 1) {
+      elTrail.hidden = true;
+      elTrail.innerHTML = '';
+      return;
+    }
+    elTrail.hidden = false;
+    elTrail.innerHTML = state.trail.map((hop, idx) => {
+      const isActive = idx === state.trailIdx;
+      const isForward = idx > state.trailIdx;
+      const lnText = hop.line > 1 ? `<span class="zl-cv-trail-ln">:${hop.line}</span>` : '';
+      const sep = idx > 0 ? '<span class="zl-cv-trail-sep" aria-hidden="true">→</span>' : '';
+      return `${sep}<button type="button" class="zl-cv-trail-hop${isActive ? ' is-active' : ''}${isForward ? ' is-forward' : ''}" data-trail-idx="${idx}" aria-current="${isActive ? 'step' : 'false'}" title="Jump to ${hk(hop.path)}${hop.line > 1 ? ':' + hop.line : ''}">${h(hop.name)}${lnText}</button>`;
+    }).join('');
+  }
+
+  function jumpToTrailHop(idx) {
+    const hopIdx = Math.floor(Number(idx));
+    if (!Number.isFinite(hopIdx) || hopIdx < 0 || hopIdx >= state.trail.length) return;
+    const hop = state.trail[hopIdx];
+    if (!hop || !hop.path) return;
+    updateCurrentPosition(state.selStart || state.hlStart || 1);
+    open(hop.path, { line: hop.line || 1 }, { fromTrail: true, trailIdx: hopIdx });
+  }
+
+  // ---------- Compact Ego / Neighborhood Strip ----------
+  const EGO_VISIBLE_LIMIT = 4;
+
+  function buildEgoNeighborhood(path) {
+    ensureFileIndex();
+    const norm = normalizePath(path);
+    if (!norm) return { current: null, inputs: [], outputs: [] };
+    const G = getGraph();
+    const fMeta = filesByPath.get(norm);
+    const curName = (fMeta && fMeta.name) || norm.split('/').pop() || norm;
+    const curNameUp = String(curName).toUpperCase();
+    const fid = 'f:' + norm;
+    const rels = buildFileRelations(norm);
+    const secMap = new Map(rels.sections.map((s) => [s.key, s.items]));
+
+    const inputs = [];
+    const inPathSeen = new Set();
+    const inSeen = new Set();
+    const pushIn = (item) => {
+      const pKey = item.path ? normalizePath(item.path).toUpperCase() : '';
+      if (pKey) {
+        if (inPathSeen.has(pKey)) return;
+        inPathSeen.add(pKey);
+      }
+      const key = `${item.kind}:${(pKey || item.name).toUpperCase()}`;
+      if (inSeen.has(key)) return;
+      inSeen.add(key);
+      inputs.push(item);
+    };
+
+    // 1. JCL Jobs invoking/feeding this file (exclude self and non-JCL online flows)
+    for (const fl of [...(G.flows || []), ...(G.more_flows || [])]) {
+      if (!fl || !fl.id) continue;
+      const aboutPath = normalizePath(fl.about || '');
+      if (aboutPath === norm) continue;
+      const stepMatch = (fl.steps || []).some((st) => st && st.ref === fid);
+      if (!stepMatch) continue;
+      const firstFileStep = (fl.steps || []).find((st) => st && typeof st.ref === 'string' && st.ref.startsWith('f:'));
+      const jobPath = aboutPath || (firstFileStep ? normalizePath(firstFileStep.ref.slice(2)) : '');
+      if (jobPath === norm) continue;
+      const jobMeta = jobPath ? filesByPath.get(jobPath) : null;
+      const isJclFile = Boolean(jobMeta
+        ? detectLang(jobMeta.l, jobMeta.kind, jobPath) === 'JCL'
+        : (jobPath && detectLang('', '', jobPath) === 'JCL'));
+      const isBatchFlowId = /^(?:all\.)?(?:job|chain)\./i.test(String(fl.id || ''));
+      if (!isJclFile && !(isBatchFlowId && !jobMeta)) continue;
+      pushIn({
+        kind: 'jcl',
+        tag: 'JCL',
+        name: String((jobMeta && jobMeta.name) || fl.title || fl.id),
+        path: jobPath,
+        line: 0,
+        target: curName,
+      });
+    }
+
+    // 2. CICS / IMS Transactions targeting this file
+    for (const r of G.routes || []) {
+      if (!r || normalizePath(r.f) !== norm) continue;
+      const label = String(r.p || r.name || r.m || 'TRAN').trim();
+      pushIn({
+        kind: 'tran',
+        tag: String(r.m || 'TRAN').toUpperCase().slice(0, 6),
+        name: label,
+        path: '',
+        line: Number(r.l) || 0,
+        target: label,
+      });
+    }
+
+    // 3. Caller programs & includer programs
+    for (const it of secMap.get('calledBy') || []) {
+      pushIn({
+        kind: 'call',
+        tag: 'CALLER',
+        name: it.name,
+        path: it.path || '',
+        line: Number(it.targetLine) || 0,
+        target: curName,
+      });
+    }
+    for (const it of secMap.get('includedBy') || []) {
+      pushIn({
+        kind: 'copy',
+        tag: 'INCL',
+        name: it.name,
+        path: it.path || '',
+        line: Number(it.targetLine) || 0,
+        target: curName,
+      });
+    }
+
+    const outputs = [];
+    const outSeen = new Set();
+    const pushOut = (item) => {
+      const key = `${item.kind}:${(item.path || item.name).toUpperCase()}`;
+      if (outSeen.has(key)) return;
+      outSeen.add(key);
+      outputs.push(item);
+    };
+
+    // 1. Callees
+    for (const it of secMap.get('calls') || []) {
+      pushOut({
+        kind: 'call',
+        tag: 'CALL',
+        name: it.name,
+        path: it.path || '',
+        line: (it.lines && it.lines[0]) || 0,
+        target: it.name,
+      });
+    }
+
+    // 2. Copybooks
+    for (const it of secMap.get('copies') || []) {
+      pushOut({
+        kind: 'copy',
+        tag: 'COPY',
+        name: it.name,
+        path: it.path || '',
+        line: (it.lines && it.lines[0]) || 0,
+        target: it.name,
+      });
+    }
+
+    // 3. DB2 Tables & Datasets
+    for (const it of secMap.get('data') || []) {
+      pushOut({
+        kind: 'data',
+        tag: 'DATA',
+        name: it.name,
+        path: it.path || '',
+        storeName: it.name,
+        line: (it.lines && it.lines[0]) || 0,
+        target: it.name,
+      });
+    }
+
+    // 4. BMS Maps / Screens
+    for (const s of G.screens || []) {
+      if (!s) continue;
+      const sp = normalizePath(s.file || '');
+      const progMatch = (s.program && String(s.program).toUpperCase() === curNameUp)
+        || (Array.isArray(s.programs) && s.programs.some((p) => String(p).toUpperCase() === curNameUp));
+      if (sp !== norm && !progMatch) continue;
+      const label = String(s.name || s.url || sp || 'Screen');
+      pushOut({
+        kind: 'screen',
+        tag: 'MAP',
+        name: label,
+        path: sp && sp !== norm ? sp : '',
+        line: 0,
+        target: label,
+      });
+    }
+
+    return {
+      current: {
+        path: norm,
+        name: curName,
+        lang: detectLang(fMeta && fMeta.l, fMeta && fMeta.kind, norm),
+        kind: (fMeta && fMeta.kind) || '',
+      },
+      inputs,
+      outputs,
+    };
+  }
+
+  function renderEgoChipHtml(item, side) {
+    const kindCls = item.kind ? ` is-${hk(item.kind)}` : '';
+    const hasPath = Boolean(item.path);
+    const titleBase = hasPath
+      ? `Open ${item.path} (Shift+Click for Contract Split)`
+      : (item.line ? `Jump to L${item.line}` : item.name);
+    const mainAttr = hasPath
+      ? `data-ego-path="${hk(item.path)}" data-ego-side="${side}" data-ego-kind="${hk(item.kind)}" data-ego-target="${hk(item.target || item.name)}" data-ego-line="${Number(item.line) || 0}"`
+      : (item.line ? `data-jump-line="${Number(item.line)}"` : '');
+    const mainHtml = mainAttr
+      ? `<button type="button" class="zl-cv-ego-chip-btn" ${mainAttr} title="${hk(titleBase)}"><span class="zl-cv-ego-chip-tag">${h(item.tag)}</span><span>${h(item.name)}</span></button>`
+      : `<span class="zl-cv-ego-chip-btn" title="${hk(titleBase)}"><span class="zl-cv-ego-chip-tag">${h(item.tag)}</span><span>${h(item.name)}</span></span>`;
+    const splitBtn = hasPath
+      ? `<button type="button" class="zl-cv-ego-split" data-ego-contract-path="${hk(item.path)}" data-ego-contract-side="${side}" data-ego-contract-kind="${hk(item.kind)}" data-ego-contract-target="${hk(item.target || item.name)}" data-ego-contract-line="${Number(item.line) || 0}" title="Open Contract Split with ${hk(item.name)}" aria-label="Open Contract Split with ${hk(item.name)}">↔</button>`
+      : '';
+    return `<span class="zl-cv-ego-chip${kindCls}">${mainHtml}${splitBtn}</span>`;
+  }
+
+  function renderEgoStrip() {
+    if (!elEgo) return;
+    const visible = isEgoVisible();
+    const toggleBtn = $a('neighborhood');
+    if (toggleBtn) toggleBtn.setAttribute('aria-pressed', visible ? 'true' : 'false');
+    if (!visible || !state.path) {
+      elEgo.hidden = true;
+      elEgo.innerHTML = '';
+      return;
+    }
+    const ego = buildEgoNeighborhood(state.path);
+    elEgo.hidden = false;
+    const inShown = state.egoExpandIn ? ego.inputs : ego.inputs.slice(0, EGO_VISIBLE_LIMIT);
+    const outShown = state.egoExpandOut ? ego.outputs : ego.outputs.slice(0, EGO_VISIBLE_LIMIT);
+    const inMore = ego.inputs.length - inShown.length;
+    const outMore = ego.outputs.length - outShown.length;
+
+    const inHtml = inShown.length
+      ? inShown.map((it) => renderEgoChipHtml(it, 'in')).join('')
+        + (inMore > 0
+          ? `<button type="button" class="zl-cv-ego-more" data-act="ego-more-in" title="Show all ${ego.inputs.length} inputs">+${inMore}</button>`
+          : (state.egoExpandIn && ego.inputs.length > EGO_VISIBLE_LIMIT
+            ? `<button type="button" class="zl-cv-ego-more" data-act="ego-more-in" title="Show fewer inputs">−less</button>` : ''))
+      : '<span class="zl-cv-ego-empty">none</span>';
+
+    const outHtml = outShown.length
+      ? outShown.map((it) => renderEgoChipHtml(it, 'out')).join('')
+        + (outMore > 0
+          ? `<button type="button" class="zl-cv-ego-more" data-act="ego-more-out" title="Show all ${ego.outputs.length} outputs">+${outMore}</button>`
+          : (state.egoExpandOut && ego.outputs.length > EGO_VISIBLE_LIMIT
+            ? `<button type="button" class="zl-cv-ego-more" data-act="ego-more-out" title="Show fewer outputs">−less</button>` : ''))
+      : '<span class="zl-cv-ego-empty">none</span>';
+
+    const curLabel = (ego.current && ego.current.name) || state.label || state.path;
+    elEgo.innerHTML = `<div class="zl-cv-ego-side is-inputs"><span class="zl-cv-ego-lbl">In</span>${inHtml}</div>`
+      + `<span class="zl-cv-ego-arrow" aria-hidden="true">→</span>`
+      + `<span class="zl-cv-ego-current" title="${hk(state.path)}">${h(curLabel)}</span>`
+      + `<span class="zl-cv-ego-arrow" aria-hidden="true">→</span>`
+      + `<div class="zl-cv-ego-side is-outputs"><span class="zl-cv-ego-lbl">Out</span>${outHtml}</div>`;
+  }
+
+  function toggleNeighborhood() {
+    state.egoPref = !isEgoVisible();
+    store.set('cv-ego', state.egoPref);
+    renderEgoStrip();
+    announce(state.egoPref ? 'Neighborhood strip shown' : 'Neighborhood strip hidden');
   }
 
   // ---------- Quick File Switcher (Ctrl+P / Breadcrumb) ----------
@@ -4467,6 +5121,10 @@ mark.zl-cv-mark.is-cur {
     if (!sp.path) {
       elSplitCrumb.innerHTML = `<span class="zl-cv-crumb-name">Pick a file…</span><span class="zl-cv-crumb-chev" aria-hidden="true">${ICO.chevDown}</span>`;
       elSplitCrumb.title = 'Choose file for split pane';
+      if (elSplitBadge) {
+        elSplitBadge.hidden = true;
+        elSplitBadge.textContent = '';
+      }
       return;
     }
     const slash = sp.path.lastIndexOf('/');
@@ -4474,6 +5132,16 @@ mark.zl-cv-mark.is-cur {
     const base = slash >= 0 ? sp.path.slice(slash + 1) : sp.label;
     elSplitCrumb.title = `${sp.path} — click to switch split file`;
     elSplitCrumb.innerHTML = `${dir ? `<span class="zl-cv-crumb-dir">${h(dir)}</span>` : ''}<span class="zl-cv-crumb-name">${h(base)}</span><span class="zl-cv-crumb-chev" aria-hidden="true">${ICO.chevDown}</span>`;
+    if (elSplitBadge) {
+      if (sp.splitLabel) {
+        elSplitBadge.hidden = false;
+        elSplitBadge.textContent = sp.splitLabel;
+        elSplitBadge.title = sp.splitLabel;
+      } else {
+        elSplitBadge.hidden = true;
+        elSplitBadge.textContent = '';
+      }
+    }
   }
 
   function renderSplitPicker() {
@@ -4497,6 +5165,24 @@ mark.zl-cv-mark.is-cur {
     }).join('');
   }
 
+  function scrollSplitToLine(lineNo, behavior) {
+    const sp = state.split;
+    if (!elSplitViewport || !lineNo || lineNo < sp.startLine || lineNo > sp.endLine) return;
+    const vh = elSplitViewport.clientHeight || 400;
+    const targetRow = elSplitViewport.querySelector(`.zl-cv-row[data-split-line="${lineNo}"]`);
+    let estTop;
+    if (targetRow && typeof targetRow.offsetTop === 'number' && targetRow.offsetTop > 0) {
+      estTop = Math.max(0, targetRow.offsetTop - Math.floor(vh * 0.35));
+    } else {
+      estTop = Math.max(0, (lineNo - sp.startLine) * getLineHeightPx() - Math.floor(vh * 0.35));
+    }
+    if (typeof elSplitViewport.scrollTo === 'function') {
+      elSplitViewport.scrollTo({ top: estTop, behavior: behavior || 'smooth' });
+    } else {
+      elSplitViewport.scrollTop = estTop;
+    }
+  }
+
   function renderSplitViewport() {
     if (!elSplitViewport) return;
     const sp = state.split;
@@ -4516,19 +5202,22 @@ mark.zl-cv-mark.is-cur {
     if (sp.lines.length) {
       const colCls = (sp.lang === 'COBOL' && sp.isFixedCobol) ? ' has-col-guides' : '';
       const wrapCls = state.wrap ? ' is-wrap' : '';
+      const syncSet = state.diagramSync && state.diagramSync.active
+        ? findSyncMatchedLines(sp.path, sp.lines, sp.startLine, sp.lang, sp.isFixedCobol, state.diagramSync)
+        : null;
       const rows = sp.lines.map((txt, i) => {
         const ln = sp.startLine + i;
         const isHl = sp.hlStart > 0 && ln === sp.hlStart;
+        const isSync = Boolean(syncSet && syncSet.has(ln));
         const hi = highlightLine(txt, sp.lang, sp.path, sp.lang === 'COBOL' ? sp.isFixedCobol : undefined);
-        return `<div class="zl-cv-row${isHl ? ' is-hl' : ''}" data-split-line="${ln}"><span class="zl-cv-ln">${ln}</span><span class="zl-cv-code">${hi}</span></div>`;
+        return `<div class="zl-cv-row${isHl ? ' is-hl' : ''}${isSync ? ' is-sync-match' : ''}" data-split-line="${ln}"><span class="zl-cv-ln">${ln}</span><span class="zl-cv-code">${hi}</span></div>`;
       }).join('');
       const banner = sp.offlineExcerpt
         ? `<div class="zl-cv-banner is-offline"><div class="zl-cv-banner-msg"><span class="zl-cv-banner-dot"></span><span>${h(sp.offlineExcerpt.sourceLabel)} (static export)</span></div></div>`
         : '';
       elSplitViewport.innerHTML = `${banner}<div class="zl-cv-lines${colCls}${wrapCls}">${rows}</div>`;
       if (sp.hlStart && sp.hlStart >= sp.startLine && sp.hlStart <= sp.endLine) {
-        const estTop = Math.max(0, (sp.hlStart - sp.startLine) * getLineHeightPx() - 120);
-        elSplitViewport.scrollTo({ top: estTop, behavior: 'auto' });
+        scrollSplitToLine(sp.hlStart, 'smooth');
       }
       return;
     }
@@ -4572,6 +5261,7 @@ mark.zl-cv-mark.is-cur {
     const path = normalizePath(rawPath || '');
     if (!path) {
       sp.pickerOpen = true;
+      sp.splitLabel = '';
       renderSplitHeader();
       if (elSplitPickerInput) elSplitPickerInput.value = '';
       renderSplitPicker();
@@ -4589,13 +5279,14 @@ mark.zl-cv-mark.is-cur {
     sp.path = path;
     const fMeta = filesByPath.get(path);
     sp.label = opts.label || (fMeta && fMeta.name) || path.split('/').pop() || path;
+    sp.splitLabel = opts.splitLabel ? String(opts.splitLabel) : '';
     sp.lang = detectLang(fMeta && fMeta.l, fMeta && fMeta.kind, path);
     sp.kind = (fMeta && fMeta.kind) || '';
     sp.lines = [];
     sp.startLine = 1;
     sp.endLine = 0;
     sp.totalLines = (fMeta && fMeta.loc) || 0;
-    sp.hlStart = Number(opts.line) || 0;
+    sp.hlStart = Math.max(0, Math.floor(Number(opts.line || opts.splitLine) || 0));
     sp.offlineExcerpt = null;
     sp.offlineSummary = false;
     sp.error = null;
@@ -4654,10 +5345,18 @@ mark.zl-cv-mark.is-cur {
     }
     sp.open = false;
     sp.pickerOpen = false;
+    sp.splitLabel = '';
     if (elSplitPane) elSplitPane.hidden = true;
     if (elSplitPicker) elSplitPicker.hidden = true;
+    if (elSplitBadge) {
+      elSplitBadge.hidden = true;
+      elSplitBadge.textContent = '';
+    }
     drawer.classList.remove('has-split');
     $a('split')?.setAttribute('aria-pressed', 'false');
+    if (state.contract.active) {
+      clearContractState(false);
+    }
     syncShellLayout();
   }
 
@@ -4673,9 +5372,739 @@ mark.zl-cv-mark.is-cur {
     const oldPrimaryLine = state.selStart || state.hlStart || 1;
     const oldSplit = sp.path;
     const oldSplitLine = sp.hlStart || 1;
+    const wasContract = state.contract.active;
+    if (wasContract) {
+      const c = state.contract;
+      const nextLeft = { path: c.rightPath, name: c.rightName, line: c.rightLine || oldSplitLine, label: c.rightLabel };
+      const nextRight = { path: c.leftPath, name: c.leftName, line: c.leftLine || oldPrimaryLine, label: c.leftLabel };
+      c.leftPath = nextLeft.path;
+      c.leftName = nextLeft.name;
+      c.leftLine = nextLeft.line;
+      c.leftLabel = nextLeft.label;
+      c.rightPath = nextRight.path;
+      c.rightName = nextRight.name;
+      c.rightLine = nextRight.line;
+      c.rightLabel = nextRight.label;
+      open(oldSplit, { line: oldSplitLine }, { preserveContract: true });
+      openSplit(oldPrimary, { line: oldPrimaryLine, splitLabel: c.rightLabel });
+      renderContractBar();
+      return;
+    }
     open(oldSplit, { line: oldSplitLine });
     openSplit(oldPrimary, { line: oldPrimaryLine });
   }
+
+  // ---------- Dual-Pane Contract View (ZL_OPEN_CONTRACT) ----------
+  function inferContractKind(leftPath, rightPath, spec) {
+    const explicit = String((spec && spec.kind) || '').trim().toLowerCase();
+    if (explicit === 'call' || explicit === 'jcl' || explicit === 'data' || explicit === 'copy') return explicit;
+    ensureFileIndex();
+    const lf = filesByPath.get(leftPath);
+    const rf = filesByPath.get(rightPath);
+    const lLang = detectLang(lf && lf.l, lf && lf.kind, leftPath);
+    const rLang = detectLang(rf && rf.l, rf && rf.kind, rightPath);
+    if (lLang === 'JCL' && rLang !== 'JCL') return 'jcl';
+    const rKind = String((rf && rf.kind) || '').toLowerCase();
+    if (rKind === 'copybook' || /\.(?:cpy|copy|inc)$/i.test(rightPath)) return 'copy';
+    const target = String((spec && spec.target) || '').trim().toUpperCase();
+    if (target) {
+      const G = getGraph();
+      const lCode = (G.code && G.code[leftPath]) || {};
+      const inData = (lCode.data || []).some((d) => String(Array.isArray(d) ? d[0] : (d.name || '')).toUpperCase() === target);
+      if (inData) return 'data';
+    }
+    return 'call';
+  }
+
+  function resolveClientContract(leftPath, rightPath, spec = {}) {
+    ensureFileIndex();
+    const G = getGraph();
+    const lf = filesByPath.get(leftPath);
+    const rf = filesByPath.get(rightPath);
+    const leftName = String(spec.leftName || (lf && lf.name) || leftPath.split('/').pop() || leftPath);
+    const rightName = String(spec.rightName || (rf && rf.name) || rightPath.split('/').pop() || rightPath);
+    const leftLang = detectLang(lf && lf.l, lf && lf.kind, leftPath);
+    const rightLang = detectLang(rf && rf.l, rf && rf.kind, rightPath);
+    const kind = inferContractKind(leftPath, rightPath, spec);
+    const target = String(spec.target || rightName || '').trim();
+    const targetUp = target.toUpperCase();
+    const rightNameUp = rightName.toUpperCase();
+
+    let leftLine = Math.max(0, Math.floor(Number(spec.leftLine) || 0));
+    let rightLine = Math.max(0, Math.floor(Number(spec.rightLine) || 0));
+
+    const lCode = (G.code && G.code[leftPath]) || {};
+    const rCode = (G.code && G.code[rightPath]) || {};
+
+    if (!leftLine) {
+      if (kind === 'copy') {
+        const hit = (lCode.copies || []).find((c) => {
+          const p = normalizePath(Array.isArray(c) ? (c[2] || '') : (c.path || ''));
+          const n = String(Array.isArray(c) ? c[0] : (c.name || '')).toUpperCase();
+          return p === rightPath || n === targetUp || n === rightNameUp;
+        });
+        if (hit && Array.isArray(hit[1]) && hit[1][0]) leftLine = Number(hit[1][0]) || 0;
+      } else if (kind === 'data') {
+        const hit = (lCode.data || []).find((d) => String(Array.isArray(d) ? d[0] : (d.name || '')).toUpperCase() === targetUp);
+        if (hit && Array.isArray(hit[3]) && hit[3][0]) leftLine = Number(hit[3][0]) || 0;
+      } else {
+        const hit = (lCode.calls || []).find((c) => {
+          const p = normalizePath(Array.isArray(c) ? (c[2] || '') : (c.path || ''));
+          const n = String(Array.isArray(c) ? c[0] : (c.name || '')).toUpperCase();
+          return p === rightPath || n === targetUp || n === rightNameUp;
+        });
+        if (hit && Array.isArray(hit[1]) && hit[1][0]) leftLine = Number(hit[1][0]) || 0;
+      }
+    }
+
+    if (!rightLine) {
+      if (kind === 'data') {
+        const hit = (rCode.data || []).find((d) => String(Array.isArray(d) ? d[0] : (d.name || '')).toUpperCase() === targetUp);
+        if (hit && Array.isArray(hit[3]) && hit[3][0]) rightLine = Number(hit[3][0]) || 0;
+      }
+      if (!rightLine && rf && Array.isArray(rf.s) && rf.s.length) {
+        const firstSymLine = Number(rf.s[0][2]) || 0;
+        if (firstSymLine > 0) rightLine = firstSymLine;
+      }
+    }
+
+    if (!leftLine) leftLine = 1;
+    if (!rightLine) rightLine = 1;
+
+    let defaultTitle = `${leftName} ↔ ${rightName}`;
+    let defaultLeftLabel = `${leftName} L${leftLine}`;
+    let defaultRightLabel = `${rightName} L${rightLine}`;
+    if (kind === 'call') {
+      defaultTitle = `CALL '${target || rightName}' ↔ PROCEDURE DIVISION`;
+      defaultLeftLabel = `CALL '${target || rightName}'`;
+      defaultRightLabel = 'Entry / PROCEDURE DIVISION';
+    } else if (kind === 'jcl') {
+      defaultTitle = `JCL ${leftName} ↔ ${target && targetUp !== rightNameUp ? `DD ${target}` : rightName}`;
+      defaultLeftLabel = target && targetUp !== rightNameUp ? `DD ${target}` : `EXEC ${rightName}`;
+      defaultRightLabel = target && targetUp !== rightNameUp ? `ASSIGN ${target}` : rightName;
+    } else if (kind === 'copy') {
+      defaultTitle = `COPY ${target || rightName} ↔ ${rightName}`;
+      defaultLeftLabel = `COPY ${target || rightName}`;
+      defaultRightLabel = `${rightName} layout`;
+    } else if (kind === 'data') {
+      defaultTitle = `${target || 'DATA'}: ${leftName} ↔ ${rightName}`;
+      defaultLeftLabel = `${leftName} (${target || 'WRITE'})`;
+      defaultRightLabel = `${rightName} (${target || 'READ'})`;
+    }
+
+    return {
+      kind,
+      title: String(spec.title || defaultTitle),
+      summary: String(spec.summary || ''),
+      target,
+      left: {
+        path: leftPath,
+        name: leftName,
+        language: leftLang,
+        line: leftLine,
+        label: String(spec.leftLabel || defaultLeftLabel),
+      },
+      right: {
+        path: rightPath,
+        name: rightName,
+        language: rightLang,
+        line: rightLine,
+        label: String(spec.rightLabel || defaultRightLabel),
+      },
+    };
+  }
+
+  function renderContractBar() {
+    if (!elContractBar) return;
+    const c = state.contract;
+    if (!c.active) {
+      elContractBar.hidden = true;
+      elContractBar.innerHTML = '';
+      return;
+    }
+    elContractBar.hidden = false;
+    const titleText = c.loading ? `Resolving contract · ${c.title || ''}` : (c.title || `${c.leftName} ↔ ${c.rightName}`);
+    const leftBadge = `${c.leftName}${c.leftLine > 0 ? ` L${c.leftLine}` : ''}`;
+    const rightBadge = `${c.rightName}${c.rightLine > 0 ? ` L${c.rightLine}` : ''}`;
+    elContractBar.innerHTML = `<div class="zl-cv-contract-main">`
+      + `<span class="zl-cv-contract-tag">${ICO.contract}<span>Contract</span></span>`
+      + `<span class="zl-cv-contract-title" title="${hk(titleText)}">${h(titleText)}</span>`
+      + `<span class="zl-cv-contract-anchors">`
+      + `<button type="button" class="zl-cv-contract-anchor" data-act="contract-focus-left" title="Focus left anchor (${hk(c.leftLabel || leftBadge)})">${h(leftBadge)}</button>`
+      + `<span class="zl-cv-contract-link" aria-hidden="true">↔</span>`
+      + `<button type="button" class="zl-cv-contract-anchor" data-act="contract-focus-right" title="Focus right anchor (${hk(c.rightLabel || rightBadge)})">${h(rightBadge)}</button>`
+      + `</span>`
+      + `</div>`
+      + `<div class="zl-cv-contract-acts">`
+      + `<button type="button" class="zl-cv-btn" data-act="contract-swap" title="Swap left and right panes" aria-label="Swap panes">${ICO.swap}<span>Swap panes</span></button>`
+      + `<button type="button" class="zl-cv-btn" data-act="contract-exit" title="Exit contract view" aria-label="Exit contract">${ICO.close}<span>Exit contract</span></button>`
+      + `</div>`;
+  }
+
+  function clearContractState(closeSplitToo) {
+    if (state.contractCtrl) {
+      try { state.contractCtrl.abort(); } catch {}
+      state.contractCtrl = null;
+    }
+    state.contract = {
+      active: false,
+      loading: false,
+      kind: '',
+      title: '',
+      summary: '',
+      target: '',
+      leftPath: '',
+      leftName: '',
+      leftLine: 0,
+      leftLabel: '',
+      rightPath: '',
+      rightName: '',
+      rightLine: 0,
+      rightLabel: '',
+    };
+    renderContractBar();
+    if (closeSplitToo && state.split.open) {
+      closeSplit();
+    }
+  }
+
+  function applyContractResolution(resolved, spec) {
+    const left = resolved.left || {};
+    const right = resolved.right || {};
+    const leftPath = normalizePath(left.path || spec.leftPath || '');
+    const rightPath = normalizePath(right.path || spec.rightPath || '');
+    const leftLine = Math.max(1, Math.floor(Number(spec.leftLine || left.line) || 1));
+    const rightLine = Math.max(1, Math.floor(Number(spec.rightLine || right.line) || 1));
+    const leftName = String(left.name || leftPath.split('/').pop() || leftPath);
+    const rightName = String(right.name || rightPath.split('/').pop() || rightPath);
+    const leftLabel = String(spec.leftLabel || left.label || `${leftName} L${leftLine}`);
+    const rightLabel = String(spec.rightLabel || right.label || `${rightName} L${rightLine}`);
+
+    state.contract = {
+      active: true,
+      loading: false,
+      kind: String(resolved.kind || spec.kind || 'call'),
+      title: String(spec.title || resolved.title || `${leftName} ↔ ${rightName}`),
+      summary: String(resolved.summary || ''),
+      target: String(resolved.target || spec.target || ''),
+      leftPath,
+      leftName,
+      leftLine,
+      leftLabel,
+      rightPath,
+      rightName,
+      rightLine,
+      rightLabel,
+    };
+
+    open(leftPath, {
+      line: leftLine,
+      label: leftName,
+      triggerEl: spec.triggerEl || null,
+      embeddedText: spec.leftEmbeddedText,
+      embeddedLine: spec.leftEmbeddedLine,
+    }, { preserveContract: true });
+
+    openSplit(rightPath, {
+      line: rightLine,
+      label: rightName,
+      splitLabel: rightLabel,
+      embeddedText: spec.rightEmbeddedText,
+      embeddedLine: spec.rightEmbeddedLine,
+    });
+
+    renderContractBar();
+    announce(`Opened contract view: ${state.contract.title}`);
+  }
+
+  function openContract(spec = {}) {
+    ensureFileIndex();
+    const leftPath = normalizePath(spec.leftPath || '');
+    const rightPath = normalizePath(spec.rightPath || '');
+    if (!leftPath && !rightPath) return Promise.resolve(null);
+    if (!rightPath) {
+      open(leftPath, {
+        line: Number(spec.leftLine) || 0,
+        label: spec.leftLabel || '',
+        context: spec.title || '',
+        triggerEl: spec.triggerEl || null,
+      });
+      return Promise.resolve(null);
+    }
+    if (!leftPath) {
+      open(rightPath, {
+        line: Number(spec.rightLine) || 0,
+        label: spec.rightLabel || '',
+        context: spec.title || '',
+        triggerEl: spec.triggerEl || null,
+      });
+      return Promise.resolve(null);
+    }
+
+    if (state.contractCtrl) {
+      try { state.contractCtrl.abort(); } catch {}
+      state.contractCtrl = null;
+    }
+
+    const fallback = resolveClientContract(leftPath, rightPath, spec);
+    const needsServer = isSourceContractEnabled()
+      && (!Number(spec.leftLine) || !Number(spec.rightLine))
+      && typeof fetch === 'function';
+
+    if (!needsServer) {
+      applyContractResolution(fallback, spec);
+      return Promise.resolve(fallback);
+    }
+
+    // Show contract banner immediately while resolving exact anchors from server
+    if (spec.triggerEl && spec.triggerEl.focus) {
+      state.prevFocus = spec.triggerEl;
+    } else if (!state.open && document.activeElement && !drawer.contains(document.activeElement)) {
+      state.prevFocus = document.activeElement;
+    }
+    const ctrl = new AbortController();
+    state.contractCtrl = ctrl;
+    state.contract = {
+      active: true,
+      loading: true,
+      kind: fallback.kind,
+      title: fallback.title,
+      summary: fallback.summary,
+      target: fallback.target,
+      leftPath: fallback.left.path,
+      leftName: fallback.left.name,
+      leftLine: fallback.left.line,
+      leftLabel: fallback.left.label,
+      rightPath: fallback.right.path,
+      rightName: fallback.right.name,
+      rightLine: fallback.right.line,
+      rightLabel: fallback.right.label,
+    };
+    if (!state.open) {
+      state.open = true;
+      drawer.hidden = false;
+      applyLayout();
+    }
+    renderContractBar();
+
+    const rawKind = String(spec.kind || 'auto').trim().toLowerCase();
+    const validKind = (k) => k === 'auto' || k === 'call' || k === 'jcl' || k === 'data' || k === 'copy';
+    const kindParam = validKind(rawKind) ? rawKind : (validKind(fallback.kind) ? fallback.kind : 'auto');
+    let url = '/api/source/contract?left=' + encodeURIComponent(leftPath)
+      + '&right=' + encodeURIComponent(rightPath)
+      + '&kind=' + encodeURIComponent(kindParam);
+    if (spec.target) url += '&target=' + encodeURIComponent(String(spec.target));
+
+    return fetch(url, {
+      headers: { 'X-Floorplan-Token': String(window.FLOORPLAN_SERVER?.token || '') },
+      signal: ctrl.signal,
+    }).then((resp) => {
+      if (!resp || !resp.ok) throw new Error(`HTTP ${resp ? resp.status : 0}`);
+      return resp.json();
+    }).then((data) => {
+      if (state.contractCtrl !== ctrl) return null;
+      state.contractCtrl = null;
+      if (!data || !data.left || !data.right) {
+        applyContractResolution(fallback, spec);
+        return fallback;
+      }
+      applyContractResolution(data, spec);
+      return data;
+    }).catch((err) => {
+      if (state.contractCtrl !== ctrl) return null;
+      state.contractCtrl = null;
+      if (err && err.name === 'AbortError') return null;
+      applyContractResolution(fallback, spec);
+      return fallback;
+    });
+  }
+
+  // ---------- Bidirectional Diagram <-> Code Sync ----------
+  let lastCodeSyncKey = '';
+  let codeSyncHoverTimer = 0;
+
+  function parseLineSyncTarget(rawLine, lang, currentPath, isFixed, lineNo) {
+    const raw = String(rawLine ?? '');
+    if (!raw || !currentPath) return null;
+    ensureFileIndex();
+    const G = getGraph();
+    const clean = lang === 'COBOL'
+      ? extractCobolCodeArea(raw, Boolean(isFixed))
+      : maskCommentsForXref(raw, lang);
+
+    if (clean && clean.trim()) {
+      // 1. COPY / INCLUDE
+      const mCopy = lang === 'COBOL'
+        ? (clean.match(/\bCOPY\s+(['"]?)([A-Za-z0-9$@#_-]+)\1/i) || clean.match(/\bEXEC\s+SQL\s+INCLUDE\s+(['"]?)([A-Za-z0-9$@#_-]+)\1/i))
+        : (lang === 'PL/I'
+          ? (clean.match(/%\s*INCLUDE\s+(['"]?)([A-Za-z0-9$@#_-]+)\1/i) || clean.match(/\bEXEC\s+SQL\s+INCLUDE\s+(['"]?)([A-Za-z0-9$@#_-]+)\1/i))
+          : (lang === 'HLASM' ? clean.match(/\bCOPY\s+(['"]?)([A-Za-z0-9$@#_-]+)\1/i) : null));
+      if (mCopy && mCopy[2]) {
+        const sym = mCopy[2].toUpperCase();
+        const tgt = resolveXrefTarget(sym, 'copybook', currentPath);
+        return { kind: 'copy', target: sym, targetPath: tgt ? tgt.p : '', storeName: '' };
+      }
+
+      // 2. EXEC CICS (LINK/XCTL, MAP/MAPSET, FILE/DATASET, TRANSID)
+      if (/\bEXEC\s+CICS\b/i.test(clean)) {
+        const mProg = clean.match(/\bPROGRAM\s*\(\s*(['"]?)([A-Za-z0-9$@#_-]+)\1\s*\)/i);
+        if (mProg && mProg[2]) {
+          const sym = mProg[2].toUpperCase();
+          const tgt = resolveXrefTarget(sym, 'program', currentPath);
+          return { kind: 'call', target: sym, targetPath: tgt ? tgt.p : '', storeName: '' };
+        }
+        const mMapset = clean.match(/\bMAPSET\s*\(\s*(['"]?)([A-Za-z0-9$@#_-]+)\1\s*\)/i);
+        const mMap = clean.match(/\bMAP\s*\(\s*(['"]?)([A-Za-z0-9$@#_-]+)\1\s*\)/i);
+        if ((mMapset && mMapset[2]) || (mMap && mMap[2])) {
+          const sym = String((mMapset && mMapset[2]) || (mMap && mMap[2])).toUpperCase();
+          const tgt = resolveXrefTarget(sym, 'bms', currentPath);
+          return { kind: 'screen', target: sym, targetPath: tgt ? tgt.p : '', storeName: '' };
+        }
+        const mFile = clean.match(/\b(?:FILE|DATASET)\s*\(\s*(['"]?)([A-Za-z0-9$@#_.-]+)\1\s*\)/i);
+        if (mFile && mFile[2]) {
+          const store = mFile[2].toUpperCase();
+          return { kind: 'data', target: store, targetPath: findDataLayoutPath(store, G), storeName: store };
+        }
+        const mTran = clean.match(/\bTRANSID\s*\(\s*(['"]?)([A-Za-z0-9$@#_-]+)\1\s*\)/i);
+        if (mTran && mTran[2]) {
+          return { kind: 'screen', target: mTran[2].toUpperCase(), targetPath: '', storeName: '' };
+        }
+      }
+
+      // 3. CALL statement
+      if (lang === 'COBOL' || lang === 'PL/I' || lang === 'HLASM') {
+        const mCall = lang === 'COBOL'
+          ? clean.match(/\bCALL\s+(['"])([A-Za-z0-9$@#_-]+)\1/i)
+          : clean.match(/\bCALL\s+(['"]?)([A-Za-z$@#][A-Za-z0-9$@#_-]*)\1/i);
+        if (mCall && mCall[2]) {
+          const sym = mCall[2].toUpperCase();
+          const tgt = resolveXrefTarget(sym, 'program', currentPath);
+          return { kind: 'call', target: sym, targetPath: tgt ? tgt.p : '', storeName: '' };
+        }
+      }
+
+      // 4. EXEC SQL table access (single-line and unambiguous SQL DML body lines)
+      const extractSqlTable = (txt) => {
+        const mTbl = String(txt || '').match(/\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|FROM)\s+([A-Za-z0-9_.$#-]+)/i);
+        if (mTbl && mTbl[1] && !/^(?:SELECT|SET|WHERE|VALUES|INTO|FROM|TABLE|CURSOR|OF)$/i.test(mTbl[1])) {
+          return mTbl[1].toUpperCase();
+        }
+        return '';
+      };
+      if (/\bEXEC\s+SQL\b/i.test(clean)) {
+        const tbl = extractSqlTable(clean);
+        if (tbl) {
+          return { kind: 'sql', target: tbl, targetPath: findDataLayoutPath(tbl, G), storeName: tbl };
+        }
+      } else if (lang === 'COBOL' || lang === 'PL/I') {
+        const mDml = clean.match(/\b(?:INSERT\s+INTO|DELETE\s+FROM|MERGE\s+INTO)\s+([A-Za-z0-9_.$#-]+)/i);
+        if (mDml && mDml[1] && !/^(?:SELECT|SET|WHERE|VALUES|INTO|FROM|TABLE)$/i.test(mDml[1])) {
+          const tbl = mDml[1].toUpperCase();
+          return { kind: 'sql', target: tbl, targetPath: findDataLayoutPath(tbl, G), storeName: tbl };
+        }
+      }
+
+      // 5. COBOL SELECT ... ASSIGN TO <DD>
+      if (lang === 'COBOL' && /\bASSIGN\b/i.test(clean)) {
+        const mAsg = clean.match(/\bASSIGN\s+(?:TO\s+)?(['"]?)([A-Za-z0-9$@#_.-]+)\1/i);
+        if (mAsg && mAsg[2]) {
+          let dd = mAsg[2].replace(/\.$/, '').toUpperCase();
+          const dashParts = dd.split('-');
+          if (dashParts.length >= 3 && (dashParts[0] === 'UT' || dashParts[0] === 'DA' || dashParts[0] === 'UR')) {
+            dd = dashParts.slice(2).join('-');
+          } else if (dashParts.length >= 2 && (dashParts[0] === 'S' || dashParts[0] === 'AS')) {
+            dd = dashParts.slice(1).join('-');
+          }
+          const binds = findJclBindingsForCobolDd(dd, currentPath);
+          const firstBind = binds && binds[0];
+          const storeName = (firstBind && firstBind.dsn) || dd;
+          const targetPath = (firstBind && firstBind.jclPath) || findDataLayoutPath(storeName, G);
+          return { kind: 'data', target: dd, targetPath, storeName };
+        }
+      }
+
+      // 6. JCL EXEC PGM= / PROC= / DD
+      if (lang === 'JCL') {
+        const mPgm = clean.match(/\bPGM=([A-Za-z0-9$@#_-]+)/i);
+        if (mPgm && mPgm[1]) {
+          const sym = mPgm[1].toUpperCase();
+          const tgt = resolveXrefTarget(sym, 'program', currentPath);
+          return { kind: 'jcl', target: sym, targetPath: tgt ? tgt.p : '', storeName: '' };
+        }
+        const mProc = clean.match(/\bPROC=([A-Za-z0-9$@#_-]+)/i);
+        if (mProc && mProc[1]) {
+          const sym = mProc[1].toUpperCase();
+          const tgt = resolveXrefTarget(sym, 'proc', currentPath);
+          return { kind: 'jcl', target: sym, targetPath: tgt ? tgt.p : '', storeName: '' };
+        }
+        const mDd = clean.match(/^\/\/([A-Za-z$@#][A-Za-z0-9$@#.-]*)\s+DD\b/i);
+        if (mDd && mDd[1]) {
+          const dd = mDd[1].toUpperCase();
+          const mDsn = clean.match(/\b(?:DSN|DSNAME)=([A-Za-z0-9$@#_.&()-]+)/i);
+          const dsn = mDsn && mDsn[1] ? mDsn[1].replace(/[),]+$/, '').toUpperCase() : '';
+          if (dsn) {
+            return { kind: 'data', target: dd, targetPath: findDataLayoutPath(dsn, G), storeName: dsn };
+          }
+          return { kind: 'jcl', target: dd, targetPath: '', storeName: '' };
+        }
+      }
+    }
+
+    // Multi-line EXEC SQL ... END-EXEC block resolution for loaded COBOL / PL/I files
+    const ln = Number(lineNo) || 0;
+    if (ln > 0 && (lang === 'COBOL' || lang === 'PL/I') && state.path === currentPath && state.lines.length) {
+      const idx = ln - state.startLine;
+      if (idx >= 0 && idx < state.lines.length) {
+        const cleanAt = (i) => (lang === 'COBOL'
+          ? extractCobolCodeArea(state.lines[i], Boolean(isFixed))
+          : maskCommentsForXref(state.lines[i], lang));
+        const endRe = lang === 'PL/I' ? /(?:\bEND-EXEC\b|;)/i : /\bEND-EXEC\b/i;
+        let execIdx = -1;
+        const minIdx = Math.max(0, idx - 40);
+        for (let j = idx; j >= minIdx; j--) {
+          const cl = cleanAt(j);
+          if (j < idx && endRe.test(cl) && !/\bEXEC\s+SQL\b/i.test(cl)) break;
+          if (/\bEXEC\s+SQL\b/i.test(cl)) {
+            execIdx = j;
+            break;
+          }
+        }
+        if (execIdx >= 0) {
+          const maxIdx = Math.min(state.lines.length - 1, execIdx + 40);
+          const chunks = [];
+          let endIdx = maxIdx;
+          for (let j = execIdx; j <= maxIdx; j++) {
+            const cl = cleanAt(j);
+            chunks.push(cl);
+            if (endRe.test(cl)) {
+              endIdx = j;
+              break;
+            }
+          }
+          if (idx <= endIdx) {
+            const blockStartLine = state.startLine + execIdx;
+            const blockEndLine = state.startLine + endIdx;
+            const a = state.analysis;
+            if (a && Array.isArray(a.sqlOps)) {
+              const hit = a.sqlOps.find((op) => {
+                const opLn = Number(op && op.line) || 0;
+                return opLn >= blockStartLine && opLn <= blockEndLine && op.table;
+              });
+              if (hit) {
+                const tbl = String(hit.table).toUpperCase();
+                return { kind: 'sql', target: tbl, targetPath: findDataLayoutPath(tbl, G), storeName: tbl };
+              }
+            }
+            const blockText = chunks.join(' ');
+            const mBlockTbl = blockText.match(/\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|FROM)\s+([A-Za-z0-9_.$#-]+)/i);
+            if (mBlockTbl && mBlockTbl[1] && !/^(?:SELECT|SET|WHERE|VALUES|INTO|FROM|TABLE|CURSOR|OF)$/i.test(mBlockTbl[1])) {
+              const tbl = mBlockTbl[1].toUpperCase();
+              return { kind: 'sql', target: tbl, targetPath: findDataLayoutPath(tbl, G), storeName: tbl };
+            }
+          }
+        }
+      }
+    }
+
+    // Fallback: check indexed G.code / state.analysis entries pinned to lineNo (multi-line SQL/CALL/DATA)
+    if (ln > 0) {
+      const a = state.path === currentPath ? state.analysis : null;
+      if (a && Array.isArray(a.sqlOps)) {
+        const hit = a.sqlOps.find((op) => Number(op && op.line) === ln && op.table);
+        if (hit) {
+          const tbl = String(hit.table).toUpperCase();
+          return { kind: 'sql', target: tbl, targetPath: findDataLayoutPath(tbl, G), storeName: tbl };
+        }
+      }
+      const code = (G.code && G.code[currentPath]) || {};
+      for (const c of Array.isArray(code.calls) ? code.calls : []) {
+        if (Array.isArray(c) && Array.isArray(c[1]) && c[1].includes(ln)) {
+          const sym = String(c[0] || '').toUpperCase();
+          const tp = normalizePath(c[2] || '') || (resolveXrefTarget(sym, 'program', currentPath)?.p || '');
+          return { kind: 'call', target: sym, targetPath: tp, storeName: '' };
+        }
+      }
+      for (const c of Array.isArray(code.copies) ? code.copies : []) {
+        if (Array.isArray(c) && Array.isArray(c[1]) && c[1].includes(ln)) {
+          const sym = String(c[0] || '').toUpperCase();
+          const tp = normalizePath(c[2] || '') || (resolveXrefTarget(sym, 'copybook', currentPath)?.p || '');
+          return { kind: 'copy', target: sym, targetPath: tp, storeName: '' };
+        }
+      }
+      for (const d of Array.isArray(code.data) ? code.data : []) {
+        if (Array.isArray(d) && Array.isArray(d[3]) && d[3].includes(ln)) {
+          const storeName = String(d[0] || '').toUpperCase();
+          const dKind = /table|sql|db2/i.test(String(d[1] || '')) ? 'sql' : 'data';
+          return { kind: dKind, target: storeName, targetPath: findDataLayoutPath(storeName, G), storeName };
+        }
+      }
+    }
+
+    return null;
+  }
+
+  function dispatchCodeSyncEvent(detail) {
+    if (typeof window.dispatchEvent !== 'function') return;
+    const ev = typeof CustomEvent === 'function'
+      ? new CustomEvent('zl-code-sync', { detail })
+      : { type: 'zl-code-sync', detail };
+    try { window.dispatchEvent(ev); } catch {}
+  }
+
+  function emitCodeSync(detail) {
+    const payload = {
+      active: Boolean(detail && detail.active),
+      sourcePath: String((detail && detail.sourcePath) || state.path || ''),
+      line: Number(detail && detail.line) || 0,
+      kind: String((detail && detail.kind) || ''),
+      target: String((detail && detail.target) || ''),
+      targetPath: String((detail && detail.targetPath) || ''),
+      storeName: String((detail && detail.storeName) || ''),
+    };
+    const key = payload.active
+      ? `${payload.sourcePath}:${payload.line}:${payload.kind}:${payload.target}:${payload.targetPath}:${payload.storeName}`
+      : 'inactive';
+    if (key === lastCodeSyncKey) return;
+    lastCodeSyncKey = key;
+    dispatchCodeSyncEvent(payload);
+  }
+
+  function clearCodeSync() {
+    clearTimeout(codeSyncHoverTimer);
+    codeSyncHoverTimer = 0;
+    if (lastCodeSyncKey && lastCodeSyncKey !== 'inactive') {
+      emitCodeSync({ active: false, sourcePath: state.path || '' });
+    }
+  }
+
+  function pathStemUpper(p) {
+    const norm = normalizePath(p || '');
+    if (!norm) return '';
+    const base = norm.split('/').pop() || norm;
+    const dot = base.lastIndexOf('.');
+    return (dot > 0 ? base.slice(0, dot) : base).toUpperCase();
+  }
+
+  function escapeRegexLiteral(s) {
+    return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function findSyncMatchedLines(panePath, lines, startLine, lang, isFixed, detail) {
+    const matched = new Set();
+    if (!detail || !detail.active || !panePath || !Array.isArray(lines) || !lines.length) return matched;
+    const normPane = normalizePath(panePath);
+    const fromPath = normalizePath(detail.fromPath || '');
+    const toPath = normalizePath(detail.toPath || '');
+    const singlePath = normalizePath(detail.path || '');
+    const targetUp = String(detail.target || '').trim().toUpperCase();
+    const storeUp = String(detail.storeName || '').trim().toUpperCase();
+
+    // 1. Exact line numbers from G.code[panePath]
+    const G = getGraph();
+    const code = (G.code && G.code[normPane]) || {};
+    for (const c of Array.isArray(code.calls) ? code.calls : []) {
+      const nameUp = String(Array.isArray(c) ? c[0] : (c.name || '')).toUpperCase();
+      const cp = normalizePath(Array.isArray(c) ? (c[2] || '') : (c.path || ''));
+      const hit = (toPath && cp === toPath)
+        || (singlePath && singlePath !== normPane && cp === singlePath)
+        || (targetUp && nameUp === targetUp);
+      if (hit && Array.isArray(c[1])) {
+        c[1].forEach((n) => { if (Number(n) > 0) matched.add(Number(n)); });
+      }
+    }
+    for (const c of Array.isArray(code.copies) ? code.copies : []) {
+      const nameUp = String(Array.isArray(c) ? c[0] : (c.name || '')).toUpperCase();
+      const cp = normalizePath(Array.isArray(c) ? (c[2] || '') : (c.path || ''));
+      const hit = (toPath && cp === toPath)
+        || (singlePath && singlePath !== normPane && cp === singlePath)
+        || (targetUp && nameUp === targetUp);
+      if (hit && Array.isArray(c[1])) {
+        c[1].forEach((n) => { if (Number(n) > 0) matched.add(Number(n)); });
+      }
+    }
+    for (const d of Array.isArray(code.data) ? code.data : []) {
+      const dUp = String(Array.isArray(d) ? d[0] : (d.name || '')).toUpperCase();
+      if ((storeUp && dUp === storeUp) || (targetUp && dUp === targetUp)) {
+        if (Array.isArray(d[3])) {
+          d[3].forEach((n) => { if (Number(n) > 0) matched.add(Number(n)); });
+        }
+      }
+    }
+
+    // 2. Token match across loaded non-comment lines
+    const tokens = new Set();
+    if (targetUp && targetUp.length >= 2) tokens.add(targetUp);
+    if (storeUp && storeUp.length >= 2) tokens.add(storeUp);
+    if (toPath && toPath !== normPane) {
+      const st = pathStemUpper(toPath);
+      if (st.length >= 2) tokens.add(st);
+    }
+    if (fromPath && fromPath !== normPane) {
+      const st = pathStemUpper(fromPath);
+      if (st.length >= 2) tokens.add(st);
+    }
+    if (singlePath && singlePath !== normPane) {
+      const st = pathStemUpper(singlePath);
+      if (st.length >= 2) tokens.add(st);
+    }
+
+    if (tokens.size) {
+      const regexes = [...tokens].map((t) => new RegExp(`(?<![A-Za-z0-9_$@#-])${escapeRegexLiteral(t)}(?![A-Za-z0-9_$@#-])`, 'i'));
+      for (let i = 0; i < lines.length; i++) {
+        const ln = startLine + i;
+        if (matched.has(ln)) continue;
+        const clean = lang === 'COBOL'
+          ? extractCobolCodeArea(lines[i], Boolean(isFixed))
+          : maskCommentsForXref(lines[i], lang);
+        if (!clean || !clean.trim()) continue;
+        if (regexes.some((re) => re.test(clean))) {
+          matched.add(ln);
+        }
+      }
+    }
+
+    return matched;
+  }
+
+  function applySyncClassesToViewport(viewportEl, attrName, matchedSet) {
+    if (!viewportEl) return 0;
+    let count = 0;
+    const rows = viewportEl.querySelectorAll ? viewportEl.querySelectorAll(`.zl-cv-row[${attrName}]`) : [];
+    for (const row of rows) {
+      const ln = Number(row.getAttribute ? row.getAttribute(attrName) : (row.dataset && (row.dataset.line || row.dataset.splitLine))) || 0;
+      const isMatch = Boolean(matchedSet && matchedSet.has(ln));
+      row.classList.toggle('is-sync-match', isMatch);
+      if (isMatch) count += 1;
+    }
+    return count;
+  }
+
+  function highlightSyncTarget(detail) {
+    const active = Boolean(detail && detail.active);
+    state.diagramSync = active ? { ...detail } : null;
+    if (!state.open || !active) {
+      applySyncClassesToViewport(elViewport, 'data-line', null);
+      applySyncClassesToViewport(elSplitViewport, 'data-split-line', null);
+      return 0;
+    }
+    const primaryMatches = findSyncMatchedLines(
+      state.path, state.lines, state.startLine, state.lang, state.isFixedCobol, detail
+    );
+    let total = applySyncClassesToViewport(elViewport, 'data-line', primaryMatches);
+    if (state.split.open && state.split.lines.length) {
+      const splitMatches = findSyncMatchedLines(
+        state.split.path, state.split.lines, state.split.startLine, state.split.lang, state.split.isFixedCobol, detail
+      );
+      total += applySyncClassesToViewport(elSplitViewport, 'data-split-line', splitMatches);
+    } else {
+      applySyncClassesToViewport(elSplitViewport, 'data-split-line', null);
+    }
+    return total;
+  }
+
+  window.addEventListener('zl-diagram-sync', (ev) => {
+    highlightSyncTarget(ev && ev.detail ? ev.detail : { active: false });
+  });
 
   // ---------- Git Diff Async Fetch & Inline Removed Lines ----------
   async function fetchGitDiff(path) {
@@ -4866,6 +6295,10 @@ mark.zl-cv-mark.is-cur {
 
     const mockBtn = $a('mock-prog');
     if (mockBtn) mockBtn.hidden = !isCobolProgram() || !state.path;
+    const seqBtn = $a('sequence');
+    if (seqBtn) seqBtn.hidden = typeof window.ZL_OPEN_SEQUENCE !== 'function' || !state.path;
+    const egoBtn = $a('neighborhood');
+    if (egoBtn) egoBtn.setAttribute('aria-pressed', isEgoVisible() ? 'true' : 'false');
     const reloadBtn = $a('reload');
     if (reloadBtn) reloadBtn.hidden = !isLiveSource();
     const hideDl = !isLiveSource() || !state.path;
@@ -5025,6 +6458,9 @@ mark.zl-cv-mark.is-cur {
       jclMap: buildJclDdBindingMap(),
       cblMap: buildCobolAssignBindingMap(),
       cobolProg: isCobolProgram(),
+      syncSet: state.diagramSync && state.diagramSync.active
+        ? findSyncMatchedLines(state.path, state.lines, state.startLine, state.lang, state.isFixedCobol, state.diagramSync)
+        : null,
     };
   }
 
@@ -5150,10 +6586,11 @@ mark.zl-cv-mark.is-cur {
     const isGitMod = Boolean(gd && !isGitAdd && gd.modifiedSet.has(lineNo));
     const isGitDelBefore = Boolean(gd && lineNo === 1 && gd.deletedAfterSet.has(0));
     const isGitDelAfter = Boolean(gd && gd.deletedAfterSet.has(lineNo));
+    const isSync = Boolean(ctx && ctx.syncSet && ctx.syncSet.has(lineNo));
     const codeHtml = buildRowCodeHtml(lineIdx, ctx);
     const annHtml = buildAnnGutterHtml(lineNo, ann);
     const gitBarHtml = gd ? '<span class="zl-cv-git-bar" aria-hidden="true"></span>' : '';
-    const cls = `zl-cv-row${isOcc ? ' is-occ' : ''}${isHl ? ' is-hl' : ''}${isSel ? ' is-selected' : ''}${isGitAdd ? ' is-git-added' : ''}${isGitMod ? ' is-git-modified' : ''}${isGitDelBefore ? ' is-git-deleted-before' : ''}${isGitDelAfter ? ' is-git-deleted-after' : ''}`;
+    const cls = `zl-cv-row${isOcc ? ' is-occ' : ''}${isHl ? ' is-hl' : ''}${isSel ? ' is-selected' : ''}${isSync ? ' is-sync-match' : ''}${isGitAdd ? ' is-git-added' : ''}${isGitMod ? ' is-git-modified' : ''}${isGitDelBefore ? ' is-git-deleted-before' : ''}${isGitDelAfter ? ' is-git-deleted-after' : ''}`;
     let out = '';
     if (state.gitDiffOpen && gd && gd.removedBefore.has(lineNo)) {
       out += buildRemovedLinesHtml(gd.removedBefore.get(lineNo));
@@ -6115,6 +7552,13 @@ mark.zl-cv-mark.is-cur {
     closePopover();
     closeMoreMenu();
     closeSwitcher(false);
+    clearCodeSync();
+    state.diagramSync = null;
+    state.egoExpandIn = false;
+    state.egoExpandOut = false;
+    if (!internalOpts.preserveContract && state.contract.active && path !== state.contract.leftPath) {
+      clearContractState(false);
+    }
 
     const wasOpen = state.open;
     if (opts.triggerEl && opts.triggerEl.focus) {
@@ -6198,7 +7642,10 @@ mark.zl-cv-mark.is-cur {
     drawer.hidden = false;
     applyLayout();
     upsertTab(path, state.label, reqLine || 1);
+    recordTrailHop(path, state.label, reqLine || 1, internalOpts);
     renderHeader();
+    renderEgoStrip();
+    renderContractBar();
     renderBanners();
     renderOutline();
     syncUrlHash();
@@ -6281,6 +7728,8 @@ mark.zl-cv-mark.is-cur {
     if (!state.open) return;
     cancelPendingChunks();
     clearTimeout(findTimer);
+    clearCodeSync();
+    state.diagramSync = null;
     if (state.fetchCtrl) {
       try { state.fetchCtrl.abort(); } catch {}
       state.fetchCtrl = null;
@@ -6297,6 +7746,7 @@ mark.zl-cv-mark.is-cur {
     closePopover();
     closeMoreMenu();
     closeSwitcher(false);
+    clearContractState(false);
     if (state.split.open) closeSplit();
     state.loading = false;
     state.open = false;
@@ -6332,11 +7782,12 @@ mark.zl-cv-mark.is-cur {
   function handleKeydown(e) {
     if (!state.open || !e) return false;
     if (handledEvents.has(e)) return true;
-    // Yield to command palette, engine menu, and workspace code search when open above the docked viewer
+    // Yield to command palette, engine menu, sequence view, and workspace code search when open above the docked viewer
     const cmdPal = document.getElementById('zl-cmd-palette');
     if (cmdPal && !cmdPal.hidden) return false;
     const engMenu = document.getElementById('zl-engine-menu');
     if (engMenu && !engMenu.hidden) return false;
+    if (window.ZL_SEQUENCE_VIEW?.isOpen?.()) return false;
     if (window.ZL_CODE_SEARCH?.isOpen?.()) return false;
     const codeSearchEl = document.getElementById('zl-code-search');
     if (codeSearchEl && !codeSearchEl.hidden) return false;
@@ -6697,6 +8148,56 @@ mark.zl-cv-mark.is-cur {
       return;
     }
 
+    // Navigation trail hop click
+    const trailHop = e.target.closest('[data-trail-idx]');
+    if (trailHop) {
+      jumpToTrailHop(trailHop.dataset.trailIdx);
+      return;
+    }
+
+    // Ego / Neighborhood inline ↔ contract split button click
+    const egoContractBtn = e.target.closest('[data-ego-contract-path]');
+    if (egoContractBtn) {
+      const nbPath = egoContractBtn.dataset.egoContractPath;
+      const side = egoContractBtn.dataset.egoContractSide || 'out';
+      const rawKind = egoContractBtn.dataset.egoContractKind || 'auto';
+      const kind = (rawKind === 'call' || rawKind === 'jcl' || rawKind === 'copy' || rawKind === 'data') ? rawKind : 'auto';
+      const target = egoContractBtn.dataset.egoContractTarget || '';
+      const ln = Number(egoContractBtn.dataset.egoContractLine) || 0;
+      if (nbPath && state.path) {
+        const leftPath = side === 'in' ? nbPath : state.path;
+        const rightPath = side === 'in' ? state.path : nbPath;
+        const spec = { leftPath, rightPath, kind, target, leftLine: ln || 0, rightLine: 0, triggerEl: egoContractBtn };
+        if (typeof window.ZL_OPEN_CONTRACT === 'function') window.ZL_OPEN_CONTRACT(spec);
+        else openContract(spec);
+      }
+      return;
+    }
+
+    // Ego / Neighborhood neighbor chip click (Shift+Click opens Contract Split)
+    const egoChip = e.target.closest('[data-ego-path]');
+    if (egoChip) {
+      const nbPath = egoChip.dataset.egoPath;
+      const side = egoChip.dataset.egoSide || 'out';
+      const rawKind = egoChip.dataset.egoKind || 'auto';
+      const kind = (rawKind === 'call' || rawKind === 'jcl' || rawKind === 'copy' || rawKind === 'data') ? rawKind : 'auto';
+      const target = egoChip.dataset.egoTarget || '';
+      const ln = Number(egoChip.dataset.egoLine) || 0;
+      if (nbPath) {
+        if (e.shiftKey && state.path) {
+          const leftPath = side === 'in' ? nbPath : state.path;
+          const rightPath = side === 'in' ? state.path : nbPath;
+          const spec = { leftPath, rightPath, kind, target, leftLine: ln || 0, rightLine: 0, triggerEl: egoChip };
+          if (typeof window.ZL_OPEN_CONTRACT === 'function') window.ZL_OPEN_CONTRACT(spec);
+          else openContract(spec);
+        } else {
+          updateCurrentPosition(state.selStart || state.hlStart || 1);
+          open(nbPath, { line: side === 'in' ? ln : 0, context: `Neighbor of ${state.label}` });
+        }
+      }
+      return;
+    }
+
     const actEl = e.target.closest('[data-act]');
     if (actEl) {
       const act = actEl.dataset.act;
@@ -6712,7 +8213,26 @@ mark.zl-cv-mark.is-cur {
       else if (act === 'ftr-more') toggleMoreMenu();
       else if (act === 'font-dec') setFontSize(state.fontSize - 1);
       else if (act === 'font-inc') setFontSize(state.fontSize + 1);
-      else if (act === 'split') toggleSplit();
+      else if (act === 'neighborhood') toggleNeighborhood();
+      else if (act === 'ego-more-in') { state.egoExpandIn = !state.egoExpandIn; renderEgoStrip(); }
+      else if (act === 'ego-more-out') { state.egoExpandOut = !state.egoExpandOut; renderEgoStrip(); }
+      else if (act === 'sequence') {
+        if (typeof window.ZL_OPEN_SEQUENCE === 'function' && state.path) {
+          window.ZL_OPEN_SEQUENCE({
+            path: state.path,
+            name: state.label,
+            language: state.lang,
+            kind: state.kind,
+            triggerEl: actEl,
+          });
+        }
+      } else if (act === 'contract-swap') swapSplitWithPrimary();
+      else if (act === 'contract-exit') clearContractState(true);
+      else if (act === 'contract-focus-left') {
+        if (state.contract.leftLine > 0) jumpToLine(state.contract.leftLine);
+      } else if (act === 'contract-focus-right') {
+        if (state.contract.rightLine > 0) scrollSplitToLine(state.contract.rightLine, 'smooth');
+      } else if (act === 'split') toggleSplit();
       else if (act === 'split-pick') {
         state.split.pickerOpen = !state.split.pickerOpen;
         if (state.split.pickerOpen && elSplitPickerInput) elSplitPickerInput.value = '';
@@ -6916,7 +8436,51 @@ mark.zl-cv-mark.is-cur {
         state.selEnd = ln;
       }
       updateRowHighlightClasses();
+      const rawLine = state.lines[ln - state.startLine];
+      const parsed = rawLine ? parseLineSyncTarget(rawLine, state.lang, state.path, state.isFixedCobol, ln) : null;
+      if (parsed) emitCodeSync({ active: true, sourcePath: state.path, line: ln, ...parsed });
+      return;
     }
+
+    // Code line click -> immediate Code -> Diagram sync
+    const codeRow = e.target.closest('.zl-cv-row[data-line]');
+    if (codeRow) {
+      const ln = Number(codeRow.dataset.line || (codeRow.getAttribute && codeRow.getAttribute('data-line'))) || 0;
+      const rawLine = ln >= state.startLine ? state.lines[ln - state.startLine] : '';
+      const parsed = rawLine ? parseLineSyncTarget(rawLine, state.lang, state.path, state.isFixedCobol, ln) : null;
+      if (parsed) {
+        clearTimeout(codeSyncHoverTimer);
+        codeSyncHoverTimer = 0;
+        emitCodeSync({ active: true, sourcePath: state.path, line: ln, ...parsed });
+      } else {
+        clearCodeSync();
+      }
+    }
+  });
+
+  // Code -> Diagram live hover sync (60ms debounced on elViewport, cleared on mouseleave)
+  elViewport.addEventListener('mouseover', (e) => {
+    if (!state.open || !state.lines.length) return;
+    const rowEl = e.target && e.target.closest ? e.target.closest('.zl-cv-row[data-line]') : null;
+    if (!rowEl) return;
+    const ln = Number(rowEl.dataset?.line || (rowEl.getAttribute && rowEl.getAttribute('data-line'))) || 0;
+    if (!ln) return;
+    clearTimeout(codeSyncHoverTimer);
+    codeSyncHoverTimer = setTimeout(() => {
+      codeSyncHoverTimer = 0;
+      if (!state.open || !state.lines.length) return;
+      const rawLine = ln >= state.startLine ? state.lines[ln - state.startLine] : '';
+      const parsed = rawLine ? parseLineSyncTarget(rawLine, state.lang, state.path, state.isFixedCobol, ln) : null;
+      if (parsed) {
+        emitCodeSync({ active: true, sourcePath: state.path, line: ln, ...parsed });
+      } else {
+        clearCodeSync();
+      }
+    }, 60);
+  });
+
+  elViewport.addEventListener('mouseleave', () => {
+    clearCodeSync();
   });
 
   // Keyboard navigation (ArrowLeft/ArrowRight/Home/End) for accessible role="tab" buttons
@@ -7337,13 +8901,16 @@ mark.zl-cv-mark.is-cur {
 
   // ---------- Public Global API ----------
   window.ZL_OPEN_CODE = (path, opts) => open(path, opts || {});
+  window.ZL_OPEN_CONTRACT = (spec) => openContract(spec || {});
   window.ZL_CODE_VIEWER = Object.freeze({
     open: (path, opts) => open(path, opts || {}),
+    openContract: (spec) => openContract(spec || {}),
     close,
     isOpen,
     handleKeydown,
     clearCache,
     highlightText,
+    highlightSyncTarget,
     syncOverlayLayer,
     getDeepLink,
     openSplit: (path, opts) => openSplit(path, opts || {}),
@@ -7362,6 +8929,12 @@ mark.zl-cv-mark.is-cur {
       findEmbeddedExcerpt,
       buildLineAnnotations,
       buildFileRelations,
+      buildEgoNeighborhood,
+      resolveClientContract,
+      parseLineSyncTarget,
+      findSyncMatchedLines,
+      toggleNeighborhood,
+      jumpToTrailHop,
       scoreFileMatch,
       resolveEditorHref,
       enhancePanel,
@@ -7382,7 +8955,14 @@ mark.zl-cv-mark.is-cur {
       getLineHeightPx,
       togglePeek,
       swapSplitWithPrimary,
-      getState: () => ({ ...state, split: { ...state.split }, peeksCount: state.peeks.size }),
+      getState: () => ({
+        ...state,
+        egoOpen: isEgoVisible(),
+        trail: state.trail.map((x) => ({ ...x })),
+        contract: { ...state.contract },
+        split: { ...state.split },
+        peeksCount: state.peeks.size,
+      }),
     }),
   });
 })();

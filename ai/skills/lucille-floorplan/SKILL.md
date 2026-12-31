@@ -142,11 +142,14 @@ clears the highlights.
 the next free one) and opens it. Served, the map includes an integrated
 read-only code viewer (syntax highlighting, EBCDIC decoding, symbol outlines,
 clickable cross-references, whole-file and workspace-wide search, dual-pane
-split view, inline `COPY`/`INCLUDE` peek, COBOL paragraph caller and complexity
-lenses, bidirectional JCL `DD` ↔ COBOL `ASSIGN TO` jumps, git diff gutter and
-inline removed lines, shareable deep links, Ask and Mock workflow bridges, and
-live reload on edits; static HTML copies show embedded excerpts, indexed search,
-and metadata summaries instead) and an Ask
+split and contract views pairing caller↔callee, JCL DD↔ASSIGN, writer↔reader,
+and COPY↔copybook anchors, a compact ego/neighborhood strip with clickable
+navigation trail, bidirectional diagram↔code sync, interactive execution
+sequence diagrams, inline `COPY`/`INCLUDE` peek, COBOL paragraph caller and
+complexity lenses, bidirectional JCL `DD` ↔ COBOL `ASSIGN TO` jumps, git diff
+gutter and inline removed lines, shareable deep links, Ask and Mock workflow
+bridges, and live reload on edits; static HTML copies show embedded excerpts,
+indexed search, and metadata summaries instead) and an Ask
 bar that answers questions and draws requested flows through the Claude Code
 CLI or the GitHub Copilot CLI on the person's own account, read-only (`--engine copilot` picks Copilot;
 by default Claude Code answers when installed, else Copilot); flows saved there and Health issues marked "not a

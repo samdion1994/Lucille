@@ -3,7 +3,7 @@
   'use strict';
   const M = window.ZL_ARCH_DIA;
   if (!M) return;
-  const { SC, D, h, fmt, plural, nodes, edges, groups, TONE, MARK, DIA_CSS } = M;
+  const { SC, D, h, fmt, plural, nodes, byId, edges, groups, TONE, MARK, DIA_CSS } = M;
   const U = window.ZL_UTIL || {};
 
   // ---------- drawing ----------
@@ -12,7 +12,11 @@
     const pts = e.kind === 'copy' ? null : M.route(e);
     const d = pts ? M.rounded(pts) : M.copyPath(e);
     const mk = MARK[e.kind] ? ` marker-end="url(#zd-m-${e.kind})"` : '';
-    let s = `<g class="edge e-${e.kind}" data-e="${e.i}"><path class="hit" d="${d}"/><path class="p" d="${d}"${mk}/>`;
+    const aLbl = byId.get(e.from)?.label || e.from;
+    const bLbl = byId.get(e.to)?.label || e.to;
+    const edgeAria = `${aLbl} to ${bLbl}${e.label ? ' (' + e.label + ')' : ''}, click to open contract split`;
+    const tipText = [e.note || `${aLbl} → ${bLbl}${e.label ? ' · ' + e.label : ''}`, 'Click to open contract split'].filter(Boolean).join('\n');
+    let s = `<g class="edge e-${e.kind}" data-e="${e.i}" data-from="${h(e.from)}" data-to="${h(e.to)}" data-kind="${h(e.kind)}" tabindex="0" role="button" aria-label="${h(edgeAria)}"><path class="hit" d="${d}"/><path class="p" d="${d}"${mk}/>`;
     if (e.label && pts) {
       let best = -1, bi = 0;
       for (let i = 0; i < pts.length - 1; i++) { const L = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]); if (L > best) { best = L; bi = i; } }
@@ -21,7 +25,7 @@
       const w = M.tw(label, 8.5, 700) + 10;
       s += `<g${SOFT.has(e.kind) ? ' class="soft"' : ''}><rect class="lbm" x="${at[0] - w / 2}" y="${at[1] - 8}" width="${w}" height="16" rx="7"/><text x="${at[0]}" y="${at[1] + 3}" text-anchor="middle">${h(label)}</text></g>`;
     }
-    if (e.note) s += `<title>${h(e.note)}</title>`;
+    s += `<title>${h(tipText)}</title>`;
     return s + '</g>';
   }
   function nodeSvg(n) {

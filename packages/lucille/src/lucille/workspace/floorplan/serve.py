@@ -289,6 +289,7 @@ class MapServer:
             "source": True,
             "sourceGrep": True,
             "sourceGit": True,
+            "sourceContract": True,
         }
 
     def _agent_for(self, engine: str) -> tuple[Agent | None, str | None]:
@@ -651,6 +652,27 @@ class MapServer:
             self.repo,
             path,
             base=base,
+            exclude_dirs=(self.out,),
+        )
+
+    def source_contract(
+        self,
+        left: str,
+        right: str,
+        *,
+        kind: str = "auto",
+        target: str = "",
+    ) -> dict[str, Any]:
+        """Resolve paired anchor lines across two files for ``GET /api/source/contract``."""
+        with self.lock:
+            graph = self.graph
+        return source_extra.resolve_source_contract(
+            self.repo,
+            graph,
+            left,
+            right,
+            kind=kind,
+            target=target,
             exclude_dirs=(self.out,),
         )
 
@@ -1525,6 +1547,21 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._json(payload, status=200)
 
+    def source_contract(self) -> None:
+        params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        raw_left = (params.get("left") or [""])[0]
+        raw_right = (params.get("right") or [""])[0]
+        raw_kind = (params.get("kind") or [""])[0].strip() or "auto"
+        raw_target = (params.get("target") or [""])[0].strip()
+        try:
+            payload = self.server.map.source_contract(
+                raw_left, raw_right, kind=raw_kind, target=raw_target
+            )
+        except source.SourceError as exc:
+            self._json(exc.payload(), status=exc.status)
+            return
+        self._json(payload, status=200)
+
 
 def _parse_source_line(params: dict[str, list[str]], name: str) -> int | None:
     raw = (params.get(name) or [""])[0].strip()
@@ -1574,6 +1611,7 @@ _ROUTES: dict[tuple[str, str], Callable[[Handler], None]] = {
     ("GET", "/api/source/search"): Handler.source_search,
     ("GET", "/api/source/grep"): Handler.source_grep,
     ("GET", "/api/source/git"): Handler.source_git,
+    ("GET", "/api/source/contract"): Handler.source_contract,
     ("GET", "/api/flows"): Handler.flows,
     ("POST", "/api/flows"): Handler.flows,
     ("DELETE", "/api/flows"): Handler.flows,

@@ -97,12 +97,15 @@ def test_settings_exposes_source_grep_and_git_flags(
     assert settings["source"] is True
     assert settings["sourceGrep"] is True
     assert settings["sourceGit"] is True
+    assert settings["sourceContract"] is True
     status, page, _ = _get(live_server, "/")
     assert status == 200 and isinstance(page, str)
     assert '"sourceGrep":true' in page
     assert '"sourceGit":true' in page
+    assert '"sourceContract":true' in page
     static_html = (built / "index.html").read_text("utf-8")
     assert '"sourceGrep":true' not in static_html
+    assert '"sourceContract":true' not in static_html
 
 
 # ---- Lightweight analysis in GET /api/source ----
@@ -172,7 +175,27 @@ def test_cobol_analysis_paragraphs_callers_complexity_and_assigns(
     st, data, _ = _get(live_server, "/api/source?path=cbl/ANADEMO.cbl")
     assert st == 200 and isinstance(data, dict)
     analysis = data["analysis"]
-    assert set(analysis.keys()) == {"paragraphs", "assigns"}
+    assert set(analysis.keys()) == {
+        "paragraphs",
+        "assigns",
+        "linkageLine",
+        "procLine",
+        "procUsingLine",
+        "fds",
+        "calls",
+        "sqlOps",
+        "fileOps",
+    }
+    assert analysis["linkageLine"] is None
+    assert analysis["procLine"] == 18
+    assert analysis["procUsingLine"] is None
+    assert analysis["fds"] == []
+    assert analysis["calls"] == [{"target": "SUB", "kind": "CALL", "line": 50}]
+    assert analysis["sqlOps"] == [{"table": "T", "op": "SELECT", "line": 51}]
+    assert analysis["fileOps"] == [
+        {"fileName": "ORD-FILE", "op": "READ", "line": 43},
+        {"fileName": "ORD-FILE", "op": "READ", "line": 47},
+    ]
 
     assigns = analysis["assigns"]
     assert assigns == [
@@ -281,7 +304,83 @@ def test_jcl_analysis_and_other_language_analysis(
                 "dsn": "PROD.CUST.OVERRIDE",
                 "line": 17,
             },
-        ]
+        ],
+        "steps": [
+            {
+                "step": "STEP010",
+                "pgm": "ORDMAIN",
+                "proc": "",
+                "line": 4,
+                "dds": [
+                    {
+                        "dd": "ORDMAST",
+                        "dsn": "PROD.ORDERS.MASTER",
+                        "disp": "SHR",
+                        "mode": "read",
+                        "line": 6,
+                    },
+                    {
+                        "dd": "RPTOUT",
+                        "dsn": "PROD.ORDERS.RPT(+1)",
+                        "disp": "(NEW,CATLG)",
+                        "mode": "write",
+                        "line": 7,
+                    },
+                ],
+            },
+            {
+                "step": "STEP020",
+                "pgm": "",
+                "proc": "UTILPROC",
+                "line": 15,
+                "dds": [
+                    {
+                        "dd": "PROCIN",
+                        "dsn": "PROD.PROC.INPUT",
+                        "disp": "SHR",
+                        "mode": "read",
+                        "line": 16,
+                    },
+                    {
+                        "dd": "CUSTDD",
+                        "dsn": "PROD.CUST.OVERRIDE",
+                        "disp": "SHR",
+                        "mode": "read",
+                        "line": 17,
+                    },
+                ],
+            },
+            {
+                "step": "STEP030",
+                "pgm": "ORDCALC",
+                "proc": "",
+                "line": 19,
+                "dds": [
+                    {
+                        "dd": "PENDING",
+                        "dsn": "",
+                        "disp": "SHR",
+                        "mode": "read",
+                        "line": 20,
+                    }
+                ],
+            },
+            {
+                "step": "NEXTSTEP",
+                "pgm": "IEFBR14",
+                "proc": "",
+                "line": 21,
+                "dds": [
+                    {
+                        "dd": "FINAL",
+                        "dsn": "",
+                        "disp": "SHR",
+                        "mode": "read",
+                        "line": 22,
+                    }
+                ],
+            },
+        ],
     }
 
     # Non-COBOL / non-JCL returns empty analysis dict
@@ -837,3 +936,550 @@ def test_git_diff_edge_cases_and_subprocess_failures(
     assert modified == [1]
     assert added == [2]
     assert deleted_after == []
+
+
+# ---- Cross-file contract resolution (GET /api/source/contract) ----
+
+
+def test_source_contract_call_jcl_data_copy_and_auto(tmp_path: Path) -> None:
+    (tmp_path / "cbl").mkdir()
+    (tmp_path / "jcl").mkdir()
+    (tmp_path / "cpy").mkdir()
+
+    # Caller program with CALL, CICS LINK, CICS XCTL, COPY, EXEC SQL INCLUDE
+    (tmp_path / "cbl" / "CALLER.cbl").write_text(
+        "\n".join(
+            [
+                "       IDENTIFICATION DIVISION.",
+                "       PROGRAM-ID. CALLER.",
+                "       DATA DIVISION.",
+                "       WORKING-STORAGE SECTION.",
+                "       COPY ORDREC.",
+                "       EXEC SQL",
+                "           INCLUDE DCLORD",
+                "       END-EXEC.",
+                "       PROCEDURE DIVISION.",
+                "       0000-MAIN.",
+                "           CALL 'TAXCALC' USING WS-A.",
+                "           EXEC CICS LINK PROGRAM('CICSMOD') END-EXEC.",
+                "           EXEC CICS XCTL PROGRAM('XCTLMOD') END-EXEC.",
+                "           GOBACK.",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    # Callee with PROCEDURE DIVISION USING
+    (tmp_path / "cbl" / "TAXCALC.cbl").write_text(
+        "\n".join(
+            [
+                "       IDENTIFICATION DIVISION.",
+                "       PROGRAM-ID. TAXCALC.",
+                "       DATA DIVISION.",
+                "       LINKAGE SECTION.",
+                "       01  LK-AMT PIC 9(5).",
+                "       PROCEDURE DIVISION USING LK-AMT.",
+                "           GOBACK.",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    # Callee with LINKAGE SECTION but no PROCEDURE DIVISION USING
+    (tmp_path / "cbl" / "CICSMOD.cbl").write_text(
+        "\n".join(
+            [
+                "       IDENTIFICATION DIVISION.",
+                "       PROGRAM-ID. CICSMOD.",
+                "       DATA DIVISION.",
+                "       LINKAGE SECTION.",
+                "       01  DFHCOMMAREA PIC X(10).",
+                "       PROCEDURE DIVISION.",
+                "           GOBACK.",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    # Callee with only PROCEDURE DIVISION
+    (tmp_path / "cbl" / "XCTLMOD.cbl").write_text(
+        "\n".join(
+            [
+                "       IDENTIFICATION DIVISION.",
+                "       PROGRAM-ID. XCTLMOD.",
+                "       PROCEDURE DIVISION.",
+                "           GOBACK.",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    # Plain text file (no COBOL markers)
+    (tmp_path / "cbl" / "PLAIN.txt").write_text("PLAIN LINE 1\n", encoding="utf-8")
+
+    # Copybooks
+    (tmp_path / "cpy" / "ORDREC.cpy").write_text(
+        "      * ORDER RECORD\n       01  ORD-RECORD.\n           05 ORD-ID PIC 9(5).\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "cpy" / "DCLORD.cpy").write_text(
+        "      * EMPTY COPYBOOK WITHOUT 01\n", encoding="utf-8"
+    )
+    (tmp_path / "cpy" / "CUSTOM.txt").write_text("01  CUSTOM-REC.\n", encoding="utf-8")
+
+    # Writer & reader COBOL programs (SQL + file ops + assigns + FDs)
+    (tmp_path / "cbl" / "ORDWRT.cbl").write_text(
+        "\n".join(
+            [
+                "       IDENTIFICATION DIVISION.",
+                "       PROGRAM-ID. ORDWRT.",
+                "       ENVIRONMENT DIVISION.",
+                "       INPUT-OUTPUT SECTION.",
+                "       FILE-CONTROL.",
+                "           SELECT RPT-FILE ASSIGN TO UT-S-RPTOUT.",
+                "           SELECT AUX-FILE ASSIGN TO AUXDD.",
+                "       DATA DIVISION.",
+                "       FILE SECTION.",
+                "       FD  RPT-FILE.",
+                "       01  RPT-REC PIC X(80).",
+                "       FD  ONLYFD.",
+                "       01  ONLY-REC PIC X(10).",
+                "       PROCEDURE DIVISION.",
+                "       0000-MAIN.",
+                "           OPEN OUTPUT RPT-FILE.",
+                "           WRITE RPT-REC.",
+                "           EXEC SQL",
+                "               INSERT INTO PROD.ORDERS (ID) VALUES (1)",
+                "           END-EXEC.",
+                "           GOBACK.",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "cbl" / "ORDRDR.cbl").write_text(
+        "\n".join(
+            [
+                "       IDENTIFICATION DIVISION.",
+                "       PROGRAM-ID. ORDRDR.",
+                "       ENVIRONMENT DIVISION.",
+                "       INPUT-OUTPUT SECTION.",
+                "       FILE-CONTROL.",
+                "           SELECT RPT-FILE ASSIGN TO RPTOUT.",
+                "           SELECT AUX-FILE ASSIGN TO AUXDD.",
+                "       DATA DIVISION.",
+                "       FILE SECTION.",
+                "       FD  RPT-FILE.",
+                "       01  RPT-REC PIC X(80).",
+                "       FD  ONLYFD.",
+                "       01  ONLY-REC PIC X(10).",
+                "       PROCEDURE DIVISION.",
+                "       0000-MAIN.",
+                "           READ RPT-FILE AT END CONTINUE.",
+                "           EXEC SQL SELECT ID FROM ORDERS END-EXEC.",
+                "           GOBACK.",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "cbl" / "OPENONLY.cbl").write_text(
+        "\n".join(
+            [
+                "       IDENTIFICATION DIVISION.",
+                "       PROGRAM-ID. OPENONLY.",
+                "       PROCEDURE DIVISION.",
+                "           OPEN INPUT LOG-FILE.",
+                "           GOBACK.",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # JCL files
+    (tmp_path / "jcl" / "ORDJOB.jcl").write_text(
+        "\n".join(
+            [
+                "//ORDJOB   JOB (ACCT),'ORD'",
+                "//STEP010  EXEC PGM=OTHERPGM",
+                "//RPTOUT   DD  DSN=PROD.OTHER.RPT,DISP=SHR",
+                "//STEP020  EXEC PGM=ORDWRT",
+                "//RPTOUT   DD  DSN=PROD.ORDERS.RPT(+1),DISP=(NEW,CATLG)",
+                "//ONLYFD   DD  DSN=PROD.ONLY.FD,DISP=SHR",
+                "//NOPGM    DD  DSN=PROD.NO.MATCH,DISP=SHR",
+                "//STEP030  EXEC PROC=MYPROC",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "jcl" / "READJOB.jcl").write_text(
+        "\n".join(
+            [
+                "//READJOB  JOB (ACCT),'READ'",
+                "//STEP010  EXEC PGM=ORDRDR",
+                "//RPTOUT   DD  DSN=PROD.ORDERS.RPT(0),DISP=SHR",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "jcl" / "FRAG.jcl").write_text(
+        "//FRAGDD   DD  DSN=PROD.FRAG.DATA,DISP=SHR\n", encoding="utf-8"
+    )
+
+    graph: dict[str, Any] = {
+        "files": [
+            {
+                "p": "cpy/CUSTOM.txt",
+                "name": "CUSTOM",
+                "l": "text",
+                "kind": "copybook",
+            }
+        ]
+    }
+
+    # 1. CALL contract (auto + explicit, CALL + CICS_LINK + CICS_XCTL + fallbacks)
+    c_call = source_extra.resolve_source_contract(
+        tmp_path, graph, "cbl/CALLER.cbl", "cbl/TAXCALC.cbl"
+    )
+    assert c_call["kind"] == "call"
+    assert c_call["target"] == "TAXCALC"
+    assert c_call["title"] == "CALL 'TAXCALC' ↔ PROCEDURE DIVISION USING"
+    assert c_call["left"] == {
+        "path": "cbl/CALLER.cbl",
+        "name": "CALLER",
+        "language": "COBOL",
+        "line": 11,
+        "label": "CALL 'TAXCALC'",
+    }
+    assert c_call["right"] == {
+        "path": "cbl/TAXCALC.cbl",
+        "name": "TAXCALC",
+        "language": "COBOL",
+        "line": 6,
+        "label": "PROCEDURE DIVISION USING",
+    }
+    assert "L11" in c_call["summary"] and "L6" in c_call["summary"]
+
+    c_link = source_extra.resolve_source_contract(
+        tmp_path, graph, "cbl/CALLER.cbl", "cbl/CICSMOD.cbl", target="CICSMOD"
+    )
+    assert c_link["kind"] == "call"
+    assert c_link["left"]["line"] == 12
+    assert c_link["left"]["label"] == "EXEC CICS LINK 'CICSMOD'"
+    assert c_link["right"]["line"] == 4
+    assert c_link["right"]["label"] == "LINKAGE SECTION"
+    assert c_link["title"] == "EXEC CICS LINK 'CICSMOD' ↔ LINKAGE SECTION"
+
+    c_xctl = source_extra.resolve_source_contract(
+        tmp_path, graph, "cbl/CALLER.cbl", "cbl/XCTLMOD.cbl"
+    )
+    assert c_xctl["left"]["line"] == 13
+    assert c_xctl["left"]["label"] == "EXEC CICS XCTL 'XCTLMOD'"
+    assert c_xctl["right"]["line"] == 3
+    assert c_xctl["right"]["label"] == "PROCEDURE DIVISION"
+
+    c_call_fb = source_extra.resolve_source_contract(
+        tmp_path, graph, "cbl/TAXCALC.cbl", "cbl/PLAIN.txt", kind="call"
+    )
+    assert c_call_fb["left"]["line"] == 1
+    assert c_call_fb["right"]["line"] == 1
+
+    # 2. JCL contract (DD preferred on matching step, DSN/GDG, fileName alias, FD, EXEC PGM/PROC, fragment, fallback)
+    c_jcl_dd = source_extra.resolve_source_contract(
+        tmp_path, graph, "jcl/ORDJOB.jcl", "cbl/ORDWRT.cbl", target="RPTOUT"
+    )
+    assert c_jcl_dd["kind"] == "jcl"
+    assert c_jcl_dd["left"]["line"] == 5  # prefers STEP020 (PGM=ORDWRT) over STEP010
+    assert c_jcl_dd["right"]["line"] == 6
+    assert c_jcl_dd["title"] == "JCL DD RPTOUT ↔ ASSIGN TO RPTOUT"
+
+    c_jcl_alias = source_extra.resolve_source_contract(
+        tmp_path, graph, "jcl/ORDJOB.jcl", "cbl/ORDWRT.cbl", target="RPT-FILE"
+    )
+    assert c_jcl_alias["left"]["line"] == 5 and c_jcl_alias["right"]["line"] == 6
+
+    c_jcl_fd = source_extra.resolve_source_contract(
+        tmp_path, graph, "jcl/ORDJOB.jcl", "cbl/ORDWRT.cbl", target="ONLYFD"
+    )
+    assert c_jcl_fd["left"]["line"] == 6
+    assert c_jcl_fd["right"]["line"] == 12
+    assert c_jcl_fd["right"]["label"] == "FD ONLYFD"
+
+    c_jcl_nomatch_dd = source_extra.resolve_source_contract(
+        tmp_path, graph, "jcl/ORDJOB.jcl", "cbl/ORDWRT.cbl", target="NOPGM"
+    )
+    assert c_jcl_nomatch_dd["left"]["line"] == 7
+    assert c_jcl_nomatch_dd["right"]["line"] == 14
+    assert c_jcl_nomatch_dd["right"]["label"] == "PROCEDURE DIVISION"
+
+    c_jcl_step = source_extra.resolve_source_contract(
+        tmp_path, graph, "jcl/ORDJOB.jcl", "cbl/ORDWRT.cbl"
+    )
+    assert c_jcl_step["kind"] == "jcl"
+    assert c_jcl_step["left"]["line"] == 4
+    assert c_jcl_step["left"]["label"] == "EXEC PGM=ORDWRT"
+    assert c_jcl_step["right"]["line"] == 14
+    assert c_jcl_step["title"] == "EXEC PGM=ORDWRT ↔ PROCEDURE DIVISION"
+
+    c_jcl_proc = source_extra.resolve_source_contract(
+        tmp_path, graph, "jcl/ORDJOB.jcl", "cbl/PLAIN.txt", target="MYPROC"
+    )
+    assert c_jcl_proc["left"]["line"] == 8
+    assert c_jcl_proc["left"]["label"] == "EXEC PROC=MYPROC"
+    assert c_jcl_proc["right"]["line"] == 1
+
+    c_jcl_frag = source_extra.resolve_source_contract(
+        tmp_path, graph, "jcl/FRAG.jcl", "cbl/PLAIN.txt", target="FRAGDD"
+    )
+    assert c_jcl_frag["left"]["line"] == 1
+    assert c_jcl_frag["right"]["line"] == 1
+
+    c_jcl_fallback_dd = source_extra.resolve_source_contract(
+        tmp_path, graph, "jcl/ORDJOB.jcl", "cbl/ORDRDR.cbl", target="RPTOUT"
+    )
+    # Neither STEP010 nor STEP020 executes ORDRDR -> falls back to first matching RPTOUT
+    assert c_jcl_fallback_dd["left"]["line"] == 3
+    assert c_jcl_fallback_dd["right"]["line"] == 6
+
+    c_jcl_nostep = source_extra.resolve_source_contract(
+        tmp_path, graph, "jcl/FRAG.jcl", "cbl/PLAIN.txt"
+    )
+    assert c_jcl_nostep["left"]["line"] == 1
+    assert c_jcl_nostep["title"] == "EXEC PGM=PLAIN ↔ PLAIN"
+
+    # 3. DATA contract (SQL INSERT<->SELECT, FD->01 WRITE<->READ, auto non-stem, empty target, JCL<->JCL, fallbacks)
+    c_sql = source_extra.resolve_source_contract(
+        tmp_path, graph, "cbl/ORDWRT.cbl", "cbl/ORDRDR.cbl", target="ORDERS"
+    )
+    assert c_sql["kind"] == "data"
+    assert c_sql["title"] == "ORDERS: INSERT ↔ SELECT"
+    assert c_sql["left"]["line"] == 18
+    assert c_sql["right"]["line"] == 17
+
+    c_file = source_extra.resolve_source_contract(
+        tmp_path, graph, "cbl/ORDWRT.cbl", "cbl/ORDRDR.cbl", target="RPTOUT"
+    )
+    assert c_file["kind"] == "data"
+    assert c_file["title"] == "RPTOUT: WRITE ↔ READ"
+    assert c_file["left"]["line"] == 17  # WRITE RPT-REC expanded via FD RPT-FILE
+    assert c_file["right"]["line"] == 16  # READ RPT-FILE
+
+    c_data_nonstem = source_extra.resolve_source_contract(
+        tmp_path, graph, "cbl/ORDWRT.cbl", "cbl/ORDRDR.cbl", target="PROD.EXT.DSN"
+    )
+    assert c_data_nonstem["kind"] == "data"
+    assert c_data_nonstem["left"]["line"] == 1 and c_data_nonstem["right"]["line"] == 1
+
+    c_data_inferred_tbl = source_extra.resolve_source_contract(
+        tmp_path, graph, "cbl/ORDWRT.cbl", "cbl/ORDRDR.cbl", kind="data"
+    )
+    assert c_data_inferred_tbl["target"] == "PROD.ORDERS"
+    assert c_data_inferred_tbl["left"]["line"] == 18
+    assert c_data_inferred_tbl["right"]["line"] == 17
+
+    c_data_assign_fb = source_extra.resolve_source_contract(
+        tmp_path, graph, "cbl/ORDWRT.cbl", "cbl/ORDRDR.cbl", kind="data", target="AUXDD"
+    )
+    assert c_data_assign_fb["left"]["line"] == 7
+    assert c_data_assign_fb["right"]["line"] == 7
+    assert c_data_assign_fb["title"] == "AUXDD: ASSIGN ↔ ASSIGN"
+
+    c_data_fd_fb = source_extra.resolve_source_contract(
+        tmp_path,
+        graph,
+        "cbl/ORDWRT.cbl",
+        "cbl/ORDRDR.cbl",
+        kind="data",
+        target="ONLYFD",
+    )
+    assert c_data_fd_fb["left"]["line"] == 12
+    assert c_data_fd_fb["title"] == "ONLYFD: FD ↔ FD"
+
+    c_data_open_fb = source_extra.resolve_source_contract(
+        tmp_path,
+        graph,
+        "cbl/OPENONLY.cbl",
+        "cbl/ORDRDR.cbl",
+        kind="data",
+        target="LOG-FILE",
+    )
+    assert c_data_open_fb["left"]["line"] == 4
+    assert c_data_open_fb["title"] == "LOG-FILE: OPEN ↔ READ"
+
+    c_data_sql_read_fb = source_extra.resolve_source_contract(
+        tmp_path,
+        graph,
+        "cbl/ORDRDR.cbl",
+        "cbl/ORDWRT.cbl",
+        kind="data",
+        target="ORDERS",
+    )
+    assert c_data_sql_read_fb["left"]["line"] == 17
+    assert c_data_sql_read_fb["right"]["line"] == 18
+    assert c_data_sql_read_fb["title"] == "ORDERS: SELECT ↔ INSERT"
+
+    c_data_jcl = source_extra.resolve_source_contract(
+        tmp_path,
+        graph,
+        "jcl/ORDJOB.jcl",
+        "jcl/READJOB.jcl",
+        target="PROD.ORDERS.RPT",
+    )
+    assert c_data_jcl["kind"] == "data"
+    assert c_data_jcl["left"]["line"] == 5
+    assert c_data_jcl["right"]["line"] == 3
+    assert c_data_jcl["title"] == "PROD.ORDERS.RPT: WRITE ↔ READ"
+
+    c_data_jcl_dd_fb = source_extra.resolve_source_contract(
+        tmp_path,
+        graph,
+        "jcl/FRAG.jcl",
+        "jcl/FRAG.jcl",
+        kind="data",
+        target="PROD.FRAG.DATA",
+    )
+    assert c_data_jcl_dd_fb["left"]["line"] == 1
+    assert c_data_jcl_dd_fb["title"] == "PROD.FRAG.DATA: DD ↔ DD"
+
+    c_data_shared_dd = source_extra.resolve_source_contract(
+        tmp_path, graph, "cbl/OPENONLY.cbl", "cbl/PLAIN.txt", kind="data"
+    )
+    assert c_data_shared_dd["target"] == "DATA"
+
+    # Shared DD inference when no SQL tables exist
+    (tmp_path / "cbl" / "DD1.cbl").write_text(
+        "       ENVIRONMENT DIVISION.\n       FILE-CONTROL.\n"
+        "           SELECT F1 ASSIGN TO SHAREDD.\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "cbl" / "DD2.cbl").write_text(
+        "       ENVIRONMENT DIVISION.\n       FILE-CONTROL.\n"
+        "           SELECT F2 ASSIGN TO SHAREDD.\n",
+        encoding="utf-8",
+    )
+    c_shared_dd = source_extra.resolve_source_contract(
+        tmp_path, graph, "cbl/DD1.cbl", "cbl/DD2.cbl", kind="data"
+    )
+    assert c_shared_dd["target"] == "SHAREDD"
+    assert c_shared_dd["left"]["line"] == 3 and c_shared_dd["right"]["line"] == 3
+
+    # 4. COPY contract (COPY, multi-line EXEC SQL INCLUDE, graph copybook kind, fallback)
+    c_copy = source_extra.resolve_source_contract(
+        tmp_path, graph, "cbl/CALLER.cbl", "cpy/ORDREC.cpy"
+    )
+    assert c_copy["kind"] == "copy"
+    assert c_copy["target"] == "ORDREC"
+    assert c_copy["left"]["line"] == 5
+    assert c_copy["left"]["label"] == "COPY ORDREC"
+    assert c_copy["right"]["line"] == 2
+    assert c_copy["right"]["label"] == "01 ORD-RECORD"
+    assert c_copy["title"] == "COPY ORDREC ↔ ORDREC"
+
+    c_inc = source_extra.resolve_source_contract(
+        tmp_path, graph, "cbl/CALLER.cbl", "cpy/DCLORD.cpy"
+    )
+    assert c_inc["kind"] == "copy"
+    assert c_inc["left"]["line"] == 7
+    assert c_inc["left"]["label"] == "EXEC SQL INCLUDE DCLORD"
+    assert c_inc["right"]["line"] == 1
+
+    c_graph_cpy = source_extra.resolve_source_contract(
+        tmp_path, graph, "cbl/PLAIN.txt", "cpy/CUSTOM.txt"
+    )
+    assert c_graph_cpy["kind"] == "copy"
+    assert c_graph_cpy["left"]["line"] == 1
+    assert c_graph_cpy["right"]["line"] == 1
+    assert c_graph_cpy["right"]["label"] == "01 CUSTOM-REC"
+
+
+def test_source_contract_http_live_and_security(
+    repo: Path, live_server: serve.MapServer
+) -> None:
+    # Live call contract between fixture repo programs
+    qs = urllib.parse.urlencode(
+        {"left": "cbl/ORDMAIN.cbl", "right": "cbl/ORDCALC.cbl", "kind": "auto"}
+    )
+    st, data, hdrs = _get(live_server, f"/api/source/contract?{qs}")
+    assert st == 200 and isinstance(data, dict)
+    assert hdrs.get("cache-control") == "no-store"
+    assert data["kind"] == "call"
+    assert data["left"]["path"] == "cbl/ORDMAIN.cbl"
+    assert data["right"]["path"] == "cbl/ORDCALC.cbl"
+    assert data["left"]["line"] >= 1
+    assert data["right"]["line"] >= 1
+    assert "title" in data and "summary" in data and "target" in data
+
+    # Live copy contract
+    qs_cpy = urllib.parse.urlencode(
+        {"left": "cbl/ORDMAIN.cbl", "right": "cpy/ORDREC.cpy"}
+    )
+    st_c, data_c, _ = _get(live_server, f"/api/source/contract?{qs_cpy}")
+    assert st_c == 200 and isinstance(data_c, dict)
+    assert data_c["kind"] == "copy"
+    assert data_c["left"]["line"] >= 1
+    assert data_c["right"]["line"] >= 1
+
+    # Auth, host, origin guards
+    assert _get(live_server, f"/api/source/contract?{qs}", token=False)[0] == 403
+    assert (
+        _get(live_server, f"/api/source/contract?{qs}", host="evil.example:4378")[0]
+        == 403
+    )
+    assert (
+        _get(live_server, f"/api/source/contract?{qs}", origin="http://evil.example")[0]
+        == 403
+    )
+
+    # Validation errors -> 400
+    for bad_qs in (
+        "right=cbl/ORDCALC.cbl",
+        "left=cbl/ORDMAIN.cbl",
+        "left=cbl/ORDMAIN.cbl&right=cbl/ORDCALC.cbl&kind=invalid",
+        "left=../outside.cbl&right=cbl/ORDCALC.cbl",
+        "left=cbl/ORDMAIN.cbl&right=../outside.cbl",
+    ):
+        st_b, data_b, _ = _get(live_server, f"/api/source/contract?{bad_qs}")
+        assert (
+            st_b == 400 and isinstance(data_b, dict) and data_b["code"] == "bad_request"
+        )
+
+    # Secret / excluded dir -> 403
+    (repo / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    assert (
+        _get(
+            live_server,
+            "/api/source/contract?left=.env&right=cbl/ORDCALC.cbl",
+        )[0]
+        == 403
+    )
+    assert (
+        _get(
+            live_server,
+            "/api/source/contract?left=cbl/ORDMAIN.cbl&right=.lucille/floorplan/graph.json",
+        )[0]
+        == 403
+    )
+
+    # Missing file -> 404
+    assert (
+        _get(
+            live_server,
+            "/api/source/contract?left=cbl/MISSING.cbl&right=cbl/ORDCALC.cbl",
+        )[0]
+        == 404
+    )
+
+    # Binary file -> 415
+    (repo / "cbl" / "BIN.dat").write_bytes(b"\x00\x01\x02\x03")
+    st_bin, data_bin, _ = _get(
+        live_server,
+        "/api/source/contract?left=cbl/ORDMAIN.cbl&right=cbl/BIN.dat",
+    )
+    assert (
+        st_bin == 415
+        and isinstance(data_bin, dict)
+        and data_bin["code"] == "binary_file"
+    )

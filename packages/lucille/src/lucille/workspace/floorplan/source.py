@@ -13,7 +13,7 @@ import os
 import re
 import stat
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote
@@ -245,12 +245,79 @@ _COBOL_ASSIGN_RE = re.compile(
     r"(?:UT-S-|DA-S-|DA-I-|AS-|UR-S-|S-)?([A-Z0-9@#$][A-Z0-9@#$-]*)['\"]?",
     re.IGNORECASE,
 )
+_COBOL_USING_RE = re.compile(r"(?<![A-Z0-9-])USING(?![A-Z0-9-])", re.IGNORECASE)
+_COBOL_EXEC_START_RE = re.compile(
+    r"(?<![A-Z0-9-])EXEC\s+(SQL|CICS)(?![A-Z0-9-])", re.IGNORECASE
+)
+_COBOL_END_EXEC_RE = re.compile(r"(?<![A-Z0-9-])END-EXEC(?![A-Z0-9-])", re.IGNORECASE)
+_COBOL_CALL_SCAN_RE = re.compile(
+    r"(?<![A-Z0-9-])CALL\s+['\"]([A-Z0-9@#$][A-Z0-9@#$_-]*)['\"]|'[^']*'|\"[^\"]*\"",
+    re.IGNORECASE,
+)
+_CICS_LINK_XCTL_RE = re.compile(r"^\s*(LINK|XCTL)(?![A-Z0-9-])", re.IGNORECASE)
+_CICS_PROGRAM_RE = re.compile(
+    r"(?<![A-Z0-9-])PROGRAM\s*\(\s*['\"]([A-Z0-9@#$][A-Z0-9@#$_-]*)['\"]\s*\)",
+    re.IGNORECASE,
+)
+_SQL_TBL = r'"?[A-Z@#$][A-Z0-9_@#$]*"?(?:\."?[A-Z@#$][A-Z0-9_@#$]*"?)?'
+_SQL_INSERT_RE = re.compile(rf"^\s*INSERT\s+INTO\s+({_SQL_TBL})", re.IGNORECASE)
+_SQL_UPDATE_RE = re.compile(rf"^\s*UPDATE\s+({_SQL_TBL})", re.IGNORECASE)
+_SQL_DELETE_RE = re.compile(rf"^\s*DELETE\s+FROM\s+({_SQL_TBL})", re.IGNORECASE)
+_SQL_SELECT_RE = re.compile(r"\bSELECT\b", re.IGNORECASE)
+_SQL_FROM_RE = re.compile(rf"\b(?:FROM|JOIN)\s+({_SQL_TBL})", re.IGNORECASE)
+_SQL_COMMENT_RE = re.compile(r"--[^\n]*")
+_SQL_STR_RE = re.compile(r"'[^']*'")
+_COBOL_FILE_OP_RE = re.compile(
+    r"(?<![A-Z0-9-])(READ|WRITE|REWRITE|DELETE)\s+([A-Z0-9][A-Z0-9-]*)(?![A-Z0-9-])",
+    re.IGNORECASE,
+)
+_COBOL_FILE_OP_SKIP = frozenset({"FROM", "INTO", "RECORD", "NEXT", "PREVIOUS", "END"})
+_COBOL_OPEN_RE = re.compile(r"(?<![A-Z0-9-])OPEN(?![A-Z0-9-])(.*)$", re.IGNORECASE)
+_COBOL_OPEN_TOK_RE = re.compile(r"[A-Z0-9][A-Z0-9-]*|\.", re.IGNORECASE)
+_COBOL_OPEN_MODES = frozenset({"INPUT", "OUTPUT", "I-O", "EXTEND"})
+_COBOL_OPEN_CLAUSES = frozenset({"WITH", "NO", "REWIND", "LOCK", "REVERSED"})
+_COBOL_OPEN_STOP = frozenset(
+    {
+        "MOVE",
+        "PERFORM",
+        "IF",
+        "ELSE",
+        "END-IF",
+        "READ",
+        "WRITE",
+        "REWRITE",
+        "DELETE",
+        "CLOSE",
+        "CALL",
+        "EXEC",
+        "GOBACK",
+        "EXIT",
+        "STOP",
+        "DISPLAY",
+        "COMPUTE",
+        "ADD",
+        "SUBTRACT",
+        "MULTIPLY",
+        "DIVIDE",
+        "EVALUATE",
+        "SET",
+        "INITIALIZE",
+    }
+)
 _JCL_EXEC_PGM_RE = re.compile(
     r"^//([A-Z@#$][A-Z0-9@#$]{0,7})?\s+EXEC\b(.*)$",
     re.IGNORECASE,
 )
 _JCL_PGM_PARAM_RE = re.compile(
     r"\bPGM=([A-Z@#$][A-Z0-9@#$]{0,7})\b",
+    re.IGNORECASE,
+)
+_JCL_PROC_PARAM_RE = re.compile(
+    r"\bPROC=([A-Z@#$][A-Z0-9@#$]{0,7})\b",
+    re.IGNORECASE,
+)
+_JCL_POS_PROC_RE = re.compile(
+    r"^\s*([A-Z@#$][A-Z0-9@#$]{0,7})(?=[,\s]|$)",
     re.IGNORECASE,
 )
 _JCL_DD_RE = re.compile(
@@ -260,6 +327,10 @@ _JCL_DD_RE = re.compile(
 _JCL_ANON_DD_RE = re.compile(r"^//\s+DD\b", re.IGNORECASE)
 _JCL_DSN_RE = re.compile(
     r"\b(?:DSN|DSNAME)=['\"]?([^,\s'\"]+)",
+    re.IGNORECASE,
+)
+_JCL_DISP_RE = re.compile(
+    r"\bDISP=(\([^)]*\)|[A-Z]+)",
     re.IGNORECASE,
 )
 _JCL_SKIP_DDS = frozenset({"SYSIN", "SYSOUT", "STEPLIB", "JOBLIB"})
@@ -586,7 +657,7 @@ def _is_binary(raw: bytes, encoding: str) -> bool:
     return (bad / len(decoded)) > _MAX_CONTROL_RATIO
 
 
-def _file_metadata(
+def file_metadata(
     rel_posix: str, graph: dict[str, Any] | None
 ) -> tuple[str, str, str, bool]:
     """Return ``(name, language, kind, in_map)`` from *graph* or extension."""
@@ -719,6 +790,17 @@ def _cobol_code_area(line: str, *, fixed: bool = True) -> str | None:
             return None
         return line[7:72].split("*>", 1)[0] if len(line) > 6 else None
     return line.split("*>", 1)[0]
+
+
+def cobol_code_lines(lines: list[str]) -> list[tuple[int, str]]:
+    """Return ``(1-based lineno, code)`` for non-comment COBOL lines."""
+    fixed = _is_fixed_cobol_file(lines)
+    out: list[tuple[int, str]] = []
+    for lineno, raw in enumerate(lines, 1):
+        code = _cobol_code_area(raw, fixed=fixed)
+        if code and code.strip():
+            out.append((lineno, code))
+    return out
 
 
 def _cobol_outline(lines: list[str], kind: str) -> list[dict[str, Any]]:
@@ -985,112 +1067,309 @@ def _scan_cobol_select(
     return None if "." in code else pending_select
 
 
-def _cobol_proc_line(
-    code: str,
-    lineno: int,
-    current_para: dict[str, Any] | None,
-    current_sec: str,
-    paragraphs: list[dict[str, Any]],
-    callers_by_target: dict[str, list[dict[str, Any]]],
-) -> dict[str, Any] | None:
-    m_para = _COBOL_PARA_RE.match(code)
-    if m_para and m_para.group(1).upper() not in _COBOL_NON_PARAS:
-        entry: dict[str, Any] = {
-            "name": m_para.group(1),
-            "line": lineno,
-            "complexity": 1,
-            "performedBy": [],
-        }
-        paragraphs.append(entry)
-        return entry
-    cleaned = _COBOL_STR_RE.sub(" ", code)
-    if current_para is not None:
-        current_para["complexity"] += len(_COBOL_BRANCH_RE.findall(cleaned))
-    caller = (
-        str(current_para["name"])
-        if current_para is not None
-        else (current_sec or "PROCEDURE DIVISION")
+@dataclass
+class _CobolAnalysisState:
+    section: str = ""
+    pending_select: str | None = None
+    pending_proc_using: bool = False
+    linkage_line: int | None = None
+    proc_line: int | None = None
+    proc_using_line: int | None = None
+    current_para: dict[str, Any] | None = None
+    current_sec: str = ""
+    exec_kind: str = ""
+    exec_start: int = 0
+    exec_parts: list[str] = field(default_factory=list)
+    paragraphs: list[dict[str, Any]] = field(default_factory=list)
+    callers_by_target: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    assigns: list[dict[str, Any]] = field(default_factory=list)
+    fds: list[dict[str, Any]] = field(default_factory=list)
+    calls: list[dict[str, Any]] = field(default_factory=list)
+    sql_ops: list[dict[str, Any]] = field(default_factory=list)
+    file_ops: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _extract_sql_ops(sql_text: str, lineno: int, sql_ops: list[dict[str, Any]]) -> None:
+    no_comments = _SQL_COMMENT_RE.sub(" ", sql_text)
+    cleaned = _SQL_STR_RE.sub(" ", no_comments)
+    seen: set[tuple[str, str]] = set()
+
+    def _add(raw_table: str, op: str) -> None:
+        table = raw_table.replace('"', "").upper()
+        key = (table, op)
+        if key not in seen:
+            seen.add(key)
+            sql_ops.append({"table": table, "op": op, "line": lineno})
+
+    for pattern, op in (
+        (_SQL_INSERT_RE, "INSERT"),
+        (_SQL_UPDATE_RE, "UPDATE"),
+        (_SQL_DELETE_RE, "DELETE"),
+    ):
+        m = pattern.match(cleaned)
+        if m:
+            _add(m.group(1), op)
+            break
+    m_sel = _SQL_SELECT_RE.search(cleaned)
+    if m_sel:
+        for m_from in _SQL_FROM_RE.finditer(cleaned, m_sel.end()):
+            _add(m_from.group(1), "SELECT")
+
+
+def _extract_cics_calls(
+    cics_text: str, lineno: int, calls: list[dict[str, Any]]
+) -> None:
+    m_op = _CICS_LINK_XCTL_RE.match(cics_text)
+    if not m_op:
+        return
+    m_pgm = _CICS_PROGRAM_RE.search(cics_text)
+    if m_pgm:
+        kind = "CICS_LINK" if m_op.group(1).upper() == "LINK" else "CICS_XCTL"
+        calls.append({"target": m_pgm.group(1).upper(), "kind": kind, "line": lineno})
+
+
+def _flush_cobol_exec(state: _CobolAnalysisState) -> None:
+    if not state.exec_kind:
+        return
+    body = "\n".join(state.exec_parts)
+    if state.exec_kind == "SQL":
+        _extract_sql_ops(body, state.exec_start, state.sql_ops)
+    else:
+        _extract_cics_calls(body, state.exec_start, state.calls)
+    state.exec_kind = ""
+    state.exec_start = 0
+    state.exec_parts = []
+
+
+def _consume_cobol_exec(code: str, lineno: int, state: _CobolAnalysisState) -> str:
+    if state.exec_kind:
+        m_end = _COBOL_END_EXEC_RE.search(code)
+        if m_end:
+            state.exec_parts.append(code[: m_end.start()])
+            _flush_cobol_exec(state)
+            return code[m_end.end() :]
+        state.exec_parts.append(code)
+        return ""
+    if not _COBOL_EXEC_START_RE.search(_COBOL_STR_RE.sub(" ", code)):
+        return code
+    m_start = _COBOL_EXEC_START_RE.search(code)
+    assert m_start is not None
+    prefix = code[: m_start.start()]
+    body = code[m_start.end() :]
+    state.exec_kind = m_start.group(1).upper()
+    state.exec_start = lineno
+    m_end = _COBOL_END_EXEC_RE.search(body)
+    if m_end:
+        state.exec_parts = [body[: m_end.start()]]
+        _flush_cobol_exec(state)
+        return f"{prefix} {body[m_end.end() :]}"
+    state.exec_parts = [body]
+    return prefix
+
+
+def _record_cobol_calls(code: str, lineno: int, calls: list[dict[str, Any]]) -> None:
+    for m in _COBOL_CALL_SCAN_RE.finditer(code):
+        if m.group(1):
+            calls.append({"target": m.group(1).upper(), "kind": "CALL", "line": lineno})
+
+
+def _record_cobol_open_ops(
+    cleaned: str, lineno: int, file_ops: list[dict[str, Any]]
+) -> None:
+    m_open = _COBOL_OPEN_RE.search(cleaned)
+    if not m_open:
+        return
+    in_mode = False
+    for m_tok in _COBOL_OPEN_TOK_RE.finditer(m_open.group(1)):
+        tok = m_tok.group(0).upper()
+        if tok == "." or tok in _COBOL_OPEN_STOP:
+            break
+        if tok in _COBOL_OPEN_MODES:
+            in_mode = True
+            continue
+        if tok in _COBOL_OPEN_CLAUSES:
+            continue
+        if in_mode:
+            file_ops.append({"fileName": tok, "op": "OPEN", "line": lineno})
+
+
+def _record_cobol_file_ops(
+    cleaned: str, lineno: int, file_ops: list[dict[str, Any]]
+) -> None:
+    for m in _COBOL_FILE_OP_RE.finditer(cleaned):
+        fname = m.group(2).upper()
+        if fname not in _COBOL_FILE_OP_SKIP:
+            file_ops.append(
+                {"fileName": fname, "op": m.group(1).upper(), "line": lineno}
+            )
+    _record_cobol_open_ops(cleaned, lineno, file_ops)
+
+
+def _cobol_handle_division(
+    m_div: re.Match[str], code: str, lineno: int, state: _CobolAnalysisState
+) -> None:
+    _flush_cobol_exec(state)
+    div_name = m_div.group(1).upper()
+    state.section = (
+        "proc" if div_name == "PROCEDURE" else ("data" if div_name == "DATA" else "")
     )
-    _record_cobol_performs(cleaned, lineno, caller, callers_by_target)
-    return current_para
+    state.pending_select = None
+    state.pending_proc_using = False
+    state.current_para = None
+    state.current_sec = ""
+    if div_name == "PROCEDURE":
+        if state.proc_line is None:
+            state.proc_line = lineno
+        if _COBOL_USING_RE.search(code):
+            if state.proc_using_line is None:
+                state.proc_using_line = lineno
+        elif "." not in code:
+            state.pending_proc_using = True
+
+
+def _cobol_handle_section(
+    m_sec: re.Match[str], lineno: int, state: _CobolAnalysisState
+) -> None:
+    _flush_cobol_exec(state)
+    sec_name = m_sec.group(1).upper()
+    if state.section == "proc":
+        state.current_sec = m_sec.group(1)
+        state.current_para = None
+    elif sec_name == "LINKAGE" and state.linkage_line is None:
+        state.linkage_line = lineno
+    state.pending_select = None
+    state.pending_proc_using = False
+
+
+def _cobol_proc_line(code: str, lineno: int, state: _CobolAnalysisState) -> None:
+    if state.pending_proc_using:
+        if _COBOL_USING_RE.search(code):
+            state.proc_using_line = lineno
+            state.pending_proc_using = False
+        elif "." in code:
+            state.pending_proc_using = False
+    if not state.exec_kind:
+        m_para = _COBOL_PARA_RE.match(code)
+        if m_para and m_para.group(1).upper() not in _COBOL_NON_PARAS:
+            entry: dict[str, Any] = {
+                "name": m_para.group(1),
+                "line": lineno,
+                "complexity": 1,
+                "performedBy": [],
+            }
+            state.paragraphs.append(entry)
+            state.current_para = entry
+            state.pending_proc_using = False
+            return
+    rest = _consume_cobol_exec(code, lineno, state)
+    if not rest.strip():
+        return
+    _record_cobol_calls(rest, lineno, state.calls)
+    cleaned = _COBOL_STR_RE.sub(" ", rest)
+    if state.current_para is not None:
+        state.current_para["complexity"] += len(_COBOL_BRANCH_RE.findall(cleaned))
+    caller = (
+        str(state.current_para["name"])
+        if state.current_para is not None
+        else (state.current_sec or "PROCEDURE DIVISION")
+    )
+    _record_cobol_performs(cleaned, lineno, caller, state.callers_by_target)
+    _record_cobol_file_ops(cleaned, lineno, state.file_ops)
 
 
 def _cobol_analysis(lines: list[str]) -> dict[str, Any]:
     fixed = _is_fixed_cobol_file(lines)
-    section = ""
-    pending_select: str | None = None
-    paragraphs: list[dict[str, Any]] = []
-    current_para: dict[str, Any] | None = None
-    current_sec = ""
-    callers_by_target: dict[str, list[dict[str, Any]]] = {}
-    assigns: list[dict[str, Any]] = []
+    state = _CobolAnalysisState()
     for lineno, raw in enumerate(lines, 1):
         code = _cobol_code_area(raw, fixed=fixed)
         if not code or not code.strip():
             continue
         m_div = _COBOL_DIV_RE.match(code)
         if m_div:
-            div_name = m_div.group(1).upper()
-            section = (
-                "proc"
-                if div_name == "PROCEDURE"
-                else ("data" if div_name == "DATA" else "")
-            )
-            pending_select = None
-            current_para = None
-            current_sec = ""
+            _cobol_handle_division(m_div, code, lineno, state)
             continue
         m_sec = _COBOL_SEC_RE.match(code)
         if m_sec:
-            if section == "proc":
-                current_sec = m_sec.group(1)
-                current_para = None
-            pending_select = None
+            _cobol_handle_section(m_sec, lineno, state)
             continue
-        if section not in ("data", "proc"):
-            pending_select = _scan_cobol_select(code, lineno, pending_select, assigns)
-        elif section == "proc":
-            current_para = _cobol_proc_line(
-                code, lineno, current_para, current_sec, paragraphs, callers_by_target
+        if state.section == "proc":
+            _cobol_proc_line(code, lineno, state)
+        elif state.section == "data":
+            rest = _consume_cobol_exec(code, lineno, state)
+            m_fd = _COBOL_FD_RE.match(rest)
+            if m_fd and m_fd.group(1).upper() == "FD":
+                state.fds.append({"fileName": m_fd.group(2).upper(), "line": lineno})
+        else:
+            state.pending_select = _scan_cobol_select(
+                code, lineno, state.pending_select, state.assigns
             )
-    for para in paragraphs:
-        para["performedBy"] = callers_by_target.get(str(para["name"]).upper(), [])
-    return {"paragraphs": paragraphs, "assigns": assigns}
+    _flush_cobol_exec(state)
+    for para in state.paragraphs:
+        para["performedBy"] = state.callers_by_target.get(str(para["name"]).upper(), [])
+    return {
+        "paragraphs": state.paragraphs,
+        "assigns": state.assigns,
+        "linkageLine": state.linkage_line,
+        "procLine": state.proc_line,
+        "procUsingLine": state.proc_using_line,
+        "fds": state.fds,
+        "calls": state.calls,
+        "sqlOps": state.sql_ops,
+        "fileOps": state.file_ops,
+    }
 
 
-def _jcl_continuation_dsn(
-    line: str,
+def _jcl_disp_mode(disp: str) -> str:
+    first = disp.strip("()").split(",", 1)[0].strip().upper()
+    if first in ("NEW", "MOD"):
+        return "write"
+    if first == "OLD":
+        return "both"
+    return "read"
+
+
+def _jcl_exec_targets(rest: str) -> tuple[str, str]:
+    m_pgm = _JCL_PGM_PARAM_RE.search(rest)
+    if m_pgm:
+        return m_pgm.group(1).upper(), ""
+    m_proc = _JCL_PROC_PARAM_RE.search(rest) or _JCL_POS_PROC_RE.match(rest)
+    return "", (m_proc.group(1).upper() if m_proc else "")
+
+
+def _jcl_update_dd(
+    text: str,
+    cur_dd: dict[str, Any],
     step: str,
     pgm: str,
-    pending_dd: tuple[str, int],
     dds: list[dict[str, Any]],
-) -> tuple[str, int] | None:
-    if (
-        not line.startswith("// ")
-        or _JCL_STMT_RE.match(line)
-        or _JCL_ANON_DD_RE.match(line)
-    ):
-        return None
-    m_dsn = _JCL_DSN_RE.search(line)
-    if m_dsn:
-        dds.append(
-            {
-                "step": step,
-                "pgm": pgm,
-                "dd": pending_dd[0],
-                "dsn": m_dsn.group(1).upper(),
-                "line": pending_dd[1],
-            }
-        )
-        return None
-    return pending_dd
+) -> None:
+    if not cur_dd["dsn"]:
+        m_dsn = _JCL_DSN_RE.search(text)
+        if m_dsn:
+            cur_dd["dsn"] = m_dsn.group(1).upper()
+            dds.append(
+                {
+                    "step": step,
+                    "pgm": pgm,
+                    "dd": cur_dd["dd"],
+                    "dsn": cur_dd["dsn"],
+                    "line": cur_dd["line"],
+                }
+            )
+    if not cur_dd["disp"]:
+        m_disp = _JCL_DISP_RE.search(text)
+        if m_disp:
+            cur_dd["disp"] = m_disp.group(1).upper()
+            cur_dd["mode"] = _jcl_disp_mode(cur_dd["disp"])
 
 
 def _jcl_analysis(lines: list[str]) -> dict[str, Any]:
     dds: list[dict[str, Any]] = []
+    steps: list[dict[str, Any]] = []
+    current_step: dict[str, Any] | None = None
     step = ""
     pgm = ""
-    pending_dd: tuple[str, int] | None = None
+    pending_dd: dict[str, Any] | None = None
     for lineno, line in enumerate(lines, 1):
         if line.startswith("//*"):
             continue
@@ -1101,8 +1380,15 @@ def _jcl_analysis(lines: list[str]) -> dict[str, Any]:
         if m_exec:
             pending_dd = None
             step = (m_exec.group(1) or "").strip().upper()
-            m_pgm = _JCL_PGM_PARAM_RE.search(m_exec.group(2))
-            pgm = m_pgm.group(1).upper() if m_pgm else ""
+            pgm, proc = _jcl_exec_targets(m_exec.group(2))
+            current_step = {
+                "step": step,
+                "pgm": pgm,
+                "proc": proc,
+                "line": lineno,
+                "dds": [],
+            }
+            steps.append(current_step)
             continue
         m_dd = _JCL_DD_RE.match(line)
         if m_dd:
@@ -1110,23 +1396,28 @@ def _jcl_analysis(lines: list[str]) -> dict[str, Any]:
             dd_name = m_dd.group(1).upper()
             if dd_name in _JCL_SKIP_DDS:
                 continue
-            m_dsn = _JCL_DSN_RE.search(m_dd.group(2))
-            if m_dsn:
-                dds.append(
-                    {
-                        "step": step,
-                        "pgm": pgm,
-                        "dd": dd_name,
-                        "dsn": m_dsn.group(1).upper(),
-                        "line": lineno,
-                    }
-                )
-            else:
-                pending_dd = (dd_name, lineno)
+            cur_dd: dict[str, Any] = {
+                "dd": dd_name,
+                "dsn": "",
+                "disp": "",
+                "mode": "read",
+                "line": lineno,
+            }
+            _jcl_update_dd(m_dd.group(2), cur_dd, step, pgm, dds)
+            if current_step is not None:
+                current_step["dds"].append(cur_dd)
+            pending_dd = cur_dd
             continue
         if pending_dd is not None:
-            pending_dd = _jcl_continuation_dsn(line, step, pgm, pending_dd, dds)
-    return {"dds": dds}
+            if (
+                not line.startswith("// ")
+                or _JCL_STMT_RE.match(line)
+                or _JCL_ANON_DD_RE.match(line)
+            ):
+                pending_dd = None
+            else:
+                _jcl_update_dd(line, pending_dd, step, pgm, dds)
+    return {"dds": dds, "steps": steps}
 
 
 def extract_analysis(lines: list[str], language: str) -> dict[str, Any]:
@@ -1236,7 +1527,7 @@ def read_source_view(
     sliced, start_line, end_line, truncated, has_more = _slice_lines(
         all_lines, start, end, line=line
     )
-    name, language, file_kind, in_map = _file_metadata(rel_posix, graph)
+    name, language, file_kind, in_map = file_metadata(rel_posix, graph)
     symbols = extract_outline(all_lines, language, file_kind) if outline else []
     analysis = extract_analysis(all_lines, language)
     return {

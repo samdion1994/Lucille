@@ -114,3 +114,36 @@
   .zl-lin-edge-detail .zl-lin-tbl td::before { content: attr(data-label); font-family: var(--mono); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--text-3); flex: 0 0 auto; }
   .zl-lin-edge-detail .zl-lin-link { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
 }
+
+/* Lineage Contract Split, Sequence buttons & bidirectional code-sync highlights */
+.zl-lin-edge-acts { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.zl-lin-contract-btn {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 7px;
+  border: 1px solid var(--accent, #babbf1); background: var(--accent, #babbf1); color: var(--on-text, #232634);
+  font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.zl-lin-contract-btn:hover, .zl-lin-contract-btn:focus-visible {
+  background: var(--accent-hover, #d8d8ff); border-color: var(--accent-hover, #d8d8ff);
+}
+.zl-lin-contract-btn svg, .zl-lin-seq-btn svg { width: 13px; height: 13px; flex-shrink: 0; }
+.zl-lin-seq-btn { display: inline-flex; align-items: center; gap: 5px; }
+
+.zl-lin-node.zl-sync-hi rect.zl-lin-card {
+  stroke: var(--accent, #babbf1) !important;
+  stroke-width: 2.8 !important;
+  filter: drop-shadow(0 0 8px rgba(186, 187, 241, 0.68));
+}
+.zl-lin-edge-g.zl-sync-hi path.wire {
+  stroke: var(--accent, #babbf1) !important;
+  stroke-width: 3 !important;
+  filter: drop-shadow(0 0 6px rgba(186, 187, 241, 0.68));
+}
+.zl-lin-edge-g.zl-sync-hi rect.pill,
+.zl-lin-edge-g.zl-sync-hi .zl-lin-proc rect.box {
+  stroke: var(--accent, #babbf1) !important;
+  stroke-width: 2.4 !important;
+  fill: rgba(186, 187, 241, 0.16);
+  filter: drop-shadow(0 0 8px rgba(186, 187, 241, 0.55));
+}
+

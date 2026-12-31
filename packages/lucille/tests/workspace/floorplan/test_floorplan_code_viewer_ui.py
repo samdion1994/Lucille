@@ -3115,3 +3115,808 @@ sandbox.fetch = () => Promise.resolve({
         "diffHydratedLine850": True,
         "diffScrollTop": 17000,
     }
+
+
+def test_code_viewer_dual_pane_contract_live_and_fallback() -> None:
+    """ZL_OPEN_CONTRACT resolves live /api/source/contract, highlights & scrolls right pane, swaps/exits, and falls back offline."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+const drawer = document.getElementById('zl-code-drawer');
+const contractBar = drawer.querySelector('[data-role="contract-bar"]');
+const splitPane = drawer.querySelector('[data-role="split-pane"]');
+const splitBadge = drawer.querySelector('[data-role="split-badge"]');
+const splitViewport = drawer.querySelector('[data-role="split-viewport"]');
+const scrollCalls = [];
+splitViewport.scrollTo = (opts) => {
+  scrollCalls.push(opts);
+  splitViewport.scrollTop = opts && typeof opts.top === 'number' ? opts.top : 0;
+};
+
+const fetched = [];
+let contractShouldFail = false;
+
+window.FLOORPLAN_SERVER = {
+  token: 'tok-contract',
+  source: true,
+  sourceContract: true,
+  sourceGit: false,
+  graphSha: 'sha-contract',
+};
+
+sandbox.fetch = (url, opts) => {
+  fetched.push({ url, token: opts && opts.headers && opts.headers['X-Floorplan-Token'] });
+  if (url.startsWith('/api/source/contract?')) {
+    if (contractShouldFail) {
+      return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({ error: 'boom' }) });
+    }
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({
+        kind: 'call',
+        title: "CALL 'ORDCALC' ↔ PROCEDURE DIVISION USING <script>x</script>",
+        summary: 'ORDMAIN calls ORDCALC',
+        target: 'ORDCALC',
+        left: { path: 'cbl/ORDMAIN.cbl', name: 'ORDMAIN', language: 'COBOL', line: 55, label: "CALL 'ORDCALC'" },
+        right: { path: 'cbl/ORDCALC.cbl', name: 'ORDCALC', language: 'COBOL', line: 14, label: 'PROCEDURE DIVISION USING' },
+      }),
+    });
+  }
+  const isCalc = url.includes('ORDCALC');
+  const lines = isCalc
+    ? Array.from({ length: 30 }, (_, i) => (i + 1 === 14 ? '       PROCEDURE DIVISION USING LS-REC.' : `       MOVE ${i + 1} TO WS-X.`))
+    : Array.from({ length: 70 }, (_, i) => (i + 1 === 55 ? "           CALL 'ORDCALC' USING WS-REC." : `       MOVE ${i + 1} TO WS-Y.`));
+  return Promise.resolve({
+    ok: true,
+    status: 200,
+    json: () => Promise.resolve({
+      path: isCalc ? 'cbl/ORDCALC.cbl' : 'cbl/ORDMAIN.cbl',
+      name: isCalc ? 'ORDCALC' : 'ORDMAIN',
+      language: 'COBOL',
+      kind: 'program',
+      totalLines: lines.length,
+      startLine: 1,
+      endLine: lines.length,
+      hasMore: false,
+      truncated: false,
+      lines,
+      outline: [],
+    }),
+  });
+};
+
+(async () => {
+  // 1. Live /api/source/contract resolution
+  await window.ZL_OPEN_CONTRACT({
+    leftPath: 'cbl/ORDMAIN.cbl',
+    rightPath: 'cbl/ORDCALC.cbl',
+    kind: 'call',
+    target: 'ORDCALC',
+  });
+  await new Promise((r) => setTimeout(r, 30));
+
+  const st1 = window.ZL_CODE_VIEWER._internal.getState();
+  const splitHtml1 = splitViewport.innerHTML;
+  const barHtml1 = contractBar.innerHTML;
+  const liveRes = {
+    hasGlobalFn: typeof window.ZL_OPEN_CONTRACT === 'function',
+    hasApiFn: typeof window.ZL_CODE_VIEWER.openContract === 'function',
+    contractReqUrl: fetched[0]?.url || '',
+    contractReqToken: fetched[0]?.token || '',
+    hasSplitClass: drawer.classList.contains('has-split'),
+    splitVisible: !splitPane.hidden,
+    barVisible: !contractBar.hidden,
+    barEscapedXss: !barHtml1.includes('<script>') && barHtml1.includes('&lt;script&gt;'),
+    barHasAnchors: barHtml1.includes('ORDMAIN L55') && barHtml1.includes('ORDCALC L14'),
+    leftPath: st1.path,
+    leftLine: st1.hlStart,
+    rightPath: st1.split.path,
+    rightLine: st1.split.hlStart,
+    splitBadgeVisible: !splitBadge.hidden,
+    splitBadgeText: splitBadge.textContent,
+    rightLineHighlighted: splitHtml1.includes('class="zl-cv-row is-hl" data-split-line="14"'),
+    rightScrolledSmooth: scrollCalls.some((c) => c && c.behavior === 'smooth' && typeof c.top === 'number'),
+  };
+
+  // 2. Swap panes in contract mode keeps contract banner active & swaps anchors
+  const swapBtn = makeEl('button');
+  swapBtn.dataset.act = 'contract-swap';
+  (drawer._listeners.get('click') || []).forEach((fn) => fn({
+    target: { closest: (s) => (s === '[data-act]' ? swapBtn : null) },
+  }));
+  await new Promise((r) => setTimeout(r, 30));
+  const stSwap = window.ZL_CODE_VIEWER._internal.getState();
+  const swapRes = {
+    primaryPath: stSwap.path,
+    splitPath: stSwap.split.path,
+    contractStillActive: stSwap.contract.active,
+    swappedAnchors: contractBar.innerHTML.includes('ORDCALC L14') && contractBar.innerHTML.includes('ORDMAIN L55'),
+    rightBadgeAfterSwap: splitBadge.textContent,
+  };
+
+  // 3. Exit contract hides contract bar & closes split pane
+  const exitBtn = makeEl('button');
+  exitBtn.dataset.act = 'contract-exit';
+  (drawer._listeners.get('click') || []).forEach((fn) => fn({
+    target: { closest: (s) => (s === '[data-act]' ? exitBtn : null) },
+  }));
+  const stExit = window.ZL_CODE_VIEWER._internal.getState();
+  const exitRes = {
+    contractActive: stExit.contract.active,
+    barHidden: contractBar.hidden,
+    splitHidden: splitPane.hidden,
+    hasSplitClass: drawer.classList.contains('has-split'),
+  };
+
+  // 4. Server failure gracefully falls back to client-side SC.graph resolution (calls line 55)
+  contractShouldFail = true;
+  await window.ZL_CODE_VIEWER.openContract({
+    leftPath: 'cbl/ORDMAIN.cbl',
+    rightPath: 'cbl/ORDCALC.cbl',
+    target: 'ORDCALC',
+  });
+  await new Promise((r) => setTimeout(r, 30));
+  const stFailFallback = window.ZL_CODE_VIEWER._internal.getState();
+  const failRes = {
+    active: stFailFallback.contract.active,
+    leftLine: stFailFallback.hlStart,
+    rightPath: stFailFallback.split.path,
+    splitOpen: stFailFallback.split.open,
+  };
+
+  // 4b. Invalid kind (e.g. 'exec') is normalized to allowed /api/source/contract kind (jcl for JCL -> COBOL)
+  contractShouldFail = false;
+  fetched.length = 0;
+  await window.ZL_OPEN_CONTRACT({
+    leftPath: 'jcl/ORDJOB.jcl',
+    rightPath: 'cbl/ORDMAIN.cbl',
+    kind: 'exec',
+    target: 'ORDMAIN',
+  });
+  const normalizedKindUrl = fetched[0]?.url || '';
+
+  // 5. Offline (sourceContract: false) resolves client copybook line 12 & preserves fullscreen
+  window.FLOORPLAN_SERVER = { token: '', source: false, sourceContract: false };
+  const fsBtn = makeEl('button');
+  fsBtn.dataset.act = 'fullscreen';
+  (drawer._listeners.get('click') || []).forEach((fn) => fn({
+    target: { closest: (s) => (s === '[data-act]' ? fsBtn : null) },
+  }));
+  await window.ZL_OPEN_CONTRACT({
+    leftPath: 'cbl/ORDMAIN.cbl',
+    rightPath: 'cpy/ORDREC.cpy',
+  });
+  const stOff = window.ZL_CODE_VIEWER._internal.getState();
+  const offlineRes = {
+    kind: stOff.contract.kind,
+    leftLine: stOff.hlStart,
+    rightPath: stOff.split.path,
+    rightHasExcerpt: splitViewport.innerHTML.includes('ORD-REC'),
+    keptFullscreen: stOff.layout === 'fullscreen' && drawer.classList.contains('is-fullscreen'),
+  };
+
+  console.log(JSON.stringify({ liveRes, swapRes, exitRes, failRes, normalizedKindUrl, offlineRes }));
+})();
+"""
+    )
+    out = _node_run(script)
+    assert out["liveRes"] == {
+        "hasGlobalFn": True,
+        "hasApiFn": True,
+        "contractReqUrl": "/api/source/contract?left=cbl%2FORDMAIN.cbl&right=cbl%2FORDCALC.cbl&kind=call&target=ORDCALC",
+        "contractReqToken": "tok-contract",
+        "hasSplitClass": True,
+        "splitVisible": True,
+        "barVisible": True,
+        "barEscapedXss": True,
+        "barHasAnchors": True,
+        "leftPath": "cbl/ORDMAIN.cbl",
+        "leftLine": 55,
+        "rightPath": "cbl/ORDCALC.cbl",
+        "rightLine": 14,
+        "splitBadgeVisible": True,
+        "splitBadgeText": "PROCEDURE DIVISION USING",
+        "rightLineHighlighted": True,
+        "rightScrolledSmooth": True,
+    }
+    assert out["swapRes"] == {
+        "primaryPath": "cbl/ORDCALC.cbl",
+        "splitPath": "cbl/ORDMAIN.cbl",
+        "contractStillActive": True,
+        "swappedAnchors": True,
+        "rightBadgeAfterSwap": "CALL 'ORDCALC'",
+    }
+    assert out["exitRes"] == {
+        "contractActive": False,
+        "barHidden": True,
+        "splitHidden": True,
+        "hasSplitClass": False,
+    }
+    assert out["failRes"] == {
+        "active": True,
+        "leftLine": 55,
+        "rightPath": "cbl/ORDCALC.cbl",
+        "splitOpen": True,
+    }
+    assert (
+        out["normalizedKindUrl"]
+        == "/api/source/contract?left=jcl%2FORDJOB.jcl&right=cbl%2FORDMAIN.cbl&kind=jcl&target=ORDMAIN"
+    )
+    assert out["offlineRes"] == {
+        "kind": "copy",
+        "leftLine": 12,
+        "rightPath": "cpy/ORDREC.cpy",
+        "rightHasExcerpt": True,
+        "keptFullscreen": True,
+    }
+
+
+def test_code_viewer_ego_neighborhood_and_navigation_trail() -> None:
+    """Ego/Neighborhood strip computes In->[Current]->Out with +N cap, click/Shift+Click/split actions, mobile default, and 8-hop branching trail."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+// Enrich graph with JCL flow, caller, multiple callees/copybooks/screens/datasets (>4 outputs)
+graph.files.push(
+  { p: 'cbl/CALLER1.cbl', name: 'CALLER1', l: 'COBOL', kind: 'program', loc: 50 },
+  { p: 'cbl/SUB2.cbl', name: 'SUB2', l: 'COBOL', kind: 'program', loc: 30 },
+  { p: 'cbl/SUB3.cbl', name: 'SUB3', l: 'COBOL', kind: 'program', loc: 30 },
+  { p: 'bms/ORDMAP.bms', name: 'ORDMAP', l: 'BMS', kind: 'bms', loc: 20 },
+  { p: 'cbl/F5.cbl', name: 'F5', l: 'COBOL', kind: 'program', loc: 10 },
+  { p: 'cbl/F6.cbl', name: 'F6', l: 'COBOL', kind: 'program', loc: 10 },
+  { p: 'cbl/F7.cbl', name: 'F7', l: 'COBOL', kind: 'program', loc: 10 },
+  { p: 'cbl/F8.cbl', name: 'F8', l: 'COBOL', kind: 'program', loc: 10 },
+  { p: 'cbl/F9.cbl', name: 'F9', l: 'COBOL', kind: 'program', loc: 10 }
+);
+graph.flows = [
+  { id: 'fl-ord', title: 'ORDJOB', about: 'jcl/ORDJOB.jcl', steps: [{ ref: 'f:jcl/ORDJOB.jcl' }, { ref: 'f:cbl/ORDMAIN.cbl' }] },
+];
+graph.screens = [{ name: 'ORDMAP', file: 'bms/ORDMAP.bms', program: 'ORDMAIN' }];
+graph.code['cbl/CALLER1.cbl'] = { calls: [['ORDMAIN', [22], 'cbl/ORDMAIN.cbl']] };
+graph.code['cbl/ORDMAIN.cbl'].calls.push(
+  ['SUB2', [60], 'cbl/SUB2.cbl'],
+  ['SUB3', [65], 'cbl/SUB3.cbl']
+);
+window.ZL_CODE_VIEWER.clearCache();
+
+const drawer = document.getElementById('zl-code-drawer');
+const egoEl = drawer.querySelector('[data-role="ego"]');
+const trailEl = drawer.querySelector('[data-role="trail"]');
+const inn = window.ZL_CODE_VIEWER._internal;
+
+// 1. Desktop default: Ego strip is ON and shows Inputs -> [ORDMAIN] -> Outputs (capped at 4 with +N)
+window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl', { line: 42 });
+const egoData = inn.buildEgoNeighborhood('cbl/ORDMAIN.cbl');
+const egoHtmlCollapsed = egoEl.innerHTML;
+const desktopVisible = !egoEl.hidden && inn.getState().egoOpen === true;
+const hasPlusMore = egoHtmlCollapsed.includes('data-act="ego-more-out"') && egoHtmlCollapsed.includes('+2');
+
+// Click +2 to expand outputs -> shows all 6 outputs & −less
+const moreOutBtn = makeEl('button');
+moreOutBtn.dataset.act = 'ego-more-out';
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-act]' ? moreOutBtn : null) },
+}));
+const egoHtmlExpanded = egoEl.innerHTML;
+const expandedHasMap = egoHtmlExpanded.includes('ORDMAP') && egoHtmlExpanded.includes('−less');
+
+// 2. Click inline ↔ button on an output neighbor -> opens Dual-Pane Contract View
+const contractBtn = makeEl('button');
+contractBtn.dataset.egoContractPath = 'cbl/ORDCALC.cbl';
+contractBtn.dataset.egoContractSide = 'out';
+contractBtn.dataset.egoContractKind = 'call';
+contractBtn.dataset.egoContractTarget = 'ORDCALC';
+contractBtn.dataset.egoContractLine = '55';
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-ego-contract-path]' ? contractBtn : null) },
+}));
+const afterSplitBtn = inn.getState();
+
+// 3. Shift+Click on an INPUT neighbor chip -> opens Contract View with input on LEFT, current on RIGHT
+const inChip = makeEl('button');
+inChip.dataset.egoPath = 'cbl/CALLER1.cbl';
+inChip.dataset.egoSide = 'in';
+inChip.dataset.egoKind = 'call';
+inChip.dataset.egoTarget = 'ORDMAIN';
+inChip.dataset.egoLine = '22';
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  shiftKey: true,
+  target: { closest: (s) => (s === '[data-ego-path]' ? inChip : null) },
+}));
+const afterShiftClickIn = inn.getState();
+
+// 4. Normal click on neighbor chip jumps to it and appends to Navigation Trail
+window.ZL_OPEN_CODE('jcl/ORDJOB.jcl', { line: 5 });
+const outChip = makeEl('button');
+outChip.dataset.egoPath = 'cbl/ORDMAIN.cbl';
+outChip.dataset.egoSide = 'out';
+outChip.dataset.egoKind = 'call';
+outChip.dataset.egoTarget = 'ORDMAIN';
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  shiftKey: false,
+  target: { closest: (s) => (s === '[data-ego-path]' ? outChip : null) },
+}));
+window.ZL_OPEN_CODE('cbl/ORDCALC.cbl', { line: 14 });
+window.ZL_OPEN_CODE('cpy/ORDREC.cpy', { line: 10 });
+const trailBeforeBack = inn.getState().trail.map((t) => `${t.name}:${t.line}`);
+const trailIdxBeforeBack = inn.getState().trailIdx;
+
+// Click hop earlier in trail (index of ORDMAIN) -> jumps back WITHOUT erasing forward hops!
+const ordMainIdx = inn.getState().trail.findIndex((t) => t.path === 'cbl/ORDMAIN.cbl');
+const hopBtn = makeEl('button');
+hopBtn.dataset.trailIdx = String(ordMainIdx);
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-trail-idx]' ? hopBtn : null) },
+}));
+const afterTrailJump = inn.getState();
+const trailHtmlAfterJump = trailEl.innerHTML;
+
+// Branching to a new file trims forward hops
+window.ZL_OPEN_CODE('jcl/ORDPROC.proc', { line: 3 });
+const trailAfterBranch = inn.getState().trail.map((t) => t.name);
+
+// Open 9 more files -> trail capped at 8 hops max
+for (const p of ['cbl/F5.cbl', 'cbl/F6.cbl', 'cbl/F7.cbl', 'cbl/F8.cbl', 'cbl/F9.cbl', 'cbl/SUB2.cbl', 'cbl/SUB3.cbl', 'bms/ORDMAP.bms', 'cbl/ORDMAIN.cbl']) {
+  window.ZL_OPEN_CODE(p);
+}
+const cappedTrailLen = inn.getState().trail.length;
+
+// 5. Header toggle persists cv-ego in SC.store
+const toggleBtn = makeEl('button');
+toggleBtn.dataset.act = 'neighborhood';
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-act]' ? toggleBtn : null) },
+}));
+const afterToggleOff = { hidden: egoEl.hidden, stored: storeMem.get('cv-ego') };
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-act]' ? toggleBtn : null) },
+}));
+const afterToggleOn = { hidden: egoEl.hidden, stored: storeMem.get('cv-ego') };
+
+console.log(JSON.stringify({
+  desktopVisible,
+  inKinds: egoData.inputs.map((x) => `${x.kind}:${x.name}`),
+  outKinds: egoData.outputs.map((x) => `${x.kind}:${x.name}`),
+  hasPlusMore,
+  expandedHasMap,
+  splitContractLeft: afterSplitBtn.contract.leftPath,
+  splitContractRight: afterSplitBtn.contract.rightPath,
+  shiftInLeft: afterShiftClickIn.contract.leftPath,
+  shiftInRight: afterShiftClickIn.contract.rightPath,
+  trailVisible: !trailEl.hidden,
+  trailBeforeBackLen: trailBeforeBack.length,
+  trailIdxBeforeBack,
+  jumpedBackPath: afterTrailJump.path,
+  keptForwardCount: afterTrailJump.trail.length,
+  hasForwardClass: trailHtmlAfterJump.includes('is-forward'),
+  trailAfterBranchLastTwo: trailAfterBranch.slice(-2),
+  trailTrimmedAfterBranch: trailAfterBranch.length < afterTrailJump.trail.length,
+  cappedTrailLen,
+  afterToggleOff,
+  afterToggleOn,
+}));
+"""
+    )
+    out = _node_run(script)
+    assert out["desktopVisible"] is True
+    assert "jcl:ORDJOB" in out["inKinds"]
+    assert "tran:ORD1" in out["inKinds"]
+    assert "call:CALLER1" in out["inKinds"]
+    assert "call:ORDCALC" in out["outKinds"]
+    assert "copy:ORDREC" in out["outKinds"]
+    assert "data:PROD.ORDERS" in out["outKinds"]
+    assert "screen:ORDMAP" in out["outKinds"]
+    assert out["hasPlusMore"] is True
+    assert out["expandedHasMap"] is True
+    assert out["splitContractLeft"] == "cbl/ORDMAIN.cbl"
+    assert out["splitContractRight"] == "cbl/ORDCALC.cbl"
+    assert out["shiftInLeft"] == "cbl/CALLER1.cbl"
+    assert out["shiftInRight"] == "cbl/ORDMAIN.cbl"
+    assert out["trailVisible"] is True
+    assert out["jumpedBackPath"] == "cbl/ORDMAIN.cbl"
+    assert out["keptForwardCount"] == out["trailBeforeBackLen"]
+    assert out["hasForwardClass"] is True
+    assert out["trailAfterBranchLastTwo"] == ["ORDMAIN.cbl", "ORDPROC.proc"]
+    assert out["trailTrimmedAfterBranch"] is True
+    assert out["cappedTrailLen"] == 8
+    assert out["afterToggleOff"] == {"hidden": True, "stored": False}
+    assert out["afterToggleOn"] == {"hidden": False, "stored": True}
+
+    # Verify default OFF on mobile (<= 768px) when cv-ego is not yet persisted
+    mobile_script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE.replace(
+            "matchMedia() { return { matches: false }; },",
+            "matchMedia() { return { matches: true }; },",
+        )
+        + r"""
+window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl');
+const drawer = document.getElementById('zl-code-drawer');
+const egoEl = drawer.querySelector('[data-role="ego"]');
+console.log(JSON.stringify({
+  mobileEgoOpen: window.ZL_CODE_VIEWER._internal.getState().egoOpen,
+  mobileEgoHidden: egoEl.hidden,
+}));
+"""
+    )
+    m_out = _node_run(mobile_script)
+    assert m_out == {"mobileEgoOpen": False, "mobileEgoHidden": True}
+
+
+def test_code_viewer_bidirectional_diagram_sync() -> None:
+    """Hover/click emits zl-code-sync (60ms debounce + mouseleave/close clear) and zl-diagram-sync highlights primary & split rows without scrolling."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+const syncEvents = [];
+sandbox.CustomEvent = function MockCustomEvent(type, init) {
+  this.type = type;
+  this.detail = init ? init.detail : null;
+};
+window.dispatchEvent = (ev) => {
+  if (ev && ev.type === 'zl-code-sync') syncEvents.push(ev.detail);
+  const fns = windowListeners.get(ev && ev.type) || [];
+  for (const fn of fns) fn(ev);
+  return true;
+};
+
+const inn = window.ZL_CODE_VIEWER._internal;
+
+// 1. Pure parser tests across COBOL & JCL statements + comment masking
+const parsed = {
+  call: inn.parseLineSyncTarget("           CALL 'ORDCALC' USING WS-REC.", 'COBOL', 'cbl/ORDMAIN.cbl', false, 1),
+  copy: inn.parseLineSyncTarget("       COPY ORDREC.", 'COBOL', 'cbl/ORDMAIN.cbl', false, 2),
+  cicsLink: inn.parseLineSyncTarget("           EXEC CICS LINK PROGRAM('ORDCALC') END-EXEC.", 'COBOL', 'cbl/ORDMAIN.cbl', false, 3),
+  cicsMap: inn.parseLineSyncTarget("           EXEC CICS SEND MAP('M1') MAPSET('ORDMAP') END-EXEC.", 'COBOL', 'cbl/ORDMAIN.cbl', false, 4),
+  sql: inn.parseLineSyncTarget("           EXEC SQL SELECT ID FROM ORDERS_TBL END-EXEC.", 'COBOL', 'cbl/ORDMAIN.cbl', false, 5),
+  assign: inn.parseLineSyncTarget("           SELECT ORD-FILE ASSIGN TO UT-S-ORDOUT.", 'COBOL', 'cbl/ORDMAIN.cbl', false, 6),
+  jclPgm: inn.parseLineSyncTarget("//STEP01  EXEC PGM=ORDMAIN", 'JCL', 'jcl/ORDJOB.jcl', false, 7),
+  jclDd: inn.parseLineSyncTarget("//ORDOUT  DD DSN=PROD.ORDERS,DISP=SHR", 'JCL', 'jcl/ORDJOB.jcl', false, 8),
+  comment: inn.parseLineSyncTarget("000100*    CALL 'ORDCALC'.", 'COBOL', 'cbl/ORDMAIN.cbl', true, 9),
+};
+
+// 2. Open primary + split pane with real mock rows for querySelectorAll
+const drawer = document.getElementById('zl-code-drawer');
+const viewport = drawer.querySelector('[data-role="viewport"]');
+const splitViewport = drawer.querySelector('[data-role="split-viewport"]');
+
+function makeRowsFor(count, attrName) {
+  return Array.from({ length: count }, (_, i) => {
+    const r = makeEl('div');
+    r.classList.add('zl-cv-row');
+    r.setAttribute(attrName, String(i + 1));
+    if (attrName === 'data-line') r.dataset.line = String(i + 1);
+    else r.dataset.splitLine = String(i + 1);
+    return r;
+  });
+}
+
+const primaryRows = makeRowsFor(4, 'data-line');
+const splitRows = makeRowsFor(3, 'data-split-line');
+viewport.querySelectorAll = (sel) => (sel.includes('data-line') ? primaryRows : []);
+splitViewport.querySelectorAll = (sel) => (sel.includes('data-split-line') ? splitRows : []);
+
+window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl', {
+  embeddedText: [
+    '       COPY ORDREC.',
+    "       CALL 'ORDCALC' USING WS-REC.",
+    '       EXEC SQL SELECT ID FROM ORDERS_TBL END-EXEC.',
+    '       GOBACK.',
+  ].join('\n'),
+  embeddedLine: 1,
+});
+window.ZL_CODE_VIEWER.openSplit('cbl/ORDCALC.cbl', {
+  embeddedText: [
+    '       PROCEDURE DIVISION.',
+    '       COPY ORDREC.',
+    '       GOBACK.',
+  ].join('\n'),
+  embeddedLine: 1,
+});
+
+// 3. Diagram -> Code sync via window zl-diagram-sync event (highlights BOTH panes without changing scrollTop!)
+viewport.scrollTop = 240;
+splitViewport.scrollTop = 180;
+window.dispatchEvent(new sandbox.CustomEvent('zl-diagram-sync', {
+  detail: { active: true, toPath: 'cpy/ORDREC.cpy', target: 'ORDREC', kind: 'copy' },
+}));
+const primaryMatchesOn = primaryRows.filter((r) => r.classList.contains('is-sync-match')).map((r) => r.dataset.line);
+const splitMatchesOn = splitRows.filter((r) => r.classList.contains('is-sync-match')).map((r) => r.dataset.splitLine);
+const scrollUnchanged = viewport.scrollTop === 240 && splitViewport.scrollTop === 180;
+
+// Clear via active: false
+window.dispatchEvent(new sandbox.CustomEvent('zl-diagram-sync', { detail: { active: false } }));
+const primaryMatchesOff = primaryRows.filter((r) => r.classList.contains('is-sync-match')).length;
+const splitMatchesOff = splitRows.filter((r) => r.classList.contains('is-sync-match')).length;
+
+// Direct API call ZL_CODE_VIEWER.highlightSyncTarget
+const directCount = window.ZL_CODE_VIEWER.highlightSyncTarget({
+  active: true,
+  storeName: 'ORDERS_TBL',
+  kind: 'sql',
+});
+const directMatchedLines = primaryRows.filter((r) => r.classList.contains('is-sync-match')).map((r) => r.dataset.line);
+
+// 4. Code -> Diagram sync: click row 2 (CALL 'ORDCALC') emits immediately; hover row 3 (SQL) emits after 60ms; mouseleave & close clear it
+const row2 = primaryRows[1];
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '.zl-cv-row[data-line]' ? row2 : null) },
+}));
+const afterClickEvent = syncEvents[syncEvents.length - 1] || null;
+
+const row3 = primaryRows[2];
+(viewport._listeners.get('mouseover') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '.zl-cv-row[data-line]' ? row3 : null) },
+}));
+const countBeforeDebounce = syncEvents.length;
+
+setTimeout(() => {
+  const afterHoverEvent = syncEvents[syncEvents.length - 1] || null;
+  (viewport._listeners.get('mouseleave') || []).forEach((fn) => fn({}));
+  const afterLeaveEvent = syncEvents[syncEvents.length - 1] || null;
+
+  // Trigger another click then close() -> close clears active sync
+  (drawer._listeners.get('click') || []).forEach((fn) => fn({
+    target: { closest: (s) => (s === '.zl-cv-row[data-line]' ? row2 : null) },
+  }));
+  window.ZL_CODE_VIEWER.close(false);
+  const afterCloseEvent = syncEvents[syncEvents.length - 1] || null;
+
+  console.log(JSON.stringify({
+    parsed,
+    primaryMatchesOn,
+    splitMatchesOn,
+    scrollUnchanged,
+    primaryMatchesOff,
+    splitMatchesOff,
+    directCount,
+    directMatchedLines,
+    afterClickEvent,
+    debounced: countBeforeDebounce < syncEvents.length,
+    afterHoverEvent,
+    afterLeaveEvent,
+    afterCloseEvent,
+  }));
+}, 90);
+"""
+    )
+    out = _node_run(script)
+    parsed = out["parsed"]
+    assert parsed["call"] == {
+        "kind": "call",
+        "target": "ORDCALC",
+        "targetPath": "cbl/ORDCALC.cbl",
+        "storeName": "",
+    }
+    assert parsed["copy"] == {
+        "kind": "copy",
+        "target": "ORDREC",
+        "targetPath": "cpy/ORDREC.cpy",
+        "storeName": "",
+    }
+    assert parsed["cicsLink"]["kind"] == "call"
+    assert parsed["cicsLink"]["target"] == "ORDCALC"
+    assert parsed["cicsMap"]["kind"] == "screen"
+    assert parsed["cicsMap"]["target"] == "ORDMAP"
+    assert parsed["sql"] == {
+        "kind": "sql",
+        "target": "ORDERS_TBL",
+        "targetPath": "ddl/ORDERS.sql",
+        "storeName": "ORDERS_TBL",
+    }
+    assert parsed["assign"]["kind"] == "data"
+    assert parsed["assign"]["target"] == "ORDOUT"
+    assert parsed["jclPgm"] == {
+        "kind": "jcl",
+        "target": "ORDMAIN",
+        "targetPath": "cbl/ORDMAIN.cbl",
+        "storeName": "",
+    }
+    assert parsed["jclDd"] == {
+        "kind": "data",
+        "target": "ORDOUT",
+        "targetPath": "cpy/ORDREC.cpy",
+        "storeName": "PROD.ORDERS",
+    }
+    assert parsed["comment"] is None
+
+    assert out["primaryMatchesOn"] == ["1"]
+    assert out["splitMatchesOn"] == ["2"]
+    assert out["scrollUnchanged"] is True
+    assert out["primaryMatchesOff"] == 0
+    assert out["splitMatchesOff"] == 0
+    assert out["directCount"] == 1
+    assert out["directMatchedLines"] == ["3"]
+    assert out["afterClickEvent"] == {
+        "active": True,
+        "sourcePath": "cbl/ORDMAIN.cbl",
+        "line": 2,
+        "kind": "call",
+        "target": "ORDCALC",
+        "targetPath": "cbl/ORDCALC.cbl",
+        "storeName": "",
+    }
+    assert out["debounced"] is True
+    assert out["afterHoverEvent"] == {
+        "active": True,
+        "sourcePath": "cbl/ORDMAIN.cbl",
+        "line": 3,
+        "kind": "sql",
+        "target": "ORDERS_TBL",
+        "targetPath": "ddl/ORDERS.sql",
+        "storeName": "ORDERS_TBL",
+    }
+    assert out["afterLeaveEvent"]["active"] is False
+    assert out["afterCloseEvent"]["active"] is False
+
+
+def test_code_viewer_sequence_flow_button_and_keydown_yield() -> None:
+    """Sequence button is hidden when ZL_OPEN_SEQUENCE is unavailable, invokes it when present, and keydown yields while sequence view is open."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+const drawer = document.getElementById('zl-code-drawer');
+const seqBtn = drawer.querySelector('[data-act="sequence"]');
+
+// 1. Without ZL_OPEN_SEQUENCE -> button stays hidden
+window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl');
+const hiddenWithoutApi = seqBtn.hidden;
+
+// 2. With ZL_OPEN_SEQUENCE -> button becomes visible and clicking calls it with active file metadata
+const calls = [];
+window.ZL_OPEN_SEQUENCE = (opts) => calls.push(opts);
+window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl');
+const visibleWithApi = !seqBtn.hidden;
+
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-act]' ? seqBtn : null) },
+}));
+
+// 3. When ZL_SEQUENCE_VIEW is open above code viewer, handleKeydown yields (returns false)
+let seqOpen = true;
+window.ZL_SEQUENCE_VIEW = { isOpen: () => seqOpen };
+const mkEsc = () => ({
+  key: 'Escape',
+  ctrlKey: false,
+  metaKey: false,
+  altKey: false,
+  shiftKey: false,
+  preventDefault() {},
+  stopPropagation() {},
+  stopImmediatePropagation() {},
+});
+const consumedWhileSeqOpen = window.ZL_CODE_VIEWER.handleKeydown(mkEsc());
+const viewerStillOpen = window.ZL_CODE_VIEWER.isOpen();
+seqOpen = false;
+const consumedAfterSeqClosed = window.ZL_CODE_VIEWER.handleKeydown(mkEsc());
+const viewerClosedAfter = !window.ZL_CODE_VIEWER.isOpen();
+
+console.log(JSON.stringify({
+  hiddenWithoutApi,
+  visibleWithApi,
+  callCount: calls.length,
+  callPayload: calls[0] ? {
+    path: calls[0].path,
+    name: calls[0].name,
+    language: calls[0].language,
+    kind: calls[0].kind,
+  } : null,
+  consumedWhileSeqOpen,
+  viewerStillOpen,
+  consumedAfterSeqClosed,
+  viewerClosedAfter,
+}));
+"""
+    )
+    out = _node_run(script)
+    assert out == {
+        "hiddenWithoutApi": True,
+        "visibleWithApi": True,
+        "callCount": 1,
+        "callPayload": {
+            "path": "cbl/ORDMAIN.cbl",
+            "name": "ORDMAIN",
+            "language": "COBOL",
+            "kind": "program",
+        },
+        "consumedWhileSeqOpen": False,
+        "viewerStillOpen": True,
+        "consumedAfterSeqClosed": True,
+        "viewerClosedAfter": True,
+    }
+
+
+def test_code_viewer_ego_dedupe_reverse_data_and_multiline_sql_sync() -> None:
+    """Ego strip excludes online flows from JCL and dedupes In chips by path; reverse data links stay out of calledBy; multi-line EXEC SQL body lines emit sync."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+graph.files.push(
+  { p: 'cbl/ORDCICS.cbl', name: 'ORDCICS', l: 'COBOL', kind: 'program', loc: 60 },
+  { p: 'jcl/NIGHTORD.jcl', name: 'NIGHTORD', l: 'JCL', kind: 'job', loc: 50 }
+);
+graph.flows = [
+  { id: 'all.online.ORDCICS', title: 'ORDCICS', about: 'cbl/ORDCICS.cbl', steps: [{ ref: 'f:cbl/ORDCICS.cbl' }, { ref: 'f:cbl/ORDMAIN.cbl' }] },
+  { id: 'all.job.NIGHTORD', title: 'NIGHTORD', about: 'jcl/NIGHTORD.jcl', steps: [{ ref: 'f:jcl/NIGHTORD.jcl' }, { ref: 'f:cbl/ORDMAIN.cbl' }] },
+];
+graph.links = [
+  { a: 'f:jcl/NIGHTORD.jcl', b: 'f:cbl/ORDMAIN.cbl', k: 'exec' },
+  { a: 'f:cbl/ORDCICS.cbl', b: 'f:cbl/ORDMAIN.cbl', k: 'call' },
+  { a: 'f:cbl/ORDMAIN.cbl', b: 'f:jcl/NIGHTORD.jcl', k: 'data' },
+];
+graph.code['cbl/ORDCICS.cbl'] = { calls: [['ORDMAIN', [18], 'cbl/ORDMAIN.cbl']] };
+window.ZL_CODE_VIEWER.clearCache();
+
+const inn = window.ZL_CODE_VIEWER._internal;
+
+// 1. ORDMAIN inputs: NIGHTORD is JCL (NOT duplicated as CALLER), ORDCICS is CALLER (NOT misclassified as JCL)
+const ordMainEgo = inn.buildEgoNeighborhood('cbl/ORDMAIN.cbl');
+const ordMainInputs = ordMainEgo.inputs.map((x) => `${x.kind}:${x.tag}:${x.name}`);
+
+// 2. NIGHTORD.jcl: reverse data handoff link ORDMAIN -> NIGHTORD must NOT appear in calledBy or Ego inputs
+const nightRels = inn.buildFileRelations('jcl/NIGHTORD.jcl');
+const nightCalledBy = (nightRels.sections.find((s) => s.key === 'calledBy') || { items: [] }).items.map((x) => x.name);
+const nightEgoInputs = inn.buildEgoNeighborhood('jcl/NIGHTORD.jcl').inputs.map((x) => `${x.kind}:${x.name}`);
+
+// 3. Multi-line EXEC SQL block: hovering L1 (EXEC SQL), L2 (INSERT INTO), L3 (VALUES), L4 (END-EXEC) all sync to ORDERS_TBL;
+//    L5 (SUBTRACT A FROM B.) outside EXEC SQL must NOT falsely match!
+window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl', {
+  embeddedText: [
+    '           EXEC SQL',
+    '               INSERT INTO ORDERS_TBL (ID, AMT)',
+    '               VALUES (:WS-ID, :WS-AMT)',
+    '           END-EXEC.',
+    '           SUBTRACT WS-DISC FROM WS-AMT.',
+    '           EXEC SQL',
+    '               SELECT ID INTO :WS-ID',
+    '                 FROM ORDERS_TBL',
+    '                WHERE ID = :WS-KEY',
+    '           END-EXEC.',
+  ].join('\n'),
+  embeddedLine: 61,
+});
+const multiSql = {
+  l61Exec: inn.parseLineSyncTarget('           EXEC SQL', 'COBOL', 'cbl/ORDMAIN.cbl', false, 61),
+  l62Insert: inn.parseLineSyncTarget('               INSERT INTO ORDERS_TBL (ID, AMT)', 'COBOL', 'cbl/ORDMAIN.cbl', false, 62),
+  l63Values: inn.parseLineSyncTarget('               VALUES (:WS-ID, :WS-AMT)', 'COBOL', 'cbl/ORDMAIN.cbl', false, 63),
+  l64EndExec: inn.parseLineSyncTarget('           END-EXEC.', 'COBOL', 'cbl/ORDMAIN.cbl', false, 64),
+  l65Subtract: inn.parseLineSyncTarget('           SUBTRACT WS-DISC FROM WS-AMT.', 'COBOL', 'cbl/ORDMAIN.cbl', false, 65),
+  l68From: inn.parseLineSyncTarget('                 FROM ORDERS_TBL', 'COBOL', 'cbl/ORDMAIN.cbl', false, 68),
+  l69Where: inn.parseLineSyncTarget('                WHERE ID = :WS-KEY', 'COBOL', 'cbl/ORDMAIN.cbl', false, 69),
+};
+
+console.log(JSON.stringify({
+  ordMainInputs,
+  nightCalledBy,
+  nightEgoInputs,
+  multiSql,
+}));
+"""
+    )
+    out = _node_run(script)
+    assert out["ordMainInputs"] == [
+        "jcl:JCL:NIGHTORD",
+        "tran:TRAN:ORD1",
+        "call:CALLER:ORDCICS",
+    ]
+    assert out["nightCalledBy"] == []
+    assert out["nightEgoInputs"] == []
+    expected_sql = {
+        "kind": "sql",
+        "target": "ORDERS_TBL",
+        "targetPath": "ddl/ORDERS.sql",
+        "storeName": "ORDERS_TBL",
+    }
+    assert out["multiSql"]["l61Exec"] == expected_sql
+    assert out["multiSql"]["l62Insert"] == expected_sql
+    assert out["multiSql"]["l63Values"] == expected_sql
+    assert out["multiSql"]["l64EndExec"] == expected_sql
+    assert out["multiSql"]["l65Subtract"] is None
+    assert out["multiSql"]["l68From"] == expected_sql
+    assert out["multiSql"]["l69Where"] == expected_sql

@@ -132,6 +132,8 @@
       empty.hidden = total > 0;
       body.innerHTML = slice.map((r, i) => {
         const fInfo = r.file ? fileByPath.get(r.file) : null;
+        const seqIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="4" x2="6" y2="20"/><line x1="18" y1="4" x2="18" y2="20"/><path d="M6 8h11m-3-3 3 3-3 3"/><path d="M18 16H7m3-3-3 3 3 3"/></svg>';
+        const seqBtn = `<button type="button" class="zl-icon-btn zl-seq-icon-btn" data-batch-seq="${i}" title="${hk('Open sequence diagram for ' + r.job)}" aria-label="${hk('Open sequence diagram for ' + r.job)}">${seqIcon}</button>`;
         const inspectBtn = fInfo
           ? `<button type="button" class="zl-icon-btn" data-batch-inspect="${i}" title="${hk('Inspect ' + r.job)}" aria-label="${hk('Inspect ' + r.job)}">${ICONS.search}</button>`
           : `<button type="button" class="zl-icon-btn" disabled title="Job details unavailable" aria-label="Job details unavailable">${ICONS.search}</button>`;
@@ -148,6 +150,7 @@
           <div class="zl-col-2 zl-right zl-mono zl-cell-muted">${r.steps} ${r.steps === 1 ? 'step' : 'steps'} · ${r.programs} ${r.programs === 1 ? 'prog' : 'progs'}</div>
           <div class="zl-col-2 zl-right">
             <div class="zl-icon-actions">
+              ${seqBtn}
               <button type="button" class="zl-icon-btn" data-batch-map="${i}" title="Trace flow in map" aria-label="Trace flow in map">${ICONS.map}</button>
               ${inspectBtn}
               ${codeBtn}
@@ -157,6 +160,20 @@
       `;
       }).join('');
       bindRowActivation(body, '.zl-row', (el) => S.playInMap(el.dataset.flow));
+      body.querySelectorAll('[data-batch-seq]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const r = slice[+btn.dataset.batchSeq];
+          if (!r || typeof window.ZL_OPEN_SEQUENCE !== 'function') return;
+          window.ZL_OPEN_SEQUENCE({
+            job: r.id || r.job,
+            path: r.file || '',
+            name: r.job || r.id,
+            kind: r.kind || 'job',
+            triggerEl: btn,
+          });
+        });
+      });
       body.querySelectorAll('[data-batch-map]').forEach((btn) => {
         btn.addEventListener('click', (ev) => {
           ev.stopPropagation();

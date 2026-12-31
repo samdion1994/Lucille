@@ -1,9 +1,10 @@
-"""Workspace-wide source search and git diff helpers for ``lu floorplan serve``.
+"""Workspace-wide source search, git diff, and contract resolution helpers.
 
-Provides the backends for ``GET /api/source/grep`` and ``GET /api/source/git``,
-reusing :mod:`lucille.workspace.floorplan.source` for path normalization,
-containment, secret denylisting, ``exclude_dirs`` enforcement, bounded regular-
-file reads, binary/EBCDIC decoding, and line splitting.
+Provides the backends for ``GET /api/source/grep``, ``GET /api/source/git``,
+and ``GET /api/source/contract``, reusing :mod:`lucille.workspace.floorplan.source`
+for path normalization, containment, secret denylisting, ``exclude_dirs``
+enforcement, bounded regular-file reads, binary/EBCDIC decoding, line splitting,
+and O(N) source analysis.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import logging
 import re
 import subprocess
 import time
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -452,4 +454,543 @@ def read_source_git_diff(
         "modified": modified,
         "deletedAfter": deleted_after,
         "hunks": hunks,
+    }
+
+
+# ---- Cross-file contract resolution (GET /api/source/contract) ----
+
+_CONTRACT_KINDS = frozenset({"auto", "call", "jcl", "data", "copy"})
+_COPYBOOK_EXTS = frozenset({".cpy", ".copy", ".inc"})
+_SQL_WRITE_OPS = frozenset({"INSERT", "UPDATE", "DELETE"})
+_FILE_WRITE_OPS = frozenset({"WRITE", "REWRITE", "DELETE"})
+_COPY_STMT_RE = re.compile(
+    r"(?<![A-Z0-9-])COPY\s+['\"]?([A-Z0-9@#$][A-Z0-9@#$_-]*)['\"]?",
+    re.IGNORECASE,
+)
+_SQL_INCLUDE_RE = re.compile(
+    r"(?<![A-Z0-9-])INCLUDE\s+['\"]?([A-Z0-9@#$][A-Z0-9@#$_-]*)['\"]?",
+    re.IGNORECASE,
+)
+_EXEC_SQL_RE = re.compile(r"(?<![A-Z0-9-])EXEC\s+SQL(?![A-Z0-9-])", re.IGNORECASE)
+_END_EXEC_RE = re.compile(r"(?<![A-Z0-9-])END-EXEC(?![A-Z0-9-])", re.IGNORECASE)
+_REC_01_RE = re.compile(r"^\s*01\s+([A-Z0-9][A-Z0-9-]*)\b", re.IGNORECASE)
+_FD_LINE_RE = re.compile(r"^\s*FD\s+([A-Z0-9][A-Z0-9-]*)\b", re.IGNORECASE)
+_PROC_DIV_RE = re.compile(r"^\s*PROCEDURE\s+DIVISION\b", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class _ContractSide:
+    path: str
+    name: str
+    language: str
+    file_kind: str
+    lines: list[str]
+    analysis: dict[str, Any]
+
+    @property
+    def stem(self) -> str:
+        return PurePosixPath(self.path).stem.upper()
+
+
+def _load_contract_side(
+    repo: Path,
+    graph: dict[str, Any] | None,
+    raw_path: str,
+    param_name: str,
+    exclude_dirs: tuple[Path, ...],
+) -> _ContractSide:
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise source.SourceError(
+            f"{param_name} is required", code="bad_request", status=400
+        )
+    rel_posix, _resolved = source.resolve_safe_path(
+        repo, raw_path, exclude_dirs=exclude_dirs
+    )
+    rel_posix, lines, _enc = source.read_source_lines(
+        repo, rel_posix, exclude_dirs=exclude_dirs
+    )
+    name, language, file_kind, _in_map = source.file_metadata(rel_posix, graph)
+    analysis = source.extract_analysis(lines, language)
+    return _ContractSide(
+        path=rel_posix,
+        name=name,
+        language=language,
+        file_kind=file_kind,
+        lines=lines,
+        analysis=analysis,
+    )
+
+
+def _data_names_match(candidate: str, target_upper: str) -> bool:
+    cand = candidate.upper()
+    if not cand or not target_upper:
+        return False
+    if cand == target_upper:
+        return True
+    if cand.split("(", 1)[0] == target_upper.split("(", 1)[0]:
+        return True
+    return (
+        cand.count(".") <= 1
+        and target_upper.count(".") <= 1
+        and cand.split(".")[-1] == target_upper.split(".")[-1]
+    )
+
+
+def _side_has_data_target(side: _ContractSide, target_upper: str) -> bool:
+    analysis = side.analysis
+    for op in analysis.get("sqlOps") or []:
+        if _data_names_match(str(op.get("table") or ""), target_upper):
+            return True
+    for op in analysis.get("fileOps") or []:
+        if _data_names_match(str(op.get("fileName") or ""), target_upper):
+            return True
+    for asgn in analysis.get("assigns") or []:
+        if _data_names_match(str(asgn.get("dd") or ""), target_upper) or (
+            _data_names_match(str(asgn.get("fileName") or ""), target_upper)
+        ):
+            return True
+    for dd in analysis.get("dds") or []:
+        if _data_names_match(str(dd.get("dd") or ""), target_upper) or (
+            _data_names_match(str(dd.get("dsn") or ""), target_upper)
+        ):
+            return True
+    return False
+
+
+def _infer_contract_kind(
+    left: _ContractSide, right: _ContractSide, target_upper: str
+) -> str:
+    if left.language.lower() == "jcl" and right.language.lower() != "jcl":
+        return "jcl"
+    if (
+        PurePosixPath(right.path).suffix.lower() in _COPYBOOK_EXTS
+        or right.file_kind.lower() == "copybook"
+    ):
+        return "copy"
+    if target_upper:
+        if _side_has_data_target(left, target_upper) or _side_has_data_target(
+            right, target_upper
+        ):
+            return "data"
+        call_targets = {
+            str(c.get("target") or "").upper() for c in left.analysis.get("calls") or []
+        }
+        if (
+            target_upper not in {right.stem, right.name.upper()}
+            and target_upper not in call_targets
+        ):
+            return "data"
+    return "call"
+
+
+def _resolve_call_contract(
+    left: _ContractSide, right: _ContractSide, target_upper: str
+) -> tuple[str, str, int, str, int, str]:
+    calls = left.analysis.get("calls") or []
+    wanted = [x for x in (target_upper, right.name.upper(), right.stem) if x]
+    matched: dict[str, Any] | None = None
+    for cand in wanted:
+        matched = next(
+            (c for c in calls if str(c.get("target") or "").upper() == cand),
+            None,
+        )
+        if matched is not None:
+            break
+    if matched is not None:
+        sym = str(matched["target"]).upper()
+        left_line = int(matched["line"])
+        ckind = str(matched.get("kind") or "CALL")
+        left_label = (
+            f"CALL '{sym}'"
+            if ckind == "CALL"
+            else f"EXEC CICS {ckind.removeprefix('CICS_')} '{sym}'"
+        )
+        title_left = left_label
+    else:
+        sym = target_upper or right.name.upper() or right.stem
+        left_line = 1
+        left_label = left.name
+        title_left = f"CALL '{sym}'"
+    right_line, right_label = _cobol_entry_anchor(right)
+    title = f"{title_left} ↔ {right_label}"
+    return sym, title, left_line, left_label, right_line, right_label
+
+
+def _cobol_entry_anchor(side: _ContractSide) -> tuple[int, str]:
+    analysis = side.analysis
+    if analysis.get("procUsingLine"):
+        return int(analysis["procUsingLine"]), "PROCEDURE DIVISION USING"
+    if analysis.get("linkageLine"):
+        return int(analysis["linkageLine"]), "LINKAGE SECTION"
+    if analysis.get("procLine"):
+        return int(analysis["procLine"]), "PROCEDURE DIVISION"
+    return 1, side.name
+
+
+def _find_jcl_dd(
+    left: _ContractSide,
+    target_upper: str,
+    right_names: set[str],
+    dd_aliases: set[str],
+) -> dict[str, Any] | None:
+    if not target_upper and not dd_aliases:
+        return None
+    names = {n for n in (target_upper, *dd_aliases) if n}
+    fallback: dict[str, Any] | None = None
+    for step in left.analysis.get("steps") or []:
+        step_matches = str(step.get("pgm") or "").upper() in right_names
+        for dd in step.get("dds") or []:
+            dd_name = str(dd.get("dd") or "").upper()
+            dsn = str(dd.get("dsn") or "").upper()
+            if any(
+                _data_names_match(dd_name, n) or _data_names_match(dsn, n)
+                for n in names
+            ):
+                if step_matches:
+                    return dict(dd)
+                if fallback is None:
+                    fallback = dict(dd)
+    if fallback is not None:
+        return fallback
+    for dd in left.analysis.get("dds") or []:
+        dd_name = str(dd.get("dd") or "").upper()
+        dsn = str(dd.get("dsn") or "").upper()
+        if any(
+            _data_names_match(dd_name, n) or _data_names_match(dsn, n) for n in names
+        ):
+            return dict(dd)
+    return None
+
+
+def _cobol_dd_anchor(
+    right: _ContractSide, dd_name: str, target_upper: str
+) -> tuple[int, str]:
+    for asgn in right.analysis.get("assigns") or []:
+        if str(asgn.get("dd") or "").upper() == dd_name:
+            return int(asgn["line"]), f"ASSIGN TO {dd_name}"
+    wanted = {n for n in (dd_name, target_upper) if n}
+    for fd in right.analysis.get("fds") or []:
+        fname = str(fd.get("fileName") or "").upper()
+        if fname in wanted:
+            return int(fd["line"]), f"FD {fname}"
+    if right.analysis.get("procLine"):
+        return int(right.analysis["procLine"]), "PROCEDURE DIVISION"
+    return 1, right.name
+
+
+def _resolve_jcl_contract(
+    left: _ContractSide, right: _ContractSide, target_upper: str
+) -> tuple[str, str, int, str, int, str]:
+    right_names = {right.stem, right.name.upper()}
+    dd_aliases = {
+        str(asgn.get("dd") or "").upper()
+        for asgn in right.analysis.get("assigns") or []
+        if target_upper and str(asgn.get("fileName") or "").upper() == target_upper
+    }
+    matched_dd = _find_jcl_dd(left, target_upper, right_names, dd_aliases)
+    if matched_dd is not None:
+        dd_name = str(matched_dd["dd"]).upper()
+        left_line = int(matched_dd["line"])
+        left_label = f"JCL DD {dd_name}"
+        right_line, right_label = _cobol_dd_anchor(right, dd_name, target_upper)
+        return (
+            dd_name,
+            f"JCL DD {dd_name} ↔ {right_label}",
+            left_line,
+            left_label,
+            right_line,
+            right_label,
+        )
+    step = _find_jcl_step(left, right_names, target_upper)
+    if step is not None:
+        left_line = int(step["line"])
+        exec_sym = str(step.get("pgm") or step.get("proc") or right.name).upper()
+        verb = "EXEC PGM" if step.get("pgm") else "EXEC PROC"
+        left_label = f"{verb}={exec_sym}"
+        title_left = left_label
+    else:
+        exec_sym = target_upper or right.name.upper() or right.stem
+        left_line = 1
+        left_label = left.name
+        title_left = f"EXEC PGM={exec_sym}"
+    right_line, right_label = _cobol_dd_anchor(right, target_upper, target_upper)
+    return (
+        exec_sym,
+        f"{title_left} ↔ {right_label}",
+        left_line,
+        left_label,
+        right_line,
+        right_label,
+    )
+
+
+def _find_jcl_step(
+    left: _ContractSide, right_names: set[str], target_upper: str
+) -> dict[str, Any] | None:
+    wanted = {n for n in (*right_names, target_upper) if n}
+    for step in left.analysis.get("steps") or []:
+        pgm = str(step.get("pgm") or "").upper()
+        proc = str(step.get("proc") or "").upper()
+        if (pgm and pgm in wanted) or (proc and proc in wanted):
+            return dict(step)
+    return None
+
+
+def _expand_data_aliases(side: _ContractSide, target_names: set[str]) -> set[str]:
+    if not target_names:
+        return set()
+    names = set(target_names)
+    for asgn in side.analysis.get("assigns") or []:
+        dd = str(asgn.get("dd") or "").upper()
+        fname = str(asgn.get("fileName") or "").upper()
+        if any(
+            _data_names_match(dd, n) or _data_names_match(fname, n)
+            for n in target_names
+        ):
+            if dd:
+                names.add(dd)
+            if fname:
+                names.add(fname)
+    if side.language.lower() == "cobol" and side.analysis.get("fds"):
+        current_fd = ""
+        for _lineno, code in source.cobol_code_lines(side.lines):
+            if _PROC_DIV_RE.match(code):
+                break
+            m_fd = _FD_LINE_RE.match(code)
+            if m_fd:
+                current_fd = m_fd.group(1).upper()
+                continue
+            if current_fd and any(_data_names_match(current_fd, n) for n in names):
+                m_rec = _REC_01_RE.match(code)
+                if m_rec:
+                    names.add(m_rec.group(1).upper())
+                    current_fd = ""
+    return names
+
+
+def _matches_any(cand: str, names: set[str]) -> bool:
+    return True if not names else any(_data_names_match(cand, n) for n in names)
+
+
+def _find_preferred_data_op(
+    analysis: dict[str, Any], names: set[str], *, prefer_write: bool
+) -> tuple[int, str] | None:
+    sql_ops = _SQL_WRITE_OPS if prefer_write else frozenset({"SELECT"})
+    file_ops = _FILE_WRITE_OPS if prefer_write else frozenset({"READ"})
+    dd_modes = ("write", "both") if prefer_write else ("read", "both")
+    for op in analysis.get("sqlOps") or []:
+        if str(op.get("op") or "").upper() in sql_ops and _matches_any(
+            str(op.get("table") or ""), names
+        ):
+            return int(op["line"]), str(op["op"]).upper()
+    for op in analysis.get("fileOps") or []:
+        if str(op.get("op") or "").upper() in file_ops and _matches_any(
+            str(op.get("fileName") or ""), names
+        ):
+            return int(op["line"]), str(op["op"]).upper()
+    for step in analysis.get("steps") or []:
+        for dd in step.get("dds") or []:
+            if dd.get("mode") in dd_modes and (
+                _matches_any(str(dd.get("dd") or ""), names)
+                or _matches_any(str(dd.get("dsn") or ""), names)
+            ):
+                return int(dd["line"]), ("WRITE" if prefer_write else "READ")
+    return None
+
+
+def _find_fallback_data_op(
+    analysis: dict[str, Any], names: set[str]
+) -> tuple[int, str] | None:
+    for op in analysis.get("sqlOps") or []:
+        if _matches_any(str(op.get("table") or ""), names):
+            return int(op["line"]), str(op["op"]).upper()
+    for op in analysis.get("fileOps") or []:
+        if _matches_any(str(op.get("fileName") or ""), names):
+            return int(op["line"]), str(op["op"]).upper()
+    for asgn in analysis.get("assigns") or []:
+        if _matches_any(str(asgn.get("dd") or ""), names) or _matches_any(
+            str(asgn.get("fileName") or ""), names
+        ):
+            return int(asgn["line"]), "ASSIGN"
+    for fd in analysis.get("fds") or []:
+        if _matches_any(str(fd.get("fileName") or ""), names):
+            return int(fd["line"]), "FD"
+    for dd in analysis.get("dds") or []:
+        if _matches_any(str(dd.get("dd") or ""), names) or _matches_any(
+            str(dd.get("dsn") or ""), names
+        ):
+            return int(dd["line"]), "DD"
+    return None
+
+
+def _pick_data_anchor(
+    side: _ContractSide, target_names: set[str], *, prefer_write: bool
+) -> tuple[int, str]:
+    names = _expand_data_aliases(side, target_names)
+    hit = _find_preferred_data_op(side.analysis, names, prefer_write=prefer_write)
+    if hit is not None:
+        return hit
+    fallback = _find_fallback_data_op(side.analysis, names)
+    if fallback is not None:
+        return fallback
+    return 1, ("WRITE" if prefer_write else "READ")
+
+
+def _infer_shared_data_target(left: _ContractSide, right: _ContractSide) -> str:
+    left_tables = [
+        str(op.get("table") or "").upper()
+        for op in left.analysis.get("sqlOps") or []
+        if op.get("table")
+    ]
+    right_tables = {
+        str(op.get("table") or "").upper()
+        for op in right.analysis.get("sqlOps") or []
+        if op.get("table")
+    }
+    for tbl in left_tables:
+        if any(_data_names_match(tbl, rt) for rt in right_tables):
+            return tbl
+    left_dds = [
+        str(a.get("dd") or "").upper()
+        for a in left.analysis.get("assigns") or []
+        if a.get("dd")
+    ]
+    right_dds = {
+        str(a.get("dd") or "").upper()
+        for a in right.analysis.get("assigns") or []
+        if a.get("dd")
+    }
+    for dd in left_dds:
+        if dd in right_dds:
+            return dd
+    return left_tables[0] if left_tables else (left_dds[0] if left_dds else "DATA")
+
+
+def _resolve_data_contract(
+    left: _ContractSide, right: _ContractSide, target_upper: str
+) -> tuple[str, str, int, str, int, str]:
+    disp_target = target_upper or _infer_shared_data_target(left, right)
+    target_names = (
+        {target_upper}
+        if target_upper
+        else ({disp_target} if disp_target != "DATA" else set())
+    )
+    left_line, left_op = _pick_data_anchor(left, target_names, prefer_write=True)
+    right_line, right_op = _pick_data_anchor(right, target_names, prefer_write=False)
+    title = f"{disp_target}: {left_op} ↔ {right_op}"
+    return (
+        disp_target,
+        title,
+        left_line,
+        f"{left_op} {disp_target}",
+        right_line,
+        f"{right_op} {disp_target}",
+    )
+
+
+def _find_copy_line(side: _ContractSide, sym: str) -> tuple[int, str]:
+    rows = (
+        source.cobol_code_lines(side.lines)
+        if side.language.lower() == "cobol"
+        else list(enumerate(side.lines, 1))
+    )
+    in_exec_sql = False
+    for lineno, code in rows:
+        m_copy = _COPY_STMT_RE.search(code)
+        if m_copy and m_copy.group(1).upper() == sym:
+            return lineno, f"COPY {sym}"
+        has_sql = bool(_EXEC_SQL_RE.search(code))
+        if has_sql or in_exec_sql:
+            m_inc = _SQL_INCLUDE_RE.search(code)
+            if m_inc and m_inc.group(1).upper() == sym:
+                return lineno, f"EXEC SQL INCLUDE {sym}"
+            in_exec_sql = not bool(_END_EXEC_RE.search(code))
+    return 1, side.name
+
+
+def _find_first_01_record(side: _ContractSide) -> tuple[int, str]:
+    rows = (
+        source.cobol_code_lines(side.lines)
+        if side.language.lower() == "cobol"
+        else list(enumerate(side.lines, 1))
+    )
+    for lineno, code in rows:
+        m_rec = _REC_01_RE.match(code)
+        if m_rec:
+            return lineno, f"01 {m_rec.group(1).upper()}"
+    return 1, side.name
+
+
+def _resolve_copy_contract(
+    left: _ContractSide, right: _ContractSide, target_upper: str
+) -> tuple[str, str, int, str, int, str]:
+    sym = target_upper or right.name.upper() or right.stem
+    left_line, left_label = _find_copy_line(left, sym)
+    right_line, right_label = _find_first_01_record(right)
+    title = f"COPY {sym} ↔ {right.name}"
+    return sym, title, left_line, left_label, right_line, right_label
+
+
+def resolve_source_contract(
+    repo: Path,
+    graph: dict[str, Any] | None,
+    left_path: str,
+    right_path: str,
+    *,
+    kind: str = "auto",
+    target: str = "",
+    exclude_dirs: tuple[Path, ...] = (),
+) -> dict[str, Any]:
+    """Resolve paired anchor lines across two files for ``GET /api/source/contract``."""
+    kind_norm = (kind or "auto").strip().lower()
+    if kind_norm not in _CONTRACT_KINDS:
+        raise source.SourceError(
+            "kind must be auto, call, jcl, data, or copy",
+            code="bad_request",
+            status=400,
+        )
+    left = _load_contract_side(repo, graph, left_path, "left", exclude_dirs)
+    right = _load_contract_side(repo, graph, right_path, "right", exclude_dirs)
+    target_upper = (target or "").strip().upper()
+    resolved_kind = (
+        _infer_contract_kind(left, right, target_upper)
+        if kind_norm == "auto"
+        else kind_norm
+    )
+    if resolved_kind == "jcl":
+        sym, title, l_line, l_lbl, r_line, r_lbl = _resolve_jcl_contract(
+            left, right, target_upper
+        )
+    elif resolved_kind == "data":
+        sym, title, l_line, l_lbl, r_line, r_lbl = _resolve_data_contract(
+            left, right, target_upper
+        )
+    elif resolved_kind == "copy":
+        sym, title, l_line, l_lbl, r_line, r_lbl = _resolve_copy_contract(
+            left, right, target_upper
+        )
+    else:
+        sym, title, l_line, l_lbl, r_line, r_lbl = _resolve_call_contract(
+            left, right, target_upper
+        )
+    summary = f"{left.name} L{l_line} ↔ {right.name} L{r_line} ({title})"
+    return {
+        "kind": resolved_kind,
+        "title": title,
+        "summary": summary,
+        "target": sym,
+        "left": {
+            "path": left.path,
+            "name": left.name,
+            "language": left.language,
+            "line": l_line,
+            "label": l_lbl,
+        },
+        "right": {
+            "path": right.path,
+            "name": right.name,
+            "language": right.language,
+            "line": r_line,
+            "label": r_lbl,
+        },
     }
