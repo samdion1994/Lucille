@@ -588,3 +588,49 @@ parent `957d2300` in a worktree, same DB copy with `file_results` emptied):
 The phase itself went 4.5–5.6s → 0.82s (one call, 0.006s). The command's
 remaining ~15s is interpreter startup and imports, which this does not
 touch.
+
+## Empty-database scan: `reached_file_ids` seed query
+
+A scan into an empty database skips the carry paths entirely (no previous
+`flows`/`metrics` fingerprint), so the write phase is `write_flows` +
+`write_metrics` + `write_relations` + `results.fill`. Profiling it put
+`reachability.reached_file_ids` at 2.5s inside `write_metrics` →
+`findings.unused_rows` → `_unreached_programs`.
+
+The cost was the seed query, not the walk:
+
+```sql
+SELECT n.file_id FROM flow_nodes n
+JOIN entry_points e ON e.id = n.entry_point_id
+WHERE n.file_id IS NOT NULL AND e.kind != 'program_entry'
+UNION SELECT file_id FROM entry_points
+WHERE kind != 'program_entry' AND file_id IS NOT NULL
+```
+
+`flow_nodes` holds 2.7M rows and `entry_points` 1,757; the join made
+SQLite probe the entry table per row. Reading the root ids into a
+subquery instead:
+
+```sql
+SELECT n.file_id FROM flow_nodes n
+WHERE n.file_id IS NOT NULL AND n.entry_point_id IN
+  (SELECT id FROM entry_points WHERE kind != 'program_entry')
+UNION SELECT file_id FROM entry_points
+WHERE kind != 'program_entry' AND file_id IS NOT NULL
+```
+
+Same 4,859 seeds, 2.4s → 0.7s; `reached_file_ids` 3.07s → 1.04s.
+
+Interleaved A/B of a full `lu scan . --jobs 16 --db <empty>` (2 rounds,
+parent `21d8ca35` in a worktree, fresh DB each run):
+
+| round | parent | branch |
+|---|---|---|
+| 0 | 128.33s | **119.14s** |
+| 1 | 120.17s | **117.90s** |
+
+The rest of the empty-DB write phase, unchanged: `write_flows` 9.6s
+(`_store` 4.5s, `_build_trees_parallel` 3.8s), `write_metrics` 6.7s
+(`findings.unused_rows` 2.6s, `_store` 2.7s), `write_relations` 6.5s
+(`derive_relations` 5.5s), `results.write_tables` 4.6s
+(`_insert_table_rows_indexed` 4.3s, `_stamps_current` 2.2s).
