@@ -3659,6 +3659,7 @@ mark.zl-cv-mark.is-cur {
       endLine: 0,
       totalLines: 0,
       hlStart: 0,
+      etag: '',
       offlineExcerpt: null,
       offlineSummary: false,
       loading: false,
@@ -5183,7 +5184,7 @@ mark.zl-cv-mark.is-cur {
     }
   }
 
-  function renderSplitViewport() {
+  function renderSplitViewport(opts = {}) {
     if (!elSplitViewport) return;
     const sp = state.split;
     if (!sp.open) return;
@@ -5216,7 +5217,7 @@ mark.zl-cv-mark.is-cur {
         ? `<div class="zl-cv-banner is-offline"><div class="zl-cv-banner-msg"><span class="zl-cv-banner-dot"></span><span>${h(sp.offlineExcerpt.sourceLabel)} (static export)</span></div></div>`
         : '';
       elSplitViewport.innerHTML = `${banner}<div class="zl-cv-lines${colCls}${wrapCls}">${rows}</div>`;
-      if (sp.hlStart && sp.hlStart >= sp.startLine && sp.hlStart <= sp.endLine) {
+      if (!opts.skipAutoScroll && sp.hlStart && sp.hlStart >= sp.startLine && sp.hlStart <= sp.endLine) {
         scrollSplitToLine(sp.hlStart, 'smooth');
       }
       return;
@@ -5229,16 +5230,19 @@ mark.zl-cv-mark.is-cur {
       + `</div></div>`;
   }
 
-  function applySplitPayload(data, targetLine) {
+  function applySplitPayload(data, targetLine, opts = {}) {
     const sp = state.split;
     sp.loading = false;
     sp.error = null;
     sp.offlineExcerpt = null;
     sp.offlineSummary = false;
     sp.path = data.path || sp.path;
-    sp.label = data.name || sp.label || sp.path.split('/').pop();
+    sp.label = opts.preserveLabel
+      ? (sp.label || data.name || sp.path.split('/').pop())
+      : (data.name || sp.label || sp.path.split('/').pop());
     sp.lang = detectLang(data.language, data.kind, sp.path);
     sp.kind = data.kind || '';
+    sp.etag = data.etag || '';
     sp.lines = Array.isArray(data.lines) ? data.lines : [];
     sp.startLine = Number(data.startLine) || 1;
     sp.endLine = Number(data.endLine) || (sp.startLine + sp.lines.length - 1);
@@ -5246,7 +5250,62 @@ mark.zl-cv-mark.is-cur {
     sp.isFixedCobol = sp.lang === 'COBOL' ? detectFixedCobolFile(sp.lines) : false;
     sp.hlStart = targetLine || 0;
     renderSplitHeader();
-    renderSplitViewport();
+    renderSplitViewport({ skipAutoScroll: Boolean(opts.skipAutoScroll) });
+  }
+
+  async function reloadSplitFile() {
+    const sp = state.split;
+    if (!state.open || !sp.open || !sp.path || !isLiveSource() || typeof fetch !== 'function') return;
+    const reqPath = sp.path;
+    const prevStart = sp.startLine || 1;
+    const prevEnd = Math.max(prevStart + 1999, sp.endLine || 0);
+    const prevLine = sp.hlStart || 0;
+    const prevLabel = sp.label;
+    const prevSplitLabel = sp.splitLabel;
+    const prevEtag = sp.etag || '';
+    const prevScrollTop = elSplitViewport ? elSplitViewport.scrollTop : 0;
+    const prevScrollLeft = elSplitViewport && typeof elSplitViewport.scrollLeft === 'number'
+      ? elSplitViewport.scrollLeft
+      : 0;
+
+    if (sp.fetchCtrl) {
+      try { sp.fetchCtrl.abort(); } catch {}
+    }
+    const ctrl = new AbortController();
+    sp.fetchCtrl = ctrl;
+    sp.loading = true;
+    const reqOpts = prevLine > 0
+      ? { line: prevLine, outline: false, etag: prevEtag }
+      : { start: prevStart, end: prevEnd, outline: false, etag: prevEtag };
+    try {
+      const data = await apiFetchSource(reqPath, reqOpts, ctrl.signal);
+      if (sp.fetchCtrl !== ctrl || !state.open || !sp.open || sp.path !== reqPath) return;
+      sp.loading = false;
+      if (data && data.notModified) return;
+      splitCacheSet(reqPath, data);
+      sp.label = prevLabel;
+      sp.splitLabel = prevSplitLabel;
+      const total = Number(data.totalLines) || (Array.isArray(data.lines) ? data.lines.length : 0);
+      const endLine = Number(data.endLine) || ((Number(data.startLine) || 1) + (Array.isArray(data.lines) ? data.lines.length : 0) - 1);
+      const maxL = total || endLine || 0;
+      const nextHl = prevLine && maxL ? Math.min(prevLine, maxL) : prevLine;
+      applySplitPayload(data, nextHl, { preserveLabel: true, skipAutoScroll: true });
+      if (elSplitViewport) {
+        elSplitViewport.scrollTop = prevScrollTop;
+        if (typeof elSplitViewport.scrollLeft === 'number') elSplitViewport.scrollLeft = prevScrollLeft;
+      }
+    } catch (err) {
+      if (sp.fetchCtrl !== ctrl) return;
+      sp.loading = false;
+      if (err && err.name === 'AbortError') return;
+      if (err && (err.status === 404 || err.code === 'not_found')) {
+        sp.lines = [];
+        sp.totalLines = 0;
+        sp.error = { code: 'not_found', error: err.error || 'File not found on disk' };
+        renderSplitHeader();
+        renderSplitViewport({ skipAutoScroll: true });
+      }
+    }
   }
 
   function openSplit(rawPath, opts = {}) {
@@ -5282,6 +5341,7 @@ mark.zl-cv-mark.is-cur {
     sp.splitLabel = opts.splitLabel ? String(opts.splitLabel) : '';
     sp.lang = detectLang(fMeta && fMeta.l, fMeta && fMeta.kind, path);
     sp.kind = (fMeta && fMeta.kind) || '';
+    sp.etag = '';
     sp.lines = [];
     sp.startLine = 1;
     sp.endLine = 0;
@@ -5295,11 +5355,13 @@ mark.zl-cv-mark.is-cur {
 
     if (isLiveSource()) {
       const coversSplitLine = (entry) => Boolean(entry)
-        && (!sp.hlStart || (sp.hlStart >= entry.startLine && sp.hlStart <= entry.endLine));
+        && (sp.hlStart
+          ? (sp.hlStart >= entry.startLine && sp.hlStart <= entry.endLine)
+          : entry.startLine === 1);
       const fullCached = cacheGet(path);
       const cached = coversSplitLine(fullCached) ? fullCached : splitCacheGet(path);
       if (coversSplitLine(cached)) {
-        applySplitPayload(cached, sp.hlStart);
+        applySplitPayload(cached, sp.hlStart, { preserveLabel: Boolean(opts.label) });
         return;
       }
       if (typeof fetch === 'function') {
@@ -5311,7 +5373,7 @@ mark.zl-cv-mark.is-cur {
         apiFetchSource(path, reqOpts, ctrl.signal).then((data) => {
           if (sp.fetchCtrl !== ctrl || !sp.open) return;
           splitCacheSet(path, data);
-          applySplitPayload(data, sp.hlStart);
+          applySplitPayload(data, sp.hlStart, { preserveLabel: Boolean(opts.label) });
         }).catch((err) => {
           if (sp.fetchCtrl !== ctrl || !sp.open) return;
           if (err && err.name === 'AbortError') return;
@@ -7461,8 +7523,13 @@ mark.zl-cv-mark.is-cur {
     const st = ev && ev.detail && ev.detail.state;
     if (st && st !== 'idle') return;
     clearCache();
-    if (state.open && isLiveSource() && state.path) {
-      reloadCurrentFile(false);
+    if (state.open && isLiveSource()) {
+      if (state.path) {
+        reloadCurrentFile(false);
+      }
+      if (state.split.open && state.split.path) {
+        reloadSplitFile();
+      }
     }
   });
 
@@ -7571,7 +7638,7 @@ mark.zl-cv-mark.is-cur {
       ? [...new Set(opts.lines.map((n) => Math.floor(Number(n))).filter((n) => n >= 1))].sort((a, b) => a - b)
       : [];
     const reqLine = opts.line ? Math.max(1, Math.floor(Number(opts.line))) : (normLines[0] || 0);
-    const reqEndLine = opts.endLine ? Math.max(reqLine || 1, Math.floor(Number(opts.endLine))) : reqLine;
+    const reqEndLine = reqLine ? Math.max(reqLine, Math.floor(Number(opts.endLine)) || reqLine) : 0;
 
     // Clear stale file state immediately so mid-load actions never operate on the previous file
     state.open = true;
@@ -7661,8 +7728,12 @@ mark.zl-cv-mark.is-cur {
 
     if (isLiveSource()) {
       const cached = cacheGet(path);
-      const targetInCached = cached
-        && (!reqLine || (reqLine >= cached.startLine && reqLine <= cached.endLine));
+      const targetInCached = Boolean(
+        cached &&
+        (reqLine
+          ? (reqLine >= cached.startLine && reqEndLine <= cached.endLine)
+          : cached.startLine === 1)
+      );
       if (targetInCached) {
         applyLoadedPayload(cached, { line: reqLine, endLine: reqEndLine, query: state.query, assignDd: state.assignDd });
       } else {

@@ -1157,3 +1157,77 @@ console.log(JSON.stringify({
     assert isinstance(contracts, list) and len(contracts) == 4
     assert all(c["kind"] in valid_kinds for c in contracts)
     assert [c["kind"] for c in contracts] == ["jcl", "jcl", "call", "data"]
+
+
+def test_zl_refresh_and_graph_swap_invalidate_live_cache() -> None:
+    """zl-refresh (idle) invalidates liveCache and re-enriches an open sequence view;
+    a graphSha change also invalidates liveCache even without an event."""
+    script = _build_node_script(
+        _RICH_GRAPH,
+        r"""
+const stage = document.getElementById('zl-seq-stage');
+
+// 1. Initial open fetches v1 JCL analysis (STEP010 at line 7)
+window.ZL_OPEN_SEQUENCE({ job: 'ORDJOB' });
+await new Promise((r) => setTimeout(r, 20));
+const titleV1 = stage.querySelectorAll('.zl-seq-step')[0].getAttribute('aria-label');
+const fetchesAfterV1 = (globalThis.__FETCH_COUNT || 0);
+
+// 2. Re-opening without refresh uses liveCache (no second fetch)
+window.ZL_OPEN_SEQUENCE({ job: 'ORDJOB' });
+await new Promise((r) => setTimeout(r, 20));
+const fetchesAfterCacheHit = (globalThis.__FETCH_COUNT || 0);
+
+// 3. zl-refresh 'running' must NOT clear cache or refetch
+window.dispatchEvent(new CustomEvent('zl-refresh', { detail: { state: 'running' } }));
+await new Promise((r) => setTimeout(r, 20));
+const fetchesAfterRunning = (globalThis.__FETCH_COUNT || 0);
+
+// 4. zl-refresh 'idle' clears liveCache and re-enriches the open modal with v2 (line 11)
+window.dispatchEvent(new CustomEvent('zl-refresh', { detail: { state: 'idle' } }));
+await new Promise((r) => setTimeout(r, 25));
+const titleV2 = stage.querySelectorAll('.zl-seq-step')[0].getAttribute('aria-label');
+const fetchesAfterIdle = (globalThis.__FETCH_COUNT || 0);
+
+// 5. Updating graphSha without a zl-refresh event also invalidates liveCache on next load (v3, line 33)
+window.FLOORPLAN_SERVER.graphSha = 'sha-v2';
+window.ZL_OPEN_SEQUENCE({ job: 'ORDJOB' });
+await new Promise((r) => setTimeout(r, 25));
+const titleV3 = stage.querySelectorAll('.zl-seq-step')[0].getAttribute('aria-label');
+const fetchesAfterShaSwap = (globalThis.__FETCH_COUNT || 0);
+
+console.log(JSON.stringify({
+  titleV1,
+  fetchesAfterV1,
+  fetchesAfterCacheHit,
+  fetchesAfterRunning,
+  titleV2,
+  fetchesAfterIdle,
+  titleV3,
+  fetchesAfterShaSwap,
+}));
+""",
+        server_cfg={"token": "tok", "source": True, "graphSha": "sha-v1"},
+        mock_fetch_js=r"""() => {
+  globalThis.__FETCH_COUNT = (globalThis.__FETCH_COUNT || 0) + 1;
+  const n = globalThis.__FETCH_COUNT;
+  const line = n === 1 ? 7 : (n === 2 ? 11 : 33);
+  return {
+    analysis: {
+      steps: [
+        { step: 'STEP010', pgm: 'ORDMAIN', line, dds: [] },
+        { step: 'STEP020', pgm: 'BILLRPT', line: line + 12, dds: [] },
+      ],
+    },
+  };
+}""",
+    )
+    res = _node_run(script)
+    assert res["fetchesAfterV1"] == 1
+    assert "line 7" in str(res["titleV1"])
+    assert res["fetchesAfterCacheHit"] == 1
+    assert res["fetchesAfterRunning"] == 1
+    assert res["fetchesAfterIdle"] == 2
+    assert "line 11" in str(res["titleV2"])
+    assert res["fetchesAfterShaSwap"] == 3
+    assert "line 33" in str(res["titleV3"])

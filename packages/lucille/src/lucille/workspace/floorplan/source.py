@@ -374,8 +374,8 @@ class _FileData:
     etag: str
 
 
-def _make_etag(mtime_ns: int, size_bytes: int) -> str:
-    return f'W/"{mtime_ns}-{size_bytes}"'
+def _make_etag(mtime_ns: int, size_bytes: int, *, variant: str = "raw") -> str:
+    return f'W/"{mtime_ns}-{size_bytes}-{variant}"'
 
 
 def etag_matches(if_none_match: str | None, etag: str) -> bool:
@@ -1141,28 +1141,32 @@ def _flush_cobol_exec(state: _CobolAnalysisState) -> None:
     state.exec_parts = []
 
 
+def _mask_cobol_strings(code: str) -> str:
+    return _COBOL_STR_RE.sub(lambda m: " " * len(m.group(0)), code)
+
+
 def _consume_cobol_exec(code: str, lineno: int, state: _CobolAnalysisState) -> str:
+    masked = _mask_cobol_strings(code)
     if state.exec_kind:
-        m_end = _COBOL_END_EXEC_RE.search(code)
+        m_end = _COBOL_END_EXEC_RE.search(masked)
         if m_end:
             state.exec_parts.append(code[: m_end.start()])
             _flush_cobol_exec(state)
             return code[m_end.end() :]
         state.exec_parts.append(code)
         return ""
-    if not _COBOL_EXEC_START_RE.search(_COBOL_STR_RE.sub(" ", code)):
+    m_start = _COBOL_EXEC_START_RE.search(masked)
+    if m_start is None:
         return code
-    m_start = _COBOL_EXEC_START_RE.search(code)
-    assert m_start is not None
     prefix = code[: m_start.start()]
     body = code[m_start.end() :]
     state.exec_kind = m_start.group(1).upper()
     state.exec_start = lineno
-    m_end = _COBOL_END_EXEC_RE.search(body)
+    m_end = _COBOL_END_EXEC_RE.search(masked, m_start.end())
     if m_end:
-        state.exec_parts = [body[: m_end.start()]]
+        state.exec_parts = [code[m_start.end() : m_end.start()]]
         _flush_cobol_exec(state)
-        return f"{prefix} {body[m_end.end() :]}"
+        return f"{prefix} {code[m_end.end() :]}"
     state.exec_parts = [body]
     return prefix
 
@@ -1475,9 +1479,8 @@ def _read_decoded(
     rel_posix: str,
     *,
     exclude_dirs: tuple[Path, ...] = (),
-    if_none_match: str | None = None,
 ) -> tuple[str, str, _FileData]:
-    """Read, verify non-binary, honor *if_none_match*, and decode to text."""
+    """Read, verify non-binary, and decode to text."""
     fdata = _stat_and_read(repo, rel_posix, exclude_dirs=exclude_dirs)
     encoding = _detect_codec(fdata.raw_bytes)
     if _is_binary(fdata.raw_bytes, encoding):
@@ -1486,8 +1489,6 @@ def _read_decoded(
             code="binary_file",
             status=415,
         )
-    if etag_matches(if_none_match, fdata.etag):
-        raise SourceNotModified(fdata.etag)
     text = decode_source(fdata.raw_bytes, encoding=encoding, source_label=rel_posix)
     return text, encoding, fdata
 
@@ -1520,13 +1521,18 @@ def read_source_view(
 ) -> dict[str, Any]:
     """Read and package one repository source file for ``GET /api/source``."""
     rel_posix = _resolve_request_path(graph, raw_path, symbol=symbol, kind=kind)
-    text, encoding, fdata = _read_decoded(
-        repo, rel_posix, exclude_dirs=exclude_dirs, if_none_match=if_none_match
-    )
+    text, encoding, fdata = _read_decoded(repo, rel_posix, exclude_dirs=exclude_dirs)
     all_lines = split_source_lines(text)
     sliced, start_line, end_line, truncated, has_more = _slice_lines(
         all_lines, start, end, line=line
     )
+    view_etag = _make_etag(
+        fdata.mtime_ns,
+        fdata.size_bytes,
+        variant=f"{start_line}-{end_line}-{int(outline)}",
+    )
+    if etag_matches(if_none_match, view_etag):
+        raise SourceNotModified(view_etag)
     name, language, file_kind, in_map = file_metadata(rel_posix, graph)
     symbols = extract_outline(all_lines, language, file_kind) if outline else []
     analysis = extract_analysis(all_lines, language)
@@ -1538,7 +1544,7 @@ def read_source_view(
         "encoding": encoding,
         "sizeBytes": fdata.size_bytes,
         "mtimeMs": fdata.mtime_ns // 1_000_000,
-        "etag": fdata.etag,
+        "etag": view_etag,
         "totalLines": len(all_lines),
         "startLine": start_line,
         "endLine": end_line,

@@ -259,6 +259,7 @@ class MapServer:
             on_status_change=self._on_refresh_status,
             debounce=refresh_debounce,
             watcher_backend=watcher_backend,
+            code_viewer=self.code_viewer,
         )
         self.load()
         self.notified_sha = self.content_sha

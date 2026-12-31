@@ -1451,3 +1451,77 @@ def test_cobol_and_jcl_enriched_analysis_fields() -> None:
         {"step": "S2", "pgm": "", "proc": "POSPROC", "line": 10, "dds": []},
         {"step": "S3", "pgm": "", "proc": "", "line": 11, "dds": []},
     ]
+
+
+def test_source_etag_varies_by_slice_outline_and_raw(
+    repo: Path, live_server: serve.MapServer
+) -> None:
+    text = "\n".join(f"       LINE-{i:02d}." for i in range(1, 21)) + "\n"
+    (repo / "cbl" / "SLICE.cbl").write_text(text, encoding="utf-8")
+
+    st1, d1, hdr1 = _get(live_server, "/api/source?path=cbl/SLICE.cbl&start=1&end=5")
+    assert st1 == 200 and isinstance(d1, dict)
+    etag_1_5 = d1["etag"]
+    assert etag_1_5.endswith('-1-5-1"')
+    assert hdr1.get("etag") == etag_1_5
+
+    # Same window with matching ETag -> 304 Not Modified
+    st304, body304, hdr304 = _get(
+        live_server,
+        "/api/source?path=cbl/SLICE.cbl&start=1&end=5",
+        extra_headers={"If-None-Match": etag_1_5},
+    )
+    assert st304 == 304
+    assert body304 == ""
+    assert hdr304.get("etag") == etag_1_5
+
+    # Different slice window with previous ETag -> 200 OK (never false 304)
+    st2, d2, hdr2 = _get(
+        live_server,
+        "/api/source?path=cbl/SLICE.cbl&start=6&end=10",
+        extra_headers={"If-None-Match": etag_1_5},
+    )
+    assert st2 == 200 and isinstance(d2, dict)
+    assert d2["startLine"] == 6 and d2["endLine"] == 10
+    assert d2["etag"] != etag_1_5
+    assert d2["etag"].endswith('-6-10-1"')
+    assert hdr2.get("etag") == d2["etag"]
+
+    # Same slice window with outline=0 -> 200 OK with distinct ETag
+    st3, d3, _ = _get(
+        live_server,
+        "/api/source?path=cbl/SLICE.cbl&start=1&end=5&outline=0",
+        extra_headers={"If-None-Match": etag_1_5},
+    )
+    assert st3 == 200 and isinstance(d3, dict)
+    assert d3["etag"] != etag_1_5
+    assert d3["etag"].endswith('-1-5-0"')
+
+    # Raw download has distinct -raw ETag
+    st_raw, _raw_body, hdr_raw = _get(
+        live_server, "/api/source?path=cbl/SLICE.cbl&format=raw"
+    )
+    assert st_raw == 200
+    assert hdr_raw.get("etag", "").endswith('-raw"')
+    assert hdr_raw.get("etag") != etag_1_5
+
+
+def test_consume_cobol_exec_masks_preceding_string_literal_with_same_length() -> None:
+    lines = [
+        "       IDENTIFICATION DIVISION.",
+        "       PROGRAM-ID. MASK1.",
+        "       PROCEDURE DIVISION.",
+        "       0000-MAIN.",
+        '       DISPLAY "EXEC SQL" EXEC SQL SELECT X FROM T1 END-EXEC.',
+        "       DISPLAY 'EXEC SQL' EXEC SQL",
+        "           INSERT INTO T2 (A) VALUES ('END-EXEC')",
+        "       END-EXEC.",
+        "       EXEC SQL UPDATE T3 SET X = 'END-EXEC' END-EXEC.",
+        "       GOBACK.",
+    ]
+    ana = source.extract_analysis(lines, "COBOL")
+    assert ana["sqlOps"] == [
+        {"table": "T1", "op": "SELECT", "line": 5},
+        {"table": "T2", "op": "INSERT", "line": 6},
+        {"table": "T3", "op": "UPDATE", "line": 9},
+    ]

@@ -3935,3 +3935,256 @@ console.log(JSON.stringify({
     assert out["multiSql"]["l65Subtract"] is None
     assert out["multiSql"]["l68From"] == expected_sql
     assert out["multiSql"]["l69Where"] == expected_sql
+
+
+def test_code_viewer_large_file_cache_range_refetch() -> None:
+    """Reopening a large file without a line after caching a high-line chunk refetches from line 1, and multi-line ranges past cached.endLine also refetch."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+window.FLOORPLAN_SERVER = { token: 'tok-range', source: true, graphSha: 'sha-range' };
+const calls = [];
+
+sandbox.fetch = (url) => {
+  calls.push(url);
+  if (url.includes('line=8000')) {
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({
+        path: 'cbl/BIG.cbl', name: 'BIG', language: 'COBOL', kind: 'program', inMap: true,
+        etag: 'W/"big-1"', mtimeMs: 1000, totalLines: 12000, startLine: 5501, endLine: 10000,
+        hasMore: true, truncated: true,
+        lines: ['       MOVE 8000 TO A.'],
+        outline: [],
+      }),
+    });
+  }
+  if (url.includes('line=9990')) {
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({
+        path: 'cbl/BIG.cbl', name: 'BIG', language: 'COBOL', kind: 'program', inMap: true,
+        etag: 'W/"big-2"', mtimeMs: 1000, totalLines: 12000, startLine: 7501, endLine: 12000,
+        hasMore: false, truncated: true,
+        lines: ['       MOVE 9990 TO B.'],
+        outline: [],
+      }),
+    });
+  }
+  return Promise.resolve({
+    ok: true,
+    status: 200,
+    json: () => Promise.resolve({
+      path: 'cbl/BIG.cbl', name: 'BIG', language: 'COBOL', kind: 'program', inMap: true,
+      etag: 'W/"big-3"', mtimeMs: 1000, totalLines: 12000, startLine: 1, endLine: 5000,
+      hasMore: true, truncated: true,
+      lines: ['       IDENTIFICATION DIVISION.'],
+      outline: [],
+    }),
+  });
+};
+
+(async () => {
+  // 1. Jump to line 8000 -> caches 5501..10000
+  window.ZL_OPEN_CODE('cbl/BIG.cbl', { line: 8000 });
+  await new Promise((r) => setTimeout(r, 20));
+  const afterHigh = {
+    calls: calls.length,
+    startLine: window.ZL_CODE_VIEWER._internal.getState().startLine,
+    endLine: window.ZL_CODE_VIEWER._internal.getState().endLine,
+  };
+
+  // 2. Range inside cached 5501..10000 hits cache (no fetch)
+  window.ZL_OPEN_CODE('cbl/BIG.cbl', { line: 8100, endLine: 8120 });
+  await new Promise((r) => setTimeout(r, 20));
+  const callsAfterInRange = calls.length;
+
+  // 3. Multi-line range starting inside 5501..10000 but ending past 10000 MUST refetch
+  window.ZL_OPEN_CODE('cbl/BIG.cbl', { line: 9990, endLine: 10050 });
+  await new Promise((r) => setTimeout(r, 20));
+  const afterExtendedRange = {
+    calls: calls.length,
+    lastUrl: calls[calls.length - 1],
+    startLine: window.ZL_CODE_VIEWER._internal.getState().startLine,
+    endLine: window.ZL_CODE_VIEWER._internal.getState().endLine,
+  };
+
+  // 4. Reopening with no line (reqLine === 0) when cached starts at 7501 MUST refetch from line 1
+  window.ZL_OPEN_CODE('cbl/BIG.cbl');
+  await new Promise((r) => setTimeout(r, 20));
+  const afterNoLine = {
+    calls: calls.length,
+    lastUrl: calls[calls.length - 1],
+    startLine: window.ZL_CODE_VIEWER._internal.getState().startLine,
+    endLine: window.ZL_CODE_VIEWER._internal.getState().endLine,
+  };
+
+  // 5. Reopening with no line again when cached starts at 1 hits cache (no fetch)
+  window.ZL_OPEN_CODE('cbl/BIG.cbl');
+  await new Promise((r) => setTimeout(r, 20));
+  const callsAfterLine1Hit = calls.length;
+
+  console.log(JSON.stringify({
+    afterHigh,
+    callsAfterInRange,
+    afterExtendedRange,
+    afterNoLine,
+    callsAfterLine1Hit,
+  }));
+})();
+"""
+    )
+    out = _node_run(script)
+    assert out["afterHigh"] == {"calls": 1, "startLine": 5501, "endLine": 10000}
+    assert out["callsAfterInRange"] == 1
+    assert out["afterExtendedRange"]["calls"] == 2
+    assert "line=9990" in str(out["afterExtendedRange"]["lastUrl"])
+    assert out["afterExtendedRange"]["startLine"] == 7501
+    assert out["afterExtendedRange"]["endLine"] == 12000
+    assert out["afterNoLine"]["calls"] == 3
+    assert "start=1&end=5000" in str(out["afterNoLine"]["lastUrl"])
+    assert out["afterNoLine"]["startLine"] == 1
+    assert out["afterNoLine"]["endLine"] == 5000
+    assert out["callsAfterLine1Hit"] == 3
+
+
+def test_code_viewer_zl_refresh_reloads_open_split_pane() -> None:
+    """zl-refresh (idle) reloads an open secondary split pane in-place while preserving line, label, splitLabel, and scrollTop."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+window.FLOORPLAN_SERVER = { token: 'tok-split', source: true, graphSha: 'sha-split-1' };
+const calls = [];
+let splitMode = 'v1';
+
+sandbox.fetch = (url, opts = {}) => {
+  calls.push({ url, headers: opts.headers || {} });
+  if (url.includes('ORDCALC.cbl')) {
+    if (splitMode === '304' && opts.headers && opts.headers['If-None-Match'] === 'W/"calc-1"') {
+      return Promise.resolve({ ok: false, status: 304 });
+    }
+    if (splitMode === 'v2') {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({
+          path: 'cbl/ORDCALC.cbl', name: 'ORDCALC', language: 'COBOL', kind: 'program', inMap: true,
+          etag: 'W/"calc-2"', mtimeMs: 2000, totalLines: 3, startLine: 1, endLine: 3,
+          hasMore: false, truncated: false,
+          lines: [
+            '       IDENTIFICATION DIVISION.',
+            '       COMPUTE WS-TOTAL = WS-PRICE * 2.',
+            '       GOBACK.',
+          ],
+          outline: [],
+        }),
+      });
+    }
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({
+        path: 'cbl/ORDCALC.cbl', name: 'ORDCALC', language: 'COBOL', kind: 'program', inMap: true,
+        etag: 'W/"calc-1"', mtimeMs: 1000, totalLines: 3, startLine: 1, endLine: 3,
+        hasMore: false, truncated: false,
+        lines: [
+          '       IDENTIFICATION DIVISION.',
+          '       COMPUTE WS-TOTAL = WS-PRICE * 1.',
+          '       GOBACK.',
+        ],
+        outline: [],
+      }),
+    });
+  }
+  return Promise.resolve({
+    ok: true,
+    status: 200,
+    json: () => Promise.resolve({
+      path: 'cbl/ORDMAIN.cbl', name: 'ORDMAIN', language: 'COBOL', kind: 'program', inMap: true,
+      etag: splitMode === 'v2' ? 'W/"main-2"' : 'W/"main-1"',
+      mtimeMs: splitMode === 'v2' ? 2000 : 1000,
+      totalLines: 2, startLine: 1, endLine: 2, hasMore: false, truncated: false,
+      lines: [
+        splitMode === 'v2' ? '       CALL "ORDCALC" UPDATED.' : '       CALL "ORDCALC".',
+        '       GOBACK.',
+      ],
+      outline: [],
+    }),
+  });
+};
+
+const drawer = document.getElementById('zl-code-drawer');
+const splitViewport = drawer.querySelector('[data-role="split-viewport"]');
+const refreshListeners = windowListeners.get('zl-refresh') || [];
+
+(async () => {
+  window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl', { line: 1 });
+  window.ZL_CODE_VIEWER.openSplit('cbl/ORDCALC.cbl', {
+    line: 2,
+    label: 'Custom Calc Label',
+    splitLabel: 'CALLEE L2',
+  });
+  await new Promise((r) => setTimeout(r, 25));
+
+  const initialSplitLine = window.ZL_CODE_VIEWER._internal.getState().split.lines[1];
+  splitViewport.scrollTop = 180;
+  splitViewport.scrollLeft = 12;
+
+  // 1. zl-refresh 'running' must NOT refetch split pane
+  const splitCallsBeforeRunning = calls.filter((c) => c.url.includes('ORDCALC.cbl')).length;
+  refreshListeners.forEach((fn) => fn({ detail: { state: 'running' } }));
+  await new Promise((r) => setTimeout(r, 15));
+  const splitCallsAfterRunning = calls.filter((c) => c.url.includes('ORDCALC.cbl')).length;
+
+  // 2. zl-refresh 'idle' with 304 keeps existing lines & scrollTop
+  splitMode = '304';
+  refreshListeners.forEach((fn) => fn({ detail: { state: 'idle' } }));
+  await new Promise((r) => setTimeout(r, 25));
+  const splitCallsAfter304 = calls.filter((c) => c.url.includes('ORDCALC.cbl'));
+  const sentSplitIfNoneMatch = splitCallsAfter304[splitCallsAfter304.length - 1].headers['If-None-Match'];
+  const scrollAfter304 = splitViewport.scrollTop;
+
+  // 3. zl-refresh 'idle' with 200 refreshes split pane lines while preserving line, label, splitLabel, scrollTop
+  splitMode = 'v2';
+  refreshListeners.forEach((fn) => fn({ detail: { state: 'idle' } }));
+  await new Promise((r) => setTimeout(r, 25));
+  const st = window.ZL_CODE_VIEWER._internal.getState();
+
+  console.log(JSON.stringify({
+    initialSplitLine,
+    runningSkipped: splitCallsAfterRunning === splitCallsBeforeRunning,
+    sentSplitIfNoneMatch,
+    scrollAfter304,
+    updatedSplitLine: st.split.lines[1],
+    updatedSplitEtag: st.split.etag,
+    preservedHlStart: st.split.hlStart,
+    preservedLabel: st.split.label,
+    preservedSplitLabel: st.split.splitLabel,
+    preservedScrollTop: splitViewport.scrollTop,
+    preservedScrollLeft: splitViewport.scrollLeft,
+    viewportHasUpdatedText: splitViewport.innerHTML.replace(/<[^>]+>/g, '').includes('WS-PRICE * 2'),
+    primaryUpdatedLine: st.lines[0],
+  }));
+})();
+"""
+    )
+    out = _node_run(script)
+    assert out == {
+        "initialSplitLine": "       COMPUTE WS-TOTAL = WS-PRICE * 1.",
+        "runningSkipped": True,
+        "sentSplitIfNoneMatch": 'W/"calc-1"',
+        "scrollAfter304": 180,
+        "updatedSplitLine": "       COMPUTE WS-TOTAL = WS-PRICE * 2.",
+        "updatedSplitEtag": 'W/"calc-2"',
+        "preservedHlStart": 2,
+        "preservedLabel": "Custom Calc Label",
+        "preservedSplitLabel": "CALLEE L2",
+        "preservedScrollTop": 180,
+        "preservedScrollLeft": 12,
+        "viewportHasUpdatedText": True,
+        "primaryUpdatedLine": '       CALL "ORDCALC" UPDATED.',
+    }

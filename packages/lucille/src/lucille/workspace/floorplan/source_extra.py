@@ -18,6 +18,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from lucille.core.lines import split_source_lines
+from lucille.core.paths import find_executable
 from lucille.workspace.floorplan import source
 
 logger = logging.getLogger(__name__)
@@ -281,9 +282,12 @@ def _has_git_dir(repo: Path) -> bool:
 
 
 def _run_git(repo: Path, args: list[str]) -> subprocess.CompletedProcess[str] | None:
+    git_bin = find_executable("git", exclude=[repo])
+    if git_bin is None:
+        return None
     try:
         return subprocess.run(
-            ["git", *args],
+            [git_bin, "-c", "core.fsmonitor=false", *args],
             cwd=repo,
             capture_output=True,
             text=True,
@@ -400,6 +404,11 @@ def _untracked_payload(
     }
 
 
+def _ensure_existing_file(resolved: Path) -> None:
+    if not resolved.exists() or resolved.is_dir():
+        raise source.SourceError("File not found", code="not_found", status=404)
+
+
 def read_source_git_diff(
     repo: Path,
     raw_path: str,
@@ -408,9 +417,10 @@ def read_source_git_diff(
     exclude_dirs: tuple[Path, ...] = (),
 ) -> dict[str, Any]:
     """Return git diff gutter markers and hunks for one file (``GET /api/source/git``)."""
-    rel_posix, _resolved = source.resolve_safe_path(
+    rel_posix, resolved = source.resolve_safe_path(
         repo, raw_path, exclude_dirs=exclude_dirs
     )
+    _ensure_existing_file(resolved)
     validated_base = _validate_base_ref(base)
     if not _has_git_dir(repo):
         return {"available": False, "reason": "not_git_repo"}
@@ -434,6 +444,7 @@ def read_source_git_diff(
             "--unified=0",
             "--no-color",
             "--no-ext-diff",
+            "--no-textconv",
             validated_base,
             "--",
             rel_posix,

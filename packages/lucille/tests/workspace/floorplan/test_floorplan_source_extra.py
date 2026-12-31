@@ -966,6 +966,80 @@ def test_git_diff_edge_cases_and_subprocess_failures(
     assert deleted_after == []
 
 
+def test_git_diff_uses_safe_find_executable_flags_and_404_for_missing_or_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "a.cbl").write_text("X\n", encoding="utf-8")
+
+    # Missing file and directory raise 404 not_found before touching git
+    for missing in ("nope.cbl", "sub"):
+        with pytest.raises(source_extra.source.SourceError) as exc_info:
+            source_extra.read_source_git_diff(tmp_path, missing)
+        assert exc_info.value.status == 404
+        assert exc_info.value.code == "not_found"
+
+    # find_executable returning None yields git_unavailable without running subprocess
+    find_calls: list[tuple[str, list[Path]]] = []
+
+    def fake_find_none(name: str, *, exclude: Any = ()) -> str | None:
+        find_calls.append((name, list(exclude)))
+        return None
+
+    def must_not_run(*_a: Any, **_kw: Any) -> Any:
+        raise AssertionError("subprocess.run should not run when git is unavailable")
+
+    monkeypatch.setattr(source_extra, "find_executable", fake_find_none)
+    monkeypatch.setattr(subprocess, "run", must_not_run)
+    assert source_extra.read_source_git_diff(tmp_path, "a.cbl") == {
+        "available": False,
+        "reason": "git_unavailable",
+    }
+    assert find_calls == [("git", [tmp_path])]
+
+    # find_executable excludes repo and _run_git passes -c core.fsmonitor=false + --no-textconv
+    find_calls.clear()
+    seen_cmds: list[list[str]] = []
+
+    def fake_find_git(name: str, *, exclude: Any = ()) -> str | None:
+        find_calls.append((name, list(exclude)))
+        return "/usr/bin/git"
+
+    def fake_run(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+        seen_cmds.append(list(cmd))
+        if "rev-parse" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "true\n", "")
+        if "status" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, " M a.cbl\n", "")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(source_extra, "find_executable", fake_find_git)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    res = source_extra.read_source_git_diff(tmp_path, "a.cbl")
+    assert res["available"] is True
+    assert res["status"] == "clean"
+    assert len(find_calls) == 3
+    assert all(name == "git" and ex == [tmp_path] for name, ex in find_calls)
+    assert len(seen_cmds) == 3
+    for cmd in seen_cmds:
+        assert cmd[:3] == ["/usr/bin/git", "-c", "core.fsmonitor=false"]
+    diff_cmd = seen_cmds[2]
+    assert "diff" in diff_cmd
+    assert "--no-ext-diff" in diff_cmd
+    assert "--no-textconv" in diff_cmd
+
+
+def test_git_diff_http_missing_and_directory_return_404(
+    live_server: serve.MapServer,
+) -> None:
+    for path in ("cbl/NO_SUCH_FILE.cbl", "cbl"):
+        qs = urllib.parse.urlencode({"path": path})
+        st, data, _ = _get(live_server, f"/api/source/git?{qs}")
+        assert st == 404
+        assert isinstance(data, dict) and data["code"] == "not_found"
+
+
 # ---- Cross-file contract resolution (GET /api/source/contract) ----
 
 

@@ -1858,7 +1858,25 @@
     prevFocus: null,
     fetchSeq: 0,
     liveCache: new Map(),
+    lastGraphSha: (typeof window !== 'undefined' && window.FLOORPLAN_SERVER?.graphSha) || '',
+    lastGraphRef: getGraph(),
   };
+
+  function invalidateLiveCache() {
+    state.liveCache.clear();
+    state.lastGraphSha = (typeof window !== 'undefined' && window.FLOORPLAN_SERVER?.graphSha) || '';
+    state.lastGraphRef = getGraph();
+  }
+
+  function ensureLiveCacheFresh() {
+    const sha = (typeof window !== 'undefined' && window.FLOORPLAN_SERVER?.graphSha) || '';
+    const g = getGraph();
+    if (sha !== state.lastGraphSha || g !== state.lastGraphRef) {
+      state.liveCache.clear();
+      state.lastGraphSha = sha;
+      state.lastGraphRef = g;
+    }
+  }
 
   let modal = null;
   let elDialog = null;
@@ -2184,6 +2202,7 @@
 
   async function maybeEnrichJcl(jclPath, flowId, opts, reqSeq) {
     if (!jclPath) return;
+    ensureLiveCacheFresh();
     const server = typeof window !== 'undefined' ? window.FLOORPLAN_SERVER : null;
     if (!server || server.source !== true) return;
     const cached = state.liveCache.get(jclPath);
@@ -2205,8 +2224,9 @@
         if (res.ok) payload = await res.json();
       }
       if (!payload || !payload.analysis) return;
+      if (state.fetchSeq !== reqSeq) return;
       state.liveCache.set(jclPath, payload.analysis);
-      if (state.open && state.fetchSeq === reqSeq && state.model?.activeFlowId === flowId) {
+      if (state.open && state.model?.activeFlowId === flowId) {
         state.model = buildSequenceModel(getGraph(), { ...opts, flowId, liveAnalysis: payload.analysis });
         renderCurrent();
       }
@@ -2216,6 +2236,7 @@
   }
 
   function loadFlow(opts) {
+    ensureLiveCacheFresh();
     const o = opts && typeof opts === 'object' ? opts : {};
     state.lastOpts = { ...o };
     const cachedAnalysis = o.liveAnalysis || (o.path && state.liveCache.get(normalizePath(o.path))) || null;
@@ -2225,6 +2246,26 @@
     if (state.model.mode === 'jcl' && state.model._jclPath) {
       const reqSeq = ++state.fetchSeq;
       maybeEnrichJcl(state.model._jclPath, state.model.activeFlowId, o, reqSeq);
+    }
+  }
+
+  function handleRefresh(ev) {
+    const st = ev && ev.detail && ev.detail.state;
+    if (st && st !== 'idle') return;
+    invalidateLiveCache();
+    state.fetchSeq += 1;
+    if (hoveredEl) {
+      hoveredEl.classList?.remove('is-hovered');
+      hoveredEl = null;
+      clearDiagramSync();
+    }
+    if (state.open) {
+      const reloadOpts = { ...state.lastOpts };
+      delete reloadOpts.liveAnalysis;
+      if (state.model?.activeFlowId && !reloadOpts.flowId) {
+        reloadOpts.flowId = state.model.activeFlowId;
+      }
+      loadFlow(reloadOpts);
     }
   }
 
@@ -2309,6 +2350,7 @@
     window.addEventListener('keydown', (e) => {
       handleKeydown(e);
     }, true);
+    window.addEventListener('zl-refresh', handleRefresh);
   }
 
   // Mount DOM eagerly if body already exists so tests and screen readers find it cleanly

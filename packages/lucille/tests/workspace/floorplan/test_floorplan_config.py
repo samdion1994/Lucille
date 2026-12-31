@@ -421,3 +421,179 @@ def test_map_server_blocks_all_source_endpoints_when_disabled(
             assert f"/* ui/{asset} */" in exported_on
     finally:
         enabled_state.close()
+
+
+# ---- Refresh & MapServer preservation of code_viewer on disk ----
+
+
+def _assert_index_code_viewer(out_dir: Path, *, enabled: bool) -> None:
+    html_doc = (out_dir / "index.html").read_text("utf-8")
+    expected_flag = "true" if enabled else "false"
+    assert f'window.FLOORPLAN_FEATURES={{"codeViewer":{expected_flag}}};' in html_doc
+    for asset in page.CODE_VIEWER_UI_PATHS:
+        if enabled:
+            assert f"/* ui/{asset} */" in html_doc
+        else:
+            assert f"/* ui/{asset} */" not in html_doc
+
+
+def test_refresh_and_map_server_preserve_code_viewer_on_disk(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.workspace.floorplan import refresh
+
+    monkeypatch.delenv(ENV_CODE_VIEWER, raising=False)
+    out_dir = repo / ".lucille" / "floorplan"
+    db_path = out_dir / refresh.CACHE_DB
+
+    # 1. build_map_artifacts default off, explicit True, explicit False
+    refresh.build_map_artifacts(repo, out_dir, db_path)
+    _assert_index_code_viewer(out_dir, enabled=False)
+
+    refresh.build_map_artifacts(repo, out_dir, db_path, code_viewer=True)
+    _assert_index_code_viewer(out_dir, enabled=True)
+
+    refresh.build_map_artifacts(repo, out_dir, db_path, code_viewer=False)
+    _assert_index_code_viewer(out_dir, enabled=False)
+
+    # 2. build_map_artifacts with code_viewer=None honors lucille.toml & env var
+    (repo / "lucille.toml").write_text(
+        "[floorplan]\ncode_viewer = true\n", encoding="utf-8"
+    )
+    refresh.build_map_artifacts(repo, out_dir, db_path)
+    _assert_index_code_viewer(out_dir, enabled=True)
+
+    monkeypatch.setenv(ENV_CODE_VIEWER, "0")
+    refresh.build_map_artifacts(repo, out_dir, db_path)
+    _assert_index_code_viewer(out_dir, enabled=False)
+
+    (repo / "lucille.toml").unlink()
+    monkeypatch.setenv(ENV_CODE_VIEWER, "1")
+    refresh.build_map_artifacts(repo, out_dir, db_path)
+    _assert_index_code_viewer(out_dir, enabled=True)
+    monkeypatch.delenv(ENV_CODE_VIEWER, raising=False)
+
+    # 3. Standalone RefreshManager honors explicit param and lucille.toml
+    mgr_explicit = refresh.RefreshManager(repo, out_dir, code_viewer=True)
+    try:
+        assert mgr_explicit.trigger("manual")["ok"] is True
+        assert mgr_explicit.wait_idle(timeout=30.0)
+        _assert_index_code_viewer(out_dir, enabled=True)
+    finally:
+        mgr_explicit.close()
+
+    (repo / "lucille.toml").write_text(
+        "[floorplan]\ncode_viewer = true\n", encoding="utf-8"
+    )
+    mgr_toml = refresh.RefreshManager(repo, out_dir)
+    try:
+        assert mgr_toml.trigger("manual")["ok"] is True
+        assert mgr_toml.wait_idle(timeout=30.0)
+        _assert_index_code_viewer(out_dir, enabled=True)
+    finally:
+        mgr_toml.close()
+
+    # 4. MapServer manual refresh preserves code_viewer=True on <out>/index.html
+    (repo / "lucille.toml").unlink()
+    state_on = serve.MapServer(repo, out_dir, cli=None, code_viewer=True)
+    try:
+        assert state_on.trigger_refresh()["ok"] is True
+        assert state_on.refresher.wait_idle(timeout=30.0)
+        _assert_index_code_viewer(out_dir, enabled=True)
+    finally:
+        state_on.close()
+
+    # And MapServer with code_viewer=False keeps it disabled even if lucille.toml is true
+    (repo / "lucille.toml").write_text(
+        "[floorplan]\ncode_viewer = true\n", encoding="utf-8"
+    )
+    state_off = serve.MapServer(repo, out_dir, cli=None, code_viewer=False)
+    try:
+        assert state_off.trigger_refresh()["ok"] is True
+        assert state_off.refresher.wait_idle(timeout=30.0)
+        _assert_index_code_viewer(out_dir, enabled=False)
+    finally:
+        state_off.close()
+
+
+# ---- describe --fill --build & _rebuild_after_fill --code-viewer flag ----
+
+
+def test_describe_fill_build_and_rebuild_after_fill_code_viewer(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lucille.workspace.floorplan import saved
+    from lucille.workspace.floorplan.scan_data import load_scan
+
+    monkeypatch.delenv(ENV_CODE_VIEWER, raising=False)
+
+    # describe --help documents --code-viewer / --no-code-viewer
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        assert cli.main(["describe", "--help"]) == 0
+    help_text = buf.getvalue()
+    assert "--code-viewer" in help_text
+    assert "--no-code-viewer" in help_text
+    assert ENV_CODE_VIEWER in help_text
+
+    # Initial build to create scan DB and map folder
+    assert cli.main(["build", str(repo), "--no-progress"]) == 0
+    out_dir = repo / ".lucille" / "floorplan"
+    scan = load_scan(out_dir / cli.CACHE_DB)
+    now = saved.snapshot(scan)
+
+    # Direct _rebuild_after_fill honors default False, lucille.toml, and cli overrides
+    cli._rebuild_after_fill(repo, out_dir, scan, now)
+    _assert_index_code_viewer(out_dir, enabled=False)
+
+    (repo / "lucille.toml").write_text(
+        "[floorplan]\ncode_viewer = true\n", encoding="utf-8"
+    )
+    cli._rebuild_after_fill(repo, out_dir, scan, now)
+    _assert_index_code_viewer(out_dir, enabled=True)
+
+    cli._rebuild_after_fill(repo, out_dir, scan, now, cli_code_viewer=False)
+    _assert_index_code_viewer(out_dir, enabled=False)
+
+    (repo / "lucille.toml").unlink()
+    cli._rebuild_after_fill(repo, out_dir, scan, now, cli_code_viewer=True)
+    _assert_index_code_viewer(out_dir, enabled=True)
+
+    # End-to-end `lu floorplan describe --fill --build` when already described
+    monkeypatch.setattr(cli, "write_worksheets", lambda *_a, **_k: [])
+    (repo / "lucille.toml").write_text(
+        "[floorplan]\ncode_viewer = true\n", encoding="utf-8"
+    )
+    assert cli.main(["describe", str(repo), "--fill", "--build", "--no-progress"]) == 0
+    _assert_index_code_viewer(out_dir, enabled=True)
+
+    assert (
+        cli.main(
+            [
+                "describe",
+                str(repo),
+                "--fill",
+                "--build",
+                "--no-progress",
+                "--no-code-viewer",
+            ]
+        )
+        == 0
+    )
+    _assert_index_code_viewer(out_dir, enabled=False)
+
+    (repo / "lucille.toml").unlink()
+    assert (
+        cli.main(
+            [
+                "describe",
+                str(repo),
+                "--fill",
+                "--build",
+                "--no-progress",
+                "--code-viewer",
+            ]
+        )
+        == 0
+    )
+    _assert_index_code_viewer(out_dir, enabled=True)

@@ -178,6 +178,12 @@ def _describe_verb(verbs: Any) -> None:
         metavar="N",
         help=f"members per AI CLI call with --fill (default: {DEFAULT_BATCH_SIZE})",
     )
+    describe.add_argument(
+        "--code-viewer",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=_CODE_VIEWER_HELP,
+    )
     add_ai_flags(describe)
 
 
@@ -562,9 +568,14 @@ def _format_fill_report(report: FillReport, out: Path, rebuilt: bool) -> list[st
 
 
 def _rebuild_after_fill(
-    repo: Path, out: Path, scan: ScanData, now: dict[str, str]
+    repo: Path,
+    out: Path,
+    scan: ScanData,
+    now: dict[str, str],
+    *,
+    cli_code_viewer: bool | None = None,
 ) -> str:
-    cfg = resolve_floorplan_config(repo)
+    cfg = resolve_floorplan_config(repo, cli_code_viewer=cli_code_viewer)
     warnings: list[str] = []
     found = load_descriptions(out)
     graph = build_graph(scan, repo, load_architecture(out), found, warnings)
@@ -599,6 +610,7 @@ def _describe_fill(
 ) -> str:
     if args.batch_size <= 0:
         raise ScanDataError("--batch-size must be a positive integer")
+    cli_code_viewer: bool | None = getattr(args, "code_viewer", None)
     need_arch = (
         bool(args.architecture)
         and bool(graph.get("files"))
@@ -609,7 +621,9 @@ def _describe_fill(
             return "\n".join(
                 [
                     "every file and transaction is described",
-                    _rebuild_after_fill(repo, out, scan, now),
+                    _rebuild_after_fill(
+                        repo, out, scan, now, cli_code_viewer=cli_code_viewer
+                    ),
                 ]
             )
         return "every file and transaction is described"
@@ -634,7 +648,9 @@ def _describe_fill(
     )
     lines = _format_fill_report(report, out, rebuilt=bool(args.build))
     if args.build:
-        lines.append(_rebuild_after_fill(repo, out, scan, now))
+        lines.append(
+            _rebuild_after_fill(repo, out, scan, now, cli_code_viewer=cli_code_viewer)
+        )
     return "\n".join(lines)
 
 
