@@ -693,3 +693,27 @@ The line-level timing that motivated this: `_feeds` 0.31s, `_is_sort_pair`
 0.13s, `_FieldEvidence.check` 0.34s, `_edge_detail` 0.75s, `DataRelation`
 construction 2.27s — the dataclass construction is the real cost, and it
 is not addressed here.
+
+## derive_relations: `_FieldPairs.resolve` reads only the programs in scope
+
+`_FieldPairs.resolve` scanned the whole `field_flows` table and filtered
+in Python:
+
+```sql
+SELECT file_id, source, target FROM field_flows
+WHERE source != '' AND target != '' AND source != target
+```
+
+On the examples corpus that is 184,676 rows, of which only 3,559 belong to
+the 342 programs the derivation collected candidates for. The query now
+filters by `file_id IN (...)` with the collected program ids.
+
+`resolve()` alone: 0.124s → 0.004s. End-to-end `derive_relations` is
+unchanged within noise (6 interleaved processes, 6 rounds each: branch
+median 6.30–6.42s vs parent 6.27–6.48s) — 0.12s is 2% of 6.2s. The
+relation rows are byte-identical (1,001,375 rows, same digest).
+
+Also measured while looking at this: `_FieldEvidence` costs 0.47s in total
+(init 0.03s, `check` 0.37s over 972,706 calls, `finish` 0.07s) — not the
+2.7s an earlier profile suggested, which was the whole evidence loop
+including the pair scan.
