@@ -23,9 +23,12 @@ database needs neither lucille nor a second pass:
 
 from __future__ import annotations
 
+import gc
 import json
 import logging
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -152,8 +155,9 @@ def _tree_rows(
 #: few shallow trees.
 _MIN_ENTRY_POINTS_FOR_WORKERS = 16
 #: More tree workers than this stampede the graph load in their warm-ups
-#: (measured: 8 jobs beat 12 and 16 on the examples corpus).
-_MAX_TREE_WORKERS = 8
+#: (measured on the examples corpus: 4 jobs beat 8, which now loses to
+#: walking serially with the collector off).
+_MAX_TREE_WORKERS = 4
 
 
 def write_flows(
@@ -310,13 +314,34 @@ def _insert_entry_point(con: DbConnection, entry: Any) -> int:
     )
 
 
+@contextmanager
+def _no_gc() -> Iterator[None]:
+    """Walk the trees with the cyclic collector off: the walk allocates
+    millions of short-lived ``Node``s and row tuples that are acyclic, so
+    the collector finds nothing to free and costs a third of the walk."""
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_enabled:
+            gc.enable()
+
+
+def _walk_entry(graph: Any, entry: Any) -> list[tuple[object, ...]]:
+    """One entry point's ``flow_nodes`` rows, walked with the cyclic
+    collector off (see ``_no_gc``)."""
+    with _no_gc():
+        return _tree_rows(0, build_tree(graph, entry), 0)
+
+
 def _store(con: DbConnection, jobs: int | None = None) -> Counter[str]:
     graph = load_graph(con)
     entries = find_entry_points(graph)
     if jobs and jobs > 1 and len(entries) >= _MIN_ENTRY_POINTS_FOR_WORKERS:
         all_rows = _build_trees_parallel(con, graph, entries, jobs)
     else:
-        all_rows = [_tree_rows(0, build_tree(graph, entry), 0) for entry in entries]
+        all_rows = [_walk_entry(graph, entry) for entry in entries]
     counts: Counter[str] = Counter()
     next_id = 1
     for entry, rows in zip(entries, all_rows, strict=True):
@@ -364,7 +389,7 @@ def _build_tree_in_worker(entry: Any) -> list[tuple[object, ...]]:
     serializing the rows in the worker keeps the parent from unpickling
     2.7M nested nodes."""
     assert _trees is not None
-    return _tree_rows(0, build_tree(_trees.graph, entry), 0)
+    return _walk_entry(_trees.graph, entry)
 
 
 def _offset_rows(
@@ -398,10 +423,10 @@ def _build_trees_parallel(
             "SELECT file FROM pragma_database_list WHERE name = 'main'"
         ).fetchone()
     except DB_ERRORS:  # not SQLite
-        return [_tree_rows(0, build_tree(graph, entry), 0) for entry in entries]
+        return [_walk_entry(graph, entry) for entry in entries]
     db_path = row[0] if row else ""
     if not db_path:  # in memory
-        return [_tree_rows(0, build_tree(graph, entry), 0) for entry in entries]
+        return [_walk_entry(graph, entry) for entry in entries]
     rows_by_entry: list[list[tuple[object, ...]] | None] = [None] * len(entries)
     failed: list[int] = []
     finished = None
@@ -421,12 +446,12 @@ def _build_trees_parallel(
         # while starting up): walk here. The trees are pure reads, so
         # redoing the ones already walked costs only their time.
         logger.debug("tree workers unavailable; walking here", exc_info=True)
-        return [_tree_rows(0, build_tree(graph, entry), 0) for entry in entries]
+        return [_walk_entry(graph, entry) for entry in entries]
     finally:
         if finished is not None:
             finished.close()
     for index in failed:
-        rows_by_entry[index] = _tree_rows(0, build_tree(graph, entries[index]), 0)
+        rows_by_entry[index] = _walk_entry(graph, entries[index])
     return [rows for rows in rows_by_entry if rows is not None]
 
 
