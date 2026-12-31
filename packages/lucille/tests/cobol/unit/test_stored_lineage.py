@@ -12,6 +12,8 @@ import sqlite3
 import zlib
 from pathlib import Path
 
+import pytest
+
 from lucille.cobol._facts_cache import FactsCache, stamp
 from lucille.cobol._stored_lineage import store_lineage_from_facts
 from lucille.cobol.analysis.file_facts import (
@@ -241,6 +243,39 @@ def test_different_search_order_is_left_to_scan(tmp_path: Path) -> None:
         ),
     )
     assert store_lineage_from_facts([str(program)], options) == set()
+
+
+def test_nearest_order_run_matches_the_extraction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``lu scan``'s fill sets ``LUCILLE_COPYBOOK_ORDER=nearest``: the run
+    then ranks namesakes by nearness as the extraction did, so the given
+    folder order no longer decides which member a COPY reads."""
+    program = tmp_path / "root" / "src" / "P.cbl"
+    program.parent.mkdir(parents=True, exist_ok=True)
+    program.write_text("       IDENTIFICATION DIVISION.\n")
+    for folder in ("cpy", "src"):
+        book = tmp_path / "root" / folder / "REC.cpy"
+        book.parent.mkdir(exist_ok=True)
+        book.write_text("       01  REC-A PIC X(5).\n")
+    db = _scan_db(
+        tmp_path,
+        _payload(_facts(), {str(program): stamp(str(program))}),
+        copybooks=["cpy/REC.cpy", "src/REC.cpy"],
+        program_rel="src/P.cbl",
+        includes=[("src/P.cbl", "src/REC.cpy")],
+    )
+    options = _options(
+        db,
+        copybook_paths=(
+            str(tmp_path / "root" / "cpy"),
+            str(tmp_path / "root" / "src"),
+        ),
+    )
+    monkeypatch.setenv("LUCILLE_COPYBOOK_ORDER", "nearest")
+    assert store_lineage_from_facts([str(program)], options) == {
+        os.path.abspath(str(program))
+    }
 
 
 def test_matching_search_order_is_stored(tmp_path: Path) -> None:

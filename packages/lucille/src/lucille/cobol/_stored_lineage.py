@@ -237,7 +237,11 @@ def _resolves_the_same(
     wanted = [_resolve(base, root) for base in copybook_paths]
     if any(not name.startswith(root + os.sep) for name in wanted):
         return False
-    extraction = _nearest_dirs(os.path.dirname(path), copybook_dirs)
+    origin = os.path.dirname(path)
+    if os.environ.get("LUCILLE_COPYBOOK_ORDER", "") == "nearest":
+        # the run ranks namesakes by nearness too, as the extraction did
+        wanted = _nearest_dirs(origin, wanted)
+    extraction = _nearest_dirs(origin, copybook_dirs)
 
     def first(member: str, order: list[str]) -> str | None:
         for folder in order:

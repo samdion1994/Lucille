@@ -172,6 +172,12 @@ only small JSON-shaped report dicts return (peak memory per worker = one AST).
   `_already_stored` is called **once** for the whole path list (it builds a
   digest per path and runs one `IN (...)` query); calling it per path made the
   phase 1,000 queries and ~5s for a corpus where it stores nothing.
+  `_resolves_the_same` compares the extraction's nearest-first COPY resolution
+  with the run's: when `LUCILLE_COPYBOOK_ORDER=nearest` (what `lu scan`'s fill
+  sets) the run ranks namesakes by nearness too, so the given `--copybook-path`
+  order is re-sorted nearest-first before comparing. Without that, every
+  program whose COPY resolves to a namesake in a nearer folder than the first
+  listed one was left to be re-parsed (962 → 995 of 1,000 on `examples`).
 * `ANALYZERS` = `("health", "redundancy", "complexity", "dead-code",
   "unused-variables", "lineage", "lint")`; `DEFAULT_ANALYZERS` = `("health",
   "redundancy")`. `health` = `TechnicalDebtAnalyzer`, `redundancy` =
