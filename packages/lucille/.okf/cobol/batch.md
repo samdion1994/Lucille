@@ -181,7 +181,11 @@ only small JSON-shaped report dicts return (peak memory per worker = one AST).
   `_stored_blobs` filters `file_facts` and `connections` by `f.path IN (...)`
   in SQL (`_rows_in`, 500 placeholders per chunk) instead of reading every
   payload in the table and filtering in Python: a run over 1 path went
-  0.19s → 0.025s, over 100 paths 0.14s → 0.05s.
+  0.19s → 0.025s, over 100 paths 0.14s → 0.05s. It selects `ff.lineage` and
+  `ff.payload`, and `_stored_lineage._lineage_of(blob)` reads the compact
+  `LineagePayload` (`lucille.cobol.analysis.file_facts.read_lineage_payload`)
+  first, falling back to unpickling the whole `DerivedFacts` payload for rows
+  written before `FACTS_VERSION = "16"` / schema 14 (`lineage` NULL).
 * `ANALYZERS` = `("health", "redundancy", "complexity", "dead-code",
   "unused-variables", "lineage", "lint")`; `DEFAULT_ANALYZERS` = `("health",
   "redundancy")`. `health` = `TechnicalDebtAnalyzer`, `redundancy` =

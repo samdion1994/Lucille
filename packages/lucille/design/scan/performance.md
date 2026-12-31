@@ -860,3 +860,52 @@ per variant, interleaved):
 `scope_files`, 201,755 `statements`, 163,710 `statement_operands`. The
 remaining cost is `stored_facts` (2.8s unpickling `file_facts`), `_blob`
 (2.5s `json.dumps` + zlib) and the stamp pass.
+
+## file_facts: a compact lineage column
+
+`file_facts.payload` is `zlib.compress(pickle.dumps({"derived": DerivedFacts,
+"stamps": ...}))`. `reach --store-only`'s `store_lineage_from_facts` and
+`change-scope` both unpickled the whole `DerivedFacts` for 1,000 programs
+(2.48–2.89s) just to read `derived.lineage` (reach) or `facts.scope` /
+`facts.statements` (change-scope).
+
+`lucille.cobol.analysis.file_facts` now defines a `LineagePayload` (the
+lineage report plus its stamps), built by `lineage_payload(facts, stamps)` and
+read back by `read_lineage_payload(blob)` (zlib-pickled; JSON was slower).
+`ScannedFile.lineage_blob` carries it out of `runner._extract_cobol` and
+`store._insert_facts` writes it into a new `file_facts.lineage BLOB` column
+(`SCHEMA_VERSION` 13 → 14, `FACTS_VERSION` "15" → "16"). `_stored_lineage`
+selects `ff.lineage, ff.payload` and prefers `lineage`; a NULL `lineage` (a
+row written by an older lucille, or a `file_facts` row rebuilt without it)
+falls back to unpickling `payload`.
+
+On the examples database (1,000 programs):
+
+| | payload | load | build |
+|---|---|---|---|
+| whole `DerivedFacts` | 14,087,441 B | 2.48–2.89s | — |
+| lineage only | **5,429,973 B** | **0.76–1.2s** | **0.71s** |
+
+`store_lineage_from_facts` (fresh cache copy, `file_results` emptied, 3
+rounds, 995 stored either way):
+
+| | parent | branch |
+|---|---|---|
+| rounds 1–3 | 3.63–4.01s | **2.59–2.74s** |
+
+`reach --all-paths --store-only` (5 interleaved rounds, fresh database
+copies):
+
+| | parent | branch |
+|---|---|---|
+| rounds 1–5 | 6.47–6.93s | **5.15–5.51s** |
+
+**−1.2s** (~18%) on reach. What remains in `store_lineage_from_facts` is
+`cache.put` (1.95s: JSON + zlib + SQLite writes) and the copybook guard pass
+(0.63s); the compact load is now 0.76s of it. The schema bump makes the next
+`--incremental` run fall back to a full rebuild once (as every schema bump
+does).
+
+`change-scope` still unpickles `payload` (it needs `derived.scope` and
+`derived.statements`), so it does not benefit from this column yet; the same
+trick would need a second compact column for the scope/statement facts.

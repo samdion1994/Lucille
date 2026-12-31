@@ -1,14 +1,14 @@
 ---
 type: Topic
 title: Scan storage, incremental scans, parallel workers, stored results, and PostgreSQL
-description: lucille.scan storage & execution -- SQLite schema v13, incremental context fingerprinting and derived-stage input fingerprints, isolated worker pool, locking/logging/heartbeat, stored COBOL results, and PostgreSQL backend.
+description: lucille.scan storage & execution -- SQLite schema v14, incremental context fingerprinting and derived-stage input fingerprints, isolated worker pool, locking/logging/heartbeat, stored COBOL results, and PostgreSQL backend.
 tags: [scan, schema, sqlite, postgres, incremental, parallel, lock, timing, results]
 timestamp: 2026-12-19T00:00:00Z
 ---
 
 # Storage, incremental scans, workers, stored results, and PostgreSQL
 
-## Schema (`PRAGMA user_version = 13`)
+## Schema (`PRAGMA user_version = 14`)
 
 Stored in SQLite `PRAGMA user_version` (and `schema_meta` on PostgreSQL). Any schema mismatch triggers an incremental fallback to full rebuild.
 
@@ -23,7 +23,7 @@ Stored in SQLite `PRAGMA user_version` (and `schema_meta` on PostgreSQL). Any sc
 * `lint_findings`, `unused_code` — stored default-config COBOL/JCL lint findings and unused code (`findings.py`).
 * `file_results`, `data_items`, `field_flows`, `scope_files` (with compressed `core` & `heavy` JSON), `scope_names`, `field_declarations`, `field_references`, `statements`, `statement_operands`, `program_dd_uses` — stored COBOL analyzer results (`results.py`, `workspace/agent/scope_store.py`).
 * `data_relations` — derived directed store-to-store dataflow lineage (`relations.py`).
-* `file_facts(file_id, sha256, extract_version, facts_version, payload)` — per-file COBOL facts derived during extraction (`cobol/analysis/file_facts.py`).
+* `file_facts(file_id, sha256, extract_version, facts_version, payload, lineage)` — per-file COBOL facts derived during extraction (`cobol/analysis/file_facts.py`). `lineage` (schema 14) holds the compact `LineagePayload` (`lineage_payload(facts, stamps)`) alone — 5.4 MB for 1,000 programs against 14.1 MB for the whole `DerivedFacts` `payload` — so `reach --store-only` can fill the lineage report without unpickling every `DerivedFacts`. `FACTS_VERSION = "16"`; a row with a NULL `lineage` falls back to `payload`.
 
 ## Incremental scans (`context.py`, `runner.py`)
 
@@ -53,6 +53,7 @@ Unless `--no-results` is given, `lu scan` populates `file_results`, `data_items`
 * `results.fill(root, db, run_id)` runs `reach --all-paths --store-only` and `change-scope` in parallel (passing copybook dirs via `--copybook-path=DIR`, or a temp `--config=FILE` past `_COPYBOOK_ARGV_LIMIT` = 8192 chars, plus `LUCILLE_ITEM_TIMEOUT`, `LUCILLE_SCAN_FILL=1`, and `LUCILLE_CHILD_LOG`, logging start/finish via `_label(command)`), followed by `copybook-impact` (reusing `change-scope`'s synced call-graph parts).
 * `change-scope` streams scope rows as workers finish (`scope_store._Streamed`); `write_tables` populates `data_items`/`field_flows` (dropping/rebuilding indexes for > 50 files) and, when `derive_relations` is set, derives `data_relations` in the same transaction (`BEGIN IMMEDIATE` on SQLite), aborting cleanly if another scan superseded `run_id` (`_SUPERSEDED`). A scan that stores its results derives the relations exactly once, here with the field flows, and `store.write_database(..., store_results=True)` writes the database without them, marked pending (`relations.mark_relations_pending`); a scan that does not store results derives them in `store._add_relations`. `_insert_table_rows` passes one `seen` memo to `_stamps_current` for the whole pass: every stored result carries the same copybook folders, so a pass over a thousand programs would otherwise stamp each folder a thousand times.
 * `ScopeDatabase.write` collects every file's rows of one call into a `_Batch` and inserts them with one `executemany` per table. On SQLite the ids of `scope_files` and `statements` are assigned in Python, one past the table's highest, instead of one `INSERT ... RETURNING` per row (a cold scan of 1,000 programs writes 200,000 statements); PostgreSQL keeps `insert_returning_id`. A file already in `scope_files` has its rows deleted first, as before.
+* `ScannedFile` carries `lineage_blob` (the compact `LineagePayload` bytes, built by `runner._extract_cobol` right after `facts_blob`); `store._insert_facts` writes it into `file_facts.lineage` next to `payload`. `reach --store-only`'s `store_lineage_from_facts` reads the compact column in preference to `payload`.
 * On fill timeout (`FILL_TIMEOUT`), `_kill_group` kills the child process group/tree and reports its last logged line (`_last_logged` via `os.pread` on POSIX or independent handle on temp file on Windows). A failed or interrupted fill records `results_error` in `scans.detail_json` so readers re-scan.
 * `store.write_database` builds a temp SQLite DB with `journal_mode=MEMORY`, `synchronous=OFF`, carries up to 2 newest `file_results` per file/namespace and unchanged `data_items`/`field_flows`/`scope_*` rows via `results.carry`, builds `DEFERRED_INDEXES`, fsyncs, and atomically renames over `<db>` (no WAL to avoid stale `-wal` corruption across replace).
 
