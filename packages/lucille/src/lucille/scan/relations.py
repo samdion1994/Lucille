@@ -32,7 +32,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -99,6 +99,64 @@ VIA_IDCAMS_AIX = "idcams_aix"
 MAX_STEP_EDGES = 200
 #: Cap on origins propagated through one intra-job temporary dataset.
 MAX_TEMP_ORIGINS = 40
+
+
+class _CapStats:
+    """What :data:`MAX_STEP_EDGES` cut off while deriving one scan's
+    relations: the steps and programs that hit the cap, the edges they
+    emitted and the edges the cap dropped, by ``(source_kind, target_kind)``
+    and by ``via``."""
+
+    def __init__(self) -> None:
+        self.steps = 0
+        self.programs = 0
+        self.emitted = 0
+        self.dropped = 0
+        self.dropped_by_kind: Counter[tuple[str, str]] = Counter()
+        self.dropped_by_via: Counter[str] = Counter()
+
+    def record(
+        self,
+        *,
+        program: bool,
+        emitted: int,
+        dropped: Iterable[tuple[str, str]],
+        via: str,
+    ) -> None:
+        if program:
+            self.programs += 1
+        else:
+            self.steps += 1
+        self.emitted += emitted
+        count = 0
+        for kind in dropped:
+            count += 1
+            self.dropped_by_kind[kind] += 1
+        self.dropped += count
+        self.dropped_by_via[via] += count
+
+    def log(self) -> None:
+        """One WARNING naming what the cap cut off, or nothing when it cut
+        nothing off."""
+        if not self.dropped:
+            return
+        kinds = ", ".join(
+            f"{src}->{dst} {count}"
+            for (src, dst), count in self.dropped_by_kind.most_common(5)
+        )
+        log.warning(
+            "data relations capped at %d edges per step/program: %d step(s) and"
+            " %d program(s) hit the cap, %d edge(s) emitted, %d dropped"
+            " (%s; by via: %s)",
+            MAX_STEP_EDGES,
+            self.steps,
+            self.programs,
+            self.emitted,
+            self.dropped,
+            kinds,
+            ", ".join(f"{via} {count}" for via, count in self.dropped_by_via.items()),
+        )
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS data_relations (
@@ -568,6 +626,8 @@ class _Context:
         self.cobol_sorts = _build_cobol_sorts(conns)
         self.prog_io = _build_program_non_jcl_io(self)
         self.step_cobol_io = _build_step_cobol_io(self)
+        #: What :data:`MAX_STEP_EDGES` cut off while deriving this snapshot.
+        self.caps = _CapStats()
 
     def owner_of(self, file_id: int) -> str:
         """The program file's name, or its path when another program file
@@ -1473,6 +1533,29 @@ def _fed_outputs(
     return [chosen[i] for i in sorted(chosen)]
 
 
+def _dropped_edges(
+    ins: list[_StoreRef],
+    outs: list[_StoreRef],
+    paired: dict[str, list[tuple[int, _StoreRef]]],
+    unpaired: list[tuple[int, _StoreRef]],
+    src: _StoreRef,
+    dst: _StoreRef,
+) -> list[tuple[str, str]]:
+    """The ``(source_kind, target_kind)`` of every edge the cap drops from
+    *src*/*dst* on: the rest of *src*'s outputs and every later input's."""
+    dropped: list[tuple[str, str]] = []
+    started = False
+    for each in ins:
+        for out in _fed_outputs(each, outs, paired, unpaired):
+            if not started:
+                if each is src and out is dst:
+                    started = True
+                continue
+            if (each.name, each.kind) != (out.name, out.kind):
+                dropped.append((each.kind, out.kind))
+    return dropped
+
+
 def _emit_step_relations(
     ctx: _Context,
     job_file_id: int,
@@ -1497,6 +1580,12 @@ def _emit_step_relations(
             if len(relations) >= MAX_STEP_EDGES:
                 if evidence is not None:
                     evidence.finish()
+                ctx.caps.record(
+                    program=False,
+                    emitted=len(relations),
+                    dropped=_dropped_edges(ins, outs, paired, unpaired, src, dst),
+                    via=VIA_BATCH_PROGRAM if has_app else VIA_JCL_UTILITY,
+                )
                 return relations
             is_sort = has_app and _is_sort_pair(sort_pairs, src, dst)
             field_ev = evidence.check(src, dst) if evidence is not None else False
@@ -1683,6 +1772,17 @@ def _emit_program_relations(
             if (src.name, src.kind) == (dst.name, dst.kind):
                 continue
             if len(out) >= MAX_STEP_EDGES:
+                ctx.caps.record(
+                    program=True,
+                    emitted=len(out),
+                    dropped=[
+                        (each.kind, other.kind)
+                        for each in ins
+                        for other in outs
+                        if (each.name, each.kind) != (other.name, other.kind)
+                    ][len(out) :],
+                    via=VIA_PROGRAM,
+                )
                 return out
             if not is_online and info.id in emitted_batch.get(
                 (src.name, src.kind, dst.name, dst.kind), ()
@@ -1831,6 +1931,7 @@ def derive_relations(
     """Derive all dataflow relations from an in-memory scan snapshot."""
     ctx = _Context(files, conns, field_pairs or {})
     raw, step_scopes, batch_progs = _derive_relations(ctx)
+    ctx.caps.log()
     if isinstance(ctx.field_pairs, _FieldPairs):
         resolved = ctx.field_pairs.resolve()
         if resolved:
