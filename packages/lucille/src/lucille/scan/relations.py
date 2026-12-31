@@ -1434,6 +1434,45 @@ def _feeds(src: _StoreRef, dst: _StoreRef) -> bool:
     return src.fed_into(dst.written_from)
 
 
+def _step_outputs_by_dd(
+    outs: list[_StoreRef],
+) -> tuple[dict[str, list[tuple[int, _StoreRef]]], list[tuple[int, _StoreRef]]]:
+    """The step's outputs split into those a utility pairs with an input DD
+    (``written_from``, by DD) and the rest, each with its position in
+    *outs* so a lookup keeps the original order."""
+    paired: dict[str, list[tuple[int, _StoreRef]]] = {}
+    unpaired: list[tuple[int, _StoreRef]] = []
+    for index, dst in enumerate(outs):
+        if dst.written_from:
+            for dd in dst.written_from:
+                paired.setdefault(dd, []).append((index, dst))
+        else:
+            unpaired.append((index, dst))
+    return paired, unpaired
+
+
+def _fed_outputs(
+    src: _StoreRef,
+    outs: list[_StoreRef],
+    paired: dict[str, list[tuple[int, _StoreRef]]],
+    unpaired: list[tuple[int, _StoreRef]],
+) -> list[_StoreRef]:
+    """The outputs *src* can feed in its step, in *outs* order: every
+    unpaired one (unless *src* is paired-only), plus the paired ones whose
+    ``written_from`` names one of *src*'s DDs."""
+    if not paired:
+        return outs
+    chosen: dict[int, _StoreRef] = {}
+    if not src.paired_only:
+        for index, dst in unpaired:
+            chosen[index] = dst
+    keys = (src.in_dd, *(src.pair_keys if not src.step_dd else ()))
+    for dd in keys:
+        for index, dst in paired.get(dd, ()):
+            chosen[index] = dst
+    return [chosen[i] for i in sorted(chosen)]
+
+
 def _emit_step_relations(
     ctx: _Context,
     job_file_id: int,
@@ -1450,9 +1489,10 @@ def _emit_step_relations(
     has_app = bool(step.app_prog_ids)
     sort_pairs = _sort_pairs_for(ctx, reachable) if has_app else []
     evidence = _FieldEvidence(ctx, reachable) if has_app else None
+    paired, unpaired = _step_outputs_by_dd(outs)
     for src in ins:
-        for dst in outs:
-            if not _feeds(src, dst):
+        for dst in _fed_outputs(src, outs, paired, unpaired):
+            if (src.name, src.kind) == (dst.name, dst.kind):
                 continue
             if len(relations) >= MAX_STEP_EDGES:
                 if evidence is not None:
