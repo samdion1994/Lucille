@@ -96,14 +96,16 @@ def _names(path: str) -> list[str]:
     return [name, stem] if stem and stem != name else [name]
 
 
-def content_sha(path: str, sha: str) -> str:
+def content_sha(path: str, sha: str, tag: str | None = None) -> str:
     """*sha*, the hash of the bytes of *path*, as what a COPY of it reads:
     folded with the fingerprint of the preprocessors that apply to it, and
     its path (a hook is given the path, so one content may read differently
-    in two places). Unchanged when none applies."""
+    in two places). Unchanged when none applies. *tag* is that fingerprint
+    when the caller already has it (one per folder)."""
     if not sha:
         return sha
-    tag = preprocessors.fingerprint(os.path.dirname(os.path.abspath(path)))
+    if tag is None:
+        tag = preprocessors.fingerprint(os.path.dirname(os.path.abspath(path)))
     if not tag:
         return sha
     mixed = f"{sha}:{tag}:{os.path.abspath(path)}"
@@ -117,7 +119,15 @@ class CopybookFiles:
     def __init__(self, dirs: Sequence[str], known: dict[str, str]) -> None:
         self.dirs = list(dirs)
         self._keys = [os.path.join(file_key(d), "") for d in self.dirs]
-        self._sha = {path: content_sha(path, sha) for path, sha in known.items()}
+        # the preprocessor fingerprint is per folder: 2,324 copybooks in one
+        # folder stamped the same config, module and dependency 2,324 times
+        tags: dict[str, str] = {}
+        self._sha: dict[str, str] = {}
+        for path, sha in known.items():
+            folder = os.path.dirname(os.path.abspath(path))
+            if folder not in tags:
+                tags[folder] = preprocessors.fingerprint(folder)
+            self._sha[path] = content_sha(path, sha, tags[folder])
         self._nested: dict[str, list[str]] = {}
         #: The members a file of this content names (sha256 -> names): kept
         #: in the scan database, so a rebuild parses only changed members.
