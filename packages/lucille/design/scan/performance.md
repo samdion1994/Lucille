@@ -492,3 +492,57 @@ and it then runs during the insert. `flows.py` keeps its collector-off walk
 load swung between runs (parent 132.11s and 171.41s, branch 156.47s and
 149.84s, with untouched `write.flows` moving 12.6s → 18.5s), so the stage
 numbers above are the measurement.
+
+## results.fill: `chain_key` reads the config by stat alone
+
+The two fill commands run concurrently and `change-scope` is the longer one.
+During a scan the scope tables are empty, so it takes the **cold** path
+(26.8s), not the warm one (7.3s): `ScopeDatabase.files()` finds no current
+row and every program is written from the facts store.
+
+Profiling the cold path put `preprocessors._stamp` at the top: 39,979 calls
+for the same `lucille.toml` (2 distinct configs). The chain is
+`_facts_cache._preprocessor_tag(directory)` → `preprocessors.chain_key` →
+`_chain_for` → `_read_chain` → `_stamp`, and on Windows `_stamp` reads the
+file and SHA-256s it on every call. `chain_key`'s own docstring says it
+"never reads content, so a change under identical metadata is not seen here
+— unlike `fingerprint` itself", so the read was never part of its contract.
+
+`_chain_for` and `_read_chain` now take `content=False`, which `chain_key`
+passes: the config is trusted by `_stat_key` alone and the chain is held
+without a content stamp. A later content-checked read (`fingerprint`,
+`cache_safe`, `apply`) stamps it and still sees a same-size edit under
+identical metadata — the four tests that enforce that contract
+(`test_dependency_content_change_with_unchanged_stat`,
+`test_fingerprint_tracks_declared_hook_dependencies`,
+`test_fileaid_card_dependency_invalidates_hook_and_card_caches`,
+`test_an_edit_of_the_same_size_within_a_second_is_run`) pass.
+
+Interleaved A/B of the cold `change-scope` command (3 rounds, parent
+`65e43417` in a worktree, same DB copy with the scope tables emptied):
+
+| round | parent | branch |
+|---|---|---|
+| 0 | 32.40s | **22.27s** |
+| 1 | 24.22s | **19.35s** |
+| 2 | 22.84s | **19.13s** |
+
+`reach --all-paths --store-only` is unchanged (0.73–0.90s vs 0.82–0.84s): it
+does not stamp the config per file. In a full `lu scan -v --jobs 16` the
+fill command reports `change-scope: done within 22.27s` on the branch
+against `31.86s` on the parent.
+
+Two things measured and dropped:
+
+* **Batching `ScopeDatabase._write_statements`** (one `executemany` per file
+  instead of one `INSERT` + one `executemany` per statement): A/B on
+  `ScopeDatabase.write` gave parent 10.52 / 9.27 / 9.45s against branch
+  10.29 / 9.60 / 10.95s — noise. The 1.2s the profile shows there is
+  `json.dumps` of the operands, not the round trips.
+* **zlib level 1 for the heavy payload** (198.4MB of JSON → 14.5MB at level
+  1 in 0.17s, against 8.9MB at level 6 in 0.87s): a 0.7s saving for 5.6MB
+  more on disk per scan, not taken.
+
+The remaining cold-path cost is `ScopeDatabase.stored_facts` (2.9s, of which
+`pickle.loads` is 3.2s over 115MB of unpickled objects) and `_blob`'s
+`json.dumps` + zlib (2.8s).
