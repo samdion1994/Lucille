@@ -424,6 +424,42 @@ def test_a_call_from_a_copybook_takes_the_copy_line(tmp_path: Path) -> None:
     assert lines["SUBENT"] == 19
 
 
+def test_copybook_statement_text_from_another_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A copybook's statement text is read from the scan's root, not from
+    whatever folder the process happens to run in: ``lu scan <folder>``
+    from elsewhere still fills the copybook rows' text."""
+    root = tmp_path / "repo"
+    _write(
+        root,
+        "cobol/MAINPGM.cbl",
+        "       IDENTIFICATION DIVISION.\n"
+        "       PROGRAM-ID. MAINPGM.\n"
+        "       DATA DIVISION.\n"
+        "       WORKING-STORAGE SECTION.\n"
+        "       01  WS-ONE PIC 9.\n"
+        "       PROCEDURE DIVISION.\n"
+        "           COPY MOVECPY.\n"
+        "           GOBACK.\n",
+    )
+    _write(root, "copy/MOVECPY.cpy", "           MOVE 1 TO WS-ONE.\n")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    found = scan_cobol.extract_program(
+        (root / "cobol/MAINPGM.cbl").read_text(encoding="utf-8"),
+        "cobol/MAINPGM.cbl",
+        "MAINPGM",
+        [str(root / "copy")],
+        path=str(root / "cobol/MAINPGM.cbl"),
+    )
+
+    rows = [r for r in found.facts.statements if r.file.endswith("MOVECPY.cpy")]
+    assert [r.text for r in rows] == ["MOVE 1 TO WS-ONE."]
+
+
 def test_program_names() -> None:
     found = scan_cobol.extract_program(MAINPGM, "MAINPGM.cbl", "MAINFILE")
     assert found.name == "MAINPGM"

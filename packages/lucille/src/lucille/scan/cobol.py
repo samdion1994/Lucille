@@ -651,16 +651,24 @@ def _derivation_caveats(
 
 
 def _read_lines_for(rel: str, path: str | None) -> Callable[[str], list[str]]:
+    """The lines of *file*, as the files are on disk. The facts locate
+    every file by its display spelling (root-relative, POSIX): the main
+    file is read at *path*, and a copybook at that same spelling under the
+    scan's root -- never relative to the process's working directory, which
+    is not the scan root when ``lu scan`` is given a folder."""
     held: dict[str, list[str]] = {}
+    root = _scan_root(path, rel) if path is not None else None
 
     def read_lines(file: str) -> list[str]:
         if file not in held:
+            if path is not None and file == rel:
+                on_disk = Path(path)
+            elif root is not None:
+                on_disk = root / file
+            else:
+                on_disk = Path(file)
             try:
-                held[file] = split_source_lines(
-                    Path(path or file if file == rel else file).read_text(
-                        encoding="utf-8"
-                    )
-                )
+                held[file] = split_source_lines(on_disk.read_text(encoding="utf-8"))
             except (OSError, UnicodeDecodeError):
                 held[file] = []
         return held[file]
