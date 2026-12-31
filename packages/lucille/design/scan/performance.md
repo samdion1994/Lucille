@@ -773,14 +773,21 @@ end-to-end `base_fingerprint` was 1.21–1.30s vs 1.19–1.28s — neutral).
 directly and wrapping the result in `Path` keeps the contract (same paths,
 same TOCTOU re-check before a read) and drops the wrapper.
 
-A/B of `CopybookFiles.fingerprint` over 200 programs' includes on the
-examples corpus (two runs, same process, same `CopybookFiles`):
+The first measurement (0.93s → 0.54s over 200 programs) was an artifact:
+the second pass ran with the OS cache warm. Re-measured with the order
+controlled (fresh `CopybookFiles` per variant, alternating which variant
+goes first, 3 rounds):
 
 | | `Path.resolve` | `os.path.realpath` |
 |---|---|---|
-| run 1 | 0.93s | **0.54s** |
-| run 2 | 0.93s | **0.59s** |
+| round 0 | 7.49s | 8.90s |
+| round 1 | 7.54s | 7.41s |
+| round 2 | 7.41s | 7.29s |
 
-The 200 fingerprints are identical. The tests that simulate a symlink swap
-by patching `Path.resolve` now patch `os.path.realpath` instead
-(`test_scan_context_memo.py`, `test_scan_shadowed_members.py`).
+The first variant in a process pays ~1.4s of cold-cache cost, whichever it
+is. On the 2,346 distinct paths the pass resolves (20,654 `realpath` calls
+after the per-lookup memo), alternating A/B gives 0.318–0.328s vs
+0.359–0.368s — **~0.04s saved**, 0.5% of the 8.8s pass. The 200
+fingerprints are identical. The tests that simulate a symlink swap now
+patch `os.path.realpath` instead (`test_scan_context_memo.py`,
+`test_scan_shadowed_members.py`).
