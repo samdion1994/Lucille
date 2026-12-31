@@ -1942,6 +1942,45 @@ def _has_table(con: DbConnection) -> bool:
     return has_table(con, "data_relations")
 
 
+def _relation_rows(rels: list[DataRelation]) -> list[tuple[object, ...]]:
+    """The ``data_relations`` rows of *rels*, serializing each distinct
+    ``detail`` once: a million relations share a couple of thousand detail
+    dicts (empty for most, a few keys for the rest)."""
+    details: dict[tuple[tuple[str, object], ...], str] = {}
+    rows: list[tuple[object, ...]] = []
+    for r in rels:
+        detail = r.detail
+        if detail:
+            try:
+                key = tuple(sorted(detail.items()))
+                text = details.get(key)
+            except TypeError:  # an unhashable value: serialize it as it is
+                text = json.dumps(detail, sort_keys=True)
+            else:
+                if text is None:
+                    text = json.dumps(detail, sort_keys=True)
+                    details[key] = text
+        else:
+            text = "{}"
+        rows.append(
+            (
+                r.source_name,
+                r.source_kind,
+                r.target_name,
+                r.target_kind,
+                r.program,
+                r.program_file_id,
+                r.job,
+                r.job_file_id,
+                r.step,
+                r.via,
+                round(r.confidence, 4),
+                text,
+            )
+        )
+    return rows
+
+
 def _write_relations(con: DbConnection) -> tuple[int, str | None]:
     pg = is_postgres(con)
     if pg:
@@ -1969,23 +2008,7 @@ def _write_relations(con: DbConnection) -> tuple[int, str | None]:
             " target_kind, program, program_file_id, job, job_file_id, step,"
             " via, confidence, detail_json)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            [
-                (
-                    r.source_name,
-                    r.source_kind,
-                    r.target_name,
-                    r.target_kind,
-                    r.program,
-                    r.program_file_id,
-                    r.job,
-                    r.job_file_id,
-                    r.step,
-                    r.via,
-                    round(r.confidence, 4),
-                    json.dumps(r.detail, sort_keys=True),
-                )
-                for r in rels
-            ],
+            _relation_rows(rels),
         )
         create_deferred_indexes(con)
     except Exception as exc:  # keep files, connections, flows and metrics intact

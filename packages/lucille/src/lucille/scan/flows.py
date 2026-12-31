@@ -23,12 +23,9 @@ database needs neither lucille nor a second pass:
 
 from __future__ import annotations
 
-import gc
 import json
 import logging
 from collections import Counter
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +40,7 @@ from lucille.core.isolated import iter_isolated
 from lucille.scan import derived
 from lucille.scan.call_tree import CallTree, Node, build_tree, category
 from lucille.scan.entry_points import find_entry_points, load_graph
+from lucille.scan.gc import no_gc
 
 logger = logging.getLogger(__name__)
 
@@ -314,24 +312,10 @@ def _insert_entry_point(con: DbConnection, entry: Any) -> int:
     )
 
 
-@contextmanager
-def _no_gc() -> Iterator[None]:
-    """Walk the trees with the cyclic collector off: the walk allocates
-    millions of short-lived ``Node``s and row tuples that are acyclic, so
-    the collector finds nothing to free and costs a third of the walk."""
-    was_enabled = gc.isenabled()
-    gc.disable()
-    try:
-        yield
-    finally:
-        if was_enabled:
-            gc.enable()
-
-
 def _walk_entry(graph: Any, entry: Any) -> list[tuple[object, ...]]:
     """One entry point's ``flow_nodes`` rows, walked with the cyclic
-    collector off (see ``_no_gc``)."""
-    with _no_gc():
+    collector off (see :func:`lucille.scan.gc.no_gc`)."""
+    with no_gc():
         return _tree_rows(0, build_tree(graph, entry), 0)
 
 

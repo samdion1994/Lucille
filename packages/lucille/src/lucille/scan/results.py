@@ -605,9 +605,12 @@ def _stored(facts: bytes) -> Any:
         return None
 
 
-def _stamps_current(raw: str, root: Path) -> bool:
+def _stamps_current(raw: str, root: Path, seen: dict[str, bool] | None = None) -> bool:
     """Whether every ``(mtime_ns, size)`` stamp in *raw* still holds on disk
-    (or the file's content does, when only its mtime moved)."""
+    (or the file's content does, when only its mtime moved). *seen* memoizes
+    the verdict per path across the files of one pass: every stored result
+    carries the same copybook folders, so a pass over a thousand programs
+    would otherwise stamp each folder a thousand times."""
     try:
         stamps = json.loads(raw)
     except ValueError:
@@ -620,7 +623,15 @@ def _stamps_current(raw: str, root: Path) -> bool:
         target = Path(name)
         if not target.is_absolute():
             target = root / target
-        if not facts_stamp_holds(str(target), held):
+        key = str(target)
+        if seen is not None:
+            ok = seen.get(key)
+            if ok is None:
+                ok = facts_stamp_holds(key, held)
+                seen[key] = ok
+        else:
+            ok = facts_stamp_holds(key, held)
+        if not ok:
             return False
     return True
 
@@ -722,13 +733,14 @@ def _insert_table_rows(
     of *todo* that has a current stored result; the field flows added."""
     order_col = _results_order_col(con)
     added = 0
+    seen: dict[str, bool] = {}
     for file_id, rel in todo:
         rows = con.execute(
             "SELECT stamps, facts FROM file_results WHERE path = ? AND namespace = 'scan'"
             f" ORDER BY {order_col} DESC LIMIT 1",  # noqa: S608
             (str(root / rel),),
         ).fetchall()
-        if not rows or not _stamps_current(rows[0][0], root):
+        if not rows or not _stamps_current(rows[0][0], root, seen):
             continue
         for report in _lineage_reports(_stored(rows[0][1])):
             con.executemany(
