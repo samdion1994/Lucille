@@ -197,6 +197,9 @@ class ScannedFile:
     #: ``file_facts`` table; None for anything but a COBOL program whose
     #: facts derived. Not compared, like ``seconds``.
     facts_blob: bytes | None = field(default=None, compare=False, repr=False)
+    #: Its lineage report alone (zlib-pickled, ``file_facts.lineage``), so
+    #: ``reach --store-only`` reads a few KB instead of the whole facts.
+    lineage_blob: bytes | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass

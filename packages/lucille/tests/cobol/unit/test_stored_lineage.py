@@ -21,6 +21,7 @@ from lucille.cobol.analysis.file_facts import (
     DerivedFacts,
     LineageFacts,
     UnitFacts,
+    lineage_payload,
 )
 from lucille.cobol.portfolio import FileScan, ScanOptions
 
@@ -47,6 +48,7 @@ def _scan_db(
     tmp_path: Path,
     payload: bytes,
     *,
+    lineage: bytes | None = None,
     facts_version: str = FACTS_VERSION,
     copybooks: list[str] | None = None,
     program_rel: str = "COPYUSER.cbl",
@@ -72,7 +74,7 @@ def _scan_db(
     con.execute(
         "CREATE TABLE file_facts (file_id INTEGER PRIMARY KEY,"
         " sha256 TEXT NOT NULL, extract_version INTEGER NOT NULL,"
-        " facts_version TEXT NOT NULL, payload BLOB NOT NULL)"
+        " facts_version TEXT NOT NULL, payload BLOB NOT NULL, lineage BLOB)"
     )
     con.execute(
         "CREATE TABLE file_results (digest TEXT PRIMARY KEY,"
@@ -94,8 +96,8 @@ def _scan_db(
         (program_rel, Path(program_rel).stem),
     )
     con.execute(
-        "INSERT INTO file_facts VALUES (1, 'x', 35, ?, ?)",
-        (facts_version, payload),
+        "INSERT INTO file_facts VALUES (1, 'x', 35, ?, ?, ?)",
+        (facts_version, payload, lineage),
     )
     ids: dict[str, int] = {program_rel: 1}
     for offset, rel in enumerate(copybooks or [], start=2):
@@ -118,6 +120,10 @@ def _scan_db(
 
 def _payload(facts: DerivedFacts, stamps: dict[str, object]) -> bytes:
     return zlib.compress(pickle.dumps({"derived": facts, "stamps": stamps}), 6)
+
+
+def _lineage_blob(facts: DerivedFacts, stamps: dict[str, object]) -> bytes:
+    return lineage_payload(facts, stamps)
 
 
 def _program(tmp_path: Path) -> Path:
@@ -148,6 +154,42 @@ def test_stores_lineage_from_file_facts(tmp_path: Path) -> None:
     scan = FileScan.from_dict(found)
     assert scan.units[0].program_name == "COPYUSER"
     assert scan.units[0].reports["lineage"] == REPORT
+
+
+def test_stores_lineage_from_the_compact_column(tmp_path: Path) -> None:
+    """A row written by the current scan carries the lineage report alone
+    in ``file_facts.lineage``; the whole-facts ``payload`` is not read."""
+    program = _program(tmp_path)
+    facts = _facts()
+    stamps = {str(program): stamp(str(program))}
+    db = _scan_db(
+        tmp_path,
+        b"not a pickle at all",
+        lineage=_lineage_blob(facts, stamps),
+    )
+    assert store_lineage_from_facts([str(program)], _options(db)) == {
+        os.path.abspath(str(program))
+    }
+    cache = FactsCache(db, "scan", _options(db).cache_settings())
+    assert cache.holds(str(program))
+    scan = FileScan.from_dict(cache.get(str(program)))
+    assert scan.units[0].program_name == "COPYUSER"
+    assert scan.units[0].reports["lineage"] == REPORT
+
+
+def test_a_row_without_the_compact_column_falls_back_to_the_payload(
+    tmp_path: Path,
+) -> None:
+    """A row written before ``file_facts.lineage`` existed still serves its
+    lineage report from the whole-facts payload."""
+    program = _program(tmp_path)
+    db = _scan_db(
+        tmp_path,
+        _payload(_facts(), {str(program): stamp(str(program))}),
+    )
+    assert store_lineage_from_facts([str(program)], _options(db)) == {
+        os.path.abspath(str(program))
+    }
 
 
 def test_stale_stamp_is_stored_but_not_trusted(tmp_path: Path) -> None:

@@ -67,7 +67,7 @@ from lucille.scan.timing import timed
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 #: Lucille-owned views dropped/swapped during atomic PostgreSQL replacement.
 _LUCILLE_VIEWS: tuple[str, ...] = (
@@ -186,7 +186,8 @@ CREATE TABLE file_facts (
     sha256 TEXT NOT NULL,
     extract_version INTEGER NOT NULL,
     facts_version TEXT NOT NULL,
-    payload BLOB NOT NULL
+    payload BLOB NOT NULL,
+    lineage BLOB
 );
 CREATE TABLE business_rules (
     id INTEGER PRIMARY KEY,
@@ -908,13 +909,20 @@ def _insert_facts(
     from lucille.cobol.api import FACTS_VERSION
 
     rows = [
-        (ids[f.path], f.sha256, extract_version, FACTS_VERSION, f.facts_blob)
+        (
+            ids[f.path],
+            f.sha256,
+            extract_version,
+            FACTS_VERSION,
+            f.facts_blob,
+            f.lineage_blob,
+        )
         for f in files
         if f.facts_blob is not None
     ]
     con.executemany(
         "INSERT INTO file_facts (file_id, sha256, extract_version,"
-        " facts_version, payload) VALUES (?, ?, ?, ?, ?)",
+        " facts_version, payload, lineage) VALUES (?, ?, ?, ?, ?, ?)",
         rows,
     )
 

@@ -20,8 +20,10 @@ from __future__ import annotations
 import contextlib
 import functools
 import logging
+import pickle
 import re
 import sys
+import zlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -80,7 +82,7 @@ logger = logging.getLogger(__name__)
 #: Bumped whenever :class:`DerivedFacts` or anything it holds changes
 #: shape: facts stored from another version are never read. The single
 #: shape stamp for both the workspace facts cache and the scan database.
-FACTS_VERSION = "15"
+FACTS_VERSION = "16"
 
 #: (kind, message, effect) of one caveat about a file's facts.
 CaveatNote = tuple[str, str, str | None]
@@ -1457,3 +1459,60 @@ def _uses_facts(view: ParseView, facts: DerivedFacts) -> None:
         facts.uses = file_uses(view, facts.display, _collector([]))
     except Exception:  # noqa: BLE001 -- the JCL tools then parse the file
         log.debug("file uses of %s not kept", facts.display, exc_info=True)
+
+
+@dataclass
+class LineagePayload:
+    """One file's lineage report as ``file_facts.lineage`` stores it: what
+    ``reach --store-only`` needs, without the rest of the facts."""
+
+    #: (PROGRAM-ID, report) of each unit, in order.
+    lineage: list[tuple[str, dict[str, Any]]]
+    #: PROGRAM-ID (upper-cased) -> nesting depth.
+    depths: dict[str, int]
+    #: Why a unit has no report, in order.
+    problems: list[str]
+    #: The stamps of every file and directory the parse read.
+    stamps: dict[str, Any]
+
+
+def lineage_payload(facts: DerivedFacts, stamps: dict[str, Any]) -> bytes:
+    """*facts*' lineage report alone, zlib-pickled for ``file_facts.lineage``:
+    a reader unpickles this instead of the whole :class:`DerivedFacts`, whose
+    statements, scope rows and fingerprints it does not need."""
+    return zlib.compress(
+        pickle.dumps(
+            {
+                "lineage": [(e.program, e.report) for e in facts.lineage],
+                "depths": {
+                    u.program_id.upper(): u.depth for u in facts.units if u.program_id
+                },
+                "problems": facts.lineage_problems,
+                "stamps": stamps,
+            }
+        ),
+        6,
+    )
+
+
+def read_lineage_payload(blob: bytes) -> LineagePayload | None:
+    """The :class:`LineagePayload` of a ``file_facts.lineage`` blob, or None
+    when *blob* is not one (an older row's whole-facts payload, or a blob
+    that cannot be read)."""
+    try:
+        held = pickle.loads(zlib.decompress(blob))
+        return LineagePayload(
+            lineage=[(str(program), report) for program, report in held["lineage"]],
+            depths={str(name): int(depth) for name, depth in held["depths"].items()},
+            problems=list(held["problems"]),
+            stamps=dict(held["stamps"]),
+        )
+    except (
+        zlib.error,
+        pickle.UnpicklingError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+    ):
+        return None

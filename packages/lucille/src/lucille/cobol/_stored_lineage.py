@@ -35,7 +35,12 @@ from lucille.core.build_fingerprint import build_fingerprint
 from lucille.core.db import is_postgres_url
 
 from ._facts_cache import CACHE_FORMAT, FactsCache, batched_writes, is_database
-from .analysis.file_facts import FACTS_VERSION, DerivedFacts
+from .analysis.file_facts import (
+    FACTS_VERSION,
+    DerivedFacts,
+    LineagePayload,
+    read_lineage_payload,
+)
 from .portfolio import FileScan, ScanOptions, UnitScan
 
 log = logging.getLogger(__name__)
@@ -134,12 +139,12 @@ def _rows_in(
 def _stored_blobs(
     database: str, wanted: set[str]
 ) -> tuple[str, dict[str, bytes], list[str], dict[str, list[str]]]:
-    """The scan's root, the absolute path -> ``file_facts`` payload of
-    every wanted file whose facts are of the current ``FACTS_VERSION``,
-    the folders holding the scan's copybooks (the search set the
-    extraction ordered nearest-first), and, per wanted file, the
-    absolute paths of the copybooks its COPYs resolved to. An
-    unreadable table or row is a miss, never an error."""
+    """The scan's root, the absolute path -> the lineage blob of every
+    wanted file whose facts are of the current ``FACTS_VERSION``, the
+    folders holding the scan's copybooks (the search set the extraction
+    ordered nearest-first), and, per wanted file, the absolute paths of
+    the copybooks its COPYs resolved to. An unreadable table or row is a
+    miss, never an error."""
     try:
         con = sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=30.0)
     except sqlite3.Error:
@@ -161,7 +166,7 @@ def _stored_blobs(
         rows = _rows_in(
             con,
             rels,
-            "SELECT f.path, ff.payload FROM file_facts ff"
+            "SELECT f.path, ff.lineage, ff.payload FROM file_facts ff"
             " JOIN files f ON f.id = ff.file_id"
             " WHERE ff.facts_version = ?",
             (FACTS_VERSION,),
@@ -184,8 +189,8 @@ def _stored_blobs(
     finally:
         con.close()
     wanted_blobs = {
-        _resolve(rel, root): payload
-        for rel, payload in rows
+        _resolve(rel, root): lineage if lineage is not None else payload
+        for rel, lineage, payload in rows
         if _resolve(rel, root) in wanted
     }
     includes: dict[str, list[str]] = {}
@@ -302,24 +307,59 @@ def _stamps_inside_root(stamps: dict[str, Any], root: str) -> bool:
     return all(_resolve(name, root).startswith(root + os.sep) for name in stamps)
 
 
-def _unit_scan(entry: Any, depths: dict[str, int]) -> UnitScan:
+def _unit_scan(
+    program: str, report: dict[str, Any], depths: dict[str, int]
+) -> UnitScan:
     return UnitScan(
-        program_name=entry.program,
-        depth=depths.get(entry.program.upper(), 0),
-        reports={"lineage": entry.report},
+        program_name=program,
+        depth=depths.get(program.upper(), 0),
+        reports={"lineage": report},
     )
 
 
-def _synthesized(path: str, derived: Any, stamps: dict[str, Any]) -> FileScan | None:
+def _lineage_of(blob: bytes) -> LineagePayload | None:
+    """The lineage report *blob* holds: the compact ``file_facts.lineage``
+    payload, or the whole-facts ``payload`` of a row written before that
+    column existed."""
+    held = read_lineage_payload(blob)
+    if held is not None:
+        return held
+    try:
+        whole = pickle.loads(zlib.decompress(blob))
+        derived: DerivedFacts = whole["derived"]
+        stamps: dict[str, Any] = whole["stamps"]
+    except (
+        zlib.error,
+        pickle.UnpicklingError,
+        ValueError,
+        TypeError,
+        KeyError,
+    ):
+        return None
+    return LineagePayload(
+        lineage=[(e.program, e.report) for e in derived.lineage],
+        depths={
+            unit.program_id.upper(): unit.depth
+            for unit in derived.units
+            if unit.program_id
+        },
+        problems=list(derived.lineage_problems),
+        stamps=stamps,
+    )
+
+
+def _synthesized(path: str, held: LineagePayload) -> FileScan | None:
     """The ``FileScan`` *path*'s stored facts stand for, or None when the
     facts hold no lineage report to store (a copybook, a file whose
     lineage failed: both are scanned, as before)."""
-    if not derived.lineage or derived.lineage_problems:
+    if not held.lineage or held.problems:
         return None
-    depths = {
-        unit.program_id.upper(): unit.depth for unit in derived.units if unit.program_id
-    }
-    return FileScan(path=path, units=[_unit_scan(e, depths) for e in derived.lineage])
+    return FileScan(
+        path=path,
+        units=[
+            _unit_scan(program, report, held.depths) for program, report in held.lineage
+        ],
+    )
 
 
 def store_lineage_from_facts(
@@ -356,24 +396,15 @@ def store_lineage_from_facts(
             payload = blobs.get(path)
             if payload is None:
                 continue
-            try:
-                held = pickle.loads(zlib.decompress(payload))
-                derived: DerivedFacts = held["derived"]
-                stamps: dict[str, Any] = held["stamps"]
-            except (
-                zlib.error,
-                pickle.UnpicklingError,
-                ValueError,
-                TypeError,
-                KeyError,
-            ):
-                log.debug("stored lineage facts of %s not read", path, exc_info=True)
+            held = _lineage_of(payload)
+            if held is None:
+                log.debug("stored lineage facts of %s not read", path)
                 continue
             # No stamp revalidation here: the entry is written with the
             # extraction's stamps, and every reader (``holds``/``get``,
             # ``results.write_tables``) revalidates them before trusting
             # it; a file edited since the scan is rescanned then.
-            if not _stamps_inside_root(stamps, root):
+            if not _stamps_inside_root(held.stamps, root):
                 continue
             if not _resolves_the_same(
                 path,
@@ -384,9 +415,9 @@ def store_lineage_from_facts(
                 index,
             ):
                 continue
-            scan = _synthesized(path, derived, stamps)
+            scan = _synthesized(path, held)
             if scan is None:
                 continue
-            cache.put(path, scan.to_dict(), stamps)
+            cache.put(path, scan.to_dict(), held.stamps)
             stored.add(path)
     return stored

@@ -650,10 +650,13 @@ def _extract_cobol(
     record.rules = found.rules
     record.measures = found.measures
     if found.facts is not None:
+        from lucille.cobol.api import lineage_payload
+
         record.facts_blob = zlib.compress(
             pickle.dumps({"derived": found.facts, "stamps": found.facts_stamps}),
             6,
         )
+        record.lineage_blob = lineage_payload(found.facts, found.facts_stamps)
 
 
 def _extract_jcl(
