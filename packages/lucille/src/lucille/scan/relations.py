@@ -542,15 +542,18 @@ class _FieldPairs:
         found: dict[int, set[tuple[str, str]]] = defaultdict(set)
         if not self._candidates or not self._programs:
             return found
+        # only the programs in scope: the table holds every program's flows
+        # (184,676 rows on the examples corpus, 3,559 of them in scope)
+        marks = ", ".join("?" * len(self._programs))
         for file_id, src, dst in self._con.execute(
             "SELECT file_id, source, target FROM field_flows"
-            " WHERE source != '' AND target != '' AND source != target"
+            f" WHERE file_id IN ({marks})"  # noqa: S608
+            " AND source != '' AND target != '' AND source != target",
+            tuple(self._programs),
         ):
-            file_id = int(file_id)
-            if file_id in self._programs:
-                pair = (str(src).upper(), str(dst).upper())
-                if pair in self._candidates:
-                    found[file_id].add(pair)
+            pair = (str(src).upper(), str(dst).upper())
+            if pair in self._candidates:
+                found[int(file_id)].add(pair)
         return found
 
 
