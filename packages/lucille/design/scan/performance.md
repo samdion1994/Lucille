@@ -837,3 +837,26 @@ A full fill wants all 1,000 programs, so the end-to-end saving there is
 small (~0.02s); the win is for partial runs (`reach` on a few files, a
 `change-scope` over one program). The remaining cost of
 `store_lineage_from_facts` is unpickling the payloads (2.38s of 3.8s).
+
+## change-scope: batch ScopeDatabase.write
+
+`ScopeDatabase.write` wrote each file on its own: six `DELETE`s, one
+`INSERT ... RETURNING id` for `scope_files`, one per statement (200,000 on
+the examples corpus) and one `executemany` per table per file. It now
+collects the rows of the whole call into a `_Batch` and inserts them with
+one `executemany` per table; on SQLite the ids of `scope_files` and
+`statements` are assigned in Python, one past the table's highest, as
+`flows._store` does for `flow_nodes`. PostgreSQL keeps
+`insert_returning_id`.
+
+Cold `change-scope` on the examples corpus (scope tables emptied, 3 rounds
+per variant, interleaved):
+
+| | parent | branch |
+|---|---|---|
+| rounds 1–3 | 22.92–23.06s | **19.47–20.55s** |
+
+**−3.0s** (22.97s → 20.05s). The rows written are identical: 1,000
+`scope_files`, 201,755 `statements`, 163,710 `statement_operands`. The
+remaining cost is `stored_facts` (2.8s unpickling `file_facts`), `_blob`
+(2.5s `json.dumps` + zlib) and the stamp pass.
