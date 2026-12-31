@@ -665,3 +665,31 @@ Two other candidates measured and dropped:
   shows 2.7s there, but `_FieldPairs` is lazy — it only collects candidates
   and returns `False`, so the 2.7s is the candidate collection itself, not
   a check that could be skipped without changing what `resolve()` sees.
+
+## derive_relations: outputs indexed by paired input DD
+
+`_emit_step_relations` tested every `(src, dst)` pair with `_feeds`, which
+is `src.name/kind != dst.name/kind and src.fed_into(dst.written_from)`.
+Only 1 of 7,994 steps on the examples corpus has paired outputs
+(`written_from`, ICETOOL `FROM`), so the test is almost always just the
+same-store check — but the loop still walks every output for every input.
+
+`_step_outputs_by_dd` splits a step's outputs into the paired ones (by DD)
+and the rest, and `_fed_outputs` returns, for one input, the unpaired
+outputs (unless the input is `paired_only`) plus the paired ones whose
+`written_from` names one of the input's DDs, in the original order. The
+unpaired case returns `outs` unchanged.
+
+In-process A/B of `_derive_batch_relations` (3 interleaved processes, 3
+rounds each, parent `7dd487c6` in a worktree):
+
+| | parent | branch |
+|---|---|---|
+| median | 4.38s | **4.26s** |
+
+The relation rows are byte-identical (same 1,001,375 rows, same digest).
+
+The line-level timing that motivated this: `_feeds` 0.31s, `_is_sort_pair`
+0.13s, `_FieldEvidence.check` 0.34s, `_edge_detail` 0.75s, `DataRelation`
+construction 2.27s — the dataclass construction is the real cost, and it
+is not addressed here.
