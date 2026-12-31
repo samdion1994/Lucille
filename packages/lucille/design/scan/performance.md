@@ -717,3 +717,25 @@ Also measured while looking at this: `_FieldEvidence` costs 0.47s in total
 (init 0.03s, `check` 0.37s over 972,706 calls, `finish` 0.07s) — not the
 2.7s an earlier profile suggested, which was the whole evidence loop
 including the pair scan.
+
+## flows carry: one executemany per table, ids assigned arithmetically
+
+`flows._carry_rows` copied the previous scan's `entry_points` (1,757 rows)
+and `flow_nodes` (2,694,080 rows) with one `insert_returning_id` per row —
+2.69M individual `INSERT` statements, each needing its generated id back so
+the next row could point at it as `parent_id`. The profile put
+`insert_returning_id` at 5.35s of the 6.84s `_carry_rows`.
+
+Both tables are now inserted with one `executemany` each. The ids are the
+block's, consecutive from the first, so `entry_map` and `parent_map` are
+arithmetic (`len(values) + 1`) instead of a `lastrowid` read per row.
+
+Interleaved A/B of `carry_flows` on the examples DB (3 rounds per process,
+two interleaved processes, parent `f9359c1b` in a worktree):
+
+| | parent | branch |
+|---|---|---|
+| rounds 1–2 | 12.50–12.88s | **10.87–10.91s** |
+
+The carried rows are byte-identical: 2,694,080 `flow_nodes` and 1,757
+`entry_points`, same digests, same counts per kind.
