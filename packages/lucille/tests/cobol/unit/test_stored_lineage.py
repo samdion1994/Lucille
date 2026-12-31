@@ -305,6 +305,21 @@ def test_matching_search_order_is_stored(tmp_path: Path) -> None:
     }
 
 
+def test_many_wanted_paths_are_filtered_in_chunks(tmp_path: Path) -> None:
+    """The ``file_facts`` query filters by path in SQL, in chunks small
+    enough for SQLite's variable limit: a run over more paths than one
+    ``IN (...)`` may carry still finds its rows."""
+    program = _program(tmp_path)
+    db = _scan_db(
+        tmp_path,
+        _payload(_facts(), {str(program): stamp(str(program))}),
+    )
+    others = [str(tmp_path / "root" / f"OTHER{n}.cbl") for n in range(600)]
+    assert store_lineage_from_facts([str(program), *others], _options(db)) == {
+        os.path.abspath(str(program))
+    }
+
+
 def test_defined_symbols_are_left_to_scan(tmp_path: Path) -> None:
     program = _program(tmp_path)
     db = _scan_db(

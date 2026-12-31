@@ -105,6 +105,32 @@ def _resolve(name: str, root: str) -> str:
     return os.path.normpath(name if os.path.isabs(name) else os.path.join(root, name))
 
 
+#: Most ``?`` placeholders one ``IN (...)`` may carry: SQLite's default
+#: ``SQLITE_MAX_VARIABLE_NUMBER`` is 999 on older builds, 32766 on newer.
+_IN_CHUNK = 500
+
+
+def _rows_in(
+    con: sqlite3.Connection,
+    rels: list[str],
+    sql: str,
+    params: tuple[Any, ...] = (),
+) -> list[tuple[Any, ...]]:
+    """*sql* (a query whose ``WHERE`` ends in ``f.path IN (...)``) run over
+    *rels* in chunks small enough for SQLite's variable limit."""
+    if not rels:
+        return []
+    rows: list[tuple[Any, ...]] = []
+    for start in range(0, len(rels), _IN_CHUNK):
+        chunk = rels[start : start + _IN_CHUNK]
+        marks = ", ".join("?" * len(chunk))
+        rows += con.execute(
+            f"{sql} AND f.path IN ({marks})",  # noqa: S608
+            (*params, *chunk),
+        ).fetchall()
+    return rows
+
+
 def _stored_blobs(
     database: str, wanted: set[str]
 ) -> tuple[str, dict[str, bytes], list[str], dict[str, list[str]]]:
@@ -126,21 +152,32 @@ def _stored_blobs(
         if root_row is None:
             return "", {}, [], {}
         root = str(root_row[0])
-        rows = con.execute(
+        # The DB stores each file's path relative to the root, POSIX-style:
+        # filter in SQL so a partial run reads only its own rows, not every
+        # payload in the table.
+        rels = sorted(
+            {os.path.relpath(path, root).replace(os.sep, "/") for path in wanted}
+        )
+        rows = _rows_in(
+            con,
+            rels,
             "SELECT f.path, ff.payload FROM file_facts ff"
-            " JOIN files f ON f.id = ff.file_id WHERE ff.facts_version = ?",
+            " JOIN files f ON f.id = ff.file_id"
+            " WHERE ff.facts_version = ?",
             (FACTS_VERSION,),
-        ).fetchall()
+        )
         books = con.execute(
             "SELECT DISTINCT path FROM files"
             " WHERE kind = 'copybook' AND language = 'cobol'"
         ).fetchall()
-        resolved = con.execute(
+        resolved = _rows_in(
+            con,
+            rels,
             "SELECT f.path, t.path FROM connections c"
             " JOIN files f ON f.id = c.source_file_id"
             " JOIN files t ON t.id = c.target_file_id"
-            " WHERE c.type = 'includes'"
-        ).fetchall()
+            " WHERE c.type = 'includes'",
+        )
     except sqlite3.Error:
         log.debug("stored lineage facts not read from %s", database, exc_info=True)
         return "", {}, [], {}

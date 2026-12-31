@@ -178,6 +178,10 @@ only small JSON-shaped report dicts return (peak memory per worker = one AST).
   order is re-sorted nearest-first before comparing. Without that, every
   program whose COPY resolves to a namesake in a nearer folder than the first
   listed one was left to be re-parsed (962 → 995 of 1,000 on `examples`).
+  `_stored_blobs` filters `file_facts` and `connections` by `f.path IN (...)`
+  in SQL (`_rows_in`, 500 placeholders per chunk) instead of reading every
+  payload in the table and filtering in Python: a run over 1 path went
+  0.19s → 0.025s, over 100 paths 0.14s → 0.05s.
 * `ANALYZERS` = `("health", "redundancy", "complexity", "dead-code",
   "unused-variables", "lineage", "lint")`; `DEFAULT_ANALYZERS` = `("health",
   "redundancy")`. `health` = `TechnicalDebtAnalyzer`, `redundancy` =
