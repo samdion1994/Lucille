@@ -415,3 +415,37 @@ Cold `change-scope` on `examples` (scope tables cleared, same DB copy):
 **24.4–24.6s** vs parent `3980fb77` **34.24s** — −28%. `full-results@j16`
 **139.2–139.7s (fill 55.1–55.2s)** vs parent **144.48s (fill 60.24s)** —
 fill −5.1s, wall −3.7%.
+
+## write.flows: walk the call trees with the cyclic collector off
+
+`write_flows` was ~16.3s of the scan: `load_graph` 0.8s, `find_entry_points`
+0.12s, the tree walk 8.5s, inserting 2.69M `flow_nodes` rows 5.3s, deferred
+indexes 2.8s. Profiling the walk put `~:0(<GC>)` at **4.59s (34%)** — the
+top entry. `build_tree` + `_tree_rows` allocate millions of short-lived
+`Node`s and row tuples that are acyclic, so the collector finds nothing to
+free and only pays for the traversal.
+
+`flows._walk_entry` now runs `build_tree` + `_tree_rows` inside
+`flows._no_gc` (a `gc.disable()`/`gc.enable()` context manager), and every
+walk site goes through it: the serial path, the worker path, the
+non-SQLite/in-memory fallbacks and the worker-failure retry.
+
+Interleaved A/B on the `examples` DB (5 rounds, min):
+
+| walk | GC on | GC off |
+|---|---|---|
+| serial (1,757 entry points) | 8.40s | **5.65s** (−33%) |
+
+The insert loop is unaffected (3.85–3.96s off vs 3.90–3.99s on): the rows
+are tuples of primitives, so it was left alone. Its breakdown is offset
+0.72s, `executemany` 4.49s, deferred indexes 2.86s.
+
+With the collector off the worker pool's balance changed: a worker's
+warm-up loads the whole `ScanGraph` (spawn ~1.7s, 8 warm-ups ~3.7s), which
+8 workers no longer earn back. Serial 7.16s min / 7.23s median, 4 workers
+**6.40s / 6.53s**, 8 workers 7.30s / 7.38s — so `_MAX_TREE_WORKERS` is now
+4.
+
+`full-results@j16` on `examples` (machine loaded, two runs each, best pair):
+**166.30s (write.flows 17.47s)** vs parent `b2d298e8` **172.74s
+(write.flows 20.64s)** — `write.flows` −3.2s (−15%), wall −3.7%.
