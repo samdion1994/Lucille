@@ -179,6 +179,14 @@ class TestRunCommand:
             (["cobol", "lint", "A.cbl", "--o=report.txt"], "writes a file"),
             (["cobol", "lint", "A.cbl", "--summary-file", "s.md"], "writes a file"),
             (["cobol", "lint", "A.cbl", "--summ", "s.md"], "writes a file"),
+            # Platform commands: read-only by default, mutating/output flags refused.
+            (["field-impact", "CUST-ID", "--out", "f.json"], "writes a file"),
+            (["field-impact", "CUST-ID", "-o", "f.json"], "writes a file"),
+            (["pr-impact", "--out", "pr.md"], "writes a file"),
+            (["pr-impact", "--run-mocks"], "writes a file"),
+            (["slice", "--out", "s.json"], "writes a file"),
+            (["slice", "--scaffold-mocks"], "writes a file"),
+            (["spec", "BATCHSEQ", "--out", "spec.md"], "writes a file"),
             # A `--help` after `--` is an operand, not a help request.
             (["scan", "--db", "x.db", "--", "--help"], "run_write_command"),
         ],

@@ -1,0 +1,123 @@
+name: PR impact gate
+description: >-
+  Analyze mainframe pull-request change risk, blast radius, COBOL business-rule
+  diffs, and affected .cut mock test coverage with lucille.
+author: Samuel Dion
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  path:
+    description: Repository directory to analyze.
+    default: "."
+  base:
+    description: >-
+      Git base ref to diff against (branch, tag, or commit). Default: the pull
+      request base branch (origin/<base_ref>) when available, else HEAD~1.
+    default: ""
+  head:
+    description: Git head ref to diff (default: HEAD on pull requests, else working tree).
+    default: ""
+  fail-on-risk:
+    description: "Fail the step when PR risk reaches this level: none, medium, high, or critical."
+    default: none
+  fail-on-uncovered:
+    description: "Fail the step when any affected COBOL program has no .cut mock suite ('true' or 'false')."
+    default: "false"
+  run-mocks:
+    description: "Run affected .cut mock suites with `lu mock run` ('true' or 'false')."
+    default: "false"
+  python-version:
+    description: Python used to run lucille (3.11 or later). Empty skips actions/setup-python and uses the runner's python3.
+    default: "3.12"
+
+outputs:
+  risk-level:
+    description: Computed PR risk level (LOW, MEDIUM, HIGH, or CRITICAL).
+    value: ${{ steps.analyze.outputs.risk-level }}
+  markdown-path:
+    description: Path to the generated Markdown PR impact report.
+    value: ${{ steps.analyze.outputs.markdown-path }}
+  json-path:
+    description: Path to the generated JSON PR impact report.
+    value: ${{ steps.analyze.outputs.json-path }}
+
+runs:
+  using: composite
+  steps:
+    - if: inputs.python-version != ''
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install lucille
+      id: install
+      shell: bash
+      env:
+        LUCILLE_ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+          echo "::error::lucille needs Python 3.11 or later; python3 is $(python3 --version 2>&1). Set the action's python-version input." >&2
+          exit 1
+        fi
+        python3 -m venv "$RUNNER_TEMP/pr-impact-venv"
+        venv="$RUNNER_TEMP/pr-impact-venv"
+        python="$venv/bin/python"
+        [ -x "$python" ] || python="$venv/Scripts/python.exe"
+        "$python" -m pip install --disable-pip-version-check --quiet "$LUCILLE_ACTION_PATH/../../packages/lucille"
+        "$python" -m lucille --version
+        echo "python=$python" >> "$GITHUB_OUTPUT"
+
+    - name: Analyze PR impact
+      id: analyze
+      shell: bash
+      env:
+        LUCILLE_PYTHON: ${{ steps.install.outputs.python }}
+        IN_PATH: ${{ inputs.path }}
+        IN_BASE: ${{ inputs.base }}
+        IN_HEAD: ${{ inputs.head }}
+        IN_FAIL_ON_RISK: ${{ inputs.fail-on-risk }}
+        IN_FAIL_ON_UNCOVERED: ${{ inputs.fail-on-uncovered }}
+        IN_RUN_MOCKS: ${{ inputs.run-mocks }}
+        PR_BASE: ${{ github.base_ref }}
+      run: |
+        set -euo pipefail
+        json_path="$RUNNER_TEMP/pr-impact.json"
+        md_path="$RUNNER_TEMP/pr-impact.md"
+
+        base_ref="$IN_BASE"
+        if [ -z "$base_ref" ]; then
+          if [ -n "$PR_BASE" ]; then
+            base_ref="origin/$PR_BASE"
+          else
+            base_ref="HEAD~1"
+          fi
+        fi
+
+        args=("$IN_PATH" --base "$base_ref" --format json --out "$json_path" --fail-on-risk "$IN_FAIL_ON_RISK")
+        if [ -n "$IN_HEAD" ]; then
+          args+=(--head "$IN_HEAD")
+        fi
+        if [ "$IN_FAIL_ON_UNCOVERED" = "true" ]; then
+          args+=(--fail-on-uncovered)
+        fi
+        if [ "$IN_RUN_MOCKS" = "true" ]; then
+          args+=(--run-mocks)
+        fi
+
+        status=0
+        "$LUCILLE_PYTHON" -m lucille pr-impact "${args[@]}" || status=$?
+
+        if [ -f "$json_path" ]; then
+          risk_level="$("$LUCILLE_PYTHON" -c 'import json, sys; from pathlib import Path; from lucille.workspace.pr_impact import format_markdown; r = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")); Path(sys.argv[2]).write_text(format_markdown(r), encoding="utf-8"); print(r.get("riskLevel", "LOW"))' "$json_path" "$md_path")"
+          echo "risk-level=$risk_level" >> "$GITHUB_OUTPUT"
+          echo "markdown-path=$md_path" >> "$GITHUB_OUTPUT"
+          echo "json-path=$json_path" >> "$GITHUB_OUTPUT"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f "$md_path" ]; then
+            cat "$md_path" >> "$GITHUB_STEP_SUMMARY"
+          fi
+        fi
+
+        exit "$status"

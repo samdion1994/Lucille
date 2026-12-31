@@ -50,6 +50,7 @@ from lucille.scan import (
     relations,
     results,
     rexx,
+    runtime_stats,
     store,
     timing,
 )
@@ -1616,6 +1617,7 @@ def scan_repository(
     sniff_extensionless: bool = True,
     progress: ProgressFn | None = None,
     store_results: bool = False,
+    import_stats: str | Path | None = None,
 ) -> ScanSummary:
     """Scan every source file under *repo* and write the database *db_path*.
 
@@ -1629,7 +1631,9 @@ def scan_repository(
     is called with ``(phase, done, total)`` as the scan goes
     (``lucille.scan.progress``). With *store_results*, every COBOL program's
     analysis results are stored too (``lucille.scan.results``), so the
-    questions asked afterwards parse nothing.
+    questions asked afterwards parse nothing. With *import_stats*, production
+    runtime execution statistics from a CSV or JSON file are loaded into the
+    ``runtime_stats`` table (``lucille.scan.runtime_stats``).
     """
     pg = is_postgres_url(db_path)
     db: Path | str = str(db_path).strip() if pg else _resolve_db_path(Path(db_path))
@@ -1646,6 +1650,7 @@ def scan_repository(
             sniff_extensionless=sniff_extensionless,
             progress=progress,
             store_results=store_results,
+            import_stats=import_stats,
         )
 
 
@@ -1681,6 +1686,15 @@ def _log_active_preprocessors(root: Path) -> None:
     timing.flush()
 
 
+def _load_import_stats(
+    import_stats: str | Path | None,
+) -> list[runtime_stats.RuntimeStatRow] | None:
+    if import_stats is None:
+        return None
+    with timed(logger, "loading runtime stats"):
+        return runtime_stats.load_runtime_stats_file(Path(import_stats))
+
+
 def _scan_repository(
     repo: str | Path,
     db: Path | str,
@@ -1690,10 +1704,12 @@ def _scan_repository(
     sniff_extensionless: bool,
     progress: ProgressFn | None,
     store_results: bool,
+    import_stats: str | Path | None = None,
 ) -> ScanSummary:
     """:func:`scan_repository`'s work, with the scan lock of *db* held."""
     report = progress or _quiet
     root = _safe_resolve(Path(repo))
+    imported_stats = _load_import_stats(import_stats)
     if isinstance(db, Path) and db.parent.name == workdir.DIR:
         # the default .lucille/ database: the folder and its .gitignore (which
         # lu mock, writing its reports there first, does not make)
@@ -1755,6 +1771,8 @@ def _scan_repository(
     config_error = _cobol_config_error(root)
     if config_error:
         detail["config_error"] = config_error
+    if imported_stats is not None:
+        detail["runtime_stats"] = len(imported_stats)
     run = store.ScanRun(str(root), mode, started_at, _now(), __version__, detail)
     report(WRITE, 0, 1)
     with timed(logger, "writing the database"):
@@ -1765,8 +1783,12 @@ def _scan_repository(
             history,
             copy_members=ctx.copybooks.used_members() if ctx.copybooks else None,
             members_tag=members_tag,
+            runtime_stats=imported_stats,
+            carry_runtime_stats=incremental and imported_stats is None,
         )
     report(WRITE, 1, 1)
+    if flows.get("runtime_stats"):
+        detail["runtime_stats"] = flows["runtime_stats"]
     display_db: Path | str = redact_db_url(db) if isinstance(db, str) else db
     summary = ScanSummary(
         root, display_db, time.monotonic() - started, files, mode, detail

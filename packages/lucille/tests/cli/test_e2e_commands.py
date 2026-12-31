@@ -466,6 +466,27 @@ CASES: dict[str, Case] = {
         "PROD.CUST.MASTER: 5 records of 20 bytes, from CUST-IN-REC in CUSTEXT",
         before=(("scan", "{ws}/jobflow", "--db", "{ws}/jobs.db", "--no-progress"),),
     ),
+    "field-impact": Case(
+        ("WS-FEE", LIN, "--new-pic", "9(9)V99"),
+        0,
+        "Field Impact Report: WS-FEE",
+    ),
+    "pr-impact": Case(
+        ("{ws}/custprog", "--files", "CUSTPROG.cbl"),
+        0,
+        "PR Impact Analysis — Risk: LOW",
+    ),
+    "slice": Case(
+        ("{ws}/jobflow", "--db", "{ws}/jobs.db"),
+        0,
+        "Strangler-Fig Extraction Plan (domain)",
+        before=(("scan", "{ws}/jobflow", "--db", "{ws}/jobs.db", "--no-progress"),),
+    ),
+    "spec": Case(
+        ("WRITER", LIN),
+        0,
+        "# Functional Specification: WRITER",
+    ),
     "bench": Case(
         (LIN, "--quick", "--no-progress", "--jobs", "1"),
         0,

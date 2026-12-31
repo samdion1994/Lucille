@@ -3,7 +3,7 @@ type: Module
 title: Top-level CLI router (lu)
 description: lucille.cli -- the `lu` console-script entry point (`lu <language> <verb>` and shared top-level verbs), lazy per-language dispatch, retired-command aliases, and the golden command-line contract.
 tags: [cli, router, lu, entry-point, retired-commands, golden-contract]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-31T00:00:00Z
 ---
 
 # Top-level CLI router (`lu`)
@@ -29,8 +29,8 @@ from lucille.cli import GROUPS, JCL_PROGRAMS, RETIRED, TOP, command_help, main, 
       * `jcl analyze programs` (and word-order alias `jcl analyze FILE programs`, normalized to `analyze programs FILE ...`) routes through `_cobol_main(["jcl", *rest], "lu")` because `lucille.jcl` cannot import `lucille.cobol`.
   * **Shared top-level verbs (`TOP`)**:
     * `mcp` -> `lucille.mcp.api.main(rest, "lu mcp", prepare_process=True)`
-    * `scan`, `entry-points`, `call-tree`, `metrics` -> `lucille.scan.api` (`main`, `entry_points_main`, `call_tree_main`, `metrics_main`)
-    * `floorplan`, `docs`, `testdata`, `bench` -> `lucille.workspace.api` (`floorplan_main`, `docs_main`, `testdata_main`, `bench_main`)
+    * `scan` (including `--import-stats PATH` for production SMF/CICS/JCL/DB2 runtime stats), `entry-points`, `call-tree`, `metrics` -> `lucille.scan.api` (`main`, `entry_points_main`, `call_tree_main`, `metrics_main`)
+    * `floorplan`, `docs`, `testdata`, `field-impact`, `pr-impact`, `slice`, `spec`, `bench` -> `_run_workspace` -> `lucille.workspace.api` (`floorplan_main`, `docs_main`, `testdata_main`, `field_impact_main`, `pr_impact_main`, `slice_main`, `spec_main`, `bench_main`)
     * `config migrate` -> `lucille.core.config.migrate_command`
     * `cache` (`info`, `clear`) -> `lucille.core.state.command`
     * `config`, `ask`, `init`, `defs` -> `_cobol_main([head, *rest], "lu")`
@@ -52,4 +52,4 @@ The command surface is an external contract consumed by plugin hooks, `.pre-comm
 * `tests/cli/golden_commands.tsv` pins every routed command path, its `--help` exit code, and its `usage: lu ...` program line. Regenerate only when intentionally adding a command (`python tests/cli/test_command_golden.py --write`); never remove or rename an entry without keeping a retired alias.
 * `tests/cli/test_command_golden.py` checks every golden entry plus `EXTERNAL` flags required by external callers (`cobol lint`, `cobol check edits`, `jcl lint`, `mock affected`, `mock app diff`, `ask`) and `COBOL_ACTION_FLAGS`.
 * `tests/cli/test_retired_commands.py` verifies every `RETIRED` entry stays in `golden_commands.tsv`, is hidden from help, names a real listed replacement, stays quiet under `--help`/`--json`, and produces equivalent output to its replacement.
-* `tests/cli/test_controller.py`, `tests/cli/test_e2e_commands.py` (including `cobol format`, `cobol rename`, `cobol chunks`, plus standalone end-to-end tests for `lu bench eval`, `lu cobol analyze ims-dli --dbd`, `lu cobol analyze codebase-graph --jcl`, `lu cobol analyze diff --expect`, `lu cobol lint --fix --dry-run`, `lu floorplan describe --fill --build`, `lu docs --enrich`, `lu mock improve`, and `lu testdata --ai`), `tests/cli/test_group_words.py`, `tests/cli/test_closed_stdout_e2e.py`, `tests/cli/test_bug_hunt_1210_cli.py`, and `tests/cli/test_issue_375_broken_parent_pyproject.py` cover dispatch, end-to-end execution, broken-pipe handling, and config edge cases.
+* `tests/cli/test_controller.py`, `tests/cli/test_e2e_commands.py` (including `cobol format`, `cobol rename`, `cobol chunks`, `field-impact`, `pr-impact`, `slice`, `spec`, plus standalone end-to-end tests for `lu bench eval`, `lu cobol analyze ims-dli --dbd`, `lu cobol analyze codebase-graph --jcl`, `lu cobol analyze diff --expect`, `lu cobol lint --fix --dry-run`, `lu floorplan describe --fill --build`, `lu docs --enrich`, `lu mock improve`, and `lu testdata --ai`), `tests/cli/test_group_words.py`, `tests/cli/test_closed_stdout_e2e.py`, `tests/cli/test_bug_hunt_1210_cli.py`, and `tests/cli/test_issue_375_broken_parent_pyproject.py` cover dispatch, end-to-end execution, broken-pipe handling, and config edge cases.

@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Lucille — Understand, map, and test mainframe code locally</title>
-  <meta name="description" content="100% local CLI for COBOL, JCL, PL/I, and Assembler. Build clickable architecture maps, generate EBCDIC test data, run COBOL tests under GnuCOBOL, and stop AI agents from guessing.">
+  <title>Lucille — Understand, map, test, and modernize mainframe code locally</title>
+  <meta name="description" content="100% local modernization platform CLI for COBOL, JCL, PL/I, and Assembler. Interactive architecture maps with an integrated code viewer, field & PR impact gates, Strangler-Fig slicing, living specs, EBCDIC test data, and off-mainframe COBOL mocks.">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Lucille — Understand, map, and test mainframe code locally">
-  <meta property="og:description" content="100% local CLI for COBOL, JCL, PL/I, and Assembler. Clickable architecture maps, EBCDIC test data, off-mainframe COBOL tests, and deterministic hooks for AI agents.">
+  <meta property="og:title" content="Lucille — Understand, map, test, and modernize mainframe code locally">
+  <meta property="og:description" content="100% local CLI for COBOL, JCL, PL/I, and Assembler. Live architecture maps with an integrated code viewer, field & PR impact gates, Strangler-Fig slicing, living specs, off-mainframe COBOL tests, and deterministic hooks for AI agents.">
   <meta property="og:url" content="https://samdion1994.github.io/Lucille/">
   <meta property="og:image" content="https://samdion1994.github.io/Lucille/assets/logo/lucille-social-preview.png">
   <meta property="og:image:width" content="1280">
@@ -31,6 +31,8 @@
       </a>
       <nav class="topnav" aria-label="Primary">
         <a href="./demo/">Live map</a>
+        <a class="hide-xs" href="#live-floorplan">Code viewer</a>
+        <a class="hide-xs" href="#platform">Platform CLI</a>
         <a class="hide-xs" href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/README.md">Docs</a>
         <a href="https://github.com/samdion1994/Lucille">GitHub</a>
         <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch color theme">Dark</button>
@@ -39,9 +41,9 @@
 
     <main>
       <section class="hero">
-        <h1>Read, map, and test mainframe code on your laptop.</h1>
+        <h1>Read, map, and modernize mainframe code on your laptop.</h1>
         <p class="hero-lead">
-          A 100% local CLI for COBOL, JCL, PL/I, and Assembler. Point it at a checkout to build clickable architecture maps, run COBOL batch jobs off the mainframe, generate EBCDIC test data, and give AI coding agents exact answers instead of guesses.
+          A 100% local modernization platform CLI for COBOL, JCL, PL/I, and Assembler. Build clickable architecture maps with an integrated code viewer, gate pull requests with field and business-rule impact analysis, plan Strangler-Fig slices, run COBOL tests off the mainframe, and give AI agents exact answers instead of guesses.
         </p>
 
         <div class="hero-actions">
@@ -63,8 +65,8 @@
 
         <div class="switcher" role="tablist" aria-label="Choose a use case">
           <button class="switch-btn" role="tab" type="button" id="tab-floorplan" data-clip="floorplan" aria-selected="true" aria-controls="demo-panel">
-            <span class="switch-label">Map a codebase</span>
-            <span class="switch-cmd">lu floorplan serve</span>
+            <span class="switch-label">Map &amp; inspect code</span>
+            <span class="switch-cmd">lu floorplan serve --code-viewer</span>
           </button>
           <button class="switch-btn" role="tab" type="button" id="tab-batch" data-clip="batch" aria-selected="false" aria-controls="demo-panel">
             <span class="switch-label">Run &amp; trace batch</span>
@@ -107,6 +109,143 @@
         </div>
       </section>
 
+      <section id="live-floorplan" class="editorial-section">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">Live interactive demo &middot; AWS CardDemo</p>
+            <h2>Live CardDemo Floorplan &amp; Integrated Code Viewer</h2>
+            <p class="section-copy">
+              Built directly from AWS CardDemo with <code>lu floorplan build --code-viewer</code> and deployed right here on GitHub Pages. Explore every COBOL program, CICS screen, copybook, JCL job, and dataset &mdash; then step straight into syntax-aware source inspection with the opt-in Integrated Code Viewer.
+            </p>
+          </div>
+          <div class="section-cta">
+            <a class="primary-link" href="./demo/">Launch live Floorplan &rarr;</a>
+          </div>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <h3>Dual-Pane Contract View</h3>
+            <p>Click any call, CICS <code>LINK</code>/<code>XCTL</code>, JCL step, or copybook edge to compare caller and callee source side by side with matched <code>USING</code> and <code>COMMAREA</code> interfaces.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Sequence Execution View</h3>
+            <p>Follow end-to-end online CICS transactions and multi-step JCL batch chains in an interactive sequence diagram synced directly to the underlying source lines.</p>
+          </article>
+          <article class="feature-card">
+            <h3>COBOL <code>PIC</code> &amp; <code>88</code>-Level Hover</h3>
+            <p>Hover any COBOL identifier to inspect exact <code>PICTURE</code> clauses, <code>COMP</code>/<code>COMP-3</code> byte lengths, group offsets, and <code>88</code>-level condition values inline.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Paragraph Call Tree</h3>
+            <p>Visualize <code>PERFORM</code> and <code>PERFORM THRU</code> hierarchies inside a program to trace execution depth, detect dead paragraphs, and jump between callers and targets.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Field Dataflow</h3>
+            <p>Highlight every read, mutation (<code>MOVE</code>, <code>COMPUTE</code>, <code>STRING</code>), and outbound boundary pass for a field across working storage and copybooks.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Workspace Code Search</h3>
+            <p>Search symbols, copybook fields, JCL datasets, and source text across the entire checkout without leaving the architecture map.</p>
+          </article>
+          <article class="feature-card feature-card-wide">
+            <div class="feature-card-row">
+              <div>
+                <p class="card-tag">When served locally &middot; <code>lu floorplan serve --code-viewer</code></p>
+                <h3>In-UI Mock Runner</h3>
+                <p>Run <code>.cut</code> COBOL unit tests with mocked DB2, CICS, VSAM, and subprogram boundaries right from the Floorplan drawer and inspect live pass/fail traces alongside source. The static GitHub Pages demo runs read-only in your browser; opt in locally with <code>--code-viewer</code> or <code>[floorplan] code_viewer = true</code> in <code>lucille.toml</code>.</p>
+              </div>
+              <div class="mini-cmd-box">
+                <code>$ lu floorplan serve --code-viewer</code>
+                <button class="copy-btn js-copy-btn" type="button" data-copy="lu floorplan serve --code-viewer" aria-label="Copy lu floorplan serve command">Copy</button>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section id="platform" class="editorial-section">
+        <p class="eyebrow">Modernization Platform CLI</p>
+        <h2>Deterministic analysis from change gate to Strangler-Fig extraction</h2>
+        <p class="section-copy">
+          Every command runs 100% locally against your checkout with zero runtime dependencies, emitting plain text, Markdown, JSON, or OpenAPI 3.1 for engineers, CI pipelines, and AI coding agents alike.
+        </p>
+
+        <div class="platform-grid">
+          <article class="platform-card">
+            <div class="platform-card-head">
+              <h3><code>lu field-impact</code></h3>
+              <span class="card-badge">Schema &amp; Layout</span>
+            </div>
+            <p>Cross-program COBOL field and copybook byte-offset analysis: calculates sibling offset shifts, <code>REDEFINES</code> collisions, <code>MOVE</code>/<code>LINKAGE</code> truncations, JCL <code>LRECL</code> mismatches, DB2 DDL width conflicts, and CICS BMS screen truncations.</p>
+            <div class="mini-cmd-box">
+              <code>$ lu field-impact ACCT-ID --new-pic "X(16)"</code>
+              <button class="copy-btn js-copy-btn" type="button" data-copy='lu field-impact ACCT-ID --new-pic "X(16)"' aria-label="Copy lu field-impact command">Copy</button>
+            </div>
+          </article>
+
+          <article class="platform-card">
+            <div class="platform-card-head">
+              <h3><code>lu pr-impact</code> + <code>actions/pr-impact</code></h3>
+              <span class="card-badge">CI Risk Gate</span>
+            </div>
+            <p>Computes pull-request blast radius across programs, copybooks, and jobs, summarizes COBOL business-rule diffs, audits affected <code>.cut</code> mock coverage, and gates merges in GitHub Actions via <code>actions/pr-impact</code>.</p>
+            <div class="mini-cmd-box">
+              <code>$ lu pr-impact --base origin/main --fail-on-risk high</code>
+              <button class="copy-btn js-copy-btn" type="button" data-copy="lu pr-impact --base origin/main --fail-on-risk high" aria-label="Copy lu pr-impact command">Copy</button>
+            </div>
+          </article>
+
+          <article class="platform-card">
+            <div class="platform-card-head">
+              <h3><code>lu slice</code></h3>
+              <span class="card-badge">Strangler-Fig</span>
+            </div>
+            <p>Ranks vertical domain, transaction, or job slices by extraction readiness score, synthesizes OpenAPI 3.1 interface contracts directly from COBOL boundaries, and scaffolds characterization mock test plans.</p>
+            <div class="mini-cmd-box">
+              <code>$ lu slice --by domain --openapi</code>
+              <button class="copy-btn js-copy-btn" type="button" data-copy="lu slice --by domain --openapi" aria-label="Copy lu slice command">Copy</button>
+            </div>
+          </article>
+
+          <article class="platform-card">
+            <div class="platform-card-head">
+              <h3><code>lu spec</code></h3>
+              <span class="card-badge">Living Specs</span>
+            </div>
+            <p>Generates executable business-rule functional specifications and automated <code>EVALUATE</code>/<code>IF</code> decision tables for COBOL programs, CICS transactions, or JCL jobs &mdash; complete with inputs, error codes, side effects, and <code>.cut</code> verification status.</p>
+            <div class="mini-cmd-box">
+              <code>$ lu spec CBTRN02C --format markdown</code>
+              <button class="copy-btn js-copy-btn" type="button" data-copy="lu spec CBTRN02C --format markdown" aria-label="Copy lu spec command">Copy</button>
+            </div>
+          </article>
+
+          <article class="platform-card">
+            <div class="platform-card-head">
+              <h3><code>lu scan --import-stats</code></h3>
+              <span class="card-badge">Runtime Telemetry</span>
+            </div>
+            <p>Ingests production SMF, CICS, JCL, and DB2 execution stats (CSV or JSON) into the local scan database to overlay production runtime heat maps on the Floorplan and surface dead-in-prod code.</p>
+            <div class="mini-cmd-box">
+              <code>$ lu scan . --import-stats prod-smf.csv</code>
+              <button class="copy-btn js-copy-btn" type="button" data-copy="lu scan . --import-stats prod-smf.csv" aria-label="Copy lu scan import-stats command">Copy</button>
+            </div>
+          </article>
+
+          <article class="platform-card">
+            <div class="platform-card-head">
+              <h3><code>lu mock</code></h3>
+              <span class="card-badge">Off-Mainframe Tests</span>
+            </div>
+            <p>Compiles and runs deterministic COBOL unit and multi-job batch tests locally under GnuCOBOL with mocked DB2, CICS, VSAM, and subprogram boundaries &mdash; from the CLI, CI, or the live Floorplan mock runner.</p>
+            <div class="mini-cmd-box">
+              <code>$ lu mock run</code>
+              <button class="copy-btn js-copy-btn" type="button" data-copy="lu mock run" aria-label="Copy lu mock command">Copy</button>
+            </div>
+          </article>
+        </div>
+      </section>
+
       <section id="benchmark" class="editorial-section">
         <h2>Zero AI inside — built to stop your AI agent from guessing</h2>
         <p class="section-copy">
@@ -136,13 +275,13 @@
           <pre><code id="install-snippet">uv tool install "lucille[mcp] @ git+https://github.com/samdion1994/Lucille#subdirectory=packages/lucille"
 git clone https://github.com/aws-samples/aws-mainframe-modernization-carddemo
 cd aws-mainframe-modernization-carddemo
-lu floorplan serve</code></pre>
+lu floorplan serve --code-viewer</code></pre>
         </div>
         <p class="install-notes">
           No Python? Grab a standalone single-file binary for Linux, macOS, or Windows from <a href="https://github.com/samdion1994/Lucille/releases">GitHub Releases</a>.
         </p>
         <p class="install-notes">
-          Parsing, architecture maps, EBCDIC test data, and AI hooks work with nothing else installed. Compiling and running COBOL tests (<code>lu mock</code>) additionally requires GnuCOBOL 3.2+ (<a href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/mock/install-gnucobol.md">install guide</a>).
+          Parsing, architecture maps, integrated code viewer, field/PR impact, Strangler-Fig slicing, specs, EBCDIC test data, and AI hooks work with nothing else installed. Compiling and running COBOL tests (<code>lu mock</code>) additionally requires GnuCOBOL 3.2+ (<a href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/mock/install-gnucobol.md">install guide</a>).
         </p>
       </section>
     </main>
@@ -157,6 +296,7 @@ lu floorplan serve</code></pre>
       </div>
       <nav class="footer-nav" aria-label="Footer">
         <a href="./demo/">Live map</a>
+        <a href="#platform">Platform CLI</a>
         <a href="https://github.com/samdion1994/Lucille/blob/main/packages/lucille/docs/README.md">Docs</a>
         <a href="https://github.com/samdion1994/Lucille/releases">Releases</a>
         <a href="https://github.com/samdion1994/Lucille">GitHub</a>
@@ -207,16 +347,22 @@ lu floorplan serve</code></pre>
       document.getElementById("install-copy-btn").addEventListener("click", (e) => {
         copyText(document.getElementById("install-snippet").textContent, e.currentTarget);
       });
+      document.querySelectorAll(".js-copy-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const text = btn.getAttribute("data-copy");
+          if (text) copyText(text, btn);
+        });
+      });
 
       const CLIPS = {
         floorplan: {
           tabId: "tab-floorplan",
           src: "media/demo-floorplan.mp4",
           poster: "media/demo-floorplan.jpg",
-          desc: "Point Lucille at an unfamiliar repo and open a clickable map of every program, JCL job, copybook, CICS screen, and dataset — built directly from AWS CardDemo.",
-          cmd: "lu floorplan serve",
+          desc: "Point Lucille at an unfamiliar repo and open a clickable map of every program, JCL job, copybook, CICS screen, and dataset — now with the opt-in Integrated Code Viewer for dual-pane contracts, sequence execution, and COBOL dataflow.",
+          cmd: "lu floorplan serve --code-viewer",
           linkHref: "./demo/",
-          linkText: "Explore the live CardDemo map yourself \u2192"
+          linkText: "Explore the live CardDemo map + code viewer \u2192"
         },
         batch: {
           tabId: "tab-batch",

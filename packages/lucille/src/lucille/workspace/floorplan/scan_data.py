@@ -20,8 +20,9 @@ from lucille.scan import api as scan_api
 #: ``lucille.scan.metrics`` (``program_overview``, ``risk``), read when present;
 #: 10 added ``lint_findings`` and ``unused_code`` (``lucille.scan.findings``);
 #: 11 added ``dataset_touches.generation`` and ``dataset_metrics.gdg`` /
-#: ``gdg_limit``; 12 added ``data_relations`` (``lucille.scan.relations``).
-SCHEMA_VERSIONS = (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
+#: ``gdg_limit``; 12 added ``data_relations`` (``lucille.scan.relations``);
+#: 13 added ``runtime_stats`` (``lucille.scan.runtime_stats``).
+SCHEMA_VERSIONS = (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
 
 
 class ScanDataError(Exception):
@@ -229,6 +230,8 @@ class ScanData:
     unused: list[tuple[int, str, str, int | None, str]] = field(default_factory=list)
     #: Derived dataflow relations (schema 12; empty before).
     data_relations: list[ScanDataRelation] = field(default_factory=list)
+    #: Production runtime execution statistics (schema 13; empty before).
+    runtime_stats: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _detail(text: str) -> dict[str, Any]:
@@ -317,6 +320,7 @@ def _read(con: scan_api.DbConnection, db_label: str) -> ScanData:
     metrics = _metrics(con) if version >= 5 else {}
     lint, unused = _findings(con) if version >= 10 else (None, [])
     rels = _data_relations(con) if version >= 12 else []
+    stats = _runtime_stats(con) if version >= 13 else []
     return ScanData(
         repo_root,
         scanned_at,
@@ -329,7 +333,20 @@ def _read(con: scan_api.DbConnection, db_label: str) -> ScanData:
         lint,
         unused,
         rels,
+        stats,
     )
+
+
+def _runtime_stats(con: scan_api.DbConnection) -> list[dict[str, Any]]:
+    """``runtime_stats`` rows (schema 13; ``[]`` when absent)."""
+    # checked first: on PostgreSQL a failed SELECT ends the read snapshot
+    if not scan_api.has_table(con, "runtime_stats"):
+        return []
+    try:
+        with scan_api.guarded_read(con, "floorplan_runtime_stats"):
+            return scan_api.read_runtime_stats(con)
+    except scan_api.DB_ERRORS:
+        return []
 
 
 def _relations_failed(con: scan_api.DbConnection) -> bool:

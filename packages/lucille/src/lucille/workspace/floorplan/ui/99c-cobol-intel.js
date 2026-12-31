@@ -237,9 +237,36 @@
     dfHighlightsOn: true,
     dfTrail: [],
     dfFetchSeq: 0,
+    // Cross-Program Field Impact Modal
+    fiOpen: false,
+    fiField: '',
+    fiNewPic: '',
+    fiCopybook: '',
+    fiData: null,
+    fiLoading: false,
+    fiError: '',
+    fiFetchSeq: 0,
     // Focus restoration
     prevFocus: null,
   };
+
+  function hasCodeViewer() {
+    if (typeof window !== 'undefined' && window.FLOORPLAN_FEATURES && typeof window.FLOORPLAN_FEATURES.codeViewer === 'boolean') {
+      return window.FLOORPLAN_FEATURES.codeViewer;
+    }
+    if (typeof window !== 'undefined' && typeof window.ZL_HAS_CODE_VIEWER === 'function') {
+      return Boolean(window.ZL_HAS_CODE_VIEWER());
+    }
+    return true;
+  }
+
+  function isFieldImpactAvailable() {
+    if (!hasCodeViewer()) return false;
+    const srv = getServer();
+    if (!srv) return false;
+    if (typeof window !== 'undefined' && window.Floorplan?.exported) return false;
+    return true;
+  }
 
   const handledEvents = new WeakSet();
   const boundDrawers = new WeakSet();
@@ -712,6 +739,9 @@
     }
 
     const gotoTitle = isExternalCopy ? 'Jump to definition in copybook' : 'Jump to definition line';
+    const impactBtn = isFieldImpactAvailable()
+      ? `<button type="button" class="zl-itip-btn" data-act="tip-impact" data-field="${escAttr(sym.name)}" data-copybook="${escAttr(sym.fromCopybook ? (sym.path || '') : '')}" title="Analyze cross-program field impact">Cross-Program Impact</button>`
+      : '';
     return (
       `<div class="zl-itip-hdr">`
       + (lvl ? `<span class="zl-itip-lvl${is88 ? ' is-88' : ''}">${escHtml(lvl)}</span>` : '')
@@ -723,6 +753,7 @@
       + `<div class="zl-itip-body">${bodyHtml}</div>`
       + `<div class="zl-itip-foot">`
       + `<button type="button" class="zl-itip-btn is-primary" data-act="tip-trace" data-field="${escAttr(sym.name)}">Trace Flow</button>`
+      + impactBtn
       + `<button type="button" class="zl-itip-btn" data-act="tip-goto" data-path="${escAttr(originPath)}" data-line="${escAttr(String(sym.line || 1))}" data-copybook="${isExternalCopy ? '1' : '0'}" title="${escAttr(gotoTitle)}">Go to Def</button>`
       + `</div>`
     );
@@ -1582,6 +1613,9 @@
     if (elDfHlBtn) {
       elDfHlBtn.setAttribute('aria-pressed', state.dfHighlightsOn ? 'true' : 'false');
     }
+    const impactOk = isFieldImpactAvailable();
+    if (elDfNewPicInput) elDfNewPicInput.hidden = !impactOk;
+    if (elDfImpactBtn) elDfImpactBtn.hidden = !impactOk;
     renderDataFlowTrail();
 
     if (!state.dfField) {
@@ -1745,6 +1779,287 @@
     return data;
   }
 
+  // ---------- Cross-Program Field Impact Analysis ----------
+  async function fetchFieldImpact(field, newPic = '', copybook = '') {
+    if (!isFieldImpactAvailable()) {
+      throw new Error('Cross-program field impact requires a live Floorplan server with code viewer enabled.');
+    }
+    const server = getServer();
+    const qs = [`field=${encodeURIComponent(field)}`];
+    if (newPic) qs.push(`new_pic=${encodeURIComponent(newPic)}`);
+    if (copybook) qs.push(`copybook=${encodeURIComponent(copybook)}`);
+    const url = `/api/field-impact?${qs.join('&')}`;
+    if (typeof window !== 'undefined' && typeof window.ZL_UTIL?.apiFetch === 'function') {
+      return window.ZL_UTIL.apiFetch(url);
+    }
+    if (typeof fetch !== 'function') throw new Error('Fetch API not available.');
+    const headers = {};
+    const tok = (server && server.token !== undefined && server.token !== null && String(server.token) !== '')
+      ? String(server.token)
+      : (typeof window !== 'undefined' && window.FLOORPLAN_TOKEN ? String(window.FLOORPLAN_TOKEN) : '');
+    if (tok) headers['X-Floorplan-Token'] = tok;
+    const res = await fetch(url, { method: 'GET', headers, cache: 'no-store' });
+    let payload = {};
+    if (typeof res.text === 'function') {
+      const txt = await res.text();
+      if (txt) {
+        try { payload = JSON.parse(txt); } catch { payload = { error: txt }; }
+      }
+    } else if (typeof res.json === 'function') {
+      payload = await res.json();
+    }
+    if (!res.ok) throw new Error(payload?.error || `Request failed (${res.status})`);
+    return payload;
+  }
+
+  function renderFiJumpBtn(path, line, label = '') {
+    const p = normalizePath(path || '');
+    const ln = Math.max(1, Math.floor(Number(line) || 1));
+    if (!p) return '';
+    const text = label || `${p}:${ln}`;
+    return `<button type="button" class="zl-df-line-btn zl-fi-jump-btn" data-act="fi-jump" data-path="${escAttr(p)}" data-line="${escAttr(String(ln))}" title="Open ${escAttr(p)} at line ${ln}">${escHtml(text)}</button>`;
+  }
+
+  function renderFieldImpactPanel() {
+    if (!elFiScroll || !elFiBadge || !elFiSub) return;
+    elFiBadge.textContent = state.fiField || 'FIELD';
+    if (elFiFieldInput && elFiFieldInput.value.toUpperCase() !== state.fiField) {
+      elFiFieldInput.value = state.fiField;
+    }
+    if (elFiNewPicInput && elFiNewPicInput.value !== state.fiNewPic) {
+      elFiNewPicInput.value = state.fiNewPic;
+    }
+    if (elFiCopyInput && elFiCopyInput.value !== state.fiCopybook) {
+      elFiCopyInput.value = state.fiCopybook;
+    }
+
+    if (!state.fiField) {
+      elFiSub.textContent = 'Analyze cross-program byte shifts, REDEFINES collisions, and boundary mismatches';
+      elFiScroll.innerHTML = '<div class="zl-intel-empty">Enter a COBOL field name and optional proposed <code>New PIC</code> above, then click <strong>Analyze Impact</strong>.</div>';
+      return;
+    }
+    if (state.fiLoading) {
+      elFiSub.textContent = `Analyzing cross-program impact for ${state.fiField}…`;
+      elFiScroll.innerHTML = `<div class="zl-intel-empty">Analyzing cross-program impact for <strong>${escHtml(state.fiField)}</strong>…</div>`;
+      return;
+    }
+    if (state.fiError) {
+      elFiSub.textContent = state.fiField;
+      elFiScroll.innerHTML = `<div class="zl-fi-error" role="alert"><strong>Impact analysis failed:</strong> ${escHtml(state.fiError)}</div>`;
+      return;
+    }
+    const data = state.fiData;
+    if (!data) {
+      elFiSub.textContent = state.fiField;
+      elFiScroll.innerHTML = '<div class="zl-intel-empty">No cross-program impact data available.</div>';
+      return;
+    }
+
+    const curBytes = data.oldBytes ?? data.currentSize;
+    const newBytes = data.newBytes ?? data.newSize;
+    const deltaBytes = data.deltaBytes ?? data.sizeDelta ?? 0;
+    const summary = data.summary || {};
+    const severity = String(summary.severity || 'none').toLowerCase();
+    const offsetShifts = Array.isArray(data.offsetShifts) ? data.offsetShifts : [];
+    const redefinesRisks = Array.isArray(data.redefinesRisks) ? data.redefinesRisks : [];
+    const truncationRisks = Array.isArray(data.truncationRisks) ? data.truncationRisks : [];
+    const linkageHops = Array.isArray(data.linkageHops) ? data.linkageHops : [];
+    const jclMismatches = Array.isArray(data.jclRisks) ? data.jclRisks : (Array.isArray(data.jclMismatches) ? data.jclMismatches : []);
+    const db2Mismatches = Array.isArray(data.ddlRisks) ? data.ddlRisks : (Array.isArray(data.db2Mismatches) ? data.db2Mismatches : []);
+    const bmsMismatches = Array.isArray(data.bmsRisks) ? data.bmsRisks : (Array.isArray(data.bmsMismatches) ? data.bmsMismatches : []);
+    const programs = Array.isArray(data.programs) ? data.programs : [];
+    const directRefs = Array.isArray(data.references) ? data.references : [];
+
+    const sizeLabel = curBytes !== null && curBytes !== undefined
+      ? (newBytes !== null && newBytes !== undefined && newBytes !== curBytes
+        ? `${curBytes}B → ${newBytes}B (${deltaBytes >= 0 ? '+' : ''}${deltaBytes}B)`
+        : `${curBytes}B`)
+      : '—';
+    const progsAffected = summary.programsAffected ?? programs.length;
+    const totalRisks = summary.totalRisks ?? (redefinesRisks.length + truncationRisks.length + jclMismatches.length + db2Mismatches.length + bmsMismatches.length);
+    elFiSub.textContent = `${data.field || state.fiField} · ${sizeLabel} · ${progsAffected} ${progsAffected === 1 ? 'program' : 'programs'} · ${totalRisks} ${totalRisks === 1 ? 'risk' : 'risks'}`;
+
+    let html = `
+      <div class="zl-fi-summary" data-role="fi-summary">
+        <div class="zl-fi-kpi"><span class="zl-fi-kpi-lbl">Severity</span><strong class="zl-fi-sev is-${escAttr(severity)}">${escHtml(severity.toUpperCase())}</strong></div>
+        <div class="zl-fi-kpi"><span class="zl-fi-kpi-lbl">Byte Size</span><strong class="zl-mono">${escHtml(sizeLabel)}</strong></div>
+        <div class="zl-fi-kpi"><span class="zl-fi-kpi-lbl">Offset Shifts</span><strong class="zl-mono">${offsetShifts.length}</strong></div>
+        <div class="zl-fi-kpi"><span class="zl-fi-kpi-lbl">Total Risks</span><strong class="zl-mono">${totalRisks}</strong></div>
+      </div>
+    `;
+
+    if (offsetShifts.length) {
+      html += `
+        <section class="zl-fi-sec" data-role="fi-shifts">
+          <h3>Byte-Offset Shifts (${offsetShifts.length})</h3>
+          <div class="zl-fi-list">
+            ${offsetShifts.slice(0, 40).map((sh) => {
+              const name = sh.field || sh.item || sh.name || '—';
+              const rec = sh.record || sh.copybook || '';
+              const oldOff = sh.oldOffset ?? sh.fromOffset ?? 0;
+              const newOff = sh.newOffset ?? sh.toOffset ?? 0;
+              const delta = sh.deltaBytes ?? (newOff - oldOff);
+              return `<div class="zl-fi-row">
+                <div class="zl-fi-row-main">
+                  <span class="zl-mono zl-fi-name">${escHtml(name)}</span>
+                  ${rec ? `<span class="zl-itip-meta-chip">${escHtml(rec)}</span>` : ''}
+                  <span class="zl-mono zl-fi-delta">${oldOff}B → ${newOff}B (${delta >= 0 ? '+' : ''}${delta}B)</span>
+                </div>
+                ${renderFiJumpBtn(sh.path, sh.line)}
+              </div>`;
+            }).join('')}
+          </div>
+        </section>
+      `;
+    }
+
+    if (redefinesRisks.length) {
+      html += `
+        <section class="zl-fi-sec" data-role="fi-redefines">
+          <h3>REDEFINES Collisions (${redefinesRisks.length})</h3>
+          <div class="zl-fi-list">
+            ${redefinesRisks.slice(0, 30).map((rk) => {
+              const sev = String(rk.severity || 'high').toLowerCase();
+              const msg = rk.message || `${rk.redefinesItem || rk.item || 'REDEFINES'} collides with ${rk.targetItem || rk.redefinedBy || 'base item'}`;
+              return `<div class="zl-fi-row is-risk">
+                <div class="zl-fi-row-main">
+                  <span class="zl-fi-sev-pill is-${escAttr(sev)}">${escHtml(sev.toUpperCase())}</span>
+                  <span>${escHtml(msg)}</span>
+                </div>
+                ${renderFiJumpBtn(rk.path, rk.line)}
+              </div>`;
+            }).join('')}
+          </div>
+        </section>
+      `;
+    }
+
+    if (truncationRisks.length || linkageHops.length) {
+      const combined = [...truncationRisks, ...linkageHops];
+      html += `
+        <section class="zl-fi-sec" data-role="fi-truncations">
+          <h3>Truncation &amp; Linkage Risks (${combined.length})</h3>
+          <div class="zl-fi-list">
+            ${combined.slice(0, 40).map((rk) => {
+              const sev = String(rk.severity || 'high').toLowerCase();
+              const msg = rk.message || `${rk.sourceField || rk.caller || ''} → ${rk.targetField || rk.callee || ''}`;
+              return `<div class="zl-fi-row is-risk">
+                <div class="zl-fi-row-main">
+                  <span class="zl-fi-sev-pill is-${escAttr(sev)}">${escHtml(sev.toUpperCase())}</span>
+                  <span>${escHtml(msg)}</span>
+                </div>
+                ${renderFiJumpBtn(rk.path, rk.line || rk.callLine)}
+              </div>`;
+            }).join('')}
+          </div>
+        </section>
+      `;
+    }
+
+    const boundaryMismatches = [
+      ...jclMismatches.map((m) => ({ kind: 'JCL', item: m })),
+      ...db2Mismatches.map((m) => ({ kind: 'DB2', item: m })),
+      ...bmsMismatches.map((m) => ({ kind: 'BMS', item: m })),
+    ];
+    if (boundaryMismatches.length) {
+      html += `
+        <section class="zl-fi-sec" data-role="fi-boundaries">
+          <h3>JCL / DB2 / BMS Mismatches (${boundaryMismatches.length})</h3>
+          <div class="zl-fi-list">
+            ${boundaryMismatches.slice(0, 40).map(({ kind, item }) => {
+              const sev = String(item.severity || 'high').toLowerCase();
+              const msg = item.message || `${item.table || item.map || item.ddName || ''} ${item.column || item.field || ''}`.trim();
+              return `<div class="zl-fi-row is-risk">
+                <div class="zl-fi-row-main">
+                  <span class="zl-itip-meta-chip">${escHtml(kind)}</span>
+                  <span class="zl-fi-sev-pill is-${escAttr(sev)}">${escHtml(sev.toUpperCase())}</span>
+                  <span>${escHtml(msg)}</span>
+                </div>
+                ${renderFiJumpBtn(item.path || item.file, item.line)}
+              </div>`;
+            }).join('')}
+          </div>
+        </section>
+      `;
+    }
+
+    if (programs.length || directRefs.length) {
+      html += `
+        <section class="zl-fi-sec" data-role="fi-references">
+          <h3>Cross-Program References (${programs.length || directRefs.length})</h3>
+          <div class="zl-fi-list">
+            ${programs.map((pg) => {
+              const refs = Array.isArray(pg.references) ? pg.references : [];
+              const cnt = pg.counts || {};
+              const countStr = `${cnt.writes || 0}W / ${cnt.reads || 0}R / ${cnt.conds || 0}C / ${cnt.passes || 0}P`;
+              const refChips = refs.slice(0, 8).map((ev) => renderFiJumpBtn(pg.path, ev.line, `L${ev.line}`)).join('');
+              return `<div class="zl-fi-prog-card">
+                <div class="zl-fi-row-main">
+                  <span class="zl-mono zl-fi-name">${escHtml(pg.program || baseName(pg.path))}</span>
+                  <span class="zl-itip-origin">${escHtml(pg.path || '')}</span>
+                  <span class="zl-itip-meta-chip">${escHtml(countStr)}</span>
+                </div>
+                <div class="zl-fi-ref-chips">
+                  ${refChips || renderFiJumpBtn(pg.path, 1, 'Open source')}
+                </div>
+              </div>`;
+            }).join('')}
+            ${!programs.length ? directRefs.slice(0, 40).map((rf) => `
+              <div class="zl-fi-row">
+                <div class="zl-fi-row-main">
+                  <span class="zl-mono zl-fi-name">${escHtml(rf.program || baseName(rf.path || rf.file || ''))}</span>
+                  <span>${escHtml(rf.text || rf.role || rf.op || '')}</span>
+                </div>
+                ${renderFiJumpBtn(rf.path || rf.file, rf.line)}
+              </div>
+            `).join('') : ''}
+          </div>
+        </section>
+      `;
+    }
+
+    if (!offsetShifts.length && !redefinesRisks.length && !truncationRisks.length && !boundaryMismatches.length && !programs.length && !directRefs.length) {
+      html += '<div class="zl-intel-empty">No cross-program layout shifts, risks, or references detected.</div>';
+    }
+
+    elFiScroll.innerHTML = html;
+  }
+
+  async function loadAndRenderFieldImpact(field, opts = {}) {
+    const fieldUp = String(field || '').trim().toUpperCase();
+    const newPic = String(opts.newPic !== undefined ? opts.newPic : state.fiNewPic || '').trim();
+    const copybook = String(opts.copybook !== undefined ? opts.copybook : state.fiCopybook || '').trim();
+    state.fiField = fieldUp;
+    state.fiNewPic = newPic;
+    state.fiCopybook = copybook;
+    state.fiError = '';
+    if (!fieldUp) {
+      state.fiData = null;
+      state.fiLoading = false;
+      renderFieldImpactPanel();
+      return null;
+    }
+    const seq = ++state.fiFetchSeq;
+    state.fiLoading = true;
+    state.fiData = null;
+    renderFieldImpactPanel();
+    try {
+      const data = await fetchFieldImpact(fieldUp, newPic, copybook);
+      if (seq !== state.fiFetchSeq) return data;
+      state.fiLoading = false;
+      state.fiData = data;
+      renderFieldImpactPanel();
+      return data;
+    } catch (err) {
+      if (seq !== state.fiFetchSeq) return null;
+      state.fiLoading = false;
+      state.fiData = null;
+      state.fiError = err?.message || 'Field impact analysis failed.';
+      renderFieldImpactPanel();
+      return null;
+    }
+  }
+
   // ---------- DOM Mounting & Event Delegation ----------
   let elTip = null;
   let elPtModal = null;
@@ -1760,14 +2075,26 @@
   let elDfFile = null;
   let elDfSub = null;
   let elDfInput = null;
+  let elDfNewPicInput = null;
+  let elDfImpactBtn = null;
   let elDfDatalist = null;
   let elDfHlBtn = null;
   let elDfTrail = null;
   let elDfScroll = null;
   let elDfClose = null;
 
+  let elFiModal = null;
+  let elFiDialog = null;
+  let elFiBadge = null;
+  let elFiSub = null;
+  let elFiFieldInput = null;
+  let elFiNewPicInput = null;
+  let elFiCopyInput = null;
+  let elFiScroll = null;
+  let elFiClose = null;
+
   function ensureDom() {
-    if (elTip && elPtModal && elDfModal) return true;
+    if (elTip && elPtModal && elDfModal && elFiModal) return true;
     if (typeof document === 'undefined' || !document.body) return false;
 
     // 1. Floating Tooltip
@@ -1798,6 +2125,11 @@
           const p = state.tipPath || state.tipSymbol?.path || '';
           hideTooltip();
           openDataFlow(fld, { path: p, triggerEl: btn });
+        } else if (act === 'tip-impact') {
+          const fld = btn.dataset?.field || btn.getAttribute?.('data-field') || state.tipSymbol?.name || '';
+          const cpy = btn.dataset?.copybook || btn.getAttribute?.('data-copybook') || '';
+          hideTooltip();
+          openFieldImpact(fld, { copybook: cpy, triggerEl: btn });
         } else if (act === 'tip-goto') {
           const targetPath = normalizePath(btn.dataset?.path || btn.getAttribute?.('data-path') || state.tipPath);
           const lineNo = Number(btn.dataset?.line || btn.getAttribute?.('data-line')) || 1;
@@ -1925,6 +2257,8 @@
         + '<input type="text" class="zl-intel-input zl-df-field-input" data-role="df-field-input" list="zl-df-symbols" placeholder="Field name (e.g. WS-NET-TOTAL)…" aria-label="COBOL field name">'
         + '<datalist id="zl-df-symbols"></datalist>'
         + '<button type="button" class="zl-intel-btn" data-act="df-trace-submit">Trace</button>'
+        + '<input type="text" class="zl-intel-input zl-df-newpic-input" data-role="df-new-pic" placeholder="New PIC (opt.)" aria-label="Proposed new COBOL PICTURE" hidden>'
+        + '<button type="button" class="zl-intel-btn" data-act="df-impact-open" title="Run cross-program field impact analysis" hidden>Cross-Program Impact</button>'
         + '</div>'
         + '<div class="zl-df-trail" data-role="df-trail" hidden></div>'
         + '<div class="zl-df-scroll" data-role="df-scroll"></div>'
@@ -1936,6 +2270,8 @@
       elDfFile = elDfModal.querySelector('[data-role="df-file"]');
       elDfSub = elDfModal.querySelector('[data-role="df-sub"]');
       elDfInput = elDfModal.querySelector('[data-role="df-field-input"]');
+      elDfNewPicInput = elDfModal.querySelector('[data-role="df-new-pic"]');
+      elDfImpactBtn = elDfModal.querySelector('[data-act="df-impact-open"]');
       elDfDatalist = elDfModal.querySelector('#zl-df-symbols');
       elDfHlBtn = elDfModal.querySelector('[data-act="df-toggle-hl"]');
       elDfTrail = elDfModal.querySelector('[data-role="df-trail"]');
@@ -1975,6 +2311,10 @@
             if (state.dfField && state.dfField !== nextField) state.dfTrail.push(state.dfField);
             loadAndRenderDataFlow(nextField);
           }
+        } else if (act === 'df-impact-open') {
+          const targetField = String(elDfInput?.value || state.dfField || '').trim().toUpperCase();
+          const newPic = String(elDfNewPicInput?.value || '').trim();
+          openFieldImpact(targetField, { newPic, triggerEl: btn });
         } else if (act === 'df-back') {
           const prevField = state.dfTrail.pop();
           if (prevField) loadAndRenderDataFlow(prevField);
@@ -2022,6 +2362,95 @@
       });
     }
 
+    // 4. Cross-Program Field Impact Modal
+    elFiModal = document.getElementById('zl-field-impact-modal');
+    if (!elFiModal) {
+      elFiModal = document.createElement('div');
+      elFiModal.id = 'zl-field-impact-modal';
+      elFiModal.setAttribute('role', 'dialog');
+      elFiModal.setAttribute('aria-modal', 'true');
+      elFiModal.setAttribute('aria-labelledby', 'zl-fi-title');
+      elFiModal.hidden = true;
+      elFiModal.innerHTML = (
+        '<div class="zl-intel-dialog zl-fi-dialog">'
+        + '<div class="zl-intel-hdr">'
+        + '<div class="zl-intel-title-wrap">'
+        + '<div class="zl-intel-title-row">'
+        + '<h2 class="zl-intel-title" id="zl-fi-title">Cross-Program Field Impact</h2>'
+        + '<span class="zl-intel-file-badge" data-role="fi-badge"></span>'
+        + '</div>'
+        + '<div class="zl-intel-sub" data-role="fi-sub"></div>'
+        + '</div>'
+        + '<div class="zl-intel-controls">'
+        + '<button type="button" class="zl-intel-btn zl-intel-close" data-act="fi-close" aria-label="Close cross-program field impact">×</button>'
+        + '</div>'
+        + '</div>'
+        + '<div class="zl-fi-bar">'
+        + '<input type="text" class="zl-intel-input zl-fi-field-input" data-role="fi-field-input" placeholder="COBOL field (e.g. CUST-ID)…" aria-label="COBOL field name">'
+        + '<input type="text" class="zl-intel-input zl-fi-newpic-input" data-role="fi-newpic-input" placeholder="New PIC (e.g. X(20))" aria-label="Proposed new COBOL PICTURE">'
+        + '<input type="text" class="zl-intel-input zl-fi-copy-input" data-role="fi-copybook-input" placeholder="Copybook (optional)" aria-label="Optional copybook filter">'
+        + '<button type="button" class="zl-intel-btn is-primary" data-act="fi-submit">Analyze Impact</button>'
+        + '</div>'
+        + '<div class="zl-df-scroll zl-fi-scroll" data-role="fi-scroll"></div>'
+        + '</div>'
+      );
+      document.body.appendChild(elFiModal);
+
+      elFiDialog = elFiModal.querySelector('.zl-fi-dialog');
+      elFiBadge = elFiModal.querySelector('[data-role="fi-badge"]');
+      elFiSub = elFiModal.querySelector('[data-role="fi-sub"]');
+      elFiFieldInput = elFiModal.querySelector('[data-role="fi-field-input"]');
+      elFiNewPicInput = elFiModal.querySelector('[data-role="fi-newpic-input"]');
+      elFiCopyInput = elFiModal.querySelector('[data-role="fi-copybook-input"]');
+      elFiScroll = elFiModal.querySelector('[data-role="fi-scroll"]');
+      elFiClose = elFiModal.querySelector('[data-act="fi-close"]');
+
+      const triggerImpactSubmit = () => {
+        const fld = String(elFiFieldInput?.value || '').trim().toUpperCase();
+        const pic = String(elFiNewPicInput?.value || '').trim();
+        const cpy = String(elFiCopyInput?.value || '').trim();
+        loadAndRenderFieldImpact(fld, { newPic: pic, copybook: cpy });
+      };
+
+      [elFiFieldInput, elFiNewPicInput, elFiCopyInput].forEach((inp) => {
+        if (!inp) return;
+        inp.addEventListener('keydown', (e) => {
+          if (e && e.key === 'Enter') {
+            e.preventDefault?.();
+            triggerImpactSubmit();
+          }
+        });
+      });
+
+      elFiModal.addEventListener('click', (e) => {
+        if (e.target === elFiModal) {
+          closeFieldImpact(true);
+          return;
+        }
+        const btn = e.target && typeof e.target.closest === 'function' ? e.target.closest('button[data-act]') : null;
+        if (!btn) return;
+        const act = btn.dataset?.act || btn.getAttribute?.('data-act');
+        if (act === 'fi-close') {
+          closeFieldImpact(true);
+        } else if (act === 'fi-submit') {
+          triggerImpactSubmit();
+        } else if (act === 'fi-jump') {
+          const targetPath = normalizePath(btn.dataset?.path || btn.getAttribute?.('data-path') || '');
+          const lineNo = Number(btn.dataset?.line || btn.getAttribute?.('data-line')) || 1;
+          if (targetPath && typeof window.ZL_OPEN_CODE === 'function') {
+            window.ZL_OPEN_CODE(targetPath, { line: lineNo, context: `Field Impact · ${state.fiField}` });
+          }
+          if (typeof window !== 'undefined' && Number(window.innerWidth) > 0 && window.innerWidth <= 768) {
+            closeFieldImpact(false);
+          }
+        }
+      });
+
+      elFiModal.addEventListener('keydown', (e) => {
+        if (state.fiOpen) e.stopPropagation?.();
+      });
+    }
+
     bindCodeDrawerListeners();
     return true;
   }
@@ -2065,7 +2494,7 @@
 
   // ---------- Open / Close / Focus Trap ----------
   function capturePrevFocus(triggerEl) {
-    if (!state.paraOpen && !state.dfOpen) {
+    if (!state.paraOpen && !state.dfOpen && !state.fiOpen) {
       state.prevFocus = triggerEl || (typeof document !== 'undefined' ? document.activeElement : null);
     }
   }
@@ -2083,6 +2512,7 @@
     const o = opts && typeof opts === 'object' ? opts : {};
     hideTooltip();
     if (state.dfOpen) closeDataFlow(false);
+    if (state.fiOpen) closeFieldImpact(false);
     capturePrevFocus(o.triggerEl);
 
     const vs = getViewerState();
@@ -2116,6 +2546,7 @@
     const o = opts && typeof opts === 'object' ? opts : {};
     hideTooltip();
     if (state.paraOpen) closeParaTree(false);
+    if (state.fiOpen) closeFieldImpact(false);
     capturePrevFocus(o.triggerEl);
 
     const vs = getViewerState();
@@ -2146,14 +2577,46 @@
     restorePrevFocus(restoreFocus);
   }
 
+  function openFieldImpact(field, opts = {}) {
+    if (!isFieldImpactAvailable()) return Promise.resolve(null);
+    if (!ensureDom()) return Promise.resolve(null);
+    const o = opts && typeof opts === 'object' ? opts : {};
+    hideTooltip();
+    if (state.paraOpen) closeParaTree(false);
+    if (state.dfOpen) closeDataFlow(false);
+    capturePrevFocus(o.triggerEl);
+
+    state.fiOpen = true;
+    elFiModal.hidden = false;
+    try {
+      if (elFiNewPicInput && field) elFiNewPicInput.focus();
+      else if (elFiFieldInput) elFiFieldInput.focus();
+      else if (elFiClose) elFiClose.focus();
+    } catch { /* ignore focus errors */ }
+
+    return loadAndRenderFieldImpact(field || '', {
+      newPic: o.newPic !== undefined ? o.newPic : '',
+      copybook: o.copybook !== undefined ? o.copybook : '',
+    });
+  }
+
+  function closeFieldImpact(restoreFocus = true) {
+    if (!state.fiOpen) return;
+    state.fiOpen = false;
+    state.fiFetchSeq += 1;
+    if (elFiModal) elFiModal.hidden = true;
+    restorePrevFocus(restoreFocus);
+  }
+
   function close(restoreFocus = true) {
     hideTooltip();
+    if (state.fiOpen) closeFieldImpact(restoreFocus);
     if (state.dfOpen) closeDataFlow(restoreFocus);
     if (state.paraOpen) closeParaTree(restoreFocus);
   }
 
   function isOpen() {
-    return Boolean(state.paraOpen || state.dfOpen);
+    return Boolean(state.paraOpen || state.dfOpen || state.fiOpen);
   }
 
   function getFocusableControls(dialogEl) {
@@ -2179,6 +2642,13 @@
 
     const key = e.key;
     if (key === 'Escape') {
+      if (state.fiOpen) {
+        e.preventDefault?.();
+        e.stopImmediatePropagation?.();
+        handledEvents.add(e);
+        closeFieldImpact(true);
+        return true;
+      }
       if (state.dfOpen) {
         e.preventDefault?.();
         e.stopImmediatePropagation?.();
@@ -2203,8 +2673,8 @@
       return false;
     }
 
-    if (key === 'Tab' && (state.dfOpen || state.paraOpen)) {
-      const dialogEl = state.dfOpen ? elDfDialog : elPtDialog;
+    if (key === 'Tab' && (state.fiOpen || state.dfOpen || state.paraOpen)) {
+      const dialogEl = state.fiOpen ? elFiDialog : (state.dfOpen ? elDfDialog : elPtDialog);
       const focusables = getFocusableControls(dialogEl);
       if (!focusables.length) return false;
       e.preventDefault?.();
@@ -2219,8 +2689,8 @@
       return true;
     }
 
-    if (state.dfOpen || state.paraOpen) {
-      const modalEl = state.dfOpen ? elDfModal : elPtModal;
+    if (state.fiOpen || state.dfOpen || state.paraOpen) {
+      const modalEl = state.fiOpen ? elFiModal : (state.dfOpen ? elDfModal : elPtModal);
       const active = typeof document !== 'undefined' ? document.activeElement : null;
       const target = e.target || null;
       const insideModal = Boolean(
@@ -2275,6 +2745,9 @@
     if (state.dfOpen && state.dfField) {
       loadAndRenderDataFlow(state.dfField, { path: state.dfPath, keepTrail: true });
     }
+    if (state.fiOpen && state.fiField) {
+      loadAndRenderFieldImpact(state.fiField, { newPic: state.fiNewPic, copybook: state.fiCopybook });
+    }
     if (state.paraOpen) {
       const vs = getViewerState();
       if (vs && vs.analysis?.paragraphs) {
@@ -2299,9 +2772,11 @@
   if (typeof window !== 'undefined') {
     window.ZL_OPEN_PARA_TREE = (opts) => openParaTree(opts || {});
     window.ZL_OPEN_DATAFLOW = (field, opts) => openDataFlow(field, opts || {});
+    window.ZL_OPEN_FIELD_IMPACT = (field, opts) => openFieldImpact(field, opts || {});
     window.ZL_COBOL_INTEL = Object.freeze({
       openParaTree,
       openDataFlow,
+      openFieldImpact,
       close,
       isOpen,
       handleKeydown,
@@ -2316,6 +2791,8 @@
         extractTokenAtOffset,
         loadSymbolsForPath,
         fetchDataFlow,
+        fetchFieldImpact,
+        isFieldImpactAvailable,
         showTooltipForSymbol,
         hideTooltip,
         bindCodeDrawerListeners,
@@ -2330,6 +2807,9 @@
           dfRoleFilter: state.dfRoleFilter,
           dfHighlightsOn: state.dfHighlightsOn,
           dfTrail: [...state.dfTrail],
+          fiOpen: state.fiOpen,
+          fiField: state.fiField,
+          fiNewPic: state.fiNewPic,
           symbolCacheSize: state.symbolCache.size,
           dataflowCacheSize: state.dataflowCache.size,
         }),

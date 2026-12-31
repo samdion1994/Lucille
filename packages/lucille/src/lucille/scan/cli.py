@@ -115,6 +115,16 @@ def _parser(prog: str) -> argparse.ArgumentParser:
             "16; 1 extracts in the scanning process)"
         ),
     )
+    parser.add_argument(
+        "--import-stats",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help=(
+            "Import production runtime execution stats "
+            "(CSV or JSON: SMF, CICS, JCL, DB2)"
+        ),
+    )
     _add_logging(parser)
     return parser
 
@@ -247,6 +257,8 @@ def format_summary(summary: ScanSummary) -> str:
         )
     if summary.results:
         lines.append(_results_line(summary.results))
+    if summary.detail.get("runtime_stats"):
+        lines.append(f"runtime stats: {summary.detail['runtime_stats']} records")
     if summary.detail.get("wrappers"):
         names = ", ".join(summary.detail["wrappers"])
         lines.append(f"wrappers: {names} (declared in lucille.toml)")
@@ -529,7 +541,11 @@ def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
             sniff_extensionless=not args.suffix_only,
             progress=line,
             store_results=not args.no_results,
+            import_stats=args.import_stats,
         )
+    except ValueError as exc:
+        print(f"{prog}: error: {exc}", file=sys.stderr)
+        return 2
     except (OSError, sqlite3.Error, DatabaseError) as exc:
         print(
             f"{prog}: error: cannot write {redact_db_url(db_arg)}: {exc}",
@@ -541,6 +557,10 @@ def main(argv: list[str] | None = None, prog: str = "lu scan") -> int:
             line.close()
         unlog()
     print(format_summary(summary))
+    return _finish_exit_code(summary, prog)
+
+
+def _finish_exit_code(summary: ScanSummary, prog: str) -> int:
     if summary.detail.get("config_error"):
         print(
             f"{prog}: error: lucille.toml could not be read: "

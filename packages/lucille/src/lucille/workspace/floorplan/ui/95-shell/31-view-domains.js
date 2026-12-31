@@ -5,21 +5,232 @@
   const S = window.ZL_SHELL;
   if (!S) return;
   const {
+    SC,
     h,
     hk,
     projectName,
+    ICONS,
     files,
     nodes,
     uniqueFlows,
     searchBoxHtml,
     bindSearchBox,
     openInMap,
+    hasCodeViewer,
+    shellArg,
+    copyText,
   } = S;
+
+  // ---------- Slice Readiness Planner Helpers & State ----------
+  const sliceState = {
+    open: false,
+    groupBy: 'domain',
+    loading: false,
+    error: '',
+    report: null,
+    fetchSeq: 0,
+    openapiTarget: '',
+    openapiLoading: false,
+    openapiError: '',
+    openapiDoc: null,
+    openapiSeq: 0,
+  };
+
+  function getLiveServer() {
+    if (SC?.exported) return null;
+    const srv = (typeof window !== 'undefined' && window.FLOORPLAN_SERVER) || S.SERVER || null;
+    return srv && typeof srv === 'object' ? srv : null;
+  }
+
+  function getAuthToken(srv) {
+    if (srv && srv.token !== undefined && srv.token !== null && String(srv.token) !== '') {
+      return String(srv.token);
+    }
+    if (typeof window !== 'undefined' && window.FLOORPLAN_TOKEN) {
+      return String(window.FLOORPLAN_TOKEN);
+    }
+    const meta = typeof document !== 'undefined'
+      ? document.querySelector?.('meta[name="floorplan-token"]')
+      : null;
+    return String(meta?.getAttribute?.('content') || '');
+  }
+
+  async function sliceApiGet(url) {
+    const srv = getLiveServer();
+    if (!srv) throw new Error('Live Floorplan server is not available.');
+    const headers = {};
+    const token = getAuthToken(srv);
+    if (token) headers['X-Floorplan-Token'] = token;
+    const res = await fetch(url, { method: 'GET', headers, cache: 'no-store' });
+    let data = {};
+    if (typeof res.text === 'function') {
+      const txt = await res.text();
+      if (txt) {
+        try { data = JSON.parse(txt); } catch { data = { error: txt }; }
+      }
+    } else if (typeof res.json === 'function') {
+      data = await res.json();
+    }
+    if (!res.ok) throw new Error(data?.error || `Request failed (${res.status})`);
+    return data;
+  }
+
+  function formatStoreLabel(st) {
+    if (typeof st === 'string') return st;
+    if (!st || typeof st !== 'object') return '';
+    const nm = st.name || st.store || st.label || '';
+    const kind = st.kind ? ` (${st.kind})` : '';
+    return nm ? `${nm}${kind}` : '';
+  }
+
+  function renderSlicePanelInner() {
+    const modes = [
+      { key: 'domain', label: 'Domain' },
+      { key: 'transaction', label: 'Transaction' },
+      { key: 'batch', label: 'Batch' },
+    ];
+    const report = sliceState.report;
+    const slices = Array.isArray(report?.slices) ? report.slices : [];
+    const readyCount = Number.isFinite(Number(report?.summary?.ready))
+      ? Number(report.summary.ready)
+      : slices.filter((s) => s.tier === 'ready').length;
+    const modCount = Number.isFinite(Number(report?.summary?.moderate))
+      ? Number(report.summary.moderate)
+      : slices.filter((s) => s.tier === 'moderate').length;
+    const coupledCount = Number.isFinite(Number(report?.summary?.coupled))
+      ? Number(report.summary.coupled)
+      : slices.filter((s) => s.tier === 'coupled').length;
+
+    let bodyHtml = '';
+    if (sliceState.loading) {
+      bodyHtml = '<div class="zl-slice-state">Analyzing Strangler-Fig extraction readiness…</div>';
+    } else if (sliceState.error) {
+      bodyHtml = `<div class="zl-mock-error-box" role="alert"><strong>Slice planner error:</strong> ${h(sliceState.error)}</div>`;
+    } else if (!slices.length) {
+      bodyHtml = '<div class="zl-slice-state">No candidate vertical slices found for this grouping.</div>';
+    } else {
+      bodyHtml = `
+        <div class="zl-slice-summary">
+          <span class="zl-badge green">${readyCount} ready</span>
+          <span class="zl-badge peach">${modCount} moderate</span>
+          <span class="zl-badge red">${coupledCount} coupled</span>
+        </div>
+        <div class="zl-slice-list">
+          ${slices.map((s) => {
+            const score = Math.max(0, Math.min(100, Math.round(Number(s.readinessScore ?? s.score) || 0)));
+            const tier = String(s.tier || (score >= 75 ? 'ready' : score >= 45 ? 'moderate' : 'coupled')).toLowerCase();
+            const tierBadgeCls = tier === 'ready' ? 'green' : (tier === 'moderate' ? 'peach' : 'red');
+            const title = s.label || s.name || s.id || 'Slice';
+            const targetKey = s.id || s.name || title;
+            const progs = Array.isArray(s.programs) ? s.programs : [];
+            const copybooks = Array.isArray(s.copybooks)
+              ? s.copybooks
+              : [...(Array.isArray(s.exclusiveCopybooks) ? s.exclusiveCopybooks : []), ...(Array.isArray(s.sharedCopybooks) ? s.sharedCopybooks : [])];
+            const stores = Array.isArray(s.sharedMutableStores) ? s.sharedMutableStores : [];
+            const deductions = Array.isArray(s.deductions) ? s.deductions : [];
+            const extCallers = Array.isArray(s.externalCallers) ? s.externalCallers.length : (Number(s.metrics?.externalCallersCount) || 0);
+            const extCallees = Array.isArray(s.externalCallees) ? s.externalCallees.length : (Number(s.metrics?.externalCalleesCount) || 0);
+            const mockPct = s.metrics?.mockCoveragePct ?? s.mockCoveragePct;
+            const cliCmd = `lu slice --by ${sliceState.groupBy} --target ${shellArg(targetKey)}`;
+            const isOpenApiShown = sliceState.openapiTarget === targetKey;
+
+            return `
+              <article class="zl-slice-card is-${hk(tier)}">
+                <div class="zl-slice-card-top">
+                  <div>
+                    <div class="zl-slice-title-row">
+                      <h3 class="zl-mono">${h(title)}</h3>
+                      <span class="zl-badge ${tierBadgeCls}">${h(tier.toUpperCase())}</span>
+                      ${s.kind ? `<span class="zl-badge muted">${h(s.kind)}</span>` : ''}
+                    </div>
+                    ${s.summary ? `<p class="zl-slice-desc">${h(s.summary)}</p>` : ''}
+                  </div>
+                  <div class="zl-slice-score-box">
+                    <span class="zl-mono zl-slice-score-num is-${hk(tier)}">${score}<small>/100</small></span>
+                  </div>
+                </div>
+                <div class="zl-bar-track zl-slice-bar">
+                  <div class="zl-bar-fill zl-slice-bar-fill is-${hk(tier)}" style="width:${score}%"></div>
+                </div>
+                <div class="zl-slice-meta-row">
+                  <span class="zl-badge blue">${progs.length} ${progs.length === 1 ? 'program' : 'programs'}</span>
+                  <span class="zl-badge muted">${copybooks.length} ${copybooks.length === 1 ? 'copybook' : 'copybooks'}</span>
+                  <span class="zl-badge muted">${extCallers} ext callers · ${extCallees} ext callees</span>
+                  ${typeof mockPct === 'number' ? `<span class="zl-badge muted">Mock coverage ${Math.round(mockPct)}%</span>` : ''}
+                </div>
+                ${stores.length ? `
+                  <div class="zl-slice-subsec">
+                    <span class="zl-slice-subsec-lbl">Shared mutable stores (${stores.length}):</span>
+                    <div class="zl-slice-chips">
+                      ${stores.slice(0, 8).map((st) => `<span class="zl-badge peach">${h(formatStoreLabel(st))}</span>`).join('')}
+                    </div>
+                  </div>
+                ` : ''}
+                ${deductions.length ? `
+                  <ul class="zl-slice-deductions">
+                    ${deductions.slice(0, 5).map((d) => `
+                      <li>
+                        <span class="zl-mono zl-slice-pts">-${Number(d.points) || 0} pts</span>
+                        <span>${h(d.reason || d.factor || 'Coupling penalty')}</span>
+                      </li>
+                    `).join('')}
+                  </ul>
+                ` : ''}
+                <div class="zl-slice-card-actions">
+                  <button type="button" class="zl-back-btn" data-slice-openapi="${hk(targetKey)}" aria-expanded="${isOpenApiShown ? 'true' : 'false'}">
+                    ${ICONS.code}
+                    <span>${isOpenApiShown ? 'Hide OpenAPI 3.1 Preview' : 'OpenAPI 3.1 Preview'}</span>
+                  </button>
+                  <button type="button" class="zl-copy-btn" data-cmd="${hk(cliCmd)}" title="Copy lu slice CLI command">Copy lu slice CLI</button>
+                </div>
+                ${isOpenApiShown ? `
+                  <div class="zl-slice-openapi-box">
+                    ${sliceState.openapiLoading
+                      ? '<div class="zl-slice-state">Generating OpenAPI 3.1 contract…</div>'
+                      : (sliceState.openapiError
+                        ? `<div class="zl-mock-error-box" role="alert">${h(sliceState.openapiError)}</div>`
+                        : (sliceState.openapiDoc
+                          ? `<div class="zl-slice-openapi-hdr">
+                               <span class="zl-mono">OpenAPI ${h(String(sliceState.openapiDoc.openapi || '3.1.0'))}</span>
+                               <button type="button" class="zl-copy-btn" data-slice-copy-openapi="1">Copy OpenAPI JSON</button>
+                             </div>
+                             <pre class="zl-slice-openapi-pre">${h(JSON.stringify(sliceState.openapiDoc, null, 2))}</pre>`
+                          : '<div class="zl-slice-state">No OpenAPI specification returned for this slice.</div>'))}
+                  </div>
+                ` : ''}
+              </article>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    return `
+      <div class="zl-slice-hdr">
+        <div>
+          <h2>Strangler-Fig Slice Readiness</h2>
+          <p>Extraction readiness scores, shared mutable stores, and OpenAPI 3.1 contracts</p>
+        </div>
+        <div class="zl-slice-controls">
+          <div class="zl-slice-mode-pills" role="group" aria-label="Slice grouping strategy">
+            ${modes.map((m) => `<button type="button" class="zl-filter-pill ${sliceState.groupBy === m.key ? 'active' : ''}" aria-pressed="${sliceState.groupBy === m.key ? 'true' : 'false'}" data-slice-by="${hk(m.key)}">${h(m.label)}</button>`).join('')}
+          </div>
+          <button type="button" class="zl-back-btn" id="zl-slice-refresh-btn" ${sliceState.loading ? 'disabled' : ''}>${ICONS.refresh}<span>Refresh</span></button>
+          <button type="button" class="zl-back-btn" id="zl-slice-close-btn" aria-label="Close slice readiness planner">×</button>
+        </div>
+      </div>
+      ${bodyHtml}
+    `;
+  }
 
   // ---------- View: Domains ----------
   function renderDomains() {
     const main = S.main;
     if (!main) return;
+    const cvEnabled = hasCodeViewer();
+    const isLiveServer = Boolean(getLiveServer());
+    const sliceEnabled = cvEnabled && isLiveServer;
+
     const areaNodes = nodes.filter((n) => n.id && n.id.startsWith('area.'));
     const domainNodes = areaNodes.length
       ? areaNodes
@@ -66,6 +277,8 @@
       };
     });
 
+    if (!sliceEnabled) sliceState.open = false;
+
     main.innerHTML = `
       <div class="zl-page">
         <header class="zl-page-hdr">
@@ -73,8 +286,12 @@
             <h1>Domains</h1>
             <p id="zl-domain-sub">Business areas across ${h(projectName)} · Showing ${items.length} of ${items.length} domains</p>
           </div>
-          ${searchBoxHtml('zl-domain-filter', 'Search domains or summaries...')}
+          <div class="zl-domain-hdr-right">
+            ${sliceEnabled ? `<button type="button" class="zl-back-btn zl-slice-toggle-btn" id="zl-slice-toggle-btn" aria-expanded="${sliceState.open ? 'true' : 'false'}" aria-controls="zl-slice-panel">${ICONS.layers}<span>Strangler-Fig Slice Readiness</span></button>` : ''}
+            ${searchBoxHtml('zl-domain-filter', 'Search domains or summaries...')}
+          </div>
         </header>
+        ${sliceEnabled ? `<section class="zl-slice-panel" id="zl-slice-panel" aria-label="Strangler-Fig Slice Readiness Planner" ${sliceState.open ? '' : 'hidden'}></section>` : ''}
         <section class="zl-domain-grid" id="zl-domain-grid">
           ${items.map((it) => {
             const parts = [`${it.members} ${it.members === 1 ? 'member' : 'members'}`];
@@ -100,6 +317,7 @@
         </div>
       </div>
     `;
+
     const cards = Array.from(main.querySelectorAll('.zl-domain-card'));
     const empty = document.getElementById('zl-domain-empty');
     const sub = document.getElementById('zl-domain-sub');
@@ -120,6 +338,133 @@
       if (inp) { inp.value = ''; inp.dispatchEvent(new Event('input')); inp.focus(); }
     });
     cards.forEach((c) => c.addEventListener('click', () => openInMap('n:' + c.dataset.id)));
+
+    if (sliceEnabled) {
+      const panelEl = document.getElementById('zl-slice-panel');
+      const toggleBtn = document.getElementById('zl-slice-toggle-btn');
+
+      const paintSlicePanel = () => {
+        if (!panelEl) return;
+        panelEl.hidden = !sliceState.open;
+        if (toggleBtn) toggleBtn.setAttribute('aria-expanded', String(sliceState.open));
+        if (!sliceState.open) return;
+        panelEl.innerHTML = renderSlicePanelInner();
+        bindSlicePanelHandlers();
+      };
+
+      const loadSlices = async (groupBy) => {
+        sliceState.groupBy = groupBy || sliceState.groupBy || 'domain';
+        sliceState.loading = true;
+        sliceState.error = '';
+        sliceState.openapiTarget = '';
+        sliceState.openapiDoc = null;
+        sliceState.openapiError = '';
+        const seq = ++sliceState.fetchSeq;
+        paintSlicePanel();
+        try {
+          const data = await sliceApiGet(`/api/slice?by=${encodeURIComponent(sliceState.groupBy)}&openapi=0`);
+          if (seq !== sliceState.fetchSeq) return;
+          sliceState.report = data;
+        } catch (err) {
+          if (seq !== sliceState.fetchSeq) return;
+          sliceState.report = null;
+          sliceState.error = err?.message || 'Failed to analyze slice readiness.';
+        } finally {
+          if (seq === sliceState.fetchSeq) {
+            sliceState.loading = false;
+            paintSlicePanel();
+          }
+        }
+      };
+
+      const loadOpenApiPreview = async (targetKey) => {
+        if (sliceState.openapiTarget === targetKey) {
+          sliceState.openapiTarget = '';
+          sliceState.openapiDoc = null;
+          sliceState.openapiError = '';
+          paintSlicePanel();
+          return;
+        }
+        sliceState.openapiTarget = targetKey;
+        const existingSlice = (sliceState.report?.slices || []).find((s) => (s.id || s.name || s.label) === targetKey);
+        if (existingSlice?.openapi) {
+          sliceState.openapiDoc = existingSlice.openapi;
+          sliceState.openapiLoading = false;
+          sliceState.openapiError = '';
+          paintSlicePanel();
+          return;
+        }
+        sliceState.openapiLoading = true;
+        sliceState.openapiError = '';
+        sliceState.openapiDoc = null;
+        const seq = ++sliceState.openapiSeq;
+        paintSlicePanel();
+        try {
+          const url = `/api/slice?by=${encodeURIComponent(sliceState.groupBy)}&target=${encodeURIComponent(targetKey)}&openapi=1`;
+          const data = await sliceApiGet(url);
+          if (seq !== sliceState.openapiSeq) return;
+          const matched = (data?.slices || []).find((s) => (s.id || s.name || s.label) === targetKey);
+          sliceState.openapiDoc = data?.openapi || matched?.openapi || null;
+        } catch (err) {
+          if (seq !== sliceState.openapiSeq) return;
+          sliceState.openapiError = err?.message || 'Failed to load OpenAPI 3.1 contract.';
+        } finally {
+          if (seq === sliceState.openapiSeq) {
+            sliceState.openapiLoading = false;
+            paintSlicePanel();
+          }
+        }
+      };
+
+      const bindSlicePanelHandlers = () => {
+        if (!panelEl) return;
+        panelEl.querySelectorAll('[data-slice-by]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const nextBy = btn.dataset.sliceBy || 'domain';
+            if (nextBy !== sliceState.groupBy || !sliceState.report) {
+              loadSlices(nextBy);
+            }
+          });
+        });
+        panelEl.querySelector('#zl-slice-refresh-btn')?.addEventListener('click', () => {
+          loadSlices(sliceState.groupBy);
+        });
+        panelEl.querySelector('#zl-slice-close-btn')?.addEventListener('click', () => {
+          sliceState.open = false;
+          paintSlicePanel();
+        });
+        panelEl.querySelectorAll('[data-slice-openapi]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            loadOpenApiPreview(btn.dataset.sliceOpenapi || '');
+          });
+        });
+        panelEl.querySelectorAll('[data-cmd]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            copyText(btn.dataset.cmd, btn);
+          });
+        });
+        panelEl.querySelectorAll('[data-slice-copy-openapi]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            if (sliceState.openapiDoc) {
+              copyText(JSON.stringify(sliceState.openapiDoc, null, 2), btn);
+            }
+          });
+        });
+      };
+
+      toggleBtn?.addEventListener('click', () => {
+        sliceState.open = !sliceState.open;
+        if (sliceState.open && !sliceState.report) {
+          loadSlices(sliceState.groupBy);
+        } else {
+          paintSlicePanel();
+        }
+      });
+
+      if (sliceState.open) {
+        paintSlicePanel();
+      }
+    }
   }
 
   S.registerView('domains', renderDomains);

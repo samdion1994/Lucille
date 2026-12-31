@@ -178,6 +178,151 @@
     }
     const totalWorkloads = Math.max(1, imsTxCount + cicsTxCount + batchJobCount);
 
+    // 6. Production Runtime Reality (present ONLY when runtime stats were imported)
+    const rtRoot = (S.G || G || {}).runtime;
+    const hasRuntime = Boolean(rtRoot && rtRoot.hasStats);
+    const fmtRuns = (n) => {
+      const v = Number(n);
+      if (!Number.isFinite(v) || v < 0) return '0';
+      if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+      if (v >= 1_000) return `${(v / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+      return v.toLocaleString();
+    };
+    const runtimeSectionHtml = hasRuntime ? (() => {
+      const fileByUpper = new Map();
+      for (const f of files) {
+        if (!f || !f.p) continue;
+        if (f.name) fileByUpper.set(String(f.name).toUpperCase(), f);
+        const stem = String(f.p).split('/').pop().replace(/\.[^.]+$/, '').toUpperCase();
+        if (stem && !fileByUpper.has(stem)) fileByUpper.set(stem, f);
+      }
+      const byName = rtRoot.byName || {};
+      const entries = Object.entries(byName).map(([name, info]) => {
+        const up = String(name).toUpperCase();
+        const mf = fileByUpper.get(up) || null;
+        return {
+          name: up,
+          path: mf?.p || '',
+          ref: mf?.p ? 'f:' + mf.p : '',
+          executions: Number(info?.executions) || 0,
+          avgMs: typeof info?.avgMs === 'number' ? info.avgMs : null,
+          tier: info?.dead ? 'dead' : String(info?.tier || 'warm').toLowerCase(),
+          dead: Boolean(info?.dead || String(info?.tier || '').toLowerCase() === 'dead'),
+        };
+      });
+      for (const f of files) {
+        if (!f?.runtime) continue;
+        const up = String(f.name || f.p.split('/').pop().replace(/\.[^.]+$/, '')).toUpperCase();
+        if (entries.some((e) => e.name === up)) continue;
+        entries.push({
+          name: up,
+          path: f.p,
+          ref: 'f:' + f.p,
+          executions: Number(f.runtime.executions) || 0,
+          avgMs: typeof f.runtime.avgMs === 'number' ? f.runtime.avgMs : null,
+          tier: f.runtime.dead ? 'dead' : String(f.runtime.tier || 'warm').toLowerCase(),
+          dead: Boolean(f.runtime.dead || String(f.runtime.tier || '').toLowerCase() === 'dead'),
+        });
+      }
+      const topTraffic = entries
+        .filter((e) => !e.dead && e.executions > 0)
+        .sort((a, b) => b.executions - a.executions)
+        .slice(0, 5);
+      const deadList = entries
+        .filter((e) => e.dead)
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .slice(0, 5);
+      const sources = Array.isArray(rtRoot.sources) && rtRoot.sources.length
+        ? rtRoot.sources.join(', ')
+        : 'Imported telemetry';
+      const periodLabel = typeof rtRoot.periodDays === 'number' && rtRoot.periodDays > 0
+        ? `${rtRoot.periodDays}d window`
+        : 'Snapshot';
+      const totalExecs = Number(rtRoot.totalExecutions) || entries.reduce((s, e) => s + e.executions, 0);
+      const hotCount = Number.isFinite(Number(rtRoot.hotProgramCount))
+        ? Number(rtRoot.hotProgramCount)
+        : entries.filter((e) => e.tier === 'hot').length;
+      const deadCount = Number.isFinite(Number(rtRoot.deadProgramCount))
+        ? Number(rtRoot.deadProgramCount)
+        : entries.filter((e) => e.dead).length;
+
+      return `
+        <section class="zl-runtime-section" id="zl-runtime-reality" aria-label="Production Runtime Reality">
+          <div class="zl-runtime-hdr">
+            <div>
+              <h2>Production Runtime Reality</h2>
+              <p>${h(periodLabel)} · ${h(sources)}${rtRoot.totalRecords ? ` · ${Number(rtRoot.totalRecords).toLocaleString()} records` : ''}</p>
+            </div>
+            <span class="zl-badge zl-rt-badge zl-rt-hot">Telemetry Active</span>
+          </div>
+          <div class="zl-runtime-kpis">
+            <div class="zl-runtime-kpi">
+              <span class="zl-runtime-kpi-lbl">Total Executions</span>
+              <strong class="zl-mono zl-runtime-kpi-val">${h(fmtRuns(totalExecs))}</strong>
+            </div>
+            <div class="zl-runtime-kpi">
+              <span class="zl-runtime-kpi-lbl">Hot Programs</span>
+              <strong class="zl-mono zl-runtime-kpi-val is-hot">${hotCount.toLocaleString()}</strong>
+            </div>
+            <div class="zl-runtime-kpi">
+              <span class="zl-runtime-kpi-lbl">Dead in Prod</span>
+              <strong class="zl-mono zl-runtime-kpi-val is-dead">${deadCount.toLocaleString()}</strong>
+            </div>
+            <div class="zl-runtime-kpi">
+              <span class="zl-runtime-kpi-lbl">Sources / Period</span>
+              <strong class="zl-mono zl-runtime-kpi-val is-meta" title="${hk(`${sources} (${periodLabel})`)}">${h(periodLabel)} · ${h(sources)}</strong>
+            </div>
+          </div>
+          <div class="zl-runtime-lists">
+            <div class="zl-metric-card zl-runtime-list-card">
+              <div class="zl-metric-hdr">
+                <div>
+                  <h2>Top-Traffic Programs</h2>
+                  <p>Highest production execution volume</p>
+                </div>
+                <span class="zl-mono" style="font-size:12px;color:var(--frappe-red)">Top ${topTraffic.length}</span>
+              </div>
+              <div class="zl-prog-list">
+                ${topTraffic.map((e) => {
+                  const codeBtn = cvEnabled && e.path
+                    ? `<button type="button" class="zl-inline-code-btn" data-metric-code="${hk(e.path)}" data-metric-label="${hk(e.name)}" data-metric-ctx="${hk(`Runtime · ${e.name} (${fmtRuns(e.executions)} runs)`)}" title="View source of ${hk(e.path)}" aria-label="View source of ${hk(e.name)}">${ICONS.code}</button>`
+                    : '';
+                  return `
+                    <div class="zl-prog-row-top ${e.ref ? 'zl-metric-link' : ''}" ${e.ref ? `tabindex="0" role="button" data-ref="${hk(e.ref)}" title="Click to open ${hk(e.name)} on the map" style="cursor:pointer;gap:8px;"` : 'style="cursor:default;gap:8px;"'}>
+                      <span class="zl-mono zl-trunc" style="color:var(--frappe-text)">${h(e.name)} <span class="zl-badge zl-rt-badge zl-rt-${hk(e.tier)}">${h(e.tier.toUpperCase())}</span></span>
+                      <span class="zl-mono" style="color:var(--frappe-subtext0);flex-shrink:0;display:inline-flex;align-items:center;gap:6px;"><span>${h(fmtRuns(e.executions))} runs${e.avgMs !== null ? ` · ${e.avgMs.toFixed(1)} ms` : ''}</span>${codeBtn}${e.ref ? '<span class="zl-hover-hint">→</span>' : ''}</span>
+                    </div>
+                  `;
+                }).join('') || '<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">No non-zero production executions recorded.</p>'}
+              </div>
+            </div>
+            <div class="zl-metric-card zl-runtime-list-card">
+              <div class="zl-metric-hdr">
+                <div>
+                  <h2>Dead-in-Prod Candidates</h2>
+                  <p>Programs with zero observed production runs</p>
+                </div>
+                <span class="zl-mono" style="font-size:12px;color:var(--frappe-yellow)">${deadCount} total</span>
+              </div>
+              <div class="zl-prog-list">
+                ${deadList.map((e) => {
+                  const codeBtn = cvEnabled && e.path
+                    ? `<button type="button" class="zl-inline-code-btn" data-metric-code="${hk(e.path)}" data-metric-label="${hk(e.name)}" data-metric-ctx="${hk(`Dead in Prod · ${e.name}`)}" title="View source of ${hk(e.path)}" aria-label="View source of ${hk(e.name)}">${ICONS.code}</button>`
+                    : '';
+                  return `
+                    <div class="zl-prog-row-top ${e.ref ? 'zl-metric-link' : ''}" ${e.ref ? `tabindex="0" role="button" data-ref="${hk(e.ref)}" title="Click to open ${hk(e.name)} on the map" style="cursor:pointer;gap:8px;"` : 'style="cursor:default;gap:8px;"'}>
+                      <span class="zl-mono zl-trunc" style="color:var(--frappe-text)">${h(e.name)}</span>
+                      <span class="zl-mono" style="flex-shrink:0;display:inline-flex;align-items:center;gap:6px;"><span class="zl-badge zl-rt-badge zl-rt-dead">DEAD IN PROD</span>${codeBtn}${e.ref ? '<span class="zl-hover-hint">→</span>' : ''}</span>
+                    </div>
+                  `;
+                }).join('') || '<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">All tracked programs executed in production.</p>'}
+              </div>
+            </div>
+          </div>
+        </section>
+      `;
+    })() : '';
+
     main.innerHTML = `
       <div class="zl-page">
         <header class="zl-page-hdr">
@@ -186,6 +331,7 @@
             <p>Coverage, hotspots, resources &amp; unresolved dependencies across ${h(projectName)}</p>
           </div>
         </header>
+        ${runtimeSectionHtml}
         <div class="zl-metrics-grid">
           <section class="zl-metric-card">
             <div class="zl-metric-hdr">

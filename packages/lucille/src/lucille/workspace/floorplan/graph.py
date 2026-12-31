@@ -1102,7 +1102,8 @@ def build_graph(
         _apply_arch(graph, arch, builder)
     if descriptions is not None:
         _apply_descriptions(graph, descriptions)
-    graph["health"] = build_health(scan, base, lint)
+    _attach_runtime_stats(graph, scan)
+    graph["health"] = build_health(scan, base, lint, graph=graph)
     graph["screens"] = build_screens(
         graph, scan, base, moves, words.titles, words.purposes
     )
@@ -1131,6 +1132,197 @@ def build_graph(
     graph["crud"] = build_crud(graph, scan)
     graph["lineage"] = build_lineage(graph, scan)
     return graph
+
+
+_RUNTIME_PROGRAM_LANGS = frozenset({"COBOL", "PL/I", "assembler"})
+_RUNTIME_FILE_KINDS = {"program": "program", "job": "job", "proc": "job"}
+
+
+def _runtime_tier(executions: int, nonzero: list[int]) -> str:
+    """Classify one execution count into ``hot`` / ``warm`` / ``cold`` / ``dead``."""
+    if executions <= 0:
+        return "dead"
+    if executions < 10:
+        return "cold"
+    n = len(nonzero)
+    if n < 5:
+        if executions >= nonzero[-1] * 0.25:
+            return "hot"
+        if n >= 4 and executions <= nonzero[0]:
+            return "cold"
+        return "warm"
+    hot_count = max(1, (n + 4) // 5)
+    cold_count = max(1, (n + 2) // 4)
+    if executions >= nonzero[n - hot_count]:
+        return "hot"
+    if executions <= nonzero[cold_count - 1]:
+        return "cold"
+    return "warm"
+
+
+def _runtime_record_payload(row: dict[str, Any], tier: str) -> dict[str, Any]:
+    executions = int(row.get("executions") or 0)
+    avg_ms = row.get("avg_ms")
+    cpu_ms = row.get("cpu_ms")
+    period = row.get("period_days")
+    raw_targets = row.get("dynamic_targets") or []
+    return {
+        "kind": str(row.get("kind") or "program").strip().lower(),
+        "executions": executions,
+        "avgMs": float(avg_ms) if avg_ms is not None else None,
+        "cpuMs": float(cpu_ms) if cpu_ms is not None else None,
+        "lastRun": str(row.get("last_run") or "") or None,
+        "periodDays": int(period) if period is not None else None,
+        "tier": tier,
+        "dead": executions <= 0,
+        "dynamicTargets": [str(t) for t in raw_targets if str(t).strip()],
+        "source": str(row.get("source") or "") or None,
+    }
+
+
+def _index_runtime_rows(
+    rows: list[dict[str, Any]],
+) -> tuple[dict[tuple[str, str], dict[str, Any]], dict[str, dict[str, Any]]]:
+    nonzero = sorted(e for e in (int(r.get("executions") or 0) for r in rows) if e > 0)
+    by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    by_name: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        name = str(row.get("name") or "").strip().upper()
+        if not name:
+            continue
+        executions = int(row.get("executions") or 0)
+        payload = _runtime_record_payload(row, _runtime_tier(executions, nonzero))
+        kind = payload["kind"]
+        by_key[(name, kind)] = payload
+        existing = by_name.get(name)
+        if existing is None or (
+            existing["kind"] != "program"
+            and (kind == "program" or executions > existing["executions"])
+        ):
+            by_name[name] = payload
+    return by_key, by_name
+
+
+def _file_runtime_candidates(entry: dict[str, Any]) -> list[str]:
+    names: list[str] = []
+    member = str(entry.get("name") or "").strip().upper()
+    if member:
+        names.append(member)
+    stem = PurePosixPath(str(entry.get("p") or "")).stem.upper()
+    if stem and stem not in names:
+        names.append(stem)
+    return names
+
+
+def _match_file_runtime(
+    entry: dict[str, Any],
+    by_key: dict[tuple[str, str], dict[str, Any]],
+    by_name: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    expected = _RUNTIME_FILE_KINDS.get(str(entry.get("kind") or ""))
+    candidates = _file_runtime_candidates(entry)
+    if expected is not None:
+        for cand in candidates:
+            if (cand, expected) in by_key:
+                return by_key[(cand, expected)]
+    for cand in candidates:
+        found = by_name.get(cand)
+        if found is not None and (expected is None or found["kind"] == expected):
+            return found
+    return None
+
+
+def _attach_file_runtime(
+    graph: dict[str, Any],
+    by_key: dict[tuple[str, str], dict[str, Any]],
+    by_name: dict[str, dict[str, Any]],
+    has_program_stats: bool,
+    period_days: int | None,
+) -> set[str]:
+    dead_programs: set[str] = {
+        name
+        for (name, kind), val in by_key.items()
+        if kind == "program" and val["dead"]
+    }
+    for entry in graph["files"]:
+        matched = _match_file_runtime(entry, by_key, by_name)
+        if matched is not None:
+            entry["runtime"] = {k: v for k, v in matched.items() if k != "kind"}
+        elif (
+            has_program_stats
+            and entry.get("kind") == "program"
+            and entry.get("l") in _RUNTIME_PROGRAM_LANGS
+        ):
+            dead_rt: dict[str, Any] = {
+                "executions": 0,
+                "avgMs": None,
+                "cpuMs": None,
+                "lastRun": None,
+                "periodDays": period_days,
+                "tier": "dead",
+                "dead": True,
+                "dynamicTargets": [],
+                "source": None,
+            }
+            entry["runtime"] = dead_rt
+            candidates = _file_runtime_candidates(entry)
+            if candidates:
+                prog_name = candidates[0]
+                dead_programs.add(prog_name)
+                by_name.setdefault(prog_name, {"kind": "program", **dead_rt})
+    return dead_programs
+
+
+def _attach_runtime_stats(graph: dict[str, Any], scan: ScanData) -> None:
+    """Attach ``graph["runtime"]`` and per-file ``runtime`` entries when
+    ``scan.runtime_stats`` is non-empty; leave static graphs untouched when
+    no runtime stats were imported."""
+    if not scan.runtime_stats:
+        return
+    by_key, by_name = _index_runtime_rows(scan.runtime_stats)
+    by_kind = dict(
+        sorted(
+            Counter(
+                str(r.get("kind") or "program").strip().lower()
+                for r in scan.runtime_stats
+            ).items()
+        )
+    )
+    periods = [
+        int(r["period_days"])
+        for r in scan.runtime_stats
+        if r.get("period_days") is not None
+    ]
+    period_days = max(periods) if periods else None
+    sources = sorted(
+        {
+            part.strip()
+            for r in scan.runtime_stats
+            for part in str(r.get("source") or "").split(",")
+            if part.strip()
+        }
+    )
+    dead_programs = _attach_file_runtime(
+        graph, by_key, by_name, by_kind.get("program", 0) > 0, period_days
+    )
+    hot_programs = {
+        name
+        for (name, kind), val in by_key.items()
+        if kind == "program" and val["tier"] == "hot"
+    }
+    graph["runtime"] = {
+        "hasStats": True,
+        "totalRecords": len(scan.runtime_stats),
+        "totalExecutions": sum(
+            int(r.get("executions") or 0) for r in scan.runtime_stats
+        ),
+        "deadProgramCount": len(dead_programs),
+        "hotProgramCount": len(hot_programs),
+        "periodDays": period_days,
+        "sources": sources,
+        "byKind": by_kind,
+        "byName": by_name,
+    }
 
 
 def _add_measures(

@@ -59,7 +59,7 @@ from lucille.core.isolated import ITEM_TIMEOUT_ENV
 from lucille.core.lines import split_source_lines
 from lucille.core.selfexec import module_command
 from lucille.scan import db as scan_db
-from lucille.scan import relations, timing
+from lucille.scan import relations, runtime_stats, timing
 from lucille.scan.timing import timed
 
 log = logging.getLogger(__name__)
@@ -395,12 +395,64 @@ def _carry_data_and_flows(
         )
 
 
-def carry(con: DbConnection, previous: Path) -> None:
+def _carry_runtime_stats(
+    con: DbConnection, prev_schema: str = "previous", table_prefix: str = ""
+) -> None:
+    if not _has_prev_table(con, prev_schema, "runtime_stats", table_prefix):
+        return
+    if not has_table(con, "runtime_stats"):
+        return
+    prev_tbl = _qual_prev(con, prev_schema, "runtime_stats", table_prefix)
+    cols = runtime_stats.RUNTIME_STATS_COLUMNS
+    if is_postgres(con):
+        con.execute(
+            f"INSERT INTO runtime_stats ({cols}) SELECT {cols}"  # noqa: S608
+            f" FROM {prev_tbl}"
+            " ON CONFLICT (name, kind) DO NOTHING"
+        )
+    else:
+        con.execute(
+            f"INSERT OR IGNORE INTO runtime_stats ({cols}) SELECT {cols}"  # noqa: S608
+            f" FROM {prev_tbl}"
+        )
+
+
+def _carry_runtime_stats_sqlite(con: DbConnection, previous: Path) -> None:
+    try:
+        _carry_runtime_stats(con)
+        con.commit()
+    except DB_ERRORS:
+        con.rollback()
+        log.debug("runtime_stats of %s not carried over", previous, exc_info=True)
+
+
+def _carry_runtime_stats_postgres(
+    con: DbConnection, prev_schema: str, table_prefix: str
+) -> None:
+    con.execute("SAVEPOINT carry_runtime_stats")
+    try:
+        _carry_runtime_stats(con, prev_schema, table_prefix)
+        con.execute("RELEASE SAVEPOINT carry_runtime_stats")
+    except DB_ERRORS:
+        con.execute("ROLLBACK TO SAVEPOINT carry_runtime_stats")
+        con.execute("RELEASE SAVEPOINT carry_runtime_stats")
+        log.debug(
+            "runtime_stats of schema %s not carried over", prev_schema, exc_info=True
+        )
+
+
+def carry(
+    con: DbConnection,
+    previous: Path,
+    *,
+    carry_runtime_stats: bool = True,
+) -> None:
     """Copy the stored results of the SQLite database at *previous* into the
     new one *con* is writing: ``file_results`` rows for unchanged files (each
-    proves itself current by its stamps when read), and the ``data_items``
-    and ``field_flows`` rows of the files whose content and inputs (``sha256``
-    and ``context``) are the same in both."""
+    proves itself current by its stamps when read), the ``data_items`` and
+    ``field_flows`` rows of the files whose content and inputs (``sha256``
+    and ``context``) are the same in both, and (when *carry_runtime_stats* is
+    true) ``runtime_stats`` rows."""
     if not previous.is_file():
         return
     try:
@@ -422,13 +474,21 @@ def carry(con: DbConnection, previous: Path) -> None:
     except DB_ERRORS:
         con.rollback()
         log.debug("scope rows of %s not carried over", previous, exc_info=True)
+    if carry_runtime_stats:
+        _carry_runtime_stats_sqlite(con, previous)
     con.execute("DETACH DATABASE previous")
 
 
-def carry_postgres(con: DbConnection, prev_schema: str, table_prefix: str = "") -> None:
-    """Copy stored results and scope tables from *prev_schema* into the current
-    PostgreSQL schema inside savepoints so errors never abort the outer
-    transaction."""
+def carry_postgres(
+    con: DbConnection,
+    prev_schema: str,
+    table_prefix: str = "",
+    *,
+    carry_runtime_stats: bool = True,
+) -> None:
+    """Copy stored results, scope tables, and (when *carry_runtime_stats* is
+    true) ``runtime_stats`` from *prev_schema* into the current PostgreSQL
+    schema inside savepoints so errors never abort the outer transaction."""
     con.execute("SAVEPOINT carry_results")
     try:
         _carry_file_results(con, prev_schema, table_prefix)
@@ -448,6 +508,8 @@ def carry_postgres(con: DbConnection, prev_schema: str, table_prefix: str = "") 
         log.debug(
             "scope rows of schema %s not carried over", prev_schema, exc_info=True
         )
+    if carry_runtime_stats:
+        _carry_runtime_stats_postgres(con, prev_schema, table_prefix)
 
 
 #: The tables ``lucille.workspace`` keeps ``change-scope``'s facts in

@@ -12,7 +12,8 @@ results of ``lucille.scan.results``: each COBOL program's analysis results,
 its data items and its field flows; 9 added ``data_items.picture``; 10
 added ``lint_findings`` and ``unused_code``, ``lucille.scan.findings``; 11
 added ``dataset_touches.generation`` and ``dataset_metrics.gdg`` /
-``gdg_limit``; 12 added ``data_relations``, ``lucille.scan.relations``). Each file keeps its extraction
+``gdg_limit``; 12 added ``data_relations``, ``lucille.scan.relations``; 13
+added ``runtime_stats``, ``lucille.scan.runtime_stats``). Each file keeps its extraction
 before resolution (``extract_json``) and the fingerprint of the files that
 extraction read (``context``), which an incremental scan reuses. Rows a
 whole-scan pass derives are marked ``derived``. Inverse connections are never
@@ -40,6 +41,7 @@ import os
 import sqlite3
 import tempfile
 import uuid
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -62,12 +64,14 @@ from lucille.core.db import (
 )
 from lucille.scan import db as scan_db
 from lucille.scan import flows, metrics, relations, results
+from lucille.scan import runtime_stats as runtime_stats_mod
 from lucille.scan.model import INVERSE_TYPES, UNRESOLVED, Connection, ScannedFile
+from lucille.scan.runtime_stats import RuntimeStatRow
 from lucille.scan.timing import timed
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 #: Lucille-owned views dropped/swapped during atomic PostgreSQL replacement.
 _LUCILLE_VIEWS: tuple[str, ...] = (
@@ -80,6 +84,7 @@ _LUCILLE_VIEWS: tuple[str, ...] = (
 _LUCILLE_TABLES: tuple[str, ...] = (
     SCHEMA_META_TABLE,
     "data_relations",
+    "runtime_stats",
     "scans",
     "files",
     "connections",
@@ -124,6 +129,7 @@ _CARRY_SNAPSHOT_TABLES: tuple[str, ...] = (
     "field_references",
     "statements",
     "statement_operands",
+    "runtime_stats",
 )
 
 _COLUMNS = (
@@ -200,6 +206,18 @@ CREATE TABLE program_metrics (
     total_complexity INTEGER NOT NULL,
     paragraphs INTEGER NOT NULL,
     worst_paragraph TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE runtime_stats (
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    executions INTEGER NOT NULL,
+    avg_ms REAL,
+    cpu_ms REAL,
+    last_run TEXT NOT NULL DEFAULT '',
+    period_days INTEGER,
+    dynamic_targets TEXT NOT NULL DEFAULT '[]',
+    source TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (name, kind)
 );
 CREATE INDEX ix_business_rules_file ON business_rules(file_id);
 CREATE INDEX ix_connections_source ON connections(source_file_id);
@@ -376,21 +394,43 @@ def write_database(
     *,
     copy_members: dict[str, list[str]] | None = None,
     members_tag: str = "",
+    runtime_stats: Sequence[RuntimeStatRow] | None = None,
+    carry_runtime_stats: bool = True,
 ) -> dict[str, Any]:
     """Write a fresh database at *db_path* (replacing any old one only once
     the new one is complete). *history* is the earlier scans' rows,
     *copy_members* the ``copy_members`` rows (sha256 -> member names), stored
-    under *members_tag* (``load_copy_members``). Returns ``entry_points``,
-    the number stored by kind (``lucille.scan.flows``), ``error``, why none
-    could be (None when they were), and the same for the metrics
-    (``lucille.scan.metrics``): ``metrics``, the rows stored per table, and
-    ``metrics_error``, and the dataflow relations (``lucille.scan.relations``):
-    ``data_relations``, the rows stored, and ``relations_error``."""
+    under *members_tag* (``load_copy_members``). *runtime_stats*, when given,
+    populates ``runtime_stats``; otherwise *carry_runtime_stats* controls
+    whether existing rows are carried forward from the previous database.
+    Returns ``entry_points``, the number stored by kind
+    (``lucille.scan.flows``), ``error``, why none could be (None when they
+    were), and the same for the metrics (``lucille.scan.metrics``):
+    ``metrics``, the rows stored per table, and ``metrics_error``, the
+    dataflow relations (``lucille.scan.relations``): ``data_relations`` and
+    ``relations_error``, and ``runtime_stats``, the row count stored."""
     tagged = {f"{members_tag}:{k}": v for k, v in (copy_members or {}).items()}
+    should_carry_rt = carry_runtime_stats and runtime_stats is None
     if is_postgres_url(db_path):
         check_postgres_target(str(db_path))
-        return _write_postgres(str(db_path), run, files, history or [], tagged)
-    return _write_sqlite(Path(db_path), run, files, history or [], tagged)
+        return _write_postgres(
+            str(db_path),
+            run,
+            files,
+            history or [],
+            tagged,
+            runtime_stats=runtime_stats,
+            carry_runtime_stats=should_carry_rt,
+        )
+    return _write_sqlite(
+        Path(db_path),
+        run,
+        files,
+        history or [],
+        tagged,
+        runtime_stats=runtime_stats,
+        carry_runtime_stats=should_carry_rt,
+    )
 
 
 def _write_sqlite(
@@ -399,6 +439,9 @@ def _write_sqlite(
     files: list[ScannedFile],
     history: list[tuple[Any, ...]],
     copy_members: dict[str, list[str]],
+    *,
+    runtime_stats: Sequence[RuntimeStatRow] | None = None,
+    carry_runtime_stats: bool = True,
 ) -> dict[str, Any]:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     # A unique name per scan: two scans of the same database never share it.
@@ -416,8 +459,10 @@ def _write_sqlite(
             con.execute("PRAGMA journal_mode = MEMORY")
             con.execute("PRAGMA synchronous = OFF")
             counts = _fill(con, run, files, history, copy_members)
+            _store_runtime_stats(con, runtime_stats)
             with timed(logger, "  carrying stored results"):
-                results.carry(con, db_path)
+                results.carry(con, db_path, carry_runtime_stats=carry_runtime_stats)
+            _record_runtime_stats_count(con, counts)
             with timed(logger, "  creating deferred indexes"):
                 results.create_deferred_indexes(con)
             _add_relations(con, counts)
@@ -538,6 +583,9 @@ def _write_postgres(
     files: list[ScannedFile],
     history: list[tuple[Any, ...]],
     copy_members: dict[str, list[str]],
+    *,
+    runtime_stats: Sequence[RuntimeStatRow] | None = None,
+    carry_runtime_stats: bool = True,
 ) -> dict[str, Any]:
     """Atomically replace Lucille's scan tables on PostgreSQL.
 
@@ -555,8 +603,14 @@ def _write_postgres(
         if _try_create_stage_schema(con, stage_schema):
             con.execute(f"SET LOCAL search_path TO {quote_ident(stage_schema)}")
             counts = _fill(con, run, files, history, copy_members, commit=False)
+            _store_runtime_stats(con, runtime_stats)
             if has_table(con, "files", schema=target_schema):
-                results.carry_postgres(con, target_schema)
+                results.carry_postgres(
+                    con,
+                    target_schema,
+                    carry_runtime_stats=carry_runtime_stats,
+                )
+            _record_runtime_stats_count(con, counts)
             results.create_deferred_indexes(con)
             _add_relations(con, counts)
             _swap_staging_to_target(con, stage_schema, target_schema)
@@ -565,8 +619,15 @@ def _write_postgres(
             had_prev = _snapshot_prev_tables(con, target_schema, prefix)
             _drop_lucille_objects(con, target_schema)
             counts = _fill(con, run, files, history, copy_members, commit=False)
+            _store_runtime_stats(con, runtime_stats)
             if had_prev:
-                results.carry_postgres(con, "pg_temp", table_prefix=prefix)
+                results.carry_postgres(
+                    con,
+                    "pg_temp",
+                    table_prefix=prefix,
+                    carry_runtime_stats=carry_runtime_stats,
+                )
+            _record_runtime_stats_count(con, counts)
             results.create_deferred_indexes(con)
             _add_relations(con, counts)
         con.commit()
@@ -579,6 +640,19 @@ def _write_postgres(
     finally:
         con.close()
     return counts
+
+
+def _store_runtime_stats(
+    con: DbConnection, rows: Sequence[RuntimeStatRow] | None
+) -> None:
+    if rows is not None:
+        with timed(logger, "  runtime stats"):
+            runtime_stats_mod.write_runtime_stats(con, rows)
+
+
+def _record_runtime_stats_count(con: DbConnection, counts: dict[str, Any]) -> None:
+    row = con.execute("SELECT count(*) FROM runtime_stats").fetchone()
+    counts["runtime_stats"] = int(row[0]) if row else 0
 
 
 def _add_relations(con: DbConnection, counts: dict[str, Any]) -> None:
