@@ -17,6 +17,7 @@ import contextlib
 import errno
 import hashlib
 import logging
+import multiprocessing
 import os
 import pickle
 import time
@@ -988,6 +989,32 @@ def _log_worker_done(source: Source, record: ScannedFile) -> None:
         )
 
 
+def _shared_members_cache(
+    ctx: _Context,
+) -> multiprocessing.managers.SyncManager | None:
+    """A member-list cache shared by this extraction's workers, or None.
+
+    Each worker's copybook lookup otherwise parses a copybook's text once
+    for every worker that touches it. The shared dict is keyed by content
+    hash, so a list one worker read answers the others; it rides into each
+    worker pickled with the context data. Best effort: without a manager
+    the workers keep their own caches, as before.
+    """
+    if ctx.copybooks is None:
+        return None
+    manager: multiprocessing.managers.SyncManager | None = None
+    try:
+        manager = multiprocessing.Manager()
+        ctx.copybooks.shared = manager.dict()
+    except (OSError, RuntimeError):
+        logger.debug("shared copybook members cache not started", exc_info=True)
+        if manager is not None:
+            with contextlib.suppress(OSError, RuntimeError):
+                manager.shutdown()
+        return None
+    return manager
+
+
 def _extract(
     sources: list[Source],
     ctx: _Context,
@@ -1010,43 +1037,52 @@ def _extract(
     preprocessors.stop_idle_runners()
     order = sorted(range(len(sources)), key=lambda i: -ctx.size.get(sources[i].rel, 0))
     results: list[ScannedFile | None] = [None] * len(sources)
-    finished = iter_isolated(
-        _scan_in_worker,
-        [(sources[i],) for i in order],
-        workers=max(1, jobs),
-        failure=lambda i, reason: _failed(sources[order[i]], reason),
-        timeout_seconds=(
-            ctx.inputs.timeout_seconds
-            if ctx.inputs.timeout_seconds is not None
-            else DEFAULT_WORKER_TIMEOUT
-        ),
-        warmup=_init_worker,
-        warmup_args=(ctx.inputs, _context_data(ctx)),
-        on_start=lambda i: _handed_out(sources[order[i]]),
-    )
+    manager = _shared_members_cache(ctx)
     try:
-        while True:
-            # Only the pool's own failures fall back; one raised by *tick*
-            # (the caller's progress callback) propagates.
-            try:
-                index, record = next(finished)
-            except StopIteration:
-                break
-            except (OSError, RuntimeError, pickle.PicklingError):
-                # No usable worker process (none could start, or they kept
-                # dying while starting up): what is left is extracted here.
-                missing = [i for i, r in enumerate(results) if r is None]
-                rest = _extract_left(sources, missing, ctx, tick)
-                for i, done in zip(missing, rest, strict=True):
-                    results[i] = done
-                break
-            src = sources[order[index]]
-            timing.end(_extracting(src))
-            _log_worker_done(src, record)
-            results[order[index]] = record
-            tick()
+        finished = iter_isolated(
+            _scan_in_worker,
+            [(sources[i],) for i in order],
+            workers=max(1, jobs),
+            failure=lambda i, reason: _failed(sources[order[i]], reason),
+            timeout_seconds=(
+                ctx.inputs.timeout_seconds
+                if ctx.inputs.timeout_seconds is not None
+                else DEFAULT_WORKER_TIMEOUT
+            ),
+            warmup=_init_worker,
+            warmup_args=(ctx.inputs, _context_data(ctx)),
+            on_start=lambda i: _handed_out(sources[order[i]]),
+        )
+        try:
+            while True:
+                # Only the pool's own failures fall back; one raised by *tick*
+                # (the caller's progress callback) propagates.
+                try:
+                    index, record = next(finished)
+                except StopIteration:
+                    break
+                except (OSError, RuntimeError, pickle.PicklingError):
+                    # No usable worker process (none could start, or they kept
+                    # dying while starting up): what is left is extracted here.
+                    missing = [i for i, r in enumerate(results) if r is None]
+                    rest = _extract_left(sources, missing, ctx, tick)
+                    for i, done in zip(missing, rest, strict=True):
+                        results[i] = done
+                    break
+                src = sources[order[index]]
+                timing.end(_extracting(src))
+                _log_worker_done(src, record)
+                results[order[index]] = record
+                tick()
+        finally:
+            finished.close()
     finally:
-        finished.close()
+        if manager is not None:
+            manager.shutdown()
+            # the parent's lookup keeps its own cache now: the fallback in
+            # _scan_all computes contexts here, past the shared dict
+            if ctx.copybooks is not None:
+                ctx.copybooks.shared = None
     return [r for r in results if r is not None]
 
 
@@ -1883,7 +1919,10 @@ def _scan_repository(
         mode = FULL
     if reason is not None:
         logger.info("incremental scan falls back to a rebuild: %s", reason)
-    if mode == INCREMENTAL and ctx.copybooks is not None:
+    if ctx.copybooks is not None:
+        # Keyed by content hash and extractor version, so a rebuild keeps
+        # what a previous scan read: the workers start warm instead of
+        # parsing every copybook again. A changed member simply misses.
         ctx.copybooks.members_by_sha = store.load_copy_members(db, _members_tag())
     workers = default_jobs() if jobs is None else jobs
     with timed(logger, f"extracting ({mode}, up to {workers} workers)"):

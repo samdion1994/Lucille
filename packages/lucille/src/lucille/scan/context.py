@@ -30,7 +30,7 @@ import hashlib
 import logging
 import os
 import re
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, MutableMapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -114,9 +114,20 @@ def content_sha(path: str, sha: str, tag: str | None = None) -> str:
 
 class CopybookFiles:
     """Every file a COPY could resolve to in *dirs*, and the members each one
-    names in turn. *known* gives the hash of files already read."""
+    names in turn. *known* gives the hash of files already read. *shared*,
+    when given, is a ``members_by_sha`` other lookups share (a scan's
+    workers): a member list one of them read is taken from it, and one this
+    lookup reads is put back, so each copybook's text is parsed once per
+    scan instead of once per worker. The lists are pure functions of the
+    file's content, and containment is still checked before a hit is used."""
 
-    def __init__(self, dirs: Sequence[str], known: dict[str, str]) -> None:
+    def __init__(
+        self,
+        dirs: Sequence[str],
+        known: dict[str, str],
+        shared: MutableMapping[str, list[str]] | None = None,
+    ) -> None:
+        self.shared = shared
         self.dirs = list(dirs)
         self._keys = [os.path.join(file_key(d), "") for d in self.dirs]
         # the preprocessor fingerprint is per folder: 2,324 copybooks in one
@@ -296,6 +307,8 @@ class CopybookFiles:
         if path not in self._nested:
             sha = self.sha(path)
             found = self.members_by_sha.get(sha) if sha else None
+            if found is None and sha and self.shared is not None:
+                found = self.shared.get(sha)
             if found is None:
                 data = self._read(path)
                 failed = preprocessors.failures()
@@ -312,6 +325,11 @@ class CopybookFiles:
                 # reads the member again (the hook may work by then)
                 if sha and preprocessors.failures() == failed:
                     self.members_by_sha[sha] = found
+                    if self.shared is not None:
+                        self.shared[sha] = found
+            elif found is not None and sha:
+                # a shared hit: keep it local too, so used_members keeps it
+                self.members_by_sha[sha] = found
             self._nested[path] = found
             if sha and sha not in self._used_set:
                 self._used_set.add(sha)
