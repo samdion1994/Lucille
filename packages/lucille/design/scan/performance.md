@@ -1213,3 +1213,31 @@ in-process; the per-job split remains as the serial loop's shape.
 byte-identical output (1,001,375 rows, same digest); full-scan
 phase timings on this machine vary by +/-40% between runs, so the
 controlled DB-copy A/B is the number to trust.
+
+## Item 7: four serial wins for the <60s fresh scan (measured neutral)
+
+Four wins were implemented against the phase attribution of a 99.6s
+fresh scan (extraction parent dispatch, flows insert cache, fill
+analysis worker split, results row batching). All four landed, but
+on this machine they measured neutral: interleaved A/B runs of the
+full scan (baseline 116.9s, new 115.5s) and store-phase-only
+`scan_bench` medians (j16 extract 38.9s with the changes; 37.8s
+with the shared caches disabled) sit inside the +/-40% run-to-run
+variance, and summed worker work drifted 347s -> 366s -> 382s over
+the session. The database is unchanged: 30 of 34 tables byte-identical
+between a baseline and a new scan; the four differences are embedded
+scan timestamps/hashes.
+
+The extraction gap (37s wall vs 21.7s ideal at 16 workers) was
+attributed with a Tachyon profile of the parent: unpickling replies
+was 4.2s of the 37.8s window and `wait()` (blocked on workers) 21.2s,
+so the parent was waiting, not working. Reader threads were added to
+`lucille.core.isolated` anyway - one per worker, unpickling replies
+into a queue so handing out never waits on unpickling - as the
+dispatch loop is now decoupled by construction; wall effect measured
+nil. Effective parallelism caps at ~9 workers (j8 extract 46.3s,
+j16 38.9s, ~7s for doubling) and neither the shared Manager caches
+(disabling both: 37.8s) nor dispatch explain the cap: it looks like
+a CPU-throughput ceiling under sustained load, not a software
+bottleneck. Reaching <60s wall needs the structural overlap of the
+fill analyses with the flows/metrics phases (design work, not done).
