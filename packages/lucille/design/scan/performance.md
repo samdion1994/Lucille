@@ -1040,3 +1040,31 @@ reached by a fingerprint), so it was not done.
 Equivalence: `tests/scan/test_scan_parallel.py` (serial vs parallel DB
 equality, dead-worker fallback) and `test_scan_incremental.py` pass; the
 member lists have the same values, only their source changed.
+
+## Expansion results shared between workers
+
+`memo_expansion` in `lucille.cobol.preprocess._fs_memo` kept each
+worker its own LRU of expanded members (512 entries / 32 MB), so a
+member every program copies was expanded once per worker. A shared
+`Manager` dict now sits behind the local LRU: `_shared_caches` starts
+one for the extraction, `_init_worker` attaches it with
+`set_shared_expansions`, and `memo_expansion` takes a shared hit only
+after the entry's `valid` check (the `(mtime_ns, size)` stamps of every
+transitively included file, as before), dropping a stale hit for
+recomputation. The store is capped at 2,048 entries (oldest evicted)
+and degrades to local-only when it stops answering.
+
+`lu scan --jobs 16 examples`, fresh database (extraction stage):
+
+| | extracting |
+|---|---|
+| before | 39.58s |
+| after | 39.62s |
+
+No measurable gain: a two-worker probe on 70 programs copying the same
+member made only 3 shared takes in total (2 stores, 1 hit) — each
+worker's local LRU absorbs nearly every repeat, so cross-worker
+first-touch is rare and the Manager round-trip offsets it. The change
+is correctness-preserving and removes the duplicate CPU work where it
+occurs, but it is not a wall-time lever on this corpus; the local LRU
+was already doing the work.
