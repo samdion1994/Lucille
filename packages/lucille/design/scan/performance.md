@@ -1142,3 +1142,26 @@ counts on all 31 tables, identical content on every table compared
 after stamp normalization; only `file_facts` gained the three new
 columns, and `scope_files.key` / `file_results.digest` carry the new
 build fingerprint.
+
+## Item 4: file-only layout index for the scan path
+
+`derive_facts`' field lineage (`FieldFlowAnalyzer.analyze`) and its
+file facts only ever read `ProgramLayoutIndex.file_names()`,
+`records_for_file()` and `file_facts()`, yet both went through the
+full `ProgramLayoutIndex.build` — whose `flatten_record` pass over
+every DATA-section record is ~86% of the build. Instrumenting the
+phases over 120 `examples` programs (serial `extract_program`):
+`analyze` 1.28s, of which `_index_file_records` 0.59s was entirely
+the first `context.layout` build; `flatten_record` was 0.53s of the
+0.61s `_build`.
+
+`ProgramLayoutIndex.build_file_index` now populates only the
+file-oriented slices (`_records_by_file`, `_collect_file_facts`) and
+is memoized as `ProgramContext.file_layout`; `_index_file_records`
+and `derive_facts`' `_file_facts` use it, and bare-AST `analyze`
+calls use it too. `analyze` dropped to 0.70s (−46%) and
+`_index_file_records` to 0.002s; the full build no longer runs
+anywhere in the scan path. The index is marked `files_only` so field
+resolution on it finds nothing by design. Equivalence: the file
+lookups match `build()` on the unit tests' sample program, and the
+field-lineage / file-facts suites pass unchanged.

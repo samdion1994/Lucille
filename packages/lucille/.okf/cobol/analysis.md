@@ -63,8 +63,9 @@ and write the instance's state, so a shared report would not do. Given a
 context, `FieldFlowAnalyzer.analyze` still keeps its own instance but takes
 the undefined names from `ctx.xref`, the dynamic CALL targets from
 `ctx.dynamic_calls` (the unit's own memoized run, `ctx.unit(program)` for a
-contained unit, so it is safe whatever the unit contains), and the record
-layout from `ctx.layout` (`ProgramLayoutIndex.build`, once). `LintAnalyzer`'s
+contained unit, so it is safe whatever the unit contains), and the file
+lookups from `ctx.file_layout` (`ProgramLayoutIndex.build_file_index`, once;
+`ctx.layout`'s full `build` is only for field resolution). `LintAnalyzer`'s
 unused check, `ProgramSignatureExtractor` in lineage and the workspace facts
 (`_field_flow`, `_file_facts`) read the same context, so the scan's lineage
 and lint run each of these once per unit. `DynamicCallAnalyzer.analyze` and
@@ -210,7 +211,7 @@ and JSONL (`to_jsonl()`) rendering, and top-level `caveats`. Backed by
 | `protocol.py` | `ProgramAnalyzer`, `Report` (the shared analyzer interface) | [analysis](#calling-conventions) |
 | `caveats.py` | `input_caveats`, `flow_caveats`, `call_caveats`, `parse_caveats`, `error_caveats`, `missing_procedure_caveats`, `merge_caveats`, `with_caveats`, `with_caveat_envelope`, `CAVEATS_KEY`, `CAVEAT_ENVELOPE_KEY`, `CAVEAT_KINDS`, `StructuredCaveat`, `CaveatEnvelope`, `classify_caveat`, `build_caveat_envelope`, `caveats_text` / `CAVEATS_HEADING` | [analysis](#calling-conventions) |
 | `chunks.py` | `ProgramChunker`, `CodeChunk`, `ChunksReport` (`to_jsonl(include_caveat_envelope=...)`), `ChunkOrigin`, `ChunkDataItem`; `_unit_end_line` clamps at `END PROGRAM`/contained/following unit headers | [analysis](#calling-conventions) |
-| `context.py` | `ProgramContext` (memoized xref, flow graph, procedure index, value tracker, dead code) | [analysis](#calling-conventions) |
+| `context.py` | `ProgramContext` (memoized xref, flow graph, procedure index, value tracker, dead code, layout, file-only layout) | [analysis](#calling-conventions) |
 | `unused_variables.py` | `UnusedVariableAnalyzer`, `collect_declared_items`, `qualified_data_name` | [data-use](analysis/data-use.md) |
 | `_names.py` | `base_data_name`, `strip_subscripts`, `strip_qualification`, `bare_item_name`, `qualified_references`, `callee_names`, `IDENTIFIER_TOKEN_RE`, `strip_translator_arguments`, `is_translator_function` | [data-use](analysis/data-use.md) |
 | `xref.py` | `XrefAnalyzer` | [xref](analysis/xref.md) |

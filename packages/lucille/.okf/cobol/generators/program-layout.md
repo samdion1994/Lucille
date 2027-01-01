@@ -45,6 +45,7 @@ index.unresolved                       # human-readable reasons, never silently 
 
 - [FD -> record resolution](#fd---record-resolution)
 - [Name resolution](#name-resolution)
+- [File-only index](#file-only-index)
 - [Multi-program units and `from_file`](#multi-program-units-and-from_file)
 - [Tests](#tests)
 - [See also](#see-also)
@@ -97,6 +98,18 @@ index.unresolved                       # human-readable reasons, never silently 
   DFHEIBLK` (`index.synthetic_eib`) when a CICS program declares none
   ([fixtures.md](fixtures.md)).
 
+## File-only index
+
+- `ProgramLayoutIndex.build_file_index(ast)` populates `file_names()`,
+  `records_for_file()` and `file_facts()` exactly as `build()` does, but
+  skips the `flatten_record` pass over every DATA-section record that the
+  field-resolution indexes need — most of `build()`'s cost, and nothing a
+  file lookup reads. `ProgramContext.file_layout` memoizes it per unit.
+- It is marked `files_only`: `resolve()`, `condition_values()` and the
+  other field lookups find nothing on it. Readers that only ask file
+  questions (`derive_facts`' `_file_facts` and `FieldFlowAnalyzer`'s
+  `_index_file_records`) build this instead of the full index.
+
 ## Multi-program units and `from_file`
 
 - `build()` indexes exactly one `CobolProgram` node; for stacked/nested files
@@ -120,7 +133,8 @@ index.unresolved                       # human-readable reasons, never silently 
 
 - `tests/cobol/unit/test_program_layout_index.py` — FD/record resolution,
   FD-vs-SD tagging, `FileFacts`, bare/qualified/88 lookup, `record_named()`,
-  multi-program units, `from_file` errors
+  multi-program units, `from_file` errors, `build_file_index` equivalence
+  with `build()` on the file lookups
 - `tests/cobol/unit/generators/data/test_program_layout_conditions.py` —
   `condition_values`, qualified 88 lookups
 - `tests/cobol/unit/generators/data/layout/test_tool_agreement.py::TestB4DuplicateConditionNamesAreAmbiguous`

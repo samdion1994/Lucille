@@ -42,7 +42,8 @@ graph.key_relationships() / graph.join_edges() / graph.join_state()
 ```
 
 `analyze()` accepts a `ProgramContext` (`ctx.unit(program)`), reusing its
-xref, dynamic calls, and layout index ([../analysis.md](../analysis.md#calling-conventions)).
+xref, dynamic calls, and file-only layout index (`ctx.file_layout`;
+[../analysis.md](../analysis.md#calling-conventions)).
 The dynamic calls are the unit's own memoized `ctx.unit(program).dynamic_calls`
 run, so they are reused for every unit, not only standalone ones.
 
