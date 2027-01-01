@@ -5,7 +5,9 @@ in its own process."""
 
 from __future__ import annotations
 
+import json
 import os
+import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -45,6 +47,43 @@ def test_workers_write_the_same_database(repo: Path, tmp_path: Path) -> None:
     api.scan_repository(repo, parallel, incremental=True, jobs=3)
     api.scan_repository(repo, serial, jobs=1)
     assert dump(parallel) == dump(serial)
+
+
+@pytest.mark.usefixtures("small_pool")
+def test_a_worker_computes_the_context_it_stores(repo: Path, tmp_path: Path) -> None:
+    """The extraction context is worked out where the file is extracted, so
+    the scanning process does not fingerprint every file again afterwards."""
+    seen: list[str] = []
+    real = runner.context_of
+
+    def counting(source: Source, ctx: Any, reads: tuple[str, ...] = ()) -> str:
+        seen.append(source.rel)
+        return real(source, ctx, reads)
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(runner, "context_of", counting)
+    try:
+        api.scan_repository(repo, tmp_path / "parallel.db", jobs=3)
+    finally:
+        monkeypatch.undo()
+    # the parent only fingerprints what no worker extracted
+    assert seen == []
+
+
+@pytest.mark.usefixtures("small_pool")
+def test_a_worker_returns_the_copybook_members_it_read(
+    repo: Path, tmp_path: Path
+) -> None:
+    """The member lists a worker read reach ``copy_members``, so the next
+    incremental scan parses no copybook again."""
+    db = tmp_path / "parallel.db"
+    api.scan_repository(repo, db, jobs=3)
+    con = sqlite3.connect(db)
+    try:
+        rows = con.execute("SELECT members_json FROM copy_members").fetchall()
+    finally:
+        con.close()
+    assert sorted(json.loads(r[0]) for r in rows) == [[], ["NESTED"]]
 
 
 #: The file whose worker dies in ``_die_on_victim``.

@@ -95,6 +95,26 @@ INCREMENTAL = "incremental"
 
 
 @dataclass
+class _ContextData:
+    """What ``context_of`` needs besides the extraction inputs: shipped to
+    each worker once, so a file's extraction fingerprint is computed where
+    the file is extracted instead of in the scanning process afterwards."""
+
+    inputs: _Inputs
+    #: File (rel path, or a configured PROC member's label) -> its sha256.
+    sha: dict[str, str] = field(default_factory=dict)
+    #: The copybook index and the member lists it read.
+    copybooks: fingerprint.CopybookFiles | None = None
+    jcl_library: str = ""
+    asm_context: str = ""
+    #: The fingerprint of the declared wrappers; empty when there are none.
+    wrappers_tag: str = ""
+    #: File (rel path, or a configured PROC member's label) -> the
+    #: fingerprint of the preprocessors that apply to it.
+    preprocess: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
 class _Inputs:
     """What extracting a file needs to know about the others: the only state
     a worker process receives."""
@@ -557,7 +577,9 @@ def _members_tag() -> str:
     return f"x{EXTRACT_VERSION}:{__version__}"
 
 
-def context_of(source: Source, ctx: _Context, reads: tuple[str, ...] = ()) -> str:
+def context_of(
+    source: Source, ctx: _Context | _ContextData, reads: tuple[str, ...] = ()
+) -> str:
     """The fingerprint of what else *source*'s extraction reads (and of the
     extractors' version); *reads* are the members a COBOL program's COPY
     statements name, or the PROC names a JCL file's expansion looked up."""
@@ -566,7 +588,9 @@ def context_of(source: Source, ctx: _Context, reads: tuple[str, ...] = ()) -> st
     return f"{found}|pp={tag}" if tag else found
 
 
-def _inputs_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> str:
+def _inputs_context(
+    source: Source, ctx: _Context | _ContextData, reads: tuple[str, ...]
+) -> str:
     if source.language == "cobol" and source.kind == "program":
         assert ctx.copybooks is not None
         order = _copybook_dirs(source, ctx.inputs)
@@ -580,7 +604,22 @@ def _inputs_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> st
     return ""
 
 
-def _jcl_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> str:
+def _context_data(ctx: _Context) -> _ContextData:
+    """The part of *ctx* ``context_of`` reads, for the workers."""
+    return _ContextData(
+        inputs=ctx.inputs,
+        sha=ctx.sha,
+        copybooks=ctx.copybooks,
+        jcl_library=ctx.jcl_library,
+        asm_context=ctx.asm_context,
+        wrappers_tag=ctx.wrappers_tag,
+        preprocess=ctx.preprocess,
+    )
+
+
+def _jcl_context(
+    source: Source, ctx: _Context | _ContextData, reads: tuple[str, ...]
+) -> str:
     """A JCL file's context: for each PROC name its expansion looked up, the
     scanned member it expanded (the nearest, ``procs_for``) with its hash,
     plus ``$JCL_PROCLIB_PATH``. An edit of that member, a new namesake
@@ -606,7 +645,7 @@ def _jcl_context(source: Source, ctx: _Context, reads: tuple[str, ...]) -> str:
     return fingerprint.digest(parts)
 
 
-def _control_context(source: Source, ctx: _Context, read: str) -> str:
+def _control_context(source: Source, ctx: _Context | _ContextData, read: str) -> str:
     """The control member a JCL file's ``ctl:NAME`` read found (nearest),
     with a digest of its text."""
     members = ctx.inputs.controls.get(read[len(jcl.CONTROL_READ) :], {})
@@ -722,9 +761,13 @@ def _extract_other(
         record.defines = {"csect": tuple(found.csects)}
 
 
-def scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
+def scan_file(
+    source: Source, inputs: _Inputs, context: _ContextData | None = None
+) -> ScannedFile:
     """Read and extract one file. Any failure is recorded on the file, never
-    raised: the scan goes on."""
+    raised: the scan goes on. With *context* (the scan's context data), the
+    file's extraction context is computed here too, so a worker process does
+    it instead of the scanning process afterwards."""
     started = time.perf_counter()
     failed = preprocessors.failures()
     record = _scan_file(source, inputs)
@@ -734,6 +777,10 @@ def scan_file(source: Source, inputs: _Inputs) -> ScannedFile:
         # extracted is the text it never changed, so no hash is kept and
         # the next scan runs the hook again (it may work by then)
         record.sha256 = ""
+    if context is not None:
+        record.extract_context = context_of(source, context, record.reads)
+        if context.copybooks is not None:
+            record.extract_members = context.copybooks.used_members()
     return record
 
 
@@ -846,6 +893,9 @@ PARALLEL_MIN_BYTES = 256 * 1024
 #: slowest real file measured takes seconds. It starts no worker on its own.
 DEFAULT_WORKER_TIMEOUT = 600.0
 _worker_inputs: _Inputs | None = None
+#: The scan's context data in a worker (``_ContextData``): what
+#: ``context_of`` reads, so the worker computes each file's context itself.
+_worker_context: _ContextData | None = None
 #: A worker's copybook lookups, kept for its life (one scan): see
 #: ``lucille.cobol.api.cached_copybook_lookups``.
 _worker_lookups = ExitStack()
@@ -887,22 +937,25 @@ def _list_copybook_manifest(inputs: _Inputs) -> None:
             continue  # unlistable here: workers list it themselves
 
 
-def _init_worker(inputs: _Inputs) -> None:
+def _init_worker(inputs: _Inputs, context: _ContextData | None = None) -> None:
     """A worker's warm-up: keep the scan-wide inputs for every file it gets,
     so they cross the process boundary once per worker, not once per file.
     Its copybook lookups are kept from file to file: every program probes
-    the same folders, which do not change during the scan."""
+    the same folders, which do not change during the scan. *context* is the
+    scan's context data, so the worker computes each file's extraction
+    context itself."""
     from lucille.cobol.api import cached_copybook_lookups, seed_names
 
-    global _worker_inputs
+    global _worker_inputs, _worker_context
     _worker_inputs = inputs
+    _worker_context = context
     _worker_lookups.enter_context(cached_copybook_lookups())
     seed_names(inputs.copybook_manifest)
 
 
 def _scan_in_worker(source: Source) -> ScannedFile:
     assert _worker_inputs is not None
-    return scan_file(source, _worker_inputs)
+    return scan_file(source, _worker_inputs, _worker_context)
 
 
 def _failed(source: Source, reason: str) -> ScannedFile:
@@ -968,7 +1021,7 @@ def _extract(
             else DEFAULT_WORKER_TIMEOUT
         ),
         warmup=_init_worker,
-        warmup_args=(ctx.inputs,),
+        warmup_args=(ctx.inputs, _context_data(ctx)),
         on_start=lambda i: _handed_out(sources[order[i]]),
     )
     try:
@@ -1045,6 +1098,7 @@ def _extract_here(
 
     out = []
     tracing = logger.isEnabledFor(TRACE)
+    context = _context_data(ctx)
     with cached_copybook_lookups():  # as a worker keeps them (_init_worker)
         seed_names(ctx.inputs.copybook_manifest)
         for source in sources:
@@ -1052,7 +1106,7 @@ def _extract_here(
                 logger.log(TRACE, "extracting %s (%s)", source.rel, source.language)
                 timing.flush()
             with timing.working(_extracting(source)):
-                out.append(scan_file(source, ctx.inputs))
+                out.append(scan_file(source, ctx.inputs, context))
             # the caller's progress callback: what it parses reads the disk
             with copybook_lookups_paused():
                 tick()
@@ -1085,9 +1139,13 @@ def _scan_all(
     extracted = dict(zip((s.rel for s in todo), found, strict=True))
     for source in todo:
         record = extracted[source.rel]
-        record.extract = store.dump_extract(
-            record, context_of(source, ctx, record.reads)
-        )
+        if not record.extract_context:
+            # a file no worker extracted (the pool could not start, or the
+            # worker died on it): its context is worked out here
+            record.extract_context = context_of(source, ctx, record.reads)
+        if record.extract_members and ctx.copybooks is not None:
+            ctx.copybooks.merge_members(record.extract_members)
+        record.extract = store.dump_extract(record, record.extract_context)
     files = [reused.get(s.rel) or extracted[s.rel] for s in sources]
     current = {s.rel for s in sources}
     stats = {

@@ -200,6 +200,16 @@ class ScannedFile:
     #: Its lineage report alone (zlib-pickled, ``file_facts.lineage``), so
     #: ``reach --store-only`` reads a few KB instead of the whole facts.
     lineage_blob: bytes | None = field(default=None, compare=False, repr=False)
+    #: The fingerprint of what else its extraction read
+    #: (``lucille.scan.runner.context_of``), computed by the worker that
+    #: extracted it; empty when the scan computes it here. Not compared.
+    extract_context: str = field(default="", compare=False, repr=False)
+    #: The copybook member lists that lookup read (sha256 -> names), sent
+    #: back by a worker so the scan stores them for the next incremental
+    #: scan (``CopybookFiles.members_by_sha``). Not compared.
+    extract_members: dict[str, list[str]] = field(
+        default_factory=dict, compare=False, repr=False
+    )
 
 
 @dataclass

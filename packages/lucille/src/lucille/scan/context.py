@@ -132,6 +132,10 @@ class CopybookFiles:
         #: The members a file of this content names (sha256 -> names): kept
         #: in the scan database, so a rebuild parses only changed members.
         self.members_by_sha: dict[str, list[str]] = {}
+        #: The hashes of the files this lookup read members of, in the order
+        #: they were read: what ``used_members`` keeps for the next scan.
+        self._used: list[str] = []
+        self._used_set: set[str] = set()
         self._order_keys: dict[tuple[str, ...], list[str]] = {}
         #: (member, file) -> whether the file shadows the member's farther
         #: namesakes (``cobol_api.shadows_namesakes``), once per scan.
@@ -309,6 +313,9 @@ class CopybookFiles:
                 if sha and preprocessors.failures() == failed:
                     self.members_by_sha[sha] = found
             self._nested[path] = found
+            if sha and sha not in self._used_set:
+                self._used_set.add(sha)
+                self._used.append(sha)
         return self._nested[path]
 
     def used_members(self) -> dict[str, list[str]]:
@@ -316,9 +323,19 @@ class CopybookFiles:
         next scan's ``members_by_sha`` starts from."""
         return {
             sha: self.members_by_sha[sha]
-            for path in self._nested
-            if (sha := self._sha.get(path)) and sha in self.members_by_sha
+            for sha in self._used
+            if sha in self.members_by_sha
         }
+
+    def merge_members(self, members: dict[str, list[str]]) -> None:
+        """Take the member lists a worker read (``used_members`` of its own
+        lookup) into this one, so ``used_members`` keeps them for the next
+        scan."""
+        for sha, names in members.items():
+            self.members_by_sha[sha] = names
+            if sha not in self._used_set:
+                self._used_set.add(sha)
+                self._used.append(sha)
 
     def _keys_for(self, order: Sequence[str]) -> list[str]:
         key = tuple(order)
