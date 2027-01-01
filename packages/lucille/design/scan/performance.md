@@ -1165,3 +1165,21 @@ anywhere in the scan path. The index is marked `files_only` so field
 resolution on it finds nothing by design. Equivalence: the file
 lookups match `build()` on the unit tests' sample program, and the
 field-lineage / file-facts suites pass unchanged.
+
+## Item 5: tighter candidate scan in the COPY lexer
+
+`CopyStatementLexer._skip_to_candidate` (1.01s self, 4.2% of a
+Tachyon profile of `extract_program` over 120 `examples` programs)
+searched the whole candidate pattern — alternation plus
+lookbehind/lookahead word boundaries — at every character. It now
+searches the cheap `_CANDIDATE_FIRST_CHAR_RE` (quote, `*`, `+`, `-`,
+`C`/`c`, `I`/`i`) and only tries the candidate pattern at a hit, so
+the boundary checks run at candidate positions instead of everywhere.
+The pattern itself is untouched, so what counts as a candidate cannot
+change. Timed inside a real `extract_program` drive: `_skip_to_candidate`
+0.96s → 0.29s and `tokenize_copy_statements` 1.52s → 0.80s.
+
+The `ntpath.realpath` half of the item was re-profiled and is already
+handled: no `realpath` rows appear in the current profile at all
+(`PathResolver._real_paths` caches per path, and
+`core.preprocessors` memoizes its lookups). No change made.

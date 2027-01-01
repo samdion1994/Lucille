@@ -114,7 +114,11 @@ scanner (no backtracking monolithic regex); operand reading delegates to
   word-bounded `COPY`, plus `INCLUDE` when `sql_include=True`;
   `tests/cobol/unit/copybook_expansion/test_replace.py::TestCopyScannerLinear`,
   `tests/cobol/regression/test_copy_scan_prefilter.py`). Word boundaries on
-  both sides (`GOODCOPY.` is ignored).
+  both sides (`GOODCOPY.` is ignored). `_skip_to_candidate` first searches
+  the cheap `_CANDIDATE_FIRST_CHAR_RE` (every character a candidate can
+  start with, `Ii` included for the SQL variant) and only tries the full
+  candidate pattern at a hit, so its lookbehind/lookahead checks run at
+  candidate positions rather than at every character.
 * **Comments and literals**: `_skip_separators` skips `*>` comments to EOL
   inside `COPY` statements (`tests/cobol/regression/test_copy_inline_comment_in_statement.py`).
   Literals end at EOL (continuations merged first; `_open_literal_quote` tracks
