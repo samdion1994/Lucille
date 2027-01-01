@@ -99,6 +99,22 @@ def test_sql_include_still_recognized():
     ]
 
 
+@pytest.mark.parametrize(
+    ("source", "members"),
+    [
+        # lowercase INCLUDE: the first-character prefilter must try the
+        # candidate pattern at `i` as well as at `I`.
+        ("EXEC SQL include SQLCA END-EXEC.\nCOPY A.\n", ["SQLCA", "A"]),
+        # lowercase librarian / Panvalet forms.
+        ("++include MEM1\ncopy A.\n", ["MEM1", "A"]),
+        ("-inc MEM2\nCOPY B.\n", ["MEM2", "B"]),
+    ],
+)
+def test_candidate_scan_finds_lowercase_first_chars(source, members):
+    statements = CopyStatementLexer(source, sql_include=True).tokenize_copy_statements()
+    assert [s.member_name for s in statements] == members
+
+
 def test_module_patterns_are_compiled():
     assert copy_statement_parser._COPY_WORD_RE.search("x copy y")
     assert not copy_statement_parser._COPY_WORD_RE.search("COPYRIGHT MY-COPY")

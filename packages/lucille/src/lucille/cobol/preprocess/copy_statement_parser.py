@@ -499,6 +499,13 @@ _SCAN_CANDIDATE_RE = re.compile(
 _SCAN_CANDIDATE_SQL_RE = re.compile(
     _SCAN_CANDIDATE_RE.pattern + r"|(?<![\w-])INCLUDE(?![\w-])", re.IGNORECASE
 )
+#: Every character a candidate match can start with, in both patterns
+#: above (quote, ``*``, ``+``, ``-``, ``C``/``c`` for COPY, ``I``/``i``
+#: for the SQL variant's INCLUDE). ``_skip_to_candidate`` searches for
+#: these first and only tries the full candidate pattern at a hit, so
+#: the lookbehind/lookahead checks run at candidate positions instead
+#: of at every character of the source.
+_CANDIDATE_FIRST_CHAR_RE = re.compile(r"[\"'*+\-CcIi]")
 
 
 class CopyStatementLexer:
@@ -781,8 +788,20 @@ class CopyStatementLexer:
         return self.source[start : self.pos]
 
     def _skip_to_candidate(self, candidates: re.Pattern[str], start: int) -> None:
-        found = candidates.search(self.source, start)
-        self.pos = self.length if found is None else found.start()
+        # The candidate pattern's alternation and lookarounds cost at
+        # every character the engine tries; a bare first-character class
+        # finds the few positions a match can start at, and the candidate
+        # pattern itself then decides at each one.
+        pos = start
+        while True:
+            hit = _CANDIDATE_FIRST_CHAR_RE.search(self.source, pos)
+            if hit is None:
+                self.pos = self.length
+                return
+            if candidates.match(self.source, hit.start()) is not None:
+                self.pos = hit.start()
+                return
+            pos = hit.start() + 1
 
     def _has_word_left_boundary(self, start: int) -> bool:
         """Return True if *start* is not preceded by an identifier character."""
