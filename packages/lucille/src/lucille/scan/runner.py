@@ -2027,6 +2027,7 @@ def _scan_repository(
                     if ctx.inputs.timeout_seconds is not None
                     else DEFAULT_WORKER_TIMEOUT
                 ),
+                workers=workers,
             )
         if "data_relations" in summary.results:
             # derived again with the new field flows, in their transaction

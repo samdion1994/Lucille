@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -20,12 +22,14 @@ from lucille.core.db import (
     PostgresConnection,
     PostgresUnavailableError,
     has_table,
+    is_postgres,
     is_postgres_url,
     open_postgres,
     redact_db_url,
 )
 
 __all__ = [
+    "bulk_cache",
     "connect",
     "db_exists",
 ]
@@ -67,6 +71,27 @@ def connect(
             check_same_thread=check_same_thread,
         )
     return sqlite3.connect(path, timeout=timeout, check_same_thread=check_same_thread)
+
+
+#: SQLite cache for a bulk insert and deferred-index build: the default
+#: 2 MiB spills the table b-tree constantly. Pages are only allocated on
+#: demand, so the cap costs nothing on small databases.
+_BULK_CACHE_SIZE = -262144  # 256 MiB, in KiB
+
+
+@contextmanager
+def bulk_cache(con: DbConnection) -> Iterator[None]:
+    """A larger SQLite page cache for the bulk insert and index build,
+    restored after. PostgreSQL takes no such pragma."""
+    if is_postgres(con):
+        yield
+        return
+    previous = con.execute("PRAGMA cache_size").fetchone()[0]
+    con.execute(f"PRAGMA cache_size = {_BULK_CACHE_SIZE}")
+    try:
+        yield
+    finally:
+        con.execute(f"PRAGMA cache_size = {previous}")
 
 
 def db_exists(target: str | Path) -> bool:

@@ -732,7 +732,8 @@ def _insert_table_rows(
     """The ``data_items`` and ``field_flows`` rows of each (file id, path)
     of *todo* that has a current stored result; the field flows added."""
     order_col = _results_order_col(con)
-    added = 0
+    item_rows: list[tuple[Any, ...]] = []
+    flow_rows: list[tuple[Any, ...]] = []
     seen: dict[str, bool] = {}
     for file_id, rel in todo:
         rows = con.execute(
@@ -743,19 +744,21 @@ def _insert_table_rows(
         if not rows or not _stamps_current(rows[0][0], root, seen):
             continue
         for report in _lineage_reports(_stored(rows[0][1])):
-            con.executemany(
-                f"INSERT INTO data_items (file_id, {_ITEM_COLUMNS})"  # noqa: S608
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                _item_rows(file_id, report),
-            )
-            flows = _flow_rows(file_id, report, rel)
-            con.executemany(
-                f"INSERT INTO field_flows (file_id, {_FLOW_COLUMNS})"  # noqa: S608
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                flows,
-            )
-            added += len(flows)
-    return added
+            item_rows.extend(_item_rows(file_id, report))
+            flow_rows.extend(_flow_rows(file_id, report, rel))
+    if item_rows:
+        con.executemany(
+            f"INSERT INTO data_items (file_id, {_ITEM_COLUMNS})"  # noqa: S608
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            item_rows,
+        )
+    if flow_rows:
+        con.executemany(
+            f"INSERT INTO field_flows (file_id, {_FLOW_COLUMNS})"  # noqa: S608
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            flow_rows,
+        )
+    return len(flow_rows)
 
 
 def _copybook_args(db: Path | str, root: Path) -> list[str]:
@@ -879,14 +882,18 @@ def _same_dir(root: Path, entry: str) -> str:
 
 
 def _commands(
-    db: Path | str, copybooks: list[str] | None = None
+    db: Path | str,
+    copybooks: list[str] | None = None,
+    workers: int | None = None,
 ) -> tuple[list[list[str]], list[list[str]]]:
     """The commands whose per-file results the scan stores, run as a user
     would run them from the checkout (so config and paths are the same):
     those started at once, and those started when the last of the first
     ones has ended. ``change-scope`` is that last one: it keeps each
     program's call-graph part as it goes, so ``copybook-impact`` after it
-    parses only the programs whose part it could not keep."""
+    parses only the programs whose part it could not keep. The first two
+    start together, so each gets half the scan's workers: both at the
+    full count oversubscribes the cores."""
     cobol = [*module_command("lucille"), "cobol", "analyze"]
     # a PostgreSQL password never goes on a command line, which other
     # local users can read: the commands get it as PGPASSWORD (fill)
@@ -896,12 +903,43 @@ def _commands(
         else str(Path(db).resolve())
     )
     cache = ["--cache-dir", cache_target, *(copybooks or [])]
+    total = max(1, workers or (os.cpu_count() or 1))
+    pair = max(1, total // 2)
     return (
         [
-            [*cobol, "reach", "--all-paths", FILL_FIELD, ".", "--store-only", *cache],
-            [*cobol, "change-scope", FILL_FIELD, "--root", ".", *cache],
+            [
+                *cobol,
+                "reach",
+                "--all-paths",
+                FILL_FIELD,
+                ".",
+                "--store-only",
+                *cache,
+                "--workers",
+                str(pair),
+            ],
+            [
+                *cobol,
+                "change-scope",
+                FILL_FIELD,
+                "--root",
+                ".",
+                *cache,
+                "--workers",
+                str(pair),
+            ],
         ],
-        [[*cobol, "copybook-impact", FILL_FIELD, ".", *cache]],
+        [
+            [
+                *cobol,
+                "copybook-impact",
+                FILL_FIELD,
+                ".",
+                *cache,
+                "--workers",
+                str(total),
+            ]
+        ],
     )
 
 
@@ -1323,6 +1361,7 @@ def fill(
     db: Path | str,
     run_id: str | None = None,
     file_timeout: float | None = None,
+    workers: int | None = None,
 ) -> dict[str, Any]:
     """Store every COBOL program's results in the database at *db* (scanned
     from *root*): run the commands of :func:`_commands` with the database as
@@ -1336,7 +1375,7 @@ def fill(
     if not _has_cobol_programs(db):
         return _no_programs(db, root, run_id)
     copybooks = _copybook_args(db, root)
-    first, then = _commands(db, copybooks)
+    first, then = _commands(db, copybooks, workers=workers)
     # The folders found are passed in path order: each program takes the
     # member nearest it, as its ``includes`` row does, not the first
     # folder's namesake. A configured copybook_path keeps its own order: a

@@ -33,8 +33,7 @@ import json
 import logging
 import re
 from collections import Counter, defaultdict, deque
-from collections.abc import Iterable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -50,6 +49,7 @@ from lucille.core.db import (
 from lucille.jcl import api as jcl_api
 from lucille.scan import db as scan_db
 from lucille.scan import derived
+from lucille.scan.db import bulk_cache
 from lucille.scan.model import (
     CALLS,
     COBOL_DATASET_READS,
@@ -222,27 +222,6 @@ def create_deferred_indexes(con: DbConnection) -> None:
     :data:`SCHEMA_FIRST`, once its rows are in)."""
     for statement in DEFERRED_INDEXES:
         con.execute(statement)
-
-
-#: SQLite cache for the bulk relation insert and deferred-index build: the
-#: default 2 MiB spills the table b-tree constantly. Pages are only
-#: allocated on demand, so the cap costs nothing on small databases.
-_BULK_CACHE_SIZE = -262144  # 256 MiB, in KiB
-
-
-@contextmanager
-def _bulk_cache(con: DbConnection) -> Iterator[None]:
-    """A larger SQLite page cache for the bulk insert and index build,
-    restored after. PostgreSQL takes no such pragma."""
-    if is_postgres(con):
-        yield
-        return
-    previous = con.execute("PRAGMA cache_size").fetchone()[0]
-    con.execute(f"PRAGMA cache_size = {_BULK_CACHE_SIZE}")
-    try:
-        yield
-    finally:
-        con.execute(f"PRAGMA cache_size = {previous}")
 
 
 _SKIP_DDS = frozenset(
@@ -2287,7 +2266,7 @@ def _write_relations(
         con.execute("DELETE FROM data_relations")
         files, conns, field_pairs = _load_snapshot(con)
         rels = derive_relations(files, conns, field_pairs)
-        with _bulk_cache(con):
+        with bulk_cache(con):
             con.executemany(
                 "INSERT INTO data_relations (source_name, source_kind, target_name,"
                 " target_kind, program, program_file_id, job, job_file_id, step,"

@@ -27,6 +27,11 @@ imports (seconds under spawn) never count against the first item.
 
 One item at a time loses ``chunksize`` batching: a few percent on tiny
 files, against a run that a single bad file can no longer sink.
+
+Each worker has a reader thread that unpickles its replies into a queue,
+so handing out the next item never waits on unpickling the last one: with
+the parent reading itself, a burst of finished workers idled while it
+unpickled them one by one.
 """
 
 from __future__ import annotations
@@ -35,11 +40,13 @@ import logging
 import math
 import multiprocessing
 import os
+import queue
 import signal
+import threading
 import time
 from collections import deque
 from collections.abc import Callable, Generator, Sequence
-from multiprocessing.connection import Connection, wait
+from multiprocessing.connection import Connection
 from typing import Any, TypeVar
 
 logger = logging.getLogger(__name__)
@@ -72,6 +79,9 @@ MAX_TIMEOUT_SECONDS = 7 * 24 * 60 * 60
 #: item finishing in between, before the run gives up (the environment, not
 #: an item, is at fault).
 _MAX_RESTART_FAILURES = 3
+
+#: A queued reply that is not a message: the worker's pipe is gone.
+_PIPE_GONE = object()
 
 #: How a ``failure`` reason starts when the item's worker process died.
 WORKER_EXITED = "the worker process exited unexpectedly"
@@ -268,6 +278,16 @@ class _Worker:
         self.ready = False
         self.task: int | None = None
         self.deadline = math.inf
+        self.dead = False
+        self._reader: threading.Thread | None = None
+
+    def start_reader(self, incoming: queue.Queue[tuple[_Worker, Any]]) -> None:
+        """Start the thread that unpickles this worker's replies into
+        *incoming*, so handing out work never waits on unpickling."""
+        self._reader = threading.Thread(
+            target=_read_loop, args=(self, incoming), daemon=True
+        )
+        self._reader.start()
 
     def stop(self, *, graceful: bool) -> None:
         """End the process and reap it; never leaves it running."""
@@ -285,6 +305,22 @@ class _Worker:
             self.process.join()
         self.conn.close()
         self.process.close()
+        if self._reader is not None:
+            self._reader.join(_EXIT_GRACE_SECONDS)
+            self._reader = None
+
+
+def _read_loop(worker: _Worker, incoming: queue.Queue[tuple[_Worker, Any]]) -> None:
+    """Unpickle *worker*'s replies into *incoming* until its pipe is gone,
+    then say so (``_PIPE_GONE``) and end."""
+    while True:
+        try:
+            message = worker.conn.recv()
+        except (EOFError, OSError):
+            worker.dead = True
+            incoming.put((worker, _PIPE_GONE))
+            return
+        incoming.put((worker, message))
 
 
 class _Run:
@@ -313,21 +349,27 @@ class _Run:
         self.remaining = len(tasks)
         self.pool: list[_Worker] = []
         self.done: deque[tuple[int, Any]] = deque()
+        self.incoming: queue.Queue[tuple[_Worker, Any]] = queue.Queue()
         #: Whether any worker has started up: until one has, a start-up
         #: death is the environment's and ends the run.
         self.started = False
         self.restart_failures = 0
 
+    def _spawn_started(self) -> _Worker:
+        worker = self._spawn()
+        worker.start_reader(self.incoming)
+        return worker
+
     def start(self, workers: int) -> None:
         for _ in range(max(1, min(workers, len(self.tasks)))):
-            self.pool.append(self._spawn())
+            self.pool.append(self._spawn_started())
 
     def replace(self, worker: _Worker) -> None:
         """Reap a dead or overrunning worker; start another only if there
         is still work to hand out (the others hold the rest)."""
         worker.stop(graceful=False)
         if self.pending:
-            self.pool[self.pool.index(worker)] = self._spawn()
+            self.pool[self.pool.index(worker)] = self._spawn_started()
         else:
             self.pool.remove(worker)
 
@@ -346,7 +388,12 @@ class _Run:
     def hand_out(self) -> None:
         """Give each idle, ready worker the next task."""
         for worker in list(self.pool):
-            if not (worker.ready and worker.task is None and self.pending):
+            if not (
+                worker.ready
+                and worker.task is None
+                and not worker.dead
+                and self.pending
+            ):
                 continue
             index = self.pending.popleft()
             try:
@@ -365,32 +412,32 @@ class _Run:
             if self.on_start is not None:
                 self.on_start(index)
 
-    def wait(self) -> set[Any]:
-        """The pipes and sentinels that are ready, waiting at most until the
-        soonest deadline."""
+    def collect(self) -> None:
+        """Take the replies the reader threads have unpickled, and reap
+        every worker whose pipe is gone. Waits for the first reply, at most
+        until the soonest deadline, then drains what else is already in."""
+        if not self.pool:
+            return
         soonest = min((w.deadline for w in self.pool), default=math.inf)
         wait_for = max(0.0, soonest - time.monotonic()) if soonest < math.inf else None
-        handles: list[Any] = [w.conn for w in self.pool]
-        handles += [w.process.sentinel for w in self.pool]
-        return set(wait(handles, timeout=wait_for))
-
-    def collect(self, ready: set[Any]) -> None:
-        """Read every reply, and reap every worker that exited."""
-        for worker in list(self.pool):
-            exited = worker.process.sentinel in ready
-            if worker.conn in ready or (exited and worker.conn.poll()):
-                if self._read(worker) and not exited and worker.process.is_alive():
-                    continue
-                exited = True
-            if exited:
-                self._reap(worker)
-
-    def _read(self, worker: _Worker) -> bool:
-        """Take one reply from *worker*; False when the pipe is gone."""
         try:
-            message = worker.conn.recv()
-        except (EOFError, OSError):
-            return False
+            first = self.incoming.get(timeout=wait_for)
+        except queue.Empty:
+            return
+        self._handle(first)
+        while True:
+            try:
+                item = self.incoming.get_nowait()
+            except queue.Empty:
+                return
+            self._handle(item)
+
+    def _handle(self, item: tuple[_Worker, Any]) -> None:
+        """Act on one queued reply from a worker's reader thread."""
+        worker, message = item
+        if message is _PIPE_GONE:
+            self._reap(worker)
+            return
         if message[0] == "ready":
             worker.ready = True
             self.started = True
@@ -399,10 +446,6 @@ class _Run:
                 self.finish(worker, message[1])
             else:
                 self.fail(worker, message[1])
-        # A worker can reply and then die (killed from outside) before its
-        # sentinel is seen: the caller reaps it now, or it stays "ready" and
-        # the next hand-out fails.
-        return True
 
     def _reap(self, worker: _Worker) -> None:
         worker.process.join(_EXIT_GRACE_SECONDS)
@@ -499,7 +542,7 @@ def iter_isolated(
         run.start(workers)
         while run.remaining:
             run.hand_out()
-            run.collect(run.wait())
+            run.collect()
             run.expire()
             while run.done:
                 yield run.done.popleft()

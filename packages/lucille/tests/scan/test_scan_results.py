@@ -182,6 +182,39 @@ def test_the_call_graph_command_runs_after_the_facts_are_stored(
     assert events[-1] == "end copybook-impact"
 
 
+def _workers_of(command: list[str]) -> int:
+    return int(command[command.index("--workers") + 1])
+
+
+def test_the_started_together_commands_share_the_workers() -> None:
+    """``reach`` and ``change-scope`` start together, so each gets half
+    the scan's workers; ``copybook-impact``, started alone, gets them all."""
+    from lucille.scan import results
+
+    first, then = results._commands("x.db", workers=16)
+    assert [_workers_of(command) for command in first] == [8, 8]
+    assert [_workers_of(command) for command in then] == [16]
+
+
+def test_the_worker_split_defaults_to_the_cpu_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lucille.scan import results
+
+    monkeypatch.setattr(os, "cpu_count", lambda: 10)
+    first, then = results._commands("x.db")
+    assert [_workers_of(command) for command in first] == [5, 5]
+    assert [_workers_of(command) for command in then] == [10]
+
+
+def test_the_worker_split_never_goes_below_one() -> None:
+    from lucille.scan import results
+
+    first, then = results._commands("x.db", workers=1)
+    assert [_workers_of(command) for command in first] == [1, 1]
+    assert [_workers_of(command) for command in then] == [1]
+
+
 def test_a_command_that_cannot_start_is_told_and_the_rest_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

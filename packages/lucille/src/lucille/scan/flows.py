@@ -39,6 +39,7 @@ from lucille.core.db import (
 from lucille.core.isolated import iter_isolated
 from lucille.scan import derived
 from lucille.scan.call_tree import CallTree, Node, build_tree, category
+from lucille.scan.db import bulk_cache
 from lucille.scan.entry_points import find_entry_points, load_graph
 from lucille.scan.gc import no_gc
 
@@ -170,8 +171,9 @@ def write_flows(
         con.execute("SAVEPOINT flows")
         try:
             exec_script(con, SCHEMA_FIRST)
-            counts = _store(con, jobs)
-            create_deferred_indexes(con)
+            with bulk_cache(con):
+                counts = _store(con, jobs)
+                create_deferred_indexes(con)
         except Exception as exc:  # the files and connections are kept
             _undo(con)
             return Counter(), f"{type(exc).__name__}: {exc}"[:500]
@@ -183,8 +185,9 @@ def write_flows(
         return Counter(), f"{type(exc).__name__}: {exc}"[:500]
     con.execute("SAVEPOINT flows")
     try:
-        counts = _store(con, jobs)
-        create_deferred_indexes(con)
+        with bulk_cache(con):
+            counts = _store(con, jobs)
+            create_deferred_indexes(con)
     except Exception as exc:  # the files and connections are kept
         _undo(con)
         return Counter(), f"{type(exc).__name__}: {exc}"[:500]
