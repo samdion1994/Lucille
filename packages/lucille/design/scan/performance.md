@@ -948,3 +948,57 @@ checked out elsewhere).
 So: the database is equivalent. `SCHEMA_VERSION` (12 -> 14) and
 `FACTS_VERSION` ("15" -> "16") mean the next `--incremental` scan after
 either bump falls back to a full rebuild once.
+
+## Extraction context computed in the workers
+
+`_scan_all` used to fingerprint every extracted file in the scanning
+process after the pool finished: `for source in todo: record.extract =
+store.dump_extract(record, context_of(source, ctx, record.reads))`. On
+`examples` that loop was 6.6s of the 44.1s `extracting` stage (5,855
+`context_of` calls; `CopybookFiles.members` 3.1s, `extract_copy_statements`
+3.0s, `preprocessors._stamp` 2.5s, `ntpath.realpath` 2.1s), all serial
+while 16 workers sat idle.
+
+The work now happens where the file is extracted. Each worker's warm-up
+receives `runner._ContextData` — the slice of `_Context` that `context_of`
+reads (`sha`, `CopybookFiles`, `jcl_library`, `asm_context`,
+`wrappers_tag`, `preprocess`) — and `scan_file(source, inputs, context)`
+sets `ScannedFile.extract_context` and `extract_members` before returning.
+`_scan_all` only calls `context_of` for a file no worker extracted (the
+pool could not start, or the worker died on it) and merges each record's
+`extract_members` back into `ctx.copybooks` (`CopybookFiles.merge_members`)
+so `copy_members` still holds every member list the scan read.
+
+`CopybookFiles` also stopped walking `_nested` in `used_members`: it keeps
+the hashes it read in `_used` (a list, so the order is the read order) and
+`used_members` is a dict comprehension over it.
+
+Cost of shipping the context: pickling `_ContextData` is 0.006s and 2.66 MB
+(16 workers: 0.09s to pickle, 0.12s to unpickle), paid once per worker in
+its warm-up. Each worker parses the copybooks its own files reach, so the
+summed worker time for the fingerprinting is 7.4s against 6.4s serial
+(2,292 copybooks parsed once per worker that needs them instead of once in
+the parent) — but it is spread over 16 processes.
+
+`lu scan --jobs 16 examples`, full rebuild, interleaved runs:
+
+| stage | before | after |
+|---|---|---|
+| extracting (rebuild, 16 workers) | 43.6–47.6s | **39.4–39.7s** |
+| writing the database | 23.1–24.3s | 20.3–20.5s |
+| storing each program's analysis results | 40.4–42.4s | 37.4–37.8s |
+| total | 116–124s | **106s** |
+
+The extraction stage is the only one the change touches; the other two
+moved with machine noise (they are unchanged code).
+
+Equivalence: a full rebuild at the branch tip was diffed against one at
+`76705d6a` (stashed, same checkout, same corpus). 27 of 31 tables are
+byte-identical, including `copy_members` (2,292 rows), `files` (5,855),
+`connections` (126,204), `data_relations` (1,001,375) and `flow_nodes`
+(2,694,080). `file_facts.payload` and `file_facts.lineage` differ in pickle
+bytes only (all 1,000 rows unpickle equal); `file_results.facts`,
+`scope_files.rows` and `scope_files.stamps` are equal as JSON. An
+`--incremental` scan straight after reuses all 5,855 files (`extracted 0,
+reused 5855`), so the worker-computed fingerprints match the parent's
+exactly.
