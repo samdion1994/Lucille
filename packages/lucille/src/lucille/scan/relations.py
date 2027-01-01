@@ -33,7 +33,8 @@ import json
 import logging
 import re
 from collections import Counter, defaultdict, deque
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -135,6 +136,15 @@ class _CapStats:
         self.dropped += count
         self.dropped_by_via[via] += count
 
+    def merge(self, other: _CapStats) -> None:
+        """Union another derivation's cap counts into this one's."""
+        self.steps += other.steps
+        self.programs += other.programs
+        self.emitted += other.emitted
+        self.dropped += other.dropped
+        self.dropped_by_kind.update(other.dropped_by_kind)
+        self.dropped_by_via.update(other.dropped_by_via)
+
     def log(self) -> None:
         """One WARNING naming what the cap cut off, or nothing when it cut
         nothing off."""
@@ -212,6 +222,27 @@ def create_deferred_indexes(con: DbConnection) -> None:
     :data:`SCHEMA_FIRST`, once its rows are in)."""
     for statement in DEFERRED_INDEXES:
         con.execute(statement)
+
+
+#: SQLite cache for the bulk relation insert and deferred-index build: the
+#: default 2 MiB spills the table b-tree constantly. Pages are only
+#: allocated on demand, so the cap costs nothing on small databases.
+_BULK_CACHE_SIZE = -262144  # 256 MiB, in KiB
+
+
+@contextmanager
+def _bulk_cache(con: DbConnection) -> Iterator[None]:
+    """A larger SQLite page cache for the bulk insert and index build,
+    restored after. PostgreSQL takes no such pragma."""
+    if is_postgres(con):
+        yield
+        return
+    previous = con.execute("PRAGMA cache_size").fetchone()[0]
+    con.execute(f"PRAGMA cache_size = {_BULK_CACHE_SIZE}")
+    try:
+        yield
+    finally:
+        con.execute(f"PRAGMA cache_size = {previous}")
 
 
 _SKIP_DDS = frozenset(
@@ -537,6 +568,11 @@ class _FieldPairs:
     ) -> None:
         self._programs.update(prog_ids)
         self._candidates.update(pairs)
+
+    def fresh(self) -> _FieldPairs:
+        """A fresh collector over the same connection, for one job's
+        candidates: the scan's collector unions them after derivation."""
+        return _FieldPairs(self._con)
 
     def resolve(self) -> dict[int, set[tuple[str, str]]]:
         found: dict[int, set[tuple[str, str]]] = defaultdict(set)
@@ -1714,26 +1750,51 @@ def _forward_temp_origins(
         temp_origins[temp.key] = unique[:MAX_TEMP_ORIGINS]
 
 
-def _derive_batch_relations(
-    ctx: _Context,
-) -> tuple[
-    list[DataRelation],
-    dict[tuple[str, str, str, str], set[int]],
-    set[int],
-    dict[tuple[int, str], set[int]],
-]:
-    relations: list[DataRelation] = []
-    # edge -> the programs a batch step emitted it for: one set per edge
-    # instead of one 5-tuple per (edge, program), which was 1.5M tuples
-    emitted_batch: dict[tuple[str, str, str, str], set[int]] = {}
-    batch_progs: set[int] = set()
+@dataclass
+class _JobResult:
+    """One job's batch derivation: its relations and the shared state
+    that flows on to program derivation, the evidence patch and the cap
+    warning, unioned into the scan's by :class:`_BatchMerge`."""
+
+    relations: list[DataRelation]
+    # edge -> the programs this job's steps emitted it for: one set per
+    # edge instead of one 5-tuple per (edge, program), which was 1.5M tuples
+    emitted_batch: dict[tuple[str, str, str, str], set[int]]
+    batch_progs: set[int]
     # Each application step's reachable program set, for the field-flow
-    # evidence patch in ``derive_relations`` (utility-only steps check
-    # no evidence, so they are not recorded).
-    step_scopes: dict[tuple[int, str], set[int]] = {}
-    for (job_file_id, job_name), steps in _collect_job_steps(ctx).items():
+    # evidence patch in ``derive_relations`` (utility-only steps check no
+    # evidence, so they are not recorded).
+    step_scopes: dict[tuple[int, str], set[int]]
+    # Field-evidence candidates this job collected.
+    programs: set[int]
+    candidates: set[tuple[str, str]]
+    caps: _CapStats
+
+
+def _derive_one_job(
+    ctx: _Context,
+    job_file_id: int,
+    job_name: str,
+    steps: list[_StepSpec],
+) -> _JobResult:
+    """One job's batch relations: its steps chained through the job's
+    temporary datasets. Its own cap stats and field-evidence candidates,
+    so they merge into the scan's afterwards; the caller restores
+    ``ctx``'s shared collectors afterwards."""
+    caps = _CapStats()
+    saved_caps, ctx.caps = ctx.caps, caps
+    fresh_pairs: _FieldPairs | None = None
+    saved_pairs: _FieldPairs | None = None
+    if isinstance(ctx.field_pairs, _FieldPairs):
+        fresh_pairs = ctx.field_pairs.fresh()
+        saved_pairs, ctx.field_pairs = ctx.field_pairs, fresh_pairs
+    try:
         jcl_path = ctx.files[job_file_id].path
         temp_origins: _TempOrigins = {}
+        relations: list[DataRelation] = []
+        emitted_batch: dict[tuple[str, str, str, str], set[int]] = {}
+        batch_progs: set[int] = set()
+        step_scopes: dict[tuple[int, str], set[int]] = {}
         for step in steps:
             relations.extend(_aix_relations(ctx, job_file_id, job_name, step))
             if step.program in _SKIP_UTILITIES and not step.app_prog_ids:
@@ -1746,10 +1807,74 @@ def _derive_batch_relations(
             _forward_temp_origins(temp_origins, io.temp_outs, expanded_ins, step)
             relations.extend(
                 _emit_step_relations(
-                    ctx, job_file_id, job_name, step, expanded_ins, io, emitted_batch
+                    ctx,
+                    job_file_id,
+                    job_name,
+                    step,
+                    expanded_ins,
+                    io,
+                    emitted_batch,
                 )
             )
-    return relations, emitted_batch, batch_progs, step_scopes
+        return _JobResult(
+            relations,
+            emitted_batch,
+            batch_progs,
+            step_scopes,
+            fresh_pairs._programs if fresh_pairs else set(),
+            fresh_pairs._candidates if fresh_pairs else set(),
+            caps,
+        )
+    finally:
+        ctx.caps = saved_caps
+        if saved_pairs is not None:
+            ctx.field_pairs = saved_pairs
+
+
+class _BatchMerge:
+    """The shared batch state, unioned from one job's result at a time."""
+
+    def __init__(self, ctx: _Context) -> None:
+        self._ctx = ctx
+        self.relations: list[DataRelation] = []
+        self.emitted_batch: dict[tuple[str, str, str, str], set[int]] = {}
+        self.batch_progs: set[int] = set()
+        self.step_scopes: dict[tuple[int, str], set[int]] = {}
+
+    def absorb(self, part: _JobResult) -> None:
+        self.relations.extend(part.relations)
+        for key, progs in part.emitted_batch.items():
+            self.emitted_batch.setdefault(key, set()).update(progs)
+        self.batch_progs.update(part.batch_progs)
+        self.step_scopes.update(part.step_scopes)
+        self._ctx.caps.merge(part.caps)
+        if isinstance(self._ctx.field_pairs, _FieldPairs):
+            self._ctx.field_pairs._programs.update(part.programs)
+            self._ctx.field_pairs._candidates.update(part.candidates)
+
+    def result(
+        self,
+    ) -> tuple[
+        list[DataRelation],
+        dict[tuple[str, str, str, str], set[int]],
+        set[int],
+        dict[tuple[int, str], set[int]],
+    ]:
+        return self.relations, self.emitted_batch, self.batch_progs, self.step_scopes
+
+
+def _derive_batch_relations(
+    ctx: _Context,
+) -> tuple[
+    list[DataRelation],
+    dict[tuple[str, str, str, str], set[int]],
+    set[int],
+    dict[tuple[int, str], set[int]],
+]:
+    merge = _BatchMerge(ctx)
+    for (job_file_id, job_name), steps in _collect_job_steps(ctx).items():
+        merge.absorb(_derive_one_job(ctx, job_file_id, job_name, steps))
+    return merge.result()
 
 
 def _emit_program_relations(
@@ -1934,6 +2059,15 @@ def derive_relations(
     """Derive all dataflow relations from an in-memory scan snapshot."""
     ctx = _Context(files, conns, field_pairs or {})
     raw, step_scopes, batch_progs = _derive_relations(ctx)
+    return _finish_derivation(ctx, raw, step_scopes, batch_progs)
+
+
+def _finish_derivation(
+    ctx: _Context,
+    raw: list[DataRelation],
+    step_scopes: dict[tuple[int, str], set[int]],
+    batch_progs: set[int],
+) -> list[DataRelation]:
     ctx.caps.log()
     if isinstance(ctx.field_pairs, _FieldPairs):
         resolved = ctx.field_pairs.resolve()
@@ -2012,7 +2146,9 @@ def _derive_relations(
     return [*batch_rels, *prog_rels, *ddl_rels], step_scopes, batch_progs
 
 
-def write_relations(con: DbConnection) -> tuple[int, str | None]:
+def write_relations(
+    con: DbConnection,
+) -> tuple[int, str | None]:
     """Derive and store ``data_relations`` from the ``files``, ``connections``
     and ``field_flows`` already in *con*, replacing any rows stored before.
     The outcome is recorded in the last ``scans`` row
@@ -2127,7 +2263,9 @@ def _relation_rows(rels: list[DataRelation]) -> list[tuple[object, ...]]:
     return rows
 
 
-def _write_relations(con: DbConnection) -> tuple[int, str | None]:
+def _write_relations(
+    con: DbConnection,
+) -> tuple[int, str | None]:
     pg = is_postgres(con)
     if pg:
         # a failed CREATE aborts a PostgreSQL transaction: roll back to here
@@ -2149,14 +2287,15 @@ def _write_relations(con: DbConnection) -> tuple[int, str | None]:
         con.execute("DELETE FROM data_relations")
         files, conns, field_pairs = _load_snapshot(con)
         rels = derive_relations(files, conns, field_pairs)
-        con.executemany(
-            "INSERT INTO data_relations (source_name, source_kind, target_name,"
-            " target_kind, program, program_file_id, job, job_file_id, step,"
-            " via, confidence, detail_json)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            _relation_rows(rels),
-        )
-        create_deferred_indexes(con)
+        with _bulk_cache(con):
+            con.executemany(
+                "INSERT INTO data_relations (source_name, source_kind, target_name,"
+                " target_kind, program, program_file_id, job, job_file_id, step,"
+                " via, confidence, detail_json)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                _relation_rows(rels),
+            )
+            create_deferred_indexes(con)
     except Exception as exc:  # keep files, connections, flows and metrics intact
         if con.in_transaction:
             con.execute("ROLLBACK TO SAVEPOINT data_relations")
