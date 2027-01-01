@@ -1002,3 +1002,41 @@ bytes only (all 1,000 rows unpickle equal); `file_results.facts`,
 `--incremental` scan straight after reuses all 5,855 files (`extracted 0,
 reused 5855`), so the worker-computed fingerprints match the parent's
 exactly.
+
+## Copybook member lists shared between workers
+
+Each worker's `CopybookFiles` parsed a copybook's text once per worker
+that reached it (2,292 distinct copybook contents on `examples`, up to
+16 parses each). `nested()` now consults an optional `shared` dict keyed
+by content hash: the first worker to parse a copybook writes its member
+list back, and the others take it from there. `runner._shared_members_cache`
+starts a `multiprocessing.Manager` for the extraction and attaches its
+dict to the parent's `CopybookFiles`, so the dict pickles to each worker
+with `_ContextData`; `_extract` shuts the manager down after the pool
+closes and detaches it from the parent's lookup, so the `_scan_all`
+fallback still computes in-process. Containment is still checked before
+a shared hit is used, and a list read while a preprocessor hook failed
+is still not kept (locally or shared). The parent also seeds
+`members_by_sha` from the previous database's `copy_members` on every
+scan, not just `--incremental`: the rows are keyed by content hash and
+extractor version, so a changed member simply misses. Only the member
+lists are shared — `_sha` is seeded from `known` and hashing a file is
+cheap next to parsing it, and `_index` crosses once per worker.
+
+`lu scan --jobs 16 examples`, full rebuild (extraction stage only; the
+other stages moved with machine noise on unchanged code):
+
+| run | before | after |
+|---|---|---|
+| fresh database (cold) | 43.59s | 41.48s, 42.13s |
+| rebuild, database present | 40.30s | 39.94s |
+
+The cold gain is ~4%: the duplicated parses were ~7.4s of summed worker
+CPU against a 0.54s worst-worker critical path, so sharing removes CPU
+work more than wall time. Pre-warming the parent by parsing every
+indexed path was measured at 13.0s serially (2,868 paths, most never
+reached by a fingerprint), so it was not done.
+
+Equivalence: `tests/scan/test_scan_parallel.py` (serial vs parallel DB
+equality, dead-worker fallback) and `test_scan_incremental.py` pass; the
+member lists have the same values, only their source changed.
