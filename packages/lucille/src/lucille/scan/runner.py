@@ -1992,6 +1992,11 @@ def _scan_repository(
         detail["config_error"] = config_error
     run = store.ScanRun(str(root), mode, started_at, _now(), __version__, detail)
     report(WRITE, 0, 1)
+    file_timeout = (
+        ctx.inputs.timeout_seconds
+        if ctx.inputs.timeout_seconds is not None
+        else DEFAULT_WORKER_TIMEOUT
+    )
     with timed(logger, "writing the database"):
         flows = store.write_database(
             db,
@@ -2003,6 +2008,9 @@ def _scan_repository(
             jobs=workers,
             store_results=store_results,
             extract_version=EXTRACT_VERSION,
+            root=root if store_results else None,
+            run_id=detail[relations.RUN_ID] if store_results else None,
+            file_timeout=file_timeout,
         )
     report(WRITE, 1, 1)
     display_db: Path | str = redact_db_url(db) if isinstance(db, str) else db
@@ -2017,18 +2025,19 @@ def _scan_repository(
     summary.relations_error = flows.get("relations_error")
     if store_results:
         report(RESULTS, 0, 1)
-        with timed(logger, "storing each program's analysis results"):
-            summary.results = results.fill(
-                root,
-                db,
-                run_id=detail[relations.RUN_ID],
-                file_timeout=(
-                    ctx.inputs.timeout_seconds
-                    if ctx.inputs.timeout_seconds is not None
-                    else DEFAULT_WORKER_TIMEOUT
-                ),
-                workers=workers,
-            )
+        if not flows.get("filled"):
+            with timed(logger, "storing each program's analysis results"):
+                summary.results = results.fill(
+                    root,
+                    db,
+                    run_id=detail[relations.RUN_ID],
+                    file_timeout=file_timeout,
+                    workers=workers,
+                )
+        else:
+            # The SQLite write ran the analyses against a sidecar and
+            # finalized the plain tables itself.
+            summary.results = flows["results"]
         if "data_relations" in summary.results:
             # derived again with the new field flows, in their transaction
             summary.data_relations = summary.results.pop("data_relations")

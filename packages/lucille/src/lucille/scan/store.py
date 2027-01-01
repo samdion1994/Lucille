@@ -42,6 +42,7 @@ import logging
 import os
 import sqlite3
 import tempfile
+import threading
 import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -394,6 +395,9 @@ def write_database(
     jobs: int | None = None,
     store_results: bool = False,
     extract_version: int = 0,
+    root: Path | None = None,
+    run_id: str | None = None,
+    file_timeout: float | None = None,
 ) -> dict[str, Any]:
     """Write a fresh database at *db_path* (replacing any old one only once
     the new one is complete). *history* is the earlier scans' rows,
@@ -406,7 +410,13 @@ def write_database(
     ``data_relations``, the rows stored, and ``relations_error``. With
     *store_results*, the relations are not derived here: ``results.fill``
     derives them once, with the field flows it stores, so the database is
-    marked pending until then (and the returned counts hold neither key)."""
+    marked pending until then (and the returned counts hold neither key).
+    With *store_results* and both *root* and *run_id* given, a SQLite
+    write runs the fill analyses against a sidecar of the base rows while
+    the flows and metrics write here, then finalizes the plain tables
+    itself: the return then holds ``filled`` and the fill's counts under
+    ``results`` (see ``design/scan/overlap.md``). PostgreSQL always
+    leaves the fill to the caller."""
     tagged = {f"{members_tag}:{k}": v for k, v in (copy_members or {}).items()}
     if is_postgres_url(db_path):
         check_postgres_target(str(db_path))
@@ -429,7 +439,66 @@ def write_database(
         jobs,
         store_results,
         extract_version,
+        root=root,
+        run_id=run_id,
+        file_timeout=file_timeout,
     )
+
+
+def _make_sidecar(main: Path, directory: Path) -> Path:
+    """A copy of the main temp database holding only what the fill
+    analyses read: the ``scans`` row, ``files``, ``connections``,
+    ``copy_members`` and ``file_facts``. The analyses write their
+    results (``file_results``, the scope tables) here while the main
+    database's flows and metrics are still being written, so the two
+    never contend for SQLite's single writer."""
+    handle, name = tempfile.mkstemp(
+        dir=directory, prefix=main.name + ".sidecar-", suffix=".db"
+    )
+    os.close(handle)
+    sidecar = Path(name)
+    con = sqlite3.connect(sidecar)
+    try:
+        con.execute("PRAGMA journal_mode = MEMORY")
+        con.execute("PRAGMA synchronous = OFF")
+        exec_script(con, SCHEMA)
+        exec_script(con, results.SCHEMA_FIRST)
+        con.execute("ATTACH DATABASE ? AS source", (str(main),))
+        try:
+            for table in (
+                "scans",
+                "files",
+                "connections",
+                "copy_members",
+                "file_facts",
+            ):
+                con.execute(f"INSERT INTO {table} SELECT * FROM source.{table}")  # noqa: S608
+            con.commit()
+        except BaseException:
+            con.rollback()
+            raise
+        finally:
+            con.execute("DETACH DATABASE source")
+    finally:
+        con.close()
+    return sidecar
+
+
+def _run_fill_commands(
+    sidecar: Path,
+    root: Path,
+    file_timeout: float | None,
+    workers: int | None,
+    outcome: dict[str, Any],
+) -> None:
+    """``results.fill_commands`` against the sidecar, recording its error
+    (or any exception) in *outcome* for the main thread to act on."""
+    try:
+        outcome["error"] = results.fill_commands(
+            sidecar, root, file_timeout=file_timeout, workers=workers
+        )
+    except BaseException as exc:  # noqa: BLE001 - re-raised by the main thread
+        outcome["exception"] = exc
 
 
 def _write_sqlite(
@@ -441,6 +510,9 @@ def _write_sqlite(
     jobs: int | None = None,
     store_results: bool = False,
     extract_version: int = 0,
+    root: Path | None = None,
+    run_id: str | None = None,
+    file_timeout: float | None = None,
 ) -> dict[str, Any]:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     # A unique name per scan: two scans of the same database never share it.
@@ -449,6 +521,7 @@ def _write_sqlite(
     )
     os.close(handle)
     tmp = Path(name)
+    sidecar: Path | None = None
     try:
         con = sqlite3.connect(tmp)
         try:
@@ -458,40 +531,105 @@ def _write_sqlite(
             con.execute("PRAGMA journal_mode = MEMORY")
             con.execute("PRAGMA synchronous = OFF")
             prev_fp = derived.previous_fingerprints(db_path, SCHEMA_VERSION)
-            counts = _fill(
-                con,
-                run,
-                files,
-                history,
-                copy_members,
-                jobs=jobs,
-                extract_version=extract_version,
-                previous=db_path,
-                prev_fp=prev_fp,
-            )
-            with timed(logger, "  carrying stored results"):
-                results.carry(con, db_path)
-            with timed(logger, "  creating deferred indexes"):
-                results.create_deferred_indexes(con)
-            if store_results:
-                # Derived once, with the field flows, by results.fill.
-                relations.mark_relations_pending(con)
-            else:
-                _add_relations(
+            # With results to store, the fill analyses only read the base
+            # rows, so they run against a sidecar while the flows and
+            # metrics write here (design/scan/overlap.md). Without a root
+            # and run id to finalize against, the old serial order stands.
+            overlap = store_results and root is not None and run_id is not None
+            if overlap:
+                assert root is not None and run_id is not None
+                _fill_base(
                     con,
-                    counts,
-                    previous=db_path,
-                    prev_fp=prev_fp,
+                    run,
+                    files,
+                    history,
+                    copy_members,
                     extract_version=extract_version,
                 )
-            con.commit()
+                con.commit()
+                # The sidecar attaches the temp file, which SQLite will
+                # not do while this connection holds it: reopen around
+                # the copy, and the flows and metrics write on the new one.
+                con.close()
+                sidecar = _make_sidecar(tmp, db_path.parent)
+                con = sqlite3.connect(tmp)
+                con.execute("PRAGMA journal_mode = MEMORY")
+                con.execute("PRAGMA synchronous = OFF")
+                outcome: dict[str, Any] = {}
+                thread = threading.Thread(
+                    target=_run_fill_commands,
+                    args=(sidecar, root, file_timeout, jobs, outcome),
+                    name="scan-fill",
+                )
+                thread.start()
+                try:
+                    counts = _fill_derived(
+                        con,
+                        run,
+                        files,
+                        jobs=jobs,
+                        extract_version=extract_version,
+                        previous=db_path,
+                        prev_fp=prev_fp,
+                    )
+                finally:
+                    thread.join()
+                if "exception" in outcome:
+                    raise outcome["exception"]
+                with timed(logger, "  carrying stored results"):
+                    results.carry(con, db_path)
+                with timed(logger, "  creating deferred indexes"):
+                    results.create_deferred_indexes(con)
+                with timed(logger, "  merging the fill sidecar"):
+                    results.merge_sidecar(con, sidecar)
+                # Derived once, with the field flows, by the fill's
+                # finalize_tables below.
+                relations.mark_relations_pending(con)
+                con.commit()
+            else:
+                counts = _fill(
+                    con,
+                    run,
+                    files,
+                    history,
+                    copy_members,
+                    jobs=jobs,
+                    extract_version=extract_version,
+                    previous=db_path,
+                    prev_fp=prev_fp,
+                )
+                with timed(logger, "  carrying stored results"):
+                    results.carry(con, db_path)
+                with timed(logger, "  creating deferred indexes"):
+                    results.create_deferred_indexes(con)
+                if store_results:
+                    # Derived once, with the field flows, by results.fill.
+                    relations.mark_relations_pending(con)
+                else:
+                    _add_relations(
+                        con,
+                        counts,
+                        previous=db_path,
+                        prev_fp=prev_fp,
+                        extract_version=extract_version,
+                    )
+                con.commit()
         finally:
             con.close()
+        if overlap:
+            assert root is not None and run_id is not None
+            with timed(logger, "storing each program's analysis results"):
+                fill_counts = results.finalize_tables(
+                    tmp, root, run_id, outcome.get("error")
+                )
+            counts = {**counts, "results": fill_counts, "filled": True}
         with timed(logger, "  syncing the file to disk"):
             _sync(tmp)
         os.replace(tmp, db_path)
     except BaseException:
         tmp.unlink(missing_ok=True)
+        if sidecar is not None:
+            sidecar.unlink(missing_ok=True)
         raise
     return counts
 
@@ -704,19 +842,19 @@ def _add_relations(
     counts["relations_error"] = rel_error
 
 
-def _fill(
+def _fill_base(
     con: DbConnection,
     run: ScanRun,
     files: list[ScannedFile],
     history: list[tuple[Any, ...]],
     copy_members: dict[str, list[str]],
     *,
-    commit: bool = True,
-    jobs: int | None = None,
     extract_version: int = 0,
-    previous: Path | None = None,
-    prev_fp: dict[str, str] | None = None,
-) -> dict[str, Any]:
+) -> None:
+    """The scan's own rows: the schema, the ``scans`` row, and the files,
+    connections, rules, facts and copybook members. Nothing here derives
+    anything, so a committed base is enough for the fill analyses to read
+    (see :func:`_write_sqlite`)."""
     exec_script(con, SCHEMA)
     # the results tables' big indexes come once their rows are carried over
     exec_script(con, results.SCHEMA_FIRST)
@@ -735,6 +873,20 @@ def _fill(
             "INSERT INTO copy_members (sha256, members_json) VALUES (?, ?)",
             sorted((sha, json.dumps(names)) for sha, names in copy_members.items()),
         )
+
+
+def _fill_derived(
+    con: DbConnection,
+    run: ScanRun,
+    files: list[ScannedFile],
+    *,
+    jobs: int | None = None,
+    extract_version: int = 0,
+    previous: Path | None = None,
+    prev_fp: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """The whole-scan derivations on the base :func:`_fill_base` wrote:
+    the entry points and flows, then the metrics."""
     with timed(logger, "  entry points and flows"):
         counts, error = _fill_flows(
             con,
@@ -755,14 +907,47 @@ def _fill(
             prev_fp=prev_fp,
             extract_version=extract_version,
         )
-    if commit:
-        con.commit()
     return {
         "entry_points": dict(counts),
         "error": error,
         "metrics": stored,
         "metrics_error": metrics_error,
     }
+
+
+def _fill(
+    con: DbConnection,
+    run: ScanRun,
+    files: list[ScannedFile],
+    history: list[tuple[Any, ...]],
+    copy_members: dict[str, list[str]],
+    *,
+    commit: bool = True,
+    jobs: int | None = None,
+    extract_version: int = 0,
+    previous: Path | None = None,
+    prev_fp: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    _fill_base(
+        con,
+        run,
+        files,
+        history,
+        copy_members,
+        extract_version=extract_version,
+    )
+    counts = _fill_derived(
+        con,
+        run,
+        files,
+        jobs=jobs,
+        extract_version=extract_version,
+        previous=previous,
+        prev_fp=prev_fp,
+    )
+    if commit:
+        con.commit()
+    return counts
 
 
 def _fill_flows(

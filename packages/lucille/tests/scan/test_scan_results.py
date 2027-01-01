@@ -318,3 +318,104 @@ def test_carry_from_a_database_without_pictures_keeps_its_results(
     con.close()
     assert _rows(new, "SELECT digest FROM file_results") == [("d",)]
     assert _rows(new, "SELECT file_id, name, picture FROM data_items") == [(7, "X", "")]
+
+
+def _scope_db(path: Path, scope_id: int, statement_id: int, kept: bool) -> None:
+    con = sqlite3.connect(path)
+    con.executescript(results.SCHEMA)
+    con.execute(
+        "INSERT INTO scope_files"
+        " (id, path, key, stamps, usable, is_copybook, units, unresolved)"
+        " VALUES (?, '/shop/A.cbl', 'k', '{}', 1, 0, '[]', '[]')",
+        (scope_id,),
+    )
+    con.execute(
+        "INSERT INTO statements"
+        " (id, file, seq, program, source_file, line, verb, verb_words, text,"
+        " operands) VALUES (?, ?, 1, 'A', 'A.cbl', 1, 'MOVE', 'MOVE', 'MOVE', '[]')",
+        (statement_id, scope_id),
+    )
+    con.execute(
+        "INSERT INTO statement_operands VALUES (?, 'X', 'X', '[]')", (statement_id,)
+    )
+    con.execute("INSERT INTO scope_names VALUES (?, 'X')", (scope_id,))
+    if kept:
+        con.execute(
+            "INSERT INTO scope_files"
+            " (id, path, key, stamps, usable, is_copybook, units, unresolved)"
+            " VALUES (2, '/shop/KEEP.cbl', 'k', '{}', 1, 0, '[]', '[]')"
+        )
+        con.execute(
+            "INSERT INTO statements"
+            " (id, file, seq, program, source_file, line, verb, verb_words, text,"
+            " operands) VALUES (2, 2, 1, 'KEEP', 'KEEP.cbl', 1, 'MOVE', 'MOVE',"
+            " 'MOVE', '[]')"
+        )
+        con.execute("INSERT INTO scope_names VALUES (2, 'KEEP-NAME')")
+    con.commit()
+    con.close()
+
+
+def test_merge_sidecar_replaces_scope_rows_by_path_and_dedupes_results(
+    tmp_path: Path,
+) -> None:
+    main, sidecar = tmp_path / "main.db", tmp_path / "sidecar.db"
+    _scope_db(main, scope_id=1, statement_id=1, kept=True)
+    _scope_db(sidecar, scope_id=5, statement_id=9, kept=False)
+    con = sqlite3.connect(main)
+    con.execute(
+        "INSERT INTO file_results VALUES ('shared', 'scan', '/shop/A.cbl', '{}', x'00')"
+    )
+    con.commit()
+    con.close()
+    con = sqlite3.connect(sidecar)
+    con.execute(
+        "INSERT INTO file_results VALUES ('shared', 'scan', '/shop/A.cbl', '{}', x'01')"
+    )
+    con.execute(
+        "INSERT INTO file_results VALUES ('fresh', 'scan', '/shop/A.cbl', '{}', x'02')"
+    )
+    con.commit()
+    con.close()
+    con = sqlite3.connect(main)
+    results.merge_sidecar(con, sidecar)
+    con.close()
+    assert _rows(main, "SELECT digest FROM file_results ORDER BY digest") == [
+        ("fresh",),
+        ("shared",),
+    ]
+    # The sidecar's rows for A.cbl win; the carried KEEP.cbl rows stay.
+    assert _rows(main, "SELECT id, path FROM scope_files ORDER BY path") == [
+        (5, "/shop/A.cbl"),
+        (2, "/shop/KEEP.cbl"),
+    ]
+    assert _rows(main, "SELECT id, file FROM statements ORDER BY id") == [
+        (2, 2),
+        (9, 5),
+    ]
+    assert _rows(main, "SELECT statement FROM statement_operands") == [(9,)]
+    assert _rows(main, "SELECT file FROM scope_names ORDER BY file") == [(2,), (5,)]
+
+
+def test_finalize_tables_records_a_command_error(tmp_path: Path) -> None:
+    from lucille.scan import store
+
+    db = tmp_path / "scan.db"
+    con = sqlite3.connect(db)
+    con.executescript(store.SCHEMA)
+    con.executescript(results.SCHEMA)
+    con.execute(
+        "INSERT INTO scans (repo_root, mode, started_at, finished_at,"
+        " lucille_version, detail_json) VALUES ('/shop', 'rebuild', 0, 0, '0', '{}')"
+    )
+    con.execute(
+        "INSERT INTO files (path, name, language, kind, sha256, mtime, parse_status)"
+        " VALUES ('A.cbl', 'A', 'cobol', 'program', 'h', 0, 'ok')"
+    )
+    con.commit()
+    con.close()
+    counts = results.finalize_tables(db, tmp_path, None, "reach: exited 1")
+    assert counts["data_items"] == 0 and counts["field_flows"] == 0
+    assert counts["error"] == "reach: exited 1"
+    detail = _rows(db, "SELECT detail_json FROM scans ORDER BY id DESC LIMIT 1")[0][0]
+    assert "reach: exited 1" in detail

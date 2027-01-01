@@ -503,6 +503,89 @@ def _carry_scope(
     sync_identity(con, "statements")
 
 
+def merge_sidecar(con: DbConnection, sidecar: Path) -> None:
+    """Copy the fill analyses' results from the *sidecar* database into
+    the new one *con* is writing: the sidecar held the analyses while
+    the store's flows and metrics wrote here (see
+    ``lucille.scan.store._write_sqlite``). ``file_results`` dedupes on
+    ``digest``, so a carried row and the sidecar's recomputation of the
+    same result collapse. The scope tables are replaced per file: the
+    sidecar's rows for a file are the fresh ones, the main database's
+    carried rows for it are not."""
+    con.execute("ATTACH DATABASE ? AS sidecar", (str(sidecar),))
+    try:
+        con.execute(
+            "INSERT OR IGNORE INTO file_results"
+            " (digest, namespace, path, stamps, facts)"
+            " SELECT digest, namespace, path, stamps, facts"
+            " FROM sidecar.file_results"
+        )
+        # The paths the sidecar has scope rows for, and the main
+        # database's ids for them: scope_files ids are per-database
+        # sequences, so rows are matched by path, not by id. The
+        # statement ids are captured before any replacement, as the
+        # operands name statements, not files.
+        con.execute("DROP TABLE IF EXISTS sidecar_scope_paths")
+        con.execute(
+            "CREATE TEMP TABLE sidecar_scope_paths AS SELECT path FROM sidecar.scope_files"
+        )
+        con.execute("DROP TABLE IF EXISTS sidecar_scope_ids")
+        con.execute(
+            "CREATE TEMP TABLE sidecar_scope_ids AS"
+            " SELECT id FROM scope_files WHERE path IN (SELECT path FROM sidecar_scope_paths)"
+        )
+        con.execute("DROP TABLE IF EXISTS sidecar_statement_ids")
+        con.execute(
+            "CREATE TEMP TABLE sidecar_statement_ids AS"
+            " SELECT id FROM statements WHERE file IN (SELECT id FROM sidecar_scope_ids)"
+        )
+        for table, columns in _SCOPE_TABLES.items():
+            if table == "scope_files":
+                con.execute(
+                    "DELETE FROM scope_files"
+                    " WHERE path IN (SELECT path FROM sidecar_scope_paths)"
+                )
+                con.execute(
+                    f"INSERT INTO scope_files ({columns})"  # noqa: S608
+                    f" SELECT {columns} FROM sidecar.scope_files"
+                )
+            elif table == "statements":
+                con.execute(
+                    "DELETE FROM statements"
+                    " WHERE id IN (SELECT id FROM sidecar_statement_ids)"
+                )
+                con.execute(
+                    f"INSERT INTO statements ({columns})"  # noqa: S608
+                    f" SELECT {columns} FROM sidecar.statements"
+                )
+            elif table == "statement_operands":
+                con.execute(
+                    "DELETE FROM statement_operands"
+                    " WHERE statement IN (SELECT id FROM sidecar_statement_ids)"
+                )
+                con.execute(
+                    f"INSERT INTO statement_operands ({columns})"  # noqa: S608
+                    f" SELECT {columns} FROM sidecar.statement_operands"
+                )
+            else:
+                con.execute(
+                    f"DELETE FROM {table} WHERE file IN"  # noqa: S608
+                    " (SELECT id FROM sidecar_scope_ids)"
+                )
+                con.execute(
+                    f"INSERT INTO {table} ({columns})"  # noqa: S608
+                    f" SELECT {columns} FROM sidecar.{table}"
+                )
+        con.execute("DROP TABLE sidecar_scope_paths")
+        con.execute("DROP TABLE sidecar_scope_ids")
+        con.execute("DROP TABLE sidecar_statement_ids")
+        sync_identity(con, "scope_files")
+        sync_identity(con, "statements")
+        con.commit()
+    finally:
+        con.execute("DETACH DATABASE sidecar")
+
+
 def _field(name: Any) -> str:
     """The last name of a qualified one (``REC.GROUP.FIELD`` -> ``FIELD``)."""
     return str(name or "").rsplit(".", 1)[-1]
@@ -1356,30 +1439,28 @@ def _no_programs(db: Path | str, root: Path, run_id: str | None) -> dict[str, An
     return {**counts, "error": None}
 
 
-def fill(
-    root: Path,
+def fill_commands(
     db: Path | str,
-    run_id: str | None = None,
+    root: Path,
+    *,
     file_timeout: float | None = None,
     workers: int | None = None,
-) -> dict[str, Any]:
-    """Store every COBOL program's results in the database at *db* (scanned
-    from *root*): run the commands of :func:`_commands` with the database as
-    their cache, then write the plain tables (with *run_id*, only while the
-    database is still that scan's: :func:`write_tables`). With
-    *file_timeout*, each command's parser workers give up on one program
-    after that many seconds, as the scan's own workers do (the program then
-    fails alone; without it one program the analyses cannot finish held the
-    whole step for :data:`FILL_TIMEOUT`). Returns the rows per table and
-    ``error``, why a command could not run (None when all did)."""
-    if not _has_cobol_programs(db):
-        return _no_programs(db, root, run_id)
+) -> str | None:
+    """Run the commands of :func:`_commands` with the database at *db* as
+    their cache. The folders found are passed in path order: each program
+    takes the member nearest it, as its ``includes`` row does, not the
+    first folder's namesake. A configured copybook_path keeps its own
+    order: a folder found besides it must not change which member supplies
+    fields. With *file_timeout*, each command's parser workers give up on
+    one program after that many seconds, as the scan's own workers do (the
+    program then fails alone; without it one program the analyses cannot
+    finish held the whole step for :data:`FILL_TIMEOUT`). Returns the
+    first command's error, or None when all ran; on interruption the
+    commands are stopped and the interruption re-raised. The plain
+    tables are not written here: :func:`finalize_tables` does that, once
+    the results are in the database a reader will see."""
     copybooks = _copybook_args(db, root)
     first, then = _commands(db, copybooks, workers=workers)
-    # The folders found are passed in path order: each program takes the
-    # member nearest it, as its ``includes`` row does, not the first
-    # folder's namesake. A configured copybook_path keeps its own order: a
-    # folder found besides it must not change which member supplies fields.
     nearest = copybooks and not _configured_folders(root)
     # The commands may keep the database open while they run: this scan
     # holds it, so nothing replaces it meanwhile (``reusing_cache_connections``).
@@ -1413,13 +1494,24 @@ def fill(
         # way through starting them: the commands must not go on writing
         # into the database after the scan is gone.
         _stop_all(run.running)
-        # the scan row is committed already: a later reader must not take
-        # its results for complete (a SQLite file in place is marked too)
-        _mark_incomplete(db, run_id, _STOPPED)
         raise
     finally:
         _remove_copybook_config(copybooks)
-    error = run.error
+    return run.error
+
+
+def finalize_tables(
+    db: Path | str,
+    root: Path,
+    run_id: str | None,
+    error: str | None,
+) -> dict[str, Any]:
+    """Write the plain tables (``data_items``, ``field_flows``) from the
+    stored results in *db*, deriving the relations with them, and mark
+    the scan complete, or incomplete with *error* (a command's failure
+    from :func:`fill_commands`, or why the tables could not be written).
+    With *run_id*, a database whose last scan is another run's (a later
+    scan replaced the file) is left alone: ``{"superseded": True}``."""
     try:
         with timed(log, "  results: writing the tables"):
             counts: dict[str, Any] = dict(
@@ -1441,6 +1533,34 @@ def fill(
     else:
         _mark_complete(db, run_id)
     return {**counts, "error": error}
+
+
+def fill(
+    root: Path,
+    db: Path | str,
+    run_id: str | None = None,
+    file_timeout: float | None = None,
+    workers: int | None = None,
+) -> dict[str, Any]:
+    """Store every COBOL program's results in the database at *db* (scanned
+    from *root*): run the commands of :func:`_commands` with the database as
+    their cache, then write the plain tables (with *run_id*, only while the
+    database is still that scan's: :func:`write_tables`). With
+    *file_timeout*, each command's parser workers give up on one program
+    after that many seconds, as the scan's own workers do (the program then
+    fails alone; without it one program the analyses cannot finish held the
+    whole step for :data:`FILL_TIMEOUT`). Returns the rows per table and
+    ``error``, why a command could not run (None when all did)."""
+    if not _has_cobol_programs(db):
+        return _no_programs(db, root, run_id)
+    try:
+        error = fill_commands(db, root, file_timeout=file_timeout, workers=workers)
+    except BaseException:
+        # the scan row is committed already: a later reader must not take
+        # its results for complete (a SQLite file in place is marked too)
+        _mark_incomplete(db, run_id, _STOPPED)
+        raise
+    return finalize_tables(db, root, run_id, error)
 
 
 #: What a scan reports when another scan replaced the database before its
