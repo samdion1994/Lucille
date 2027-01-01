@@ -1183,3 +1183,33 @@ The `ntpath.realpath` half of the item was re-profiled and is already
 handled: no `realpath` rows appear in the current profile at all
 (`PathResolver._real_paths` caches per path, and
 `core.preprocessors` memoizes its lookups). No change made.
+
+## Item 6: relations bulk-insert page cache (parallel derivation rejected)
+
+`derive_relations` was the largest serial block in the results fill
+(~13s of the ~25s `storing each program's analysis results`), so it
+was attributed stage by stage on a copy of the examples database:
+snapshot load ~0.9s, `_derive_batch_relations` 5.3-7.5s, dedupe
+~0.9s, row conversion ~1.0s, `executemany` 5.31s, deferred indexes
+3.07s. The insert+index build was re-tuned in isolation: raising
+SQLite's page cache to 256 MiB (`PRAGMA cache_size = -262144`,
+restored afterwards; `_bulk_cache` in `relations.py`, PostgreSQL a
+no-op) took it from 7.40s to 4.36s, while `temp_store=MEMORY` alone
+was worse (8.45s). `no_gc()` around derivation was re-checked and
+rejected again: faster in isolation, slower end to end (17.64s vs
+14.34s for `write_relations`), the deferred collection landing on
+the insert.
+
+Parallel batch derivation was then attempted on the per-job split
+(`_derive_one_job` / `_JobResult` / `_BatchMerge`, jobs balanced:
+top job 0.1% of relations). Workers loaded the committed snapshot
+themselves via read-only warm-up, so only results crossed the
+process boundary, but it measured no better than serial: 10.9s with
+1 worker, 7.0s with 4, 7.8s with 8, against 7.2s in-process. The
+fixed costs eat the gain - ~1.4s warm-up per worker plus ~4.4s CPU
+pickling/unpickling the ~1M `DataRelation` results. Derivation stays
+in-process; the per-job split remains as the serial loop's shape.
+`write_relations` on the examples database: 21.55s -> 15.61s with
+byte-identical output (1,001,375 rows, same digest); full-scan
+phase timings on this machine vary by +/-40% between runs, so the
+controlled DB-copy A/B is the number to trust.
