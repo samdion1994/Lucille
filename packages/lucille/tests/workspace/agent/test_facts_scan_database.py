@@ -225,7 +225,39 @@ def test_a_scan_alone_fills_the_facts_store(
     )
 
 
-def test_stored_facts_of_another_version_or_bad_payload_are_left_out(
+def test_change_scope_after_a_scan_parses_nothing(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fill writes ``scope_files`` from the scan's stored scope blobs,
+    so a question after a plain scan parses no file."""
+    expected = CobolTools(_workspace(root)).change_scope("PAY-AMT")
+    _scan(root)
+    workspace = _workspace(root, tmp_path / "empty")
+    seen = _parses(workspace, monkeypatch)
+    assert CobolTools(workspace).change_scope("PAY-AMT") == expected
+    assert seen == []
+
+
+def test_change_scope_computes_when_the_scope_blob_is_unreadable(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A scope blob that cannot be read falls back to computing the file,
+    and the answer is the same."""
+    expected = CobolTools(_workspace(root)).change_scope("PAY-AMT")
+    db = _scan(root)
+    con = sqlite3.connect(db)
+    try:
+        with con:
+            con.execute("UPDATE file_facts SET scope = x'00'")
+    finally:
+        con.close()
+    workspace = _workspace(root, tmp_path / "empty")
+    seen = _parses(workspace, monkeypatch)
+    assert CobolTools(workspace).change_scope("PAY-AMT") == expected
+    assert seen
+
+
+def test_stored_core_of_another_version_or_bad_blob_are_left_out(
     root: Path, tmp_path: Path
 ) -> None:
     from lucille.workspace.agent import scope_store
@@ -240,11 +272,26 @@ def test_stored_facts_of_another_version_or_bad_payload_are_left_out(
                 (first,),
             )
             con.execute(
-                "UPDATE file_facts SET payload = x'00' WHERE sha256 != ?", (first,)
+                "UPDATE file_facts SET core = x'00' WHERE sha256 != ?", (first,)
             )
     finally:
         con.close()
-    assert scope_store.ScopeDatabase(db, "key").stored_facts() == {}
+    assert scope_store.ScopeDatabase(db, "key").stored_core() == {}
+
+
+def test_stored_scope_of_a_bad_blob_is_left_out(root: Path, tmp_path: Path) -> None:
+    from lucille.workspace.agent import scope_store
+
+    db = _scan(root)
+    con = sqlite3.connect(db)
+    try:
+        with con:
+            con.execute("UPDATE file_facts SET scope = x'00'")
+    finally:
+        con.close()
+    database = scope_store.ScopeDatabase(db, "key")
+    paths = [str(p) for p in (root / "src").iterdir()]
+    assert database.stored_scope(paths) == {}
 
 
 def test_an_edited_program_alone_is_parsed(

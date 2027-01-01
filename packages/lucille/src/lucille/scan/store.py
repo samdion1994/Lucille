@@ -12,7 +12,10 @@ results of ``lucille.scan.results``: each COBOL program's analysis results,
 its data items and its field flows; 9 added ``data_items.picture``; 10
 added ``lint_findings`` and ``unused_code``, ``lucille.scan.findings``; 11
 added ``dataset_touches.generation`` and ``dataset_metrics.gdg`` /
-``gdg_limit``; 12 added ``data_relations``, ``lucille.scan.relations``). Each file keeps its extraction
+``gdg_limit``; 12 added ``data_relations``, ``lucille.scan.relations``; 15
+added ``file_facts.core`` / ``heavy`` / ``scope``, the compact encodings of
+one file's facts (see ``lucille.cobol.analysis.file_facts``) that the fill
+and the facts store read instead of unpickling the whole payload). Each file keeps its extraction
 before resolution (``extract_json``) and the fingerprint of the files that
 extraction read (``context``), which an incremental scan reuses. Rows a
 whole-scan pass derives are marked ``derived``. Inverse connections are never
@@ -67,7 +70,7 @@ from lucille.scan.timing import timed
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 #: Lucille-owned views dropped/swapped during atomic PostgreSQL replacement.
 _LUCILLE_VIEWS: tuple[str, ...] = (
@@ -187,7 +190,10 @@ CREATE TABLE file_facts (
     extract_version INTEGER NOT NULL,
     facts_version TEXT NOT NULL,
     payload BLOB NOT NULL,
-    lineage BLOB
+    lineage BLOB,
+    core BLOB,
+    heavy BLOB,
+    scope BLOB
 );
 CREATE TABLE business_rules (
     id INTEGER PRIMARY KEY,
@@ -916,13 +922,17 @@ def _insert_facts(
             FACTS_VERSION,
             f.facts_blob,
             f.lineage_blob,
+            f.core_blob,
+            f.heavy_blob,
+            f.scope_blob,
         )
         for f in files
         if f.facts_blob is not None
     ]
     con.executemany(
         "INSERT INTO file_facts (file_id, sha256, extract_version,"
-        " facts_version, payload, lineage) VALUES (?, ?, ?, ?, ?, ?)",
+        " facts_version, payload, lineage, core, heavy, scope)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         rows,
     )
 

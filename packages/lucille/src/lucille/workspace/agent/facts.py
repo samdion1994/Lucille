@@ -250,28 +250,6 @@ def _compute_facts(workspace: Workspace, path: Path, builder: Any) -> FileFacts:
     return facts
 
 
-def _from_derived(path: str, derived: Any, stamps: dict[str, Any]) -> FileFacts:
-    """A :class:`FileFacts` from facts a scan extraction stored, without a
-    parse. The stamps ride with the row, so :meth:`FileFacts.current`
-    still revalidates the file; heavy fields come with the payload."""
-    facts = FileFacts(path=path, display=derived.display, heavy=True)
-    facts.stamps.update(stamps)
-    for kind, detail, effect in derived.caveats:
-        facts.note(Caveat(kind, detail, effect))
-    facts.units = derived.units
-    facts.graph_part = derived.graph_part
-    facts.expanded = derived.expanded
-    facts.lineage = derived.lineage
-    facts.lineage_problems = derived.lineage_problems
-    facts.health = derived.health
-    facts.fingerprints = derived.fingerprints
-    facts.statements = derived.statements
-    facts.scope = derived.scope
-    facts.scope_rows = derived.scope_rows
-    facts.uses = derived.uses
-    return facts
-
-
 _WORKER: dict[str, Any] = {}
 
 
@@ -530,11 +508,11 @@ class FactsStore:
             return
         for path, facts in database.core_facts().items():
             self._facts.setdefault(path, facts)
-        for path, (derived, stamps) in database.stored_facts().items():
+        for path, facts in database.stored_core().items():
             # The scan database spells paths from the root; the store keys
             # its facts by the absolute path it was asked for.
             full = path if os.path.isabs(path) else str(self.workspace.root / path)
-            self._facts.setdefault(full, _from_derived(full, derived, stamps))
+            self._facts.setdefault(full, facts)
 
     def _load_cache(self, key: str) -> None:
         cache = self._cache_file()
@@ -632,6 +610,8 @@ class FactsStore:
             return False
         for name in HEAVY_FIELDS:
             setattr(facts, name, held.get(name) or [])
+        if "scope_rows" in held:
+            facts.scope_rows = held["scope_rows"]
         facts.heavy = True
         return True
 

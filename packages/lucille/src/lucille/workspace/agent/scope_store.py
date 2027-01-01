@@ -44,10 +44,11 @@ import json
 import logging
 import os
 import queue
+import re
 import sqlite3
 import threading
 import zlib
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -107,6 +108,21 @@ def _blob(value: Any) -> bytes:
 
 def _unblob(blob: bytes) -> Any:
     return json.loads(zlib.decompress(blob).decode("utf-8"))
+
+
+def _requested_for(requested: list[str], stored: str) -> str | None:
+    """The requested spelling of a ``file_facts`` path: the scan database
+    spells paths from the root, its readers ask by the absolute path it
+    was given. A requested path is the stored one when its components
+    end with the stored one's."""
+    want = [part.casefold() for part in re.split(r"[\\/]+", stored) if part]
+    if not want:
+        return None
+    for path in requested:
+        parts = [part.casefold() for part in re.split(r"[\\/]+", path) if part]
+        if len(parts) >= len(want) and parts[-len(want) :] == want:
+            return path
+    return None
 
 
 def _packed(rows: list[tuple[str, list[Any]]]) -> bytes:
@@ -276,49 +292,103 @@ class ScopeDatabase:
                 )
         return found
 
-    def stored_facts(self) -> dict[str, tuple[Any, dict[str, Any]]]:
-        """Path -> (derived facts, stamps) of every file whose extraction
-        derived facts (``lu scan``'s ``file_facts`` table), for the facts
-        store to start from without a parse. A row whose versions are not
-        the current ones, or whose payload cannot be read, is left out, so
-        that file is computed. Currency is the caller's stamps check."""
-        import pickle
-
+    def stored_core(self) -> dict[str, Any]:
+        """Path -> the ``FileFacts`` (without its heavy fields) of every
+        file whose extraction derived facts, from ``file_facts.core``: the
+        facts store's start from a scan, without unpickling the whole
+        facts. A row whose versions are not the current ones, or whose
+        blob cannot be read, is left out, so that file is computed.
+        Currency is the caller's stamps check."""
         from lucille.cobol.api import FACTS_VERSION
         from lucille.scan.api import EXTRACT_VERSION
 
         try:
             con = self._connect()
         except core_db.DB_ERRORS:
-            log.debug("stored facts not read from %s", self.shown, exc_info=True)
+            log.debug("stored core not read from %s", self.shown, exc_info=True)
             return {}
         try:
             rows = con.execute(
-                "SELECT f.path, ff.sha256, ff.payload FROM file_facts ff"
+                "SELECT f.path, ff.core FROM file_facts ff"
                 " JOIN files f ON f.id = ff.file_id"
-                " WHERE ff.extract_version = ? AND ff.facts_version = ?",
+                " WHERE ff.extract_version = ? AND ff.facts_version = ?"
+                " AND ff.core IS NOT NULL",
                 (EXTRACT_VERSION, FACTS_VERSION),
             ).fetchall()
         except core_db.DB_ERRORS:
-            log.debug("stored facts not read from %s", self.shown, exc_info=True)
+            log.debug("stored core not read from %s", self.shown, exc_info=True)
             return {}
         finally:
             con.close()
-        found: dict[str, tuple[Any, dict[str, Any]]] = {}
-        for path, _sha256, payload in rows:
+        found: dict[str, Any] = {}
+        for path, blob in rows:
             try:
-                held = pickle.loads(zlib.decompress(payload))
-            except (zlib.error, pickle.UnpicklingError, ValueError, TypeError):
-                log.debug("stored facts of %s not read", path, exc_info=True)
+                found[path] = facts_json.decode(_unblob(blob))
+            except (zlib.error, KeyError, TypeError, ValueError):
+                log.debug(
+                    "stored core of %s not read from %s",
+                    path,
+                    self.shown,
+                    exc_info=True,
+                )
+        return found
+
+    def stored_scope(
+        self, paths: list[str]
+    ) -> dict[str, tuple[Any, bytes | None, bytes | None]]:
+        """Of *paths*: each one's ``file_facts.scope`` payload (with its
+        ``core`` and ``heavy`` blobs) whose extraction stamps still hold,
+        for the fill to write ``scope_files`` rows from without unpickling
+        the whole facts or re-encoding anything. A file without a current
+        scope blob is left out, so it is computed."""
+        from lucille.cobol.api import FACTS_VERSION, read_scope_payload
+        from lucille.scan.api import EXTRACT_VERSION
+
+        try:
+            con = self._connect()
+        except core_db.DB_ERRORS:
+            log.debug("stored scope not read from %s", self.shown, exc_info=True)
+            return {}
+        try:
+            rows = con.execute(
+                "SELECT f.path, ff.scope, ff.core, ff.heavy FROM file_facts ff"
+                " JOIN files f ON f.id = ff.file_id"
+                " WHERE ff.extract_version = ? AND ff.facts_version = ?"
+                " AND ff.scope IS NOT NULL",
+                (EXTRACT_VERSION, FACTS_VERSION),
+            ).fetchall()
+        except core_db.DB_ERRORS:
+            log.debug("stored scope not read from %s", self.shown, exc_info=True)
+            return {}
+        finally:
+            con.close()
+        stamp_of = functools.cache(_stamp)
+        found: dict[str, tuple[Any, bytes | None, bytes | None]] = {}
+        for path, blob, core, heavy in rows:
+            requested = _requested_for(paths, path)
+            if requested is None or requested in found:
                 continue
-            found[path] = (held["derived"], held["stamps"])
+            payload = read_scope_payload(blob)
+            if payload is None:
+                continue
+            if any(
+                stamp_of(name) != (None if value is None else tuple(value))
+                for name, value in payload.stamps.items()
+            ):
+                continue
+            found[requested] = (payload, core, heavy)
         return found
 
     def heavy_facts(self, paths: list[str]) -> dict[str, dict[str, Any]]:
-        """Path -> the heavy fields stored for each of *paths* under this
-        key (``lineage``, ``lineage_problems``, ``statements``) with the
-        ``stamps`` they are valid for. A row that cannot be read is left
-        out, so that file's are computed."""
+        """Path -> the heavy fields stored for each of *paths*
+        (``lineage``, ``lineage_problems``, ``statements``) with the
+        ``stamps`` they are valid for: from ``file_facts.heavy`` when the
+        extraction stored it, else from the ``scope_files`` row under this
+        key. A row that cannot be read is left out, so that file's are
+        computed."""
+        from lucille.cobol.api import FACTS_VERSION, read_scope_payload
+        from lucille.scan.api import EXTRACT_VERSION
+
         found: dict[str, dict[str, Any]] = {}
         try:
             con = self._connect()
@@ -326,24 +396,47 @@ class ScopeDatabase:
             log.debug("heavy facts not read from %s", self.shown, exc_info=True)
             return found
         try:
-            for path in paths:
-                row = con.execute(
-                    "SELECT stamps, heavy FROM scope_files WHERE path = ?"
-                    " AND key = ? AND heavy IS NOT NULL",
-                    (path, self.key),
-                ).fetchone()
-                if row is None:
+            rows = con.execute(
+                "SELECT f.path, ff.heavy, ff.scope FROM file_facts ff"
+                " JOIN files f ON f.id = ff.file_id"
+                " WHERE ff.extract_version = ? AND ff.facts_version = ?"
+                " AND ff.heavy IS NOT NULL",
+                (EXTRACT_VERSION, FACTS_VERSION),
+            ).fetchall()
+            for path, blob, scope_blob in rows:
+                requested = _requested_for(paths, path)
+                if requested is None or requested in found or scope_blob is None:
                     continue
                 try:
-                    held = facts_json.decode_heavy(_unblob(row[1]))
+                    held = facts_json.decode_heavy(_unblob(blob))
                 except (zlib.error, KeyError, TypeError, ValueError):
                     log.debug("heavy facts of %s not read", path, exc_info=True)
                     continue
-                held["stamps"] = {
-                    name: None if value is None else (value[0], value[1])
-                    for name, value in json.loads(row[0]).items()
-                }
-                found[path] = held
+                payload = read_scope_payload(scope_blob)
+                if payload is None:
+                    continue
+                held["stamps"] = payload.stamps
+                held["scope_rows"] = payload.scope_rows
+                found[requested] = held
+            remaining = [path for path in paths if path not in found]
+            if remaining:
+                marks = ", ".join("?" for _ in remaining)
+                rows = con.execute(
+                    f"SELECT path, stamps, heavy FROM scope_files"  # noqa: S608
+                    f" WHERE key = ? AND heavy IS NOT NULL AND path IN ({marks})",
+                    (self.key, *remaining),
+                ).fetchall()
+                for path, stamps, blob in rows:
+                    try:
+                        held = facts_json.decode_heavy(_unblob(blob))
+                    except (zlib.error, KeyError, TypeError, ValueError):
+                        log.debug("heavy facts of %s not read", path, exc_info=True)
+                        continue
+                    held["stamps"] = {
+                        name: None if value is None else (value[0], value[1])
+                        for name, value in json.loads(stamps).items()
+                    }
+                    found[path] = held
         except core_db.DB_ERRORS:
             log.debug("heavy facts not read from %s", self.shown, exc_info=True)
         finally:
@@ -468,6 +561,29 @@ class ScopeDatabase:
         demand, statements None a file with none stored. Best-effort: a
         failed write costs the next question a parse. Whether they were
         stored."""
+
+        def apply(batch: _Batch) -> None:
+            for facts, rows, statements in entries:
+                batch.add(facts, rows, statements)
+
+        return self._store(apply)
+
+    def write_stored(
+        self,
+        entries: list[tuple[str, Any, bytes | None, bytes | None]],
+    ) -> bool:
+        """Store each (path, scope payload, core blob, heavy blob) of
+        *entries* as the ``scope_files`` rows :meth:`stored_scope` read
+        them from, copying the core and heavy blobs verbatim. Best-effort,
+        as :meth:`write`. Whether they were stored."""
+
+        def apply(batch: _Batch) -> None:
+            for path, payload, core, heavy in entries:
+                batch.add_stored(path, payload, core, heavy)
+
+        return self._store(apply)
+
+    def _store(self, apply: Callable[[_Batch], None]) -> bool:
         try:
             con = self._connect(write=True)
         except core_db.DB_ERRORS:
@@ -479,8 +595,7 @@ class ScopeDatabase:
                 con.execute("PRAGMA synchronous = NORMAL")
             with con:
                 batch = _Batch(con, self.key)
-                for facts, rows, statements in entries:
-                    batch.add(facts, rows, statements)
+                apply(batch)
                 batch.flush()
         except (sqlite3.Error, core_db.DatabaseError, TypeError, ValueError):
             log.debug("scope facts not stored in %s", self.shown, exc_info=True)
@@ -578,6 +693,48 @@ class _Batch:
         if statements is not None:
             self._statements(file, statements)
 
+    def add_stored(
+        self,
+        path: str,
+        payload: Any,
+        core: bytes | None,
+        heavy: bytes | None,
+    ) -> None:
+        """One file from a ``file_facts.scope`` payload: the same
+        ``scope_files`` row :meth:`add` writes from computed facts, with
+        the core and heavy blobs copied verbatim and nothing re-encoded."""
+        if path in self.existing:
+            self._delete(path)
+        self.existing.add(path)
+        scope = payload.scope
+        usable = payload.scope_rows is not None and scope is not None
+        values = (
+            path,
+            self.key,
+            json.dumps(
+                {k: (None if v is None else list(v)) for k, v in payload.stamps.items()}
+            ),
+            1 if usable else 0,
+            1 if usable and scope.is_copybook else 0,
+            json.dumps(list(scope.units) if usable else []),
+            json.dumps([list(pair) for pair in scope.unresolved] if usable else []),
+            _packed(payload.scope_rows) if usable else None,
+            payload.display,
+            None,
+            json.dumps(
+                [[kind, detail, effect] for kind, detail, effect in payload.caveats]
+            ),
+            1,
+            None if payload.uses is None else json.dumps(payload.uses),
+            core,
+            heavy,
+        )
+        file = self._insert_file_row(values)
+        self._dd_uses(file, payload.uses)
+        if usable:
+            self._scope_children(file, scope, payload.scope_rows)
+        self._statements(file, payload.statements)
+
     def flush(self) -> None:
         for table in _TABLES:
             rows = self.rows[table]
@@ -629,20 +786,34 @@ class _Batch:
             _blob(facts_json.encode(facts)),
             _blob(facts_json.encode_heavy(facts)) if facts.heavy else None,
         )
+        file = self._insert_file_row(values)
+        self._dd_uses(file, uses)
+        if usable and rows is not None:
+            self._scope_children(file, scope, rows)
+        return file
+
+    def _insert_file_row(self, values: tuple[Any, ...]) -> int:
         if self.arithmetic:
             file = self.next_file
             self.next_file += 1
             self.rows["scope_files"].append((file, *values))
-        else:
-            file = core_db.insert_returning_id(self.con, _INSERT_FILE, values)
+            return file
+        return core_db.insert_returning_id(self.con, _INSERT_FILE, values)
+
+    def _dd_uses(self, file: int, uses: list[dict[str, Any]] | None) -> None:
         self.rows["program_dd_uses"] += [
             (file, index, unit["program"], ddname, *one)
             for index, unit in enumerate(uses or [])
             for ddname, opens in unit["opens"].items()
             for one in opens
         ]
-        if not usable or rows is None:
-            return file
+
+    def _scope_children(
+        self,
+        file: int,
+        scope: Any,
+        rows: list[tuple[str, list[Any]]],
+    ) -> None:
         self.rows["scope_names"] += [(file, name) for name in sorted(scope.declared)]
         for index, (program, unit_rows) in enumerate(rows):
             self.rows["field_declarations"] += [
@@ -663,7 +834,6 @@ class _Batch:
                 for where, lines in row.references
                 for line in lines
             ]
-        return file
 
     def _statements(self, file: int, statements: list[Any]) -> None:
         for seq, row in enumerate(statements):
@@ -712,6 +882,20 @@ def synced(
         # a read-only tool (MCP readOnlyHint, or run_command's child) leaves
         # the checkout's database as it is: the facts store answers instead
         return None
+    stored: dict[str, tuple[Any, bytes | None, bytes | None]] = {}
+    if missing:
+        # A scan's extraction already derived these files' scope and
+        # statements: write their rows from the stored blobs, and compute
+        # only the files without a current one.
+        stored = database.stored_scope(list(missing))
+        if stored and database.write_stored(
+            [
+                (path, payload, core, heavy)
+                for path, (payload, core, heavy) in stored.items()
+            ]
+        ):
+            missing = missing - set(stored)
+            _keep_stored_graph_parts(workspace, database, stored)
     if missing:
         # Each file's rows are written as soon as its facts are computed,
         # beside the workers still computing the rest, not all at the end.
@@ -738,6 +922,8 @@ def synced(
         if entries:
             database.write(entries)
             _keep_graph_parts(workspace, database, [facts for facts, _, _ in entries])
+        held, _ = database.files(paths)
+    elif stored:
         held, _ = database.files(paths)
     return database, held, paths
 
@@ -888,6 +1074,33 @@ def _keep_graph_parts(
                 spelled=spelled,
                 own=facts.stamps.get(facts.path),
             )
+
+
+def _keep_stored_graph_parts(
+    workspace: Any,
+    database: ScopeDatabase,
+    stored: dict[str, tuple[Any, bytes | None, bytes | None]],
+) -> None:
+    """The call-graph parts of files written from stored scope blobs: the
+    same :func:`_keep_graph_parts` the computed path keeps, from each
+    file's core blob instead of a parse."""
+    root = Path(workspace.root)
+    try:
+        at_root = Path.cwd().resolve() == root.resolve()
+    except OSError:
+        return
+    if not at_root or not _parses_as_graph_command(workspace.config):
+        return
+    entries = []
+    for core in (entry[1] for entry in stored.values()):
+        if core is None:
+            continue
+        try:
+            entries.append(facts_json.decode(_unblob(core)))
+        except (zlib.error, KeyError, TypeError, ValueError):
+            log.debug("stored core not read for graph part", exc_info=True)
+    if entries:
+        _keep_graph_parts(workspace, database, entries)
 
 
 def _has_facts_db(
@@ -1072,7 +1285,9 @@ def open_for(workspace: Any, key: str) -> ScopeDatabase | None:
         con = _open_db(target, write=False)
         try:
             # The newest column: a database from before it is not written to.
-            found = "heavy" in core_db.table_columns(con, "scope_files")
+            found = "heavy" in core_db.table_columns(
+                con, "scope_files"
+            ) and "scope" in core_db.table_columns(con, "file_facts")
         finally:
             con.close()
     except (OSError, sqlite3.Error, core_db.DatabaseError):

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import json
 import logging
 import pickle
 import re
@@ -26,7 +27,7 @@ import sys
 import zlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -51,6 +52,7 @@ from ..models.walk import own_statements
 from ..preprocess.copybook_expander import _looks_fixed_format as looks_fixed_format
 from .codebase import (
     _normalize_program_name,
+    graph_part_to_json,
     program_graph_ids,
 )
 from .context import ProgramContext
@@ -1530,3 +1532,136 @@ def read_lineage_payload(blob: bytes) -> LineagePayload | None:
         AttributeError,
     ):
         return None
+
+
+@dataclass
+class ScopePayload:
+    """One file's scope as ``file_facts.scope`` stores it: what
+    ``change_scope``'s fill writes into ``scope_files`` from, without the
+    rest of the facts."""
+
+    #: The stamps of every file and directory the parse read.
+    stamps: dict[str, Any]
+    display: str
+    #: (kind, detail, effect) per caveat the parse and derivation raised.
+    caveats: list[CaveatNote]
+    #: What ``change_scope`` needs to leave the file unparsed; None when
+    #: the scope could not be read.
+    scope: ScopeFacts | None
+    #: (program unit name, its scope rows) per unit; None when there are
+    #: none to keep.
+    scope_rows: list[tuple[str, list[ScopeRow]]] | None
+    statements: list[StatementRow]
+    uses: list[dict[str, Any]] | None
+
+
+def scope_payload(facts: DerivedFacts, stamps: dict[str, Any]) -> bytes:
+    """*facts*' scope alone, zlib-pickled for ``file_facts.scope``: a
+    reader unpickles this instead of the whole :class:`DerivedFacts`, whose
+    lineage, health and fingerprints ``change_scope`` does not need."""
+    return zlib.compress(
+        pickle.dumps(
+            {
+                "stamps": stamps,
+                "display": facts.display,
+                "caveats": facts.caveats,
+                "scope": facts.scope,
+                "scope_rows": facts.scope_rows,
+                "statements": facts.statements,
+                "uses": facts.uses,
+            }
+        ),
+        6,
+    )
+
+
+def read_scope_payload(blob: bytes) -> ScopePayload | None:
+    """The :class:`ScopePayload` of a ``file_facts.scope`` blob, or None
+    when *blob* is not one (an older row's whole-facts payload, or a blob
+    that cannot be read)."""
+    try:
+        held = pickle.loads(zlib.decompress(blob))
+        return ScopePayload(
+            stamps=dict(held["stamps"]),
+            display=str(held["display"]),
+            caveats=list(held["caveats"]),
+            scope=held["scope"],
+            scope_rows=held["scope_rows"],
+            statements=list(held["statements"]),
+            uses=held["uses"],
+        )
+    except (
+        zlib.error,
+        pickle.UnpicklingError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+    ):
+        return None
+
+
+def core_payload(facts: DerivedFacts, stamps: dict[str, Any], path: str) -> bytes:
+    """*facts* without its heavy fields, zlib-compressed JSON for
+    ``file_facts.core``: the shape ``lucille.workspace.agent.facts_json``
+    encodes for a ``FileFacts``, built here from the derivation itself so
+    a reader decodes it instead of unpickling the whole facts. *path* is
+    the file's on-disk path, as the facts store keys its rows by it."""
+    scope = facts.scope
+    return _json_blob(
+        {
+            "path": path,
+            "display": facts.display,
+            "stamps": {
+                name: None if stamp is None else list(stamp)
+                for name, stamp in stamps.items()
+            },
+            "failed": None,
+            "caveats": [
+                [kind, detail, effect] for kind, detail, effect in facts.caveats
+            ],
+            "units": [asdict(unit) for unit in facts.units],
+            "graph_part": (
+                None
+                if facts.graph_part is None
+                else graph_part_to_json(facts.graph_part)
+            ),
+            "expanded": facts.expanded,
+            "health": facts.health,
+            "fingerprints": [list(entry) for entry in facts.fingerprints],
+            "scope": None
+            if scope is None
+            else {
+                "is_copybook": scope.is_copybook,
+                "units": scope.units,
+                "declared": sorted(scope.declared),
+                "unresolved": [list(pair) for pair in scope.unresolved],
+            },
+            "uses": facts.uses,
+        }
+    )
+
+
+def heavy_payload(facts: DerivedFacts) -> bytes:
+    """The heavy fields of *facts* (lineage, lineage problems and
+    statements), zlib-compressed JSON for ``file_facts.heavy``, in the
+    shape ``lucille.workspace.agent.facts_json.encode_heavy`` writes."""
+    return _json_blob(
+        {
+            "lineage": [
+                {
+                    "program": entry.program,
+                    "report": entry.report,
+                    "edge_files": [[list(key), file] for key, file in entry.edge_files],
+                    "start_names": entry.start_names,
+                }
+                for entry in facts.lineage
+            ],
+            "lineage_problems": facts.lineage_problems,
+            "statements": [asdict(row) for row in facts.statements],
+        }
+    )
+
+
+def _json_blob(value: dict[str, Any]) -> bytes:
+    return zlib.compress(json.dumps(value).encode("utf-8"), 6)

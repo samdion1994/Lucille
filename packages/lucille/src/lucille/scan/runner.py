@@ -690,13 +690,23 @@ def _extract_cobol(
     record.rules = found.rules
     record.measures = found.measures
     if found.facts is not None:
-        from lucille.cobol.api import lineage_payload
+        from lucille.cobol.api import (
+            core_payload,
+            heavy_payload,
+            lineage_payload,
+            scope_payload,
+        )
 
         record.facts_blob = zlib.compress(
             pickle.dumps({"derived": found.facts, "stamps": found.facts_stamps}),
             6,
         )
         record.lineage_blob = lineage_payload(found.facts, found.facts_stamps)
+        record.core_blob = core_payload(
+            found.facts, found.facts_stamps, str(source.path)
+        )
+        record.heavy_blob = heavy_payload(found.facts)
+        record.scope_blob = scope_payload(found.facts, found.facts_stamps)
 
 
 def _extract_jcl(

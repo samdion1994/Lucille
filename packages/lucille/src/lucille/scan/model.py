@@ -200,6 +200,14 @@ class ScannedFile:
     #: Its lineage report alone (zlib-pickled, ``file_facts.lineage``), so
     #: ``reach --store-only`` reads a few KB instead of the whole facts.
     lineage_blob: bytes | None = field(default=None, compare=False, repr=False)
+    #: Its facts without the heavy fields (zlib JSON, ``file_facts.core``),
+    #: so a reader decodes it instead of unpickling the whole facts.
+    core_blob: bytes | None = field(default=None, compare=False, repr=False)
+    #: Its heavy fields alone (zlib JSON, ``file_facts.heavy``).
+    heavy_blob: bytes | None = field(default=None, compare=False, repr=False)
+    #: Its scope alone (zlib-pickled, ``file_facts.scope``), so the fill
+    #: writes ``scope_files`` rows from it without unpickling the facts.
+    scope_blob: bytes | None = field(default=None, compare=False, repr=False)
     #: The fingerprint of what else its extraction read
     #: (``lucille.scan.runner.context_of``), computed by the worker that
     #: extracted it; empty when the scan computes it here. Not compared.
