@@ -62,7 +62,9 @@ block.
   a copybook (`copybook_item_names`), a FILE record field, under a named group
   (`UnusedVariableItem.used_group`), or a LINKAGE item named in PROCEDURE
   DIVISION / ENTRY `USING` (`_using_parameter_names`, read via the run's
-  `ProgramContext` signature).
+  `ProgramContext` signature). The unused-variable run itself is the
+  context's memoized `ctx.unused_variables(copybook_item_names=...)` when a
+  context is given, so lint shares one build with measures and redundancy.
 
 **`LintFinding.symbol` & `kind`**: `symbol` is the named entity (paragraph,
 data item, file, callee) so editors can re-anchor when lines shift; `kind`

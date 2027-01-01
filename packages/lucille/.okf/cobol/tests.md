@@ -72,6 +72,10 @@ and `--allow-lossy` / OO / nested / REPORT / SCREEN / encoding round-trips
 (`tests/cobol/unit/generators/test_formatter.py`), `lint --fix` safety guards and
 raw-byte preservation (`tests/cobol/unit/analysis/test_lint_fixer.py`), and
 unit-isolated symbol renaming (`tests/cobol/unit/analysis/test_rename.py`).
+`tests/cobol/unit/analysis/test_program_context.py` pins the context's
+memoized facts, including that `unused_variables` is memoized per
+include/copybook-names key and that redundancy, business rules and FieldFlow
+share the context's facts rather than rebuilding them.
 
 ## See also
 

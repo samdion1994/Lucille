@@ -1068,3 +1068,41 @@ first-touch is rare and the Manager round-trip offsets it. The change
 is correctness-preserving and removes the duplicate CPU work where it
 occurs, but it is not a wall-time lever on this corpus; the local LRU
 was already doing the work.
+
+## Duplicated analyzers run once per program unit
+
+`extract_program` built one root `ProgramContext` for the call rows,
+`rules.program_rules`, `measures.program_measures` and
+`findings.cobol_lint`, but `_derive_facts` then built a fresh
+`CobolParseView` (fresh contexts) and a fresh `CodebaseGraphBuilder`, so
+xref, ProgramFlow, DynamicCall, DeadCode and UnusedVariables each ran
+2-3 times per file. The view is now seeded with the extraction root
+(`CobolParseView(root=ctx)`), `derive_facts` passes that context into
+`CodebaseGraphBuilder.absorb`, and `ProgramContext.unused_variables(...)`
+memoizes the unused-variable run per
+`(include_copybook_variables, copybook_item_names)` provenance key, so
+lint, measures and redundancy share one build. `RedundancyAnalyzer`,
+`BusinessRuleExtractor` and `FieldFlowAnalyzer` take a context and reuse
+its procedure index, dead-code report and dynamic calls; the value
+tracker reuses the unit's `.xref` when given a context. One duplication
+stays by design: xref folds a contained program's GLOBAL references into
+its parent's report using analyzer-internal data-item identity that
+`XrefEntry` drops, so a parent's xref runs once per contained program on
+top of its own.
+
+`lu scan --jobs 16 examples`, full rebuild (interleaved stash A/B on one
+checkout, fresh database):
+
+| | extracting | wall |
+|---|---|---|
+| before | 39.545s | 82.88s |
+| after | 36.905s, 36.915s | 80.01s, 79.86s |
+
+Extraction is down ~6.7%. Counting analyzer runs through `extract_program`
+now gives one per unit (xref: one per unit plus one containment fold per
+contained program; pinned in `tests/scan/test_scan_analyzer_dedup.py` and
+`tests/cobol/unit/analysis/test_program_context.py`). Equivalence: a fresh
+`lu scan` before/after produced content-identical databases (27 of 31
+tables byte-identical; `file_facts` blobs differ only in pickle byte
+layout, `scope_files.key` and `file_results.digest` are build-fingerprint
+stamps, the rest is timestamps) and unchanged health scores.

@@ -129,7 +129,10 @@ report: RedundancyReport = RedundancyAnalyzer().analyze(
 Combines dead-code/unused-variable ratios (`copybook_item_names` forwarded to
 `UnusedVariableAnalyzer`, CMD-C5) with exact whole-paragraph structural clone
 detection (no sliding windows or similarity thresholds; groups below
-`min_clone_statements`, default 3, are dropped):
+`min_clone_statements`, default 3, are dropped). Given a `ProgramContext`,
+`analyze` takes the dead-code and unused-variable reports from the context's
+memoized `.dead_code` / `.unused_variables(...)` instead of building fresh
+analyzers.
 
 * **Type-1 (exact)**: identical statement tree, operands, conditions, and
   details after `_normalize_text` (collapses whitespace and uppercases outside

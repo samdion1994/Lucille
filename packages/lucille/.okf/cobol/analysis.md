@@ -36,18 +36,24 @@ a precomputed `flow_report=`.
 builds one unit's cross-reference (`.xref`), flow graph (`.flow`) and
 `ProcedureIndex` (`.procedures`, `None` without a PROCEDURE DIVISION), the
 value tracker run over it (`.dynamic_calls`, a `DynamicCallAnalyzer` whose run
-filled the dynamic CALLs' possible targets) and its `DeadCodeReport`
-(`.dead_code`) lazily, once each. The analyzers that read those facts take a context wherever they
+filled the dynamic CALLs' possible targets), its `DeadCodeReport`
+(`.dead_code`) and its `UnusedVariableReport` (`.unused_variables`, keyed on
+the include-copybook-variables flag and the `copybook_item_names` provenance
+set, so lint's copybook-excluded run and measures/redundancy's default run
+share one build when they ask the same question) lazily, once each. The
+analyzers that read those facts take a context wherever they
 take an AST: `XrefAnalyzer` / `ProgramFlowAnalyzer` (which then return the
 memoized report), `LintAnalyzer`, `BugPatternAnalyzer`, `CodePatternAnalyzer`,
 `CompilerCheckAnalyzer`, `ComplexityAnalyzer`, `RecursionRiskAnalyzer`,
-`TechnicalDebtAnalyzer`, `ProgramSignatureExtractor`,
-`ConstraintExtractor.extract` and `ProgramFixtureGenerator.generate*`. A bare
-AST gets a context for that one call (`ProgramContext.of`), so nothing is shared
-across calls unless the caller passes the same context; `ctx.unit(program)`
-keeps one per contained program. `lu scan` builds one per program and hands
-it to its call rows, business rules, measures and lint, so the value tracker,
-dead code, flow graph and xref run once per unit, not once per reader. The MCP server keeps one per unit per parse
+`TechnicalDebtAnalyzer`, `RedundancyAnalyzer`, `BusinessRuleExtractor`,
+`ProgramSignatureExtractor`, `ConstraintExtractor.extract` and
+`ProgramFixtureGenerator.generate*`. A bare AST gets a context for that one
+call (`ProgramContext.of`), so nothing is shared across calls unless the caller
+passes the same context; `ctx.unit(program)` keeps one per contained program.
+`lu scan` builds one per program and hands it to its call rows, business
+rules, measures, lint and fact derivation, so the value tracker, dead code,
+flow graph, xref and unused-variable run once per unit, not once per reader.
+The MCP server keeps one per unit per parse
 (`ParsedProgram.context` / `.xref` / `.flow`). Invariants: facts are shared, so
 a reader must not mutate a report it got from a context (the `xref` CLI appends
 caveats to its own report, which it builds bare); and a context assumes its AST
@@ -56,12 +62,19 @@ own `XrefAnalyzer` instance: they call its name-resolution helpers, which read
 and write the instance's state, so a shared report would not do. Given a
 context, `FieldFlowAnalyzer.analyze` still keeps its own instance but takes
 the undefined names from `ctx.xref`, the dynamic CALL targets from
-`ctx.dynamic_calls` (only when `ctx.standalone`: a unit with no parent and no
-contained programs, since the value tracker otherwise sees other units' data),
-and the record layout from `ctx.layout` (`ProgramLayoutIndex.build`, once).
-`LintAnalyzer`'s unused check, `ProgramSignatureExtractor` in lineage and the
-workspace facts (`_field_flow`, `_file_facts`) read the same context, so the
-scan's lineage and lint run each of these once per unit.
+`ctx.dynamic_calls` (the unit's own memoized run, `ctx.unit(program)` for a
+contained unit, so it is safe whatever the unit contains), and the record
+layout from `ctx.layout` (`ProgramLayoutIndex.build`, once). `LintAnalyzer`'s
+unused check, `ProgramSignatureExtractor` in lineage and the workspace facts
+(`_field_flow`, `_file_facts`) read the same context, so the scan's lineage
+and lint run each of these once per unit. `DynamicCallAnalyzer.analyze` and
+`DynamicCallAnalyzer`'s per-unit value tracker reuse the unit's `.xref` when
+given a context, and `CodebaseGraphBuilder.absorb(..., context=...)` reuses
+the parse's context for its CICS and pre-pass value tracker runs. One
+exception stays duplicated by design: xref folding of a contained program's
+GLOBAL references into its parent's report needs analyzer-internal data-item
+identity that `XrefEntry` drops, so a parent's xref runs once per contained
+program on top of its own.
 
 **Imports.** Modules here import at module level. The only function-local
 imports left are the lazy facade in `analysis/__init__.py` (a `_LAZY` map

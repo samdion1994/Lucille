@@ -100,8 +100,11 @@ named `X1` (R10); a rule's own key is looked up by `(name, section)`, so a parag
 ON N` reaches every target (#354). A nested
 decision is its own rule; the parent arm lists it as an action whose
 `rule_id` points at it (dropped to `None` if the nested rule was excluded as
-technical, never left dangling). `in_dead_code` comes from
-`DeadCodeAnalyzer`.
+technical, never left dangling). `in_dead_code` comes from the
+`ProgramContext`'s memoized `DeadCodeReport` when `analyze` is given a
+context (its procedure index is likewise read from the context), so a scan
+builds each once per unit; bare-AST calls build a fresh context for that
+call.
 
 **Inputs / outputs** reuse `XrefAnalyzer`'s per-statement role mapping
 (`_role_assignments` / `_names_for` / `_residual_names`), filtered to

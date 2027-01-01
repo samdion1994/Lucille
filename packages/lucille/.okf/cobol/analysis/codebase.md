@@ -125,7 +125,10 @@ deduplicate rendered edges via `_rendered_copy_edges`.
   `NotADirectoryError` on non-directories. Output is byte-identical regardless
   of worker completion order.
 * Incremental API: `build_from_results(paths, results)` wraps `begin_build()`,
-  `absorb(batch_result) -> GraphPart`, `absorb_missing(path)`, and
+  `absorb(batch_result, *, context=None) -> GraphPart` (a parse's
+  `ProgramContext`, when given, is reused for the pre-pass and per-unit CICS
+  value-tracker runs instead of building fresh trackers per unit),
+  `absorb_missing(path)`, and
   `assemble(parts)` (duplicate PROGRAM-ID check, `_resolve_entry_names()`,
   sorting). `_absorb_parse` delegates missing/failed parses to
   `_absorb_missing_ast`, warnings/errors to `_record_parse_diagnostics`, and

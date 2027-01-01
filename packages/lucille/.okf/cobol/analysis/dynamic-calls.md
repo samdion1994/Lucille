@@ -30,7 +30,9 @@ DynamicCallAnalyzer().analyze(ast)   # returns None; annotates AST CALL / CICS n
 
 `ProgramContext.dynamic_calls` runs it once per unit and shares the result
 with `ProgramFlowAnalyzer`, `RecursionRiskAnalyzer`, `FieldFlowAnalyzer`
-(when `ctx.standalone`), and `lu scan`.
+(the unit's own memoized run via `ctx.unit(program)`, whatever the unit
+contains) and `lu scan`. Given a context, the run reuses the unit's memoized
+`.xref` for untracked-write marking instead of building a fresh one.
 
 **Core tracking rules:**
 
