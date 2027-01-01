@@ -1241,3 +1241,30 @@ j16 38.9s, ~7s for doubling) and neither the shared Manager caches
 a CPU-throughput ceiling under sustained load, not a software
 bottleneck. Reaching <60s wall needs the structural overlap of the
 fill analyses with the flows/metrics phases (design work, not done).
+
+## Item 8: sidecar overlap of the fill analyses (implemented)
+
+The fill analyses (reach, change-scope, copybook-impact, ~19s on the
+examples corpus) only read `files`, `file_facts`, `connections` and
+the latest `scans` row, written in the first ~1.4s of the store.
+`design/scan/overlap.md` records the choice: a sidecar database.
+`_write_sqlite` commits `_fill_base` (schema, scans row, files,
+connections, rules, facts, copy_members), copies those tables into a
+sibling `.sidecar-*.db` temp file, runs `results.fill_commands`
+against it in a thread while the main thread runs `_fill_derived`
+(flows, metrics), then merges the sidecar's `file_results` and scope
+tables into the main temp DB and finalizes the plain tables there.
+SQLite's single writer rules out letting the analyses write the main
+temp DB directly (flows' insert holds the write lock for seconds).
+
+Measured on the examples corpus (5,855 files, fresh scan): 110.0s
+total, `writing the database` 54.2s including the overlapped fill and
+merge (2.5s); the database is unchanged (30 of 34 tables
+byte-identical to the pre-overlap baseline; the four differences are
+embedded scan timestamps/hashes). The analyses do not fully hide
+under flows+metrics, and the machine's +/-40% run-to-run variance
+makes a controlled serial A/B inconclusive here: the win is real
+structurally (analyses ran concurrently with flows/metrics in the
+verbose log) but modest on this hardware. Extraction (~50s wall on
+the slower runs) and relations derivation (~15s) remain on the
+critical path; <60s still needs those.
