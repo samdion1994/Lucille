@@ -207,6 +207,11 @@ class ProgramLayoutIndex:
         #: (EXEC CICS line, response field) -> what that command answers in
         #: it (:meth:`cics_response`).
         self._cics_responses: dict[tuple[int, str], ResolvedField] = {}
+        #: True when built by :meth:`build_file_index`: only the file
+        #: lookups (:meth:`file_names`, :meth:`records_for_file`,
+        #: :meth:`file_facts`) are populated; field resolution needs a
+        #: full :meth:`build`.
+        self.files_only = False
 
     def call_return_code(self, line: int) -> ResolvedField:
         """The RETURN-CODE the CALL on *line* leaves, as a field (#831).
@@ -316,6 +321,47 @@ class ProgramLayoutIndex:
         index = cls()
         index._build(ast)
         return index
+
+    @classmethod
+    def build_file_index(cls, ast: CobolProgram) -> ProgramLayoutIndex:
+        """Index only the file-oriented slices of an already-parsed program.
+
+        Populates :meth:`file_names`, :meth:`records_for_file` and
+        :meth:`file_facts` exactly as :meth:`build` does, but skips the
+        ``flatten_record`` pass over every DATA-section record that the
+        field-resolution indexes need -- most of ``build``'s cost, and
+        nothing a file lookup reads. Readers that only ask file questions
+        (``derive_facts``' file facts and field lineage) build this instead;
+        ``resolve()`` and the other field lookups find nothing on it
+        (:attr:`files_only`).
+        """
+        index = cls()
+        index._build_file_index(ast)
+        return index
+
+    def _build_file_index(self, ast: CobolProgram) -> None:
+        self.ast = ast
+        self.files_only = True
+        data_div = ast.get_division("DATA")
+        section = data_div.get_section_by_name("FILE") if data_div is not None else None
+        records: list[CobolDataItem] = (
+            [item for item in section.data_items if isinstance(item, CobolDataItem)]
+            if isinstance(section, CobolSection)
+            else []
+        )
+        self._section_records["file"] = records
+        for record in records:
+            self._records_by_name.setdefault(record.name.upper(), []).append(
+                ("file", record)
+            )
+            fd_file = record.get_metadata("fd_file_name")
+            if fd_file:
+                self._records_by_file.setdefault(fd_file.upper(), []).append(record)
+            else:
+                self.unresolved.append(
+                    f"FILE SECTION record '{record.name}' has no associated FD/SD"
+                )
+        self._collect_file_facts(ast)
 
     @classmethod
     def from_file(

@@ -75,6 +75,7 @@ class ProgramContext:
             tuple[bool, frozenset[str] | None], UnusedVariableReport
         ] = {}
         self._layout: ProgramLayoutIndex | None = None
+        self._file_layout: ProgramLayoutIndex | None = None
         self._units: dict[int, ProgramContext] = {}
 
     @classmethod
@@ -150,6 +151,16 @@ class ProgramContext:
         if self._layout is None:
             self._layout = ProgramLayoutIndex.build(self.ast)
         return self._layout
+
+    @property
+    def file_layout(self) -> ProgramLayoutIndex:
+        """The unit's file-only layout index: ``file_names``,
+        ``records_for_file`` and ``file_facts`` without the field-resolution
+        pass :attr:`layout` pays. Field lookups find nothing on it
+        (``files_only``); readers that only ask file questions use it."""
+        if self._file_layout is None:
+            self._file_layout = ProgramLayoutIndex.build_file_index(self.ast)
+        return self._file_layout
 
     @property
     def standalone(self) -> bool:

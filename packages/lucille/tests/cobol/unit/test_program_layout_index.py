@@ -405,3 +405,55 @@ class TestQualifiedConditionName:
         statuses = [s.verification["status"] for s in bundle.scenarios[1:]]
         assert bundle.scenarios[0].name == "happy path"
         assert statuses == ["verified", "verified"]
+
+
+def _build_file_index() -> ProgramLayoutIndex:
+    result = parse(_PROGRAM, recovery=FAIL_FAST, filename="layouttest.cbl")
+    assert result.ast is not None, result.errors
+    assert result.errors == []
+    return ProgramLayoutIndex.build_file_index(result.ast)
+
+
+class TestBuildFileIndex:
+    """The file-only index answers file questions exactly as the full build
+    does, without the flatten_record pass over every record."""
+
+    def test_file_lookups_match_the_full_build(self) -> None:
+        full = _build_index()
+        files = _build_file_index()
+        assert files.file_names() == full.file_names()
+        for name in full.file_names():
+            assert [r.name for r in files.records_for_file(name)] == [
+                r.name for r in full.records_for_file(name)
+            ]
+            assert files.file_facts(name) == full.file_facts(name)
+            assert files.record_for_file(name).name == full.record_for_file(name).name
+        assert files.unresolved == full.unresolved
+
+    def test_file_section_records_and_record_named(self) -> None:
+        files = _build_file_index()
+        assert files.record_named("INV-REC").name == "INV-REC"
+        # Non-file sections are not indexed.
+        assert files.working_storage_records() == []
+        assert files.linkage_records() == []
+        assert files.record_named("WS-FS") is None
+
+    def test_field_resolution_finds_nothing_and_flags_files_only(self) -> None:
+        files = _build_file_index()
+        assert files.files_only is True
+        assert files.resolve("INV-KEY") is None
+        assert files.resolve("INV-KEY OF INV-REC") is None
+        assert files.condition_values("IN-STOCK") is None
+        assert _build_index().files_only is False
+
+    def test_context_file_layout_is_cached_and_separate(self) -> None:
+        from lucille.cobol.analysis import ProgramContext
+
+        result = parse(_PROGRAM, recovery=FAIL_FAST, filename="layouttest.cbl")
+        assert result.ast is not None
+        context = ProgramContext(result.ast)
+        assert context.file_layout is context.file_layout
+        assert context.file_layout.files_only is True
+        assert context.layout is context.layout
+        assert context.layout.files_only is False
+        assert context.file_layout.file_names() == context.layout.file_names()

@@ -127,9 +127,10 @@ def test_a_context_builds_each_fact_once(monkeypatch: pytest.MonkeyPatch) -> Non
     from lucille.cobol.analysis import xref
     from lucille.cobol.layout import program as layout
 
-    calls = {"xref": 0, "layout": 0}
+    calls = {"xref": 0, "layout": 0, "file_layout": 0}
     real_xref = xref.XrefAnalyzer.analyze
     real_layout = layout.ProgramLayoutIndex.build
+    real_file_layout = layout.ProgramLayoutIndex.build_file_index
 
     def counted_xref(self: Any, ast: Any) -> Any:
         calls["xref"] += 1
@@ -139,17 +140,31 @@ def test_a_context_builds_each_fact_once(monkeypatch: pytest.MonkeyPatch) -> Non
         calls["layout"] += 1
         return real_layout(ast)
 
+    def counted_file_layout(ast: Any) -> Any:
+        calls["file_layout"] += 1
+        return real_file_layout(ast)
+
     monkeypatch.setattr(xref.XrefAnalyzer, "analyze", counted_xref)
     monkeypatch.setattr(layout.ProgramLayoutIndex, "build", counted_layout)
+    monkeypatch.setattr(
+        layout.ProgramLayoutIndex, "build_file_index", counted_file_layout
+    )
     (unit,) = _units(PROGRAM)
     ctx = ProgramContext(unit)
     assert ctx.standalone
+    # Force both layout facts first: analyze reads file_layout, so the
+    # full layout is built on demand, not by analyze itself.
+    assert ctx.layout is ctx.layout
+    assert ctx.file_layout is ctx.file_layout
     FieldFlowAnalyzer().analyze(ctx)
     first = dict(calls)
     FieldFlowAnalyzer().analyze(ctx)
     assert ctx.layout is ctx.layout
+    assert ctx.file_layout is ctx.file_layout
     # the second analysis builds nothing the first one built
     assert calls == first
+    assert calls["xref"] == 1
+    assert calls["file_layout"] == 1
     assert calls["layout"] == 1
 
 

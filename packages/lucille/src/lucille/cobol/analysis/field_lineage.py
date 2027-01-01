@@ -1498,8 +1498,12 @@ class FieldFlowAnalyzer:
         self, ast: CobolProgram, context: ProgramContext | None
     ) -> bool:
         try:
+            # Only file_names()/records_for_file() are read below, so the
+            # file-only index suffices (no flatten_record pass).
             index = (
-                context.layout if context is not None else ProgramLayoutIndex.build(ast)
+                context.file_layout
+                if context is not None
+                else ProgramLayoutIndex.build_file_index(ast)
             )
         except Exception as exc:  # pragma: no cover - defensive
             self._caveat(f"file/record index could not be built: {exc}")

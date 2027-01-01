@@ -588,7 +588,9 @@ def _file_facts(view: ParseView, unit: CobolProgram) -> dict[str, Any]:
     """Every FD/SD's facts (organization, keys, records), by upper-cased name."""
 
     def build() -> dict[str, Any]:
-        index = view.context(unit).layout
+        # Only file_names()/file_facts() are read below, so the file-only
+        # index suffices (no flatten_record pass).
+        index = view.context(unit).file_layout
         facts: dict[str, Any] = {}
         for name in index.file_names():
             fact = index.file_facts(name)
