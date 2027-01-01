@@ -207,7 +207,9 @@
     return rows;
   }
 
-  function render() {
+  function render(preserveScroll = false) {
+    const panel = preserveScroll && typeof document !== 'undefined' ? document.getElementById?.('panel') : null;
+    const savedScrollTop = panel ? panel.scrollTop : null;
     const d = view.d;
     const l = d.layouts[view.layout];
     const head = `<div class="sec"><div class="ph"><span class="ico" style="--c:var(--n-data)">${SC.icon('data')}</span><span class="kindlabel">Dataset</span></div><h2 class="pt" style="font-family:var(--mono);font-size:17px;word-break:break-all">${h(d.name)}</h2>
@@ -222,6 +224,12 @@
     const lineageSec = lin ? `<div class="sec"><h3>Data lineage</h3><p class="pd">${lin.inCount} upstream input${lin.inCount === 1 ? '' : 's'} · ${lin.outCount} downstream output${lin.outCount === 1 ? '' : 's'}.</p><div class="actions"><button class="btn soft" data-ds-lineage="${hk(d.name)}">Explore lineage →</button></div></div>` : '';
     const html = head + lineageSec + (l ? sourceSec(l) + layoutSec(l) + mockSec(l) : '') + usersSec;
     SC.showPanel(html, bind);
+    if (panel && savedScrollTop !== null) {
+      panel.scrollTop = savedScrollTop;
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => { panel.scrollTop = savedScrollTop; });
+      }
+    }
   }
 
   function readForm(el) {
@@ -240,7 +248,7 @@
     const ascii = view.fmt === 'records-ascii';
     const v = rec.views[view.view] || rec.views[0];
     const body = { dataset: view.d.name, program: l.program, fd: l.fd, record: rec.name, view: v.redefines ? v.name : null, rows: view.rows, seed: view.seed, format: ascii ? 'records' : view.fmt, charset: ascii ? 'ascii' : 'ebcdic' };
-    view.busy = true; render();
+    view.busy = true; render(true);
     let r;
     try {
       r = await fetch('/api/mockdata', { method: 'POST', headers: { 'content-type': 'application/json', 'x-floorplan-token': SERVER.token }, body: JSON.stringify(body) }).then((x) => x.json());
@@ -248,7 +256,7 @@
     view.busy = false;
     view.out = r && (r.text != null || r.base64) ? r : { error: (r && r.error) || 'Generating failed.' };
     view.out.record = rec.name;
-    render();
+    render(true);
   }
 
   function download() {
@@ -269,9 +277,9 @@
 
   function bind(el) {
     const on = (sel, fn) => el.querySelectorAll(sel).forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); fn(b); }));
-    on('[data-ds-lay]', (b) => { readForm(el); Object.assign(view, { layout: +b.dataset.dsLay, record: 0, view: 0, out: null }); render(); });
-    on('[data-ds-rec]', (b) => { readForm(el); Object.assign(view, { record: +b.dataset.dsRec, view: 0, out: null }); render(); });
-    on('[data-ds-view]', (b) => { readForm(el); view.view = +b.dataset.dsView; view.out = null; render(); });
+    on('[data-ds-lay]', (b) => { readForm(el); Object.assign(view, { layout: +b.dataset.dsLay, record: 0, view: 0, out: null }); render(true); });
+    on('[data-ds-rec]', (b) => { readForm(el); Object.assign(view, { record: +b.dataset.dsRec, view: 0, out: null }); render(true); });
+    on('[data-ds-view]', (b) => { readForm(el); view.view = +b.dataset.dsView; view.out = null; render(true); });
     on('[data-ds-gen]', () => generate(el));
     on('[data-ds-dl]', download);
     on('[data-ds-copy]', (b) => SC.copy(b.previousElementSibling.textContent).then((ok) => { if (ok) b.textContent = 'Copied'; }));
@@ -391,7 +399,7 @@
   window.addEventListener('pointerdown', (ev) => { if (isOpen() && !menu.contains(ev.target) && !btn.contains(ev.target)) closeMenu(); }, true);
   window.addEventListener('keydown', (ev) => {
     if (!isOpen()) return;
-    if (ev.key === 'Escape') { ev.stopImmediatePropagation(); ev.preventDefault(); closeMenu(); }
+    if (ev.key === 'Escape') { ev.stopImmediatePropagation(); ev.preventDefault(); closeMenu(); btn?.focus?.(); }
     else if (ev.target?.id !== 'ds-q') ev.stopPropagation();
   }, true);
   window.addEventListener('resize', () => { if (isOpen()) place(); });

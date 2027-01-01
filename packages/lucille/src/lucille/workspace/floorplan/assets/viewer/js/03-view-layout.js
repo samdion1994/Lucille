@@ -1,5 +1,5 @@
 // ======================= view projection =======================
-const state = { container: 'root', selected: null, kinds: Object.fromEntries(KINDS.map((k) => [k, true])), t: { x: 0, y: 0, k: 1 }, layout: null, flow: null };
+const state = { container: 'root', selected: null, kinds: Object.fromEntries(KINDS.map((k) => [k, true])), t: { x: 0, y: 0, k: 1 }, layout: null, flow: null, viewports: new Map(), userViewport: false, prevMap: null };
 
 function project(item, ctx) {
   const ch = chain(item);
@@ -313,7 +313,9 @@ async function render(opts = {}) {
   renderContext(); renderCrumbs(); renderLegend(view);
   $('#empty').hidden = view.visible.length > 0;
   $('#empty').textContent = view.visible.length ? '' : 'Nothing inside.';
-  if (opts.keepTransform) applyTransform(); else fit(false);
+  if (opts.keepTransform) applyTransform();
+  else if (opts.restoreTransform) setT(opts.restoreTransform, Boolean(opts.animateRestore));
+  else if (!opts.skipFit) fit(false);
   applySelection();
   if (opts.after) opts.after();
 }
@@ -352,12 +354,17 @@ function draw(view, res) {
   const order = res.children.slice().sort((a, b) => a.x - b.x || a.y - b.y);
   const delay = new Map(order.map((c, i) => [c.id, Math.min(i * 18, 360)]));
   for (const c of res.children) {
-    const g = el('g', { class: 'node', transform: `translate(${c.x},${c.y})` }, gNodes);
+    const g = el('g', { class: 'node', transform: `translate(${c.x},${c.y})`, tabindex: '0', role: 'button', 'aria-label': revealHidden(nameOf(c.id)) }, gNodes);
+    g.dataset.id = c.id;
     const fo = el('foreignObject', { x: -GUTTER, y: -GUTTER, width: c.width + GUTTER * 2, height: c.height + GUTTER * 2 }, g);
     fo.innerHTML = `<div class="fo-pad">${c.id.startsWith('x:') ? connectorHTML(view.connectors.find((x) => x.id === c.id)) : cardHTML(c.id)}</div>`;
     fo.querySelector('.card')?.style.setProperty('--d', `${delay.get(c.id)}ms`);
     g.addEventListener('click', (ev) => { ev.stopPropagation(); select(c.id); });
     g.addEventListener('dblclick', (ev) => { ev.stopPropagation(); if (ev.button !== 0) return; hideTip(); open(c.id); });
+    g.addEventListener('keydown', (ev) => {
+      if (ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); select(c.id); }
+      else if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); open(c.id); }
+    });
     g.addEventListener('contextmenu', (ev) => { ev.preventDefault(); ev.stopPropagation(); hideTip(); openMenu(ev, itemMenu(c.id)); });
     g.addEventListener('mouseenter', (ev) => tipSoon(ev, () => cardTip(c.id)));
     g.addEventListener('mousemove', moveTip);

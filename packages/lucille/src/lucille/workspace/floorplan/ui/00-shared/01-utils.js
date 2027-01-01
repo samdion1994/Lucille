@@ -105,12 +105,43 @@
     });
   }
 
+  function prefersReducedMotion() {
+    try {
+      return Boolean(
+        typeof window !== 'undefined'
+        && typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      );
+    } catch {
+      return false;
+    }
+  }
+
   // Drag a scrollable viewport to pan without triggering a click on drag release.
+  // Uses Pointer Events + setPointerCapture where available (mouse + touch) with
+  // smooth release momentum glide; falls back to mouse events in minimal test DOMs.
   function bindDragPan(scroll) {
     if (!scroll || typeof scroll.addEventListener !== 'function') return;
+    const usePointer = typeof PointerEvent !== 'undefined' || 'onpointerdown' in scroll;
     let start = null;
     let suppressClick = null;
     let suppressTimer = null;
+    let inertiaRaf = 0;
+    let lastMoveEv = null;
+
+    const nowMs = () => (
+      typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now()
+    );
+
+    const stopInertia = () => {
+      if (inertiaRaf) {
+        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(inertiaRaf);
+        inertiaRaf = 0;
+      }
+    };
+
     const clearSuppressor = () => {
       if (suppressTimer !== null) {
         clearTimeout(suppressTimer);
@@ -121,19 +152,69 @@
         suppressClick = null;
       }
     };
+
+    const releaseCapture = (st) => {
+      if (!st || !st.captured || typeof st.pointerId !== 'number') return;
+      st.captured = false;
+      try { scroll.releasePointerCapture?.(st.pointerId); } catch { /* already released */ }
+    };
+
     const unbindWindow = () => {
       if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
-        window.removeEventListener('mouseup', end);
-        window.removeEventListener('blur', cancel);
+        if (usePointer) {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onEnd);
+          window.removeEventListener('pointercancel', onCancel);
+        } else {
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onEnd);
+        }
+        window.removeEventListener('blur', onCancel);
       }
     };
-    const end = () => {
+
+    const startInertia = (vx, vy) => {
+      if (prefersReducedMotion() || typeof requestAnimationFrame !== 'function') return;
+      const speed = Math.hypot(vx, vy);
+      if (speed < 0.12) return;
+      // Cap extreme flick velocities so scroll remains controllable
+      const maxSpeed = 3.5;
+      const scale = speed > maxSpeed ? maxSpeed / speed : 1;
+      let curVx = vx * scale;
+      let curVy = vy * scale;
+      let prevT = nowMs();
+
+      const step = () => {
+        inertiaRaf = 0;
+        if (scroll.isConnected === false) return;
+        const t = nowMs();
+        const dt = Math.min(48, Math.max(1, t - prevT));
+        prevT = t;
+        const beforeLeft = scroll.scrollLeft;
+        const beforeTop = scroll.scrollTop;
+        scroll.scrollLeft = beforeLeft - curVx * dt;
+        scroll.scrollTop = beforeTop - curVy * dt;
+        const decay = Math.pow(0.92, dt / 16.67);
+        curVx *= decay;
+        curVy *= decay;
+        const moved = Math.abs(scroll.scrollLeft - beforeLeft) > 0.1
+          || Math.abs(scroll.scrollTop - beforeTop) > 0.1;
+        if (!moved || Math.hypot(curVx, curVy) < 0.03) return;
+        inertiaRaf = requestAnimationFrame(step);
+      };
+      inertiaRaf = requestAnimationFrame(step);
+    };
+
+    const onEnd = (ev) => {
       if (!start) return;
-      const moved = start.moved;
+      if (usePointer && ev && typeof ev.pointerId === 'number' && ev.pointerId !== start.pointerId) return;
+      const st = start;
       start = null;
+      lastMoveEv = null;
+      releaseCapture(st);
       scroll.classList.remove('panning');
       unbindWindow();
-      if (moved) {
+      if (st.moved) {
         clearSuppressor();
         suppressClick = (e) => {
           e.stopPropagation();
@@ -141,35 +222,108 @@
         };
         scroll.addEventListener('click', suppressClick, { capture: true });
         suppressTimer = setTimeout(clearSuppressor, 0);
+        if (nowMs() - st.lastTime < 80) {
+          startInertia(st.vx, st.vy);
+        }
       }
     };
-    const cancel = () => {
+
+    const onCancel = (ev) => {
       if (!start) return;
+      if (usePointer && ev && typeof ev.pointerId === 'number' && ev.pointerId !== start.pointerId) return;
+      const st = start;
       start = null;
+      lastMoveEv = null;
+      releaseCapture(st);
       scroll.classList.remove('panning');
       unbindWindow();
     };
-    scroll.addEventListener('mousedown', (ev) => {
-      if (ev.button !== 0) return;
-      start = { x: ev.clientX, y: ev.clientY, left: scroll.scrollLeft, top: scroll.scrollTop, moved: false };
-      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-        window.addEventListener('mouseup', end);
-        window.addEventListener('blur', cancel);
+
+    const onDown = (ev) => {
+      stopInertia();
+      lastMoveEv = null;
+      if (usePointer) {
+        if (ev.isPrimary === false || ev.pointerType === 'touch') return;
+        if ((ev.pointerType === 'mouse' || !ev.pointerType) && ev.button !== 0) return;
+        if (start) return;
+      } else if (ev.button !== 0) {
+        return;
       }
-    });
-    scroll.addEventListener('mousemove', (ev) => {
-      if (!start) return;
+      const t = nowMs();
+      start = {
+        x: ev.clientX,
+        y: ev.clientY,
+        lastX: ev.clientX,
+        lastY: ev.clientY,
+        lastTime: t,
+        vx: 0,
+        vy: 0,
+        left: scroll.scrollLeft,
+        top: scroll.scrollTop,
+        moved: false,
+        pointerId: usePointer && typeof ev.pointerId === 'number' ? ev.pointerId : null,
+        captured: false,
+      };
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        if (usePointer) {
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onEnd);
+          window.addEventListener('pointercancel', onCancel);
+        } else {
+          window.addEventListener('mousemove', onMove);
+          window.addEventListener('mouseup', onEnd);
+        }
+        window.addEventListener('blur', onCancel);
+      }
+    };
+
+    const onMove = (ev) => {
+      if (!start || ev === lastMoveEv) return;
+      if (usePointer && typeof ev.pointerId === 'number' && ev.pointerId !== start.pointerId) return;
+      lastMoveEv = ev;
       const dx = ev.clientX - start.x;
       const dy = ev.clientY - start.y;
       if (!start.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
-      start.moved = true;
-      scroll.classList.add('panning');
+      if (!start.moved) {
+        start.moved = true;
+        scroll.classList.add('panning');
+        if (usePointer && typeof start.pointerId === 'number' && typeof scroll.setPointerCapture === 'function') {
+          try {
+            scroll.setPointerCapture(start.pointerId);
+            start.captured = true;
+          } catch { /* ignore capture errors */ }
+        }
+      }
+      const t = nowMs();
+      const dt = t - start.lastTime;
+      if (dt > 0 && dt < 120) {
+        const instVx = (ev.clientX - start.lastX) / dt;
+        const instVy = (ev.clientY - start.lastY) / dt;
+        start.vx = start.vx * 0.4 + instVx * 0.6;
+        start.vy = start.vy * 0.4 + instVy * 0.6;
+      } else if (dt >= 120) {
+        start.vx = 0;
+        start.vy = 0;
+      }
+      start.lastX = ev.clientX;
+      start.lastY = ev.clientY;
+      start.lastTime = t;
       scroll.scrollLeft = start.left - dx;
       scroll.scrollTop = start.top - dy;
-      ev.preventDefault();
-    });
-    scroll.addEventListener('mouseup', end);
-    scroll.addEventListener('mouseleave', cancel);
+      ev.preventDefault?.();
+    };
+
+    if (usePointer) {
+      scroll.addEventListener('pointerdown', onDown);
+      scroll.addEventListener('pointermove', onMove);
+      scroll.addEventListener('pointerup', onEnd);
+      scroll.addEventListener('pointercancel', onCancel);
+    } else {
+      scroll.addEventListener('mousedown', onDown);
+      scroll.addEventListener('mousemove', onMove);
+      scroll.addEventListener('mouseup', onEnd);
+    }
+    scroll.addEventListener('wheel', stopInertia, { passive: true });
   }
 
   function formatDuration(ms) {
@@ -269,6 +423,7 @@
       breakAtDots,
       cssEscape,
       onActivateKey,
+      prefersReducedMotion,
       bindDragPan,
       formatDuration,
       formatTime,

@@ -79,17 +79,89 @@
     return out;
   }
 
-  function renderScreenDetail(it, items, onBack) {
+  function screenDetailKey(it) {
+    return String(it?.id || it?.file || it?.entry || it?.name || '').trim();
+  }
+
+  function buildBreadcrumb(items) {
+    if (typeof S.renderBreadcrumb === 'function') return S.renderBreadcrumb(items);
+    const nav = document.createElement('nav');
+    nav.className = 'zl-breadcrumb';
+    nav.setAttribute('aria-label', 'Breadcrumb');
+    items.forEach((it, idx) => {
+      if (idx > 0) {
+        const sep = document.createElement('span');
+        sep.className = 'zl-crumb-sep';
+        sep.setAttribute('aria-hidden', 'true');
+        sep.textContent = '/';
+        nav.appendChild(sep);
+      }
+      if (typeof it.onClick === 'function' && idx < items.length - 1) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'zl-crumb-btn';
+        btn.textContent = it.label;
+        btn.addEventListener('click', it.onClick);
+        nav.appendChild(btn);
+      } else {
+        const span = document.createElement('span');
+        span.className = 'zl-crumb-cur';
+        if (idx === items.length - 1) span.setAttribute('aria-current', 'page');
+        span.textContent = it.label;
+        nav.appendChild(span);
+      }
+    });
+    return nav;
+  }
+
+  let bmsRo = null;
+  function stopBmsRo() {
+    if (bmsRo) {
+      bmsRo.disconnect();
+      bmsRo = null;
+    }
+  }
+
+  function renderScreenDetail(it, items, onBack, opts = {}) {
     const main = S.main;
     if (!main) return;
 
-    const screenItems = Array.isArray(items) ? items : [];
+    const detailOpts = (opts && typeof opts === 'object') ? opts : {};
+    const screenItems = Array.isArray(items) && items.length
+      ? items
+      : (typeof S.getScreenItems === 'function' ? S.getScreenItems() : []);
+    const trail = Array.isArray(detailOpts.trail) ? detailOpts.trail : [];
     const backFn = typeof onBack === 'function' ? onBack : () => S.views.screens?.();
+    const goBack = () => {
+      stopBmsRo();
+      if (typeof onBack === 'function' && onBack !== S.views.screens) {
+        onBack();
+      } else if (typeof S.clearDetailRoute === 'function') {
+        S.clearDetailRoute('screens');
+      } else {
+        backFn();
+      }
+    };
     const s = it.raw;
     const maps = s.bms_maps || [];
     let mapIdx = 0;
 
+    S.setDetailRoute?.('screens', screenDetailKey(it), {
+      skipPush: Boolean(detailOpts.skipPush),
+      fromHash: Boolean(detailOpts.fromHash),
+      label: it.name,
+      kind: 'Screen',
+      sub: it.entry || it.prog || '',
+      codePath: it.file || '',
+      run: () => {
+        S.setView?.('screens', { skipRender: true, skipPush: true });
+        renderScreenDetail(it, screenItems, S.views.screens);
+      },
+    });
+    main.scrollTop = 0;
+
     function paint() {
+      stopBmsRo();
       const m = maps[mapIdx] || maps[0];
       const ol = (m && m.ol) || 1;
       const oc = (m && m.oc) || 1;
@@ -137,24 +209,28 @@
 
       main.innerHTML = `
         <div class="zl-page">
-          <div class="zl-detail-actions">
-            <button type="button" class="zl-back-btn" id="zl-scr-back">← Back to Screens</button>
-            <div class="zl-detail-actions-right">
-              ${cvEnabled && m?.file ? `<button type="button" class="zl-back-btn zl-code-btn-primary" id="zl-scr-view-bms">${ICONS.code}<span>View ${mapKindLbl}</span></button>` : ''}
-              ${cvEnabled && it.file ? `<button type="button" class="zl-back-btn" id="zl-scr-view-prog">${ICONS.code}<span>View Program</span></button>` : ''}
-              ${it.journey ? `<button type="button" class="zl-back-btn" id="zl-scr-journey">Follow journey →</button>` : ''}
-              ${it.hasBehind ? `<button type="button" class="zl-back-btn" id="zl-scr-behind">Inspect flow →</button>` : ''}
-              <button type="button" class="zl-back-btn" id="zl-scr-map">Open in map →</button>
+          <div class="zl-detail-topbar">
+            <div class="zl-detail-topbar-left">
+              <button type="button" class="zl-back-btn" id="zl-scr-back" aria-label="Back to Screens" title="Back to Screens">←</button>
+              <div id="zl-scr-crumb"></div>
             </div>
+            <div class="zl-detail-actions-right"></div>
           </div>
-          <header class="zl-page-hdr">
-            <div>
-              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <header class="zl-page-hdr zl-detail-hdr">
+            <div class="zl-detail-hdr-main">
+              <div class="zl-detail-title-row">
                 <h1>${h(it.name)}</h1>
                 <span class="zl-badge blue">${h(it.entry)}</span>
                 <span class="zl-badge muted">${h(it.prog)}</span>
               </div>
               <p>${h(String(it.desc || '').replace(/\.\s*$/, ''))}${m ? ` · ${mapKindLbl} source: ${cvEnabled ? `<button type="button" class="zl-path-btn" id="zl-scr-bms-path" title="View source of ${hk(m.file)}">${h(m.file)}</button>` : `<span class="zl-mono">${h(m.file)}</span>`}` : ''}</p>
+              <div class="zl-detail-actions">
+                ${cvEnabled && m?.file ? `<button type="button" class="zl-btn zl-btn-primary zl-code-btn-primary" id="zl-scr-view-bms">${ICONS.code}<span>View ${mapKindLbl}</span></button>` : ''}
+                ${cvEnabled && it.file ? `<button type="button" class="zl-btn zl-btn-ghost" id="zl-scr-view-prog" title="View program source">${ICONS.code}<span>Program</span></button>` : ''}
+                ${it.journey ? `<button type="button" class="zl-btn zl-btn-ghost" id="zl-scr-journey" title="Follow screen journey in map">Journey →</button>` : ''}
+                ${it.hasBehind ? `<button type="button" class="zl-btn zl-btn-ghost" id="zl-scr-behind" title="Inspect screen flow">Flow →</button>` : ''}
+                <button type="button" class="zl-btn zl-btn-ghost" id="zl-scr-map" title="Open in interactive map">Map →</button>
+              </div>
             </div>
           </header>
 
@@ -194,7 +270,7 @@
           ${behind.length ? `
             <section class="zl-detail-sec">
               <h2>Behind this screen (${behind.length})</h2>
-              <div class="zl-table-scroll zl-table-compact">
+              <div class="zl-table-scroll zl-table-compact zl-detail-list">
                 <div class="zl-table-body">
                   ${behind.map((b) => {
                     const cleanId = String(b.id || '')
@@ -209,8 +285,8 @@
                     return `
                     <div class="zl-row ${canOpen ? 'zl-scr-behind-row' : 'zl-row-static'}" ${canOpen ? `tabindex="0" role="button" data-ref="${hk(b.id)}" title="Click to open ${hk(cleanId)} in the map"` : ''}>
                       <div class="zl-col-4 zl-mono zl-cell-title zl-trunc" title="${hk(cleanId)}">${h(cleanId)}</div>
-                      <div class="zl-col-2"><span class="zl-badge muted">${h(b.kind)}</span></div>
-                      <div class="zl-col-6 zl-cell-muted"${codeBtn ? ' style="display:flex;align-items:center;justify-content:space-between;gap:8px;"' : ''}>${codeBtn ? `<span>${h(b.note || '')}</span>${codeBtn}` : h(b.note || '')}</div>
+                      <div class="zl-col-3"><span class="zl-badge muted" title="${hk(b.kind)}">${h(b.kind)}</span></div>
+                      <div class="zl-col-5 zl-cell-muted zl-detail-row-split"><span class="zl-trunc" title="${hk(b.note || '')}">${h(b.note || '')}</span>${codeBtn}</div>
                       ${canOpen ? '<span class="zl-row-arrow">→</span>' : ''}
                     </div>`;
                   }).join('')}
@@ -222,7 +298,7 @@
           ${nextList.length ? `
             <section class="zl-detail-sec">
               <h2>Next screens (${nextList.length})</h2>
-              <div class="zl-table-scroll zl-table-compact">
+              <div class="zl-table-scroll zl-table-compact zl-detail-list">
                 <div class="zl-table-body">
                   ${nextList.map((nx, idx) => {
                     const matchItem = screenItems.find((x) => x.file && nx.file && x.file === nx.file && (x.raw?.bms_maps || []).length);
@@ -232,9 +308,9 @@
                       : '';
                     return `
                     <div class="zl-row ${canOpen ? 'zl-scr-next-row' : 'zl-row-static'}" ${canOpen ? `tabindex="0" role="button" data-nidx="${idx}" title="Click to open ${hk(nx.name)}"` : ''}>
-                      <div class="zl-col-4 zl-cell-title">${h(nx.name)}</div>
-                      <div class="zl-col-2"><span class="zl-badge blue">${h(nx.how)}</span></div>
-                      <div class="zl-col-6 zl-mono zl-cell-muted${codeBtn ? '' : ' zl-trunc'}"${codeBtn ? ' style="display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;"' : ` title="${hk(nx.file || '')}"`}>${codeBtn ? `<span class="zl-trunc" title="${hk(nx.file || '')}">${h(nx.file || '')}</span>${codeBtn}` : h(nx.file || '')}</div>
+                      <div class="zl-col-4 zl-cell-title zl-trunc" title="${hk(nx.name)}">${h(nx.name)}</div>
+                      <div class="zl-col-3"><span class="zl-badge blue" title="${hk(nx.how)}">${h(nx.how)}</span></div>
+                      <div class="zl-col-5 zl-mono zl-cell-muted zl-detail-row-split"><span class="zl-trunc" title="${hk(nx.file || '')}">${h(nx.file || '')}</span>${codeBtn}</div>
                       ${canOpen ? '<span class="zl-row-arrow">→</span>' : ''}
                     </div>`;
                   }).join('')}
@@ -245,7 +321,38 @@
         </div>
       `;
 
-      document.getElementById('zl-scr-back')?.addEventListener('click', () => backFn());
+      const crumbSlot = document.getElementById('zl-scr-crumb');
+      if (crumbSlot) {
+        const crumbs = [{ label: 'Screens', onClick: goBack }];
+        trail.forEach((prev, idx) => {
+          crumbs.push({
+            label: prev.name,
+            onClick: () => renderScreenDetail(prev, screenItems, onBack, { trail: trail.slice(0, idx) }),
+          });
+        });
+        crumbs.push({ label: it.name });
+        crumbSlot.replaceWith(buildBreadcrumb(crumbs));
+      }
+
+      document.getElementById('zl-scr-back')?.addEventListener('click', goBack);
+      const actionsRight = main.querySelector('.zl-detail-actions-right');
+      if (actionsRight) {
+        const scrKey = screenDetailKey(it);
+        const pinBtn = S.renderPinButton?.({
+          key: `scr:${scrKey}`,
+          label: it.name,
+          sub: it.entry || it.prog || '',
+          kind: 'Screen',
+          view: 'screens',
+          detail: scrKey,
+          codePath: m?.file || it.file || '',
+        });
+        if (pinBtn) actionsRight.appendChild(pinBtn);
+        const copyBtn = S.renderCopyLinkButton?.({
+          title: `Copy shareable link to ${it.name}`,
+        });
+        if (copyBtn) actionsRight.appendChild(copyBtn);
+      }
       document.getElementById('zl-scr-view-bms')?.addEventListener('click', (ev) => {
         if (m?.file) openCode(m.file, { label: `${m.mapset}.${m.map}`, context: `${mapKindLbl} map · ${m.mapset}.${m.map}`, triggerEl: ev.currentTarget });
       });
@@ -270,8 +377,6 @@
       const bmsGrid = document.getElementById('zl-bms-grid');
       if (fitBtn && bmsVp && bmsGrid) {
         let fitted = false;
-        let bmsRo = null;
-        const stopBmsRo = () => { if (bmsRo) { bmsRo.disconnect(); bmsRo = null; } };
         const applyBmsFit = () => {
           if (!bmsVp.isConnected) { stopBmsRo(); return; }
           bmsGrid.style.transform = '';
@@ -312,8 +417,11 @@
         const nx = nextList[+el.dataset.nidx];
         if (!nx) return;
         const matchItem = screenItems.find((x) => x.file && nx.file && x.file === nx.file && (x.raw?.bms_maps || []).length);
-        if (matchItem) renderScreenDetail(matchItem, screenItems, backFn);
-        else if (nx.file) S.openInMap('f:' + nx.file);
+        if (matchItem) {
+          const nextKey = screenDetailKey(matchItem);
+          const nextTrail = [...trail.filter((x) => screenDetailKey(x) !== nextKey), it];
+          renderScreenDetail(matchItem, screenItems, onBack, { trail: nextTrail });
+        } else if (nx.file) S.openInMap('f:' + nx.file);
       });
 
       main.querySelectorAll('#zl-bms-map-pills .zl-filter-pill').forEach((b) => {
@@ -364,5 +472,20 @@
   }
 
   S.renderScreenDetail = renderScreenDetail;
+  S.registerDetailHandler?.('screens', (detailParam, opts = {}) => {
+    const raw = String(detailParam || '').trim();
+    if (!raw) return false;
+    const list = typeof S.getScreenItems === 'function' ? S.getScreenItems() : [];
+    const target = list.find((x) => screenDetailKey(x) === raw)
+      || list.find((x) => x.file === raw)
+      || list.find((x) => String(x.entry || '').toUpperCase() === raw.toUpperCase())
+      || list.find((x) => String(x.name || '').toUpperCase() === raw.toUpperCase());
+    if (!target || !(target.raw?.bms_maps || []).length) return false;
+    renderScreenDetail(target, list, S.views.screens, {
+      skipPush: Boolean(opts?.skipPush),
+      fromHash: Boolean(opts?.fromHash),
+    });
+    return true;
+  });
   S.screen3270 = Object.freeze({ BMS_COLORS, fieldName, fieldText, pieces });
 })();

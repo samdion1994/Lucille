@@ -644,10 +644,18 @@
         });
       });
     }
-    bindRowActivation(main, '.zl-mock-row', (el) => {
+    const activateMockRow = (el) => {
       if (target && el.dataset.path === target.path) openMockOnMap(target.path, target);
       else openInMap('f:' + el.dataset.path);
-    });
+    };
+    bindRowActivation(main, '.zl-mock-row', activateMockRow);
+    const mockTableBody = main.querySelector('.zl-teaser-preview .zl-table-body');
+    if (mockTableBody) {
+      S.bindListKeyNav?.(mockTableBody, {
+        rowSelector: '.zl-mock-row',
+        onActivate: activateMockRow,
+      });
+    }
     main.querySelectorAll('[data-cmd]').forEach((b) => {
       b.addEventListener('click', (ev) => {
         ev.stopPropagation();

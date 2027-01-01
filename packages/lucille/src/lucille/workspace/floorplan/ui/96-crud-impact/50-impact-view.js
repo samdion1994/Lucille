@@ -361,7 +361,9 @@
     window.ZL_SHOW_VIEW?.('crud');
   };
   // the shell drew its first view before this file ran: draw ours if asked for
-  const first = typeof location !== 'undefined' && location.hash ? location.hash.match(/^#view=(crud|impact)$/) : null;
-  if (first) window.ZL_SHOW_VIEW?.(first[1]);
+  const first = typeof location !== 'undefined' && location.hash
+    ? location.hash.match(/(?:^#|[?&])view=(crud|impact)(?:&|$)/)
+    : null;
+  if (first) window.ZL_SHOW_VIEW?.(first[1], { force: true, fromHash: true, preserveCode: true });
   window.ZL_IMPACT = impactOf;
 })();

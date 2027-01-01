@@ -82,13 +82,53 @@
     state.chipsExpanded = { prog: false, job: false };
   }
 
+  function syncLinBodyLock(on) {
+    if (typeof document !== 'undefined') {
+      document.body?.classList?.toggle?.('zl-lin-scroll-lock', Boolean(on));
+    }
+  }
+
+  function removeLinOverlay(animate = true) {
+    syncLinBodyLock(false);
+    const ov = typeof document !== 'undefined' ? document.getElementById?.('zl-lin-overlay') : null;
+    if (!ov) return;
+    const canAnimate = Boolean(
+      animate
+      && typeof requestAnimationFrame === 'function'
+      && !U.prefersReducedMotion?.()
+      && typeof ov.removeAttribute === 'function',
+    );
+    if (canAnimate) {
+      // Drop id immediately so getElementById('zl-lin-overlay') is synchronously null
+      // while the visual fade+scale exit finishes.
+      ov.removeAttribute('id');
+      ov.classList?.remove?.('is-open');
+      ov.classList?.add?.('is-closing');
+      let finished = false;
+      const onEnd = (ev) => {
+        if (ev?.target && ev.target !== ov) return;
+        finish();
+      };
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        ov.removeEventListener?.('transitionend', onEnd);
+        ov.remove?.();
+      };
+      ov.addEventListener?.('transitionend', onEnd);
+      setTimeout(finish, 200);
+      return;
+    }
+    ov.remove?.();
+  }
+
   // ---------- Main Renderer ----------
   function renderLineage(main, api) {
     // the store list has no diagram: full screen ends; and whatever drew
     // this, a layer no longer wanted comes down here, not in the renderer
     // of one mode (CodeRabbit on PR 196)
     if (state.selected === null) state.full = false;
-    if (!state.full) document.getElementById('zl-lin-overlay')?.remove();
+    if (!state.full) removeLinOverlay(true);
     const counts = {
       all: stores.length,
       dataset: stores.filter((s) => kindMeta(s.kind).group === 'dataset').length,
@@ -650,6 +690,7 @@
       if (!overlay) {
         overlay = document.createElement('div');
         overlay.id = 'zl-lin-overlay';
+        overlay.className = 'zl-lin-overlay';
         overlay.setAttribute?.('role', 'dialog');
         overlay.setAttribute?.('aria-modal', 'true');
         overlay.setAttribute?.('aria-label', 'Data Lineage Diagram');
@@ -680,10 +721,18 @@
           }
         });
         document.body.appendChild(overlay);
+        if (typeof requestAnimationFrame === 'function' && !U.prefersReducedMotion?.()) {
+          requestAnimationFrame(() => {
+            if (overlay && overlay.id === 'zl-lin-overlay') overlay.classList?.add?.('is-open');
+          });
+        } else {
+          overlay.classList?.add?.('is-open');
+        }
       }
+      syncLinBodyLock(true);
       overlay.innerHTML = canvasHtml;
     } else if (overlay) {
-      overlay.remove();
+      removeLinOverlay(true);
       overlay = null;
     }
     const roots = overlay ? [body, overlay] : [body];
@@ -860,7 +909,7 @@
     const openInMap = (ref) => {
       if (state.full) {
         state.full = false;
-        document.getElementById('zl-lin-overlay')?.remove();
+        removeLinOverlay(false);
         window.ZL_CODE_VIEWER?.syncOverlayLayer?.();
       }
       api.openInMap(ref);
@@ -887,24 +936,73 @@
       });
     }
     $('#zl-lin-open-map')?.addEventListener('click', () => openInMap(center.ref));
-    // Bind zoom controls
-    $('#zl-lin-zout')?.addEventListener('click', () => { state.userZoomed = true; state.zoom = Math.max(MIN_ZOOM, +(state.zoom - 0.15).toFixed(2)); redraw(); });
-    $('#zl-lin-zin')?.addEventListener('click', () => { state.userZoomed = true; state.zoom = Math.min(MAX_ZOOM, +(state.zoom + 0.15).toFixed(2)); redraw(); });
-    $('#zl-lin-zfit')?.addEventListener('click', () => { state.userZoomed = true; state.zoom = 1; redraw(); });
     const scroll = $('.zl-lin-scroll');
-    $('#zl-lin-zwhole')?.addEventListener('click', () => {
-      // the padding of the scroll box (14px a side) is left out
+    const getScrollPadding = () => {
+      const cs = scroll && typeof getComputedStyle === 'function' ? getComputedStyle(scroll) : null;
+      const left = Number.isFinite(parseFloat(cs?.paddingLeft)) ? parseFloat(cs.paddingLeft) : 18;
+      const right = Number.isFinite(parseFloat(cs?.paddingRight)) ? parseFloat(cs.paddingRight) : left;
+      const top = Number.isFinite(parseFloat(cs?.paddingTop)) ? parseFloat(cs.paddingTop) : 20;
+      const bottom = Number.isFinite(parseFloat(cs?.paddingBottom)) ? parseFloat(cs.paddingBottom) : top;
+      return { left, right, top, bottom };
+    };
+    const applyZoom = (nextZoom, clientX, clientY, resetScroll = false) => {
+      const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, +nextZoom.toFixed(2)));
+      const prevZoom = state.zoom;
       state.userZoomed = true;
-      const fit = Math.min((scroll.clientWidth - 30) / width, (scroll.clientHeight - 30) / height);
-      state.zoom = Math.max(MIN_ZOOM, Math.min(1, +fit.toFixed(2)));
+      state.zoom = clamped;
+      const svgEl = scroll?.querySelector?.('svg');
+      if (svgEl && typeof svgEl.setAttribute === 'function') {
+        if (clamped === prevZoom && !resetScroll) return;
+        const pad = getScrollPadding();
+        const rect = typeof scroll.getBoundingClientRect === 'function' ? scroll.getBoundingClientRect() : null;
+        const localX = rect && typeof clientX === 'number' ? clientX - rect.left : (scroll.clientWidth || 0) / 2;
+        const localY = rect && typeof clientY === 'number' ? clientY - rect.top : (scroll.clientHeight || 0) / 2;
+        const prevScaledW = Math.round(width * prevZoom);
+        const prevOffX = Math.max(pad.left, Math.round(((scroll.clientWidth || 0) - prevScaledW) / 2));
+        const docX = (scroll.scrollLeft + localX - prevOffX) / prevZoom;
+        const docY = (scroll.scrollTop + localY - pad.top) / prevZoom;
+
+        svgEl.setAttribute('width', String(Math.round(width * clamped)));
+        svgEl.setAttribute('height', String(Math.round(height * clamped)));
+        const pctSpan = $('#zl-lin-zfit span');
+        if (pctSpan) pctSpan.textContent = `${Math.round(clamped * 100)}%`;
+
+        if (resetScroll) {
+          scroll.scrollLeft = 0;
+          scroll.scrollTop = 0;
+        } else {
+          const newScaledW = Math.round(width * clamped);
+          const newOffX = Math.max(pad.left, Math.round(((scroll.clientWidth || 0) - newScaledW) / 2));
+          scroll.scrollLeft = Math.max(0, Math.round(docX * clamped + newOffX - localX));
+          scroll.scrollTop = Math.max(0, Math.round(docY * clamped + pad.top - localY));
+        }
+        return;
+      }
       redraw();
+    };
+    // Bind zoom controls (in-place SVG resize + scroll anchor preservation; no teardown flicker)
+    $('#zl-lin-zout')?.addEventListener('click', () => { applyZoom(state.zoom - 0.15); });
+    $('#zl-lin-zin')?.addEventListener('click', () => { applyZoom(state.zoom + 0.15); });
+    $('#zl-lin-zfit')?.addEventListener('click', () => { applyZoom(1); });
+    $('#zl-lin-zwhole')?.addEventListener('click', () => {
+      const pad = getScrollPadding();
+      const padX = pad.left + pad.right + 2;
+      const padY = pad.top + pad.bottom + 2;
+      const fit = Math.min((scroll.clientWidth - padX) / width, (scroll.clientHeight - padY) / height);
+      applyZoom(Math.max(MIN_ZOOM, Math.min(1, +fit.toFixed(2))), undefined, undefined, true);
     });
+    scroll?.addEventListener?.('wheel', (ev) => {
+      if (!ev.ctrlKey && !ev.metaKey) return;
+      ev.preventDefault();
+      const factor = Math.max(0.75, Math.min(1.33, Math.exp(-ev.deltaY * 0.0022)));
+      applyZoom(state.zoom * factor, ev.clientX, ev.clientY);
+    }, { passive: false });
     $('#zl-lin-full')?.addEventListener('click', () => { setFull(!state.full); });
     leaveFull = () => {
       // another view is shown now: only forget full screen
       if (body.isConnected === false) {
         state.full = false;
-        document.getElementById('zl-lin-overlay')?.remove();
+        removeLinOverlay(false);
         window.ZL_CODE_VIEWER?.syncOverlayLayer?.();
       } else {
         setFull(false);
@@ -1091,7 +1189,7 @@
   window.ZL_DROP_FULL_SCREEN = (nextView) => {
     if (nextView === 'lineage' || !state.full) return;
     state.full = false;
-    document.getElementById('zl-lin-overlay')?.remove();
+    removeLinOverlay(false);
     window.ZL_CODE_VIEWER?.syncOverlayLayer?.();
   };
   window.ZL_LEAVE_FULL_SCREEN = () => {
@@ -1122,5 +1220,7 @@
     return { idx, name: s.name, kind: s.kind, inCount: s.in || 0, outCount: s.out || 0 };
   };
 
-  if (typeof location !== 'undefined' && location.hash === '#view=lineage') window.ZL_SHOW_VIEW?.('lineage');
+  if (typeof location !== 'undefined' && /(?:^#|[?&])view=lineage(?:&|$)/.test(location.hash || '')) {
+    window.ZL_SHOW_VIEW?.('lineage', { force: true, fromHash: true, preserveCode: true });
+  }
 })();

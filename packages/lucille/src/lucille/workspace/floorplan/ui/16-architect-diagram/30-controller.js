@@ -185,7 +185,32 @@
     userZoom = false;
     applyScale();
   }
-  function zoom(k) { scale = Math.max(0.25, Math.min(3, scale * k)); userZoom = true; applyScale(); }
+  function zoomAt(k, clientX, clientY) {
+    const sc = el?.querySelector('.scroll');
+    const { W, H } = M.layoutState;
+    const prevScale = scale;
+    const nextScale = Math.max(0.25, Math.min(3, prevScale * k));
+    if (!svg || !sc || !W || !H) {
+      scale = nextScale;
+      userZoom = true;
+      applyScale();
+      return;
+    }
+    if (nextScale === prevScale) return;
+    const rect = typeof sc.getBoundingClientRect === 'function' ? sc.getBoundingClientRect() : null;
+    const localX = rect && typeof clientX === 'number' ? clientX - rect.left : (sc.clientWidth || 0) / 2;
+    const localY = rect && typeof clientY === 'number' ? clientY - rect.top : (sc.clientHeight || 0) / 2;
+    const prevOffX = Math.max(0, ((sc.clientWidth || 0) - Math.round(W * prevScale)) / 2);
+    const docX = (sc.scrollLeft + localX - prevOffX) / prevScale;
+    const docY = (sc.scrollTop + localY) / prevScale;
+    scale = nextScale;
+    userZoom = true;
+    applyScale();
+    const newOffX = Math.max(0, ((sc.clientWidth || 0) - Math.round(W * nextScale)) / 2);
+    sc.scrollLeft = Math.max(0, Math.round(docX * nextScale + newOffX - localX));
+    sc.scrollTop = Math.max(0, Math.round(docY * nextScale - localY));
+  }
+  function zoom(k) { zoomAt(k); }
 
   // ---------- edge-click contract split & bidirectional sync ----------
   const G = SC.graph || {};
@@ -434,6 +459,16 @@
     el.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', (ev) => { ev.stopPropagation(); act[b.dataset.act]?.(); }));
     el.querySelectorAll('.legend [data-t]').forEach((b) => b.addEventListener('click', () => { const t = b.dataset.t; offTypes.has(t) ? offTypes.delete(t) : offTypes.add(t); set('zl-dia-off-types', [...offTypes]); applyLegend(); }));
     el.querySelectorAll('.legend [data-k]').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.k; offLinks.has(k) ? offLinks.delete(k) : offLinks.add(k); set('zl-dia-off-links', [...offLinks]); applyLegend(); mark(); }));
+    const scrollBox = el.querySelector('.scroll');
+    if (scrollBox) {
+      U.bindDragPan?.(scrollBox);
+      scrollBox.addEventListener('wheel', (ev) => {
+        if (!ev.ctrlKey && !ev.metaKey) return;
+        ev.preventDefault();
+        const factor = Math.max(0.75, Math.min(1.33, Math.exp(-ev.deltaY * 0.0022)));
+        zoomAt(factor, ev.clientX, ev.clientY);
+      }, { passive: false });
+    }
     applyLook();
     M.layout().then(() => {
       M.ports();
@@ -558,7 +593,15 @@
     shown = false;
     setTimeout(() => { if (!shown && host && !host.hidden) focus(focused, reach); }, 0);
   });
-  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && host && !host.hidden && focused) { focus(null); } });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape' || !host || host.hidden || !focused) return;
+    if (document.body?.classList?.contains('zl-shell-active')) return;
+    if (document.querySelector('#modal.open, #palette.open, #zl-cmd-palette:not([hidden]), #zl-shortcuts-modal:not([hidden]), #zl-sequence-modal:not([hidden]), #zl-code-drawer:not([hidden]), #zl-code-search:not([hidden]), #zl-para-tree-modal:not([hidden]), #zl-dataflow-modal:not([hidden])')) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    ev.stopImmediatePropagation?.();
+    focus(null);
+  }, true);
 
   window.ZL_ARCH_DIAGRAM = {
     ready: false,
@@ -569,10 +612,26 @@
       if (!el) build();
       if (el.parentNode !== where) where.appendChild(el);
       host.hidden = false;
-      requestAnimationFrame(() => { if (!userZoom) fit(); });
+      if (typeof requestAnimationFrame === 'function' && !U.prefersReducedMotion?.()) {
+        requestAnimationFrame(() => {
+          if (host && !host.hidden) {
+            el?.classList?.add('is-open');
+            if (!userZoom) fit();
+          }
+        });
+      } else {
+        el?.classList?.add('is-open');
+        if (!userZoom) fit();
+      }
       focus(focused, reach);
     },
-    unmount() { if (host) host.hidden = true; focused = null; reach = null; mark(); },
+    unmount() {
+      el?.classList?.remove('is-open');
+      if (host) host.hidden = true;
+      focused = null;
+      reach = null;
+      mark();
+    },
     focus: (id) => focus(id),
     /** Test and debugging hooks: positions after layout, and the SVG text an export writes. */
     nodes: () => nodes.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: n.h, lane: n.lane, col: n.col })),

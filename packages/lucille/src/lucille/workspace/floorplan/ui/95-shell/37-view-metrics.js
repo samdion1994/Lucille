@@ -29,6 +29,8 @@
   } = S;
 
   // ---------- View: Metrics ----------
+  const metricsState = { openHealthKeys: new Set() };
+
   function renderMetrics() {
     const main = S.main;
     if (!main) return;
@@ -401,13 +403,15 @@
                 const refs = it.items || [];
                 const rawTitle = it.title || it.kind || 'Finding';
                 const cleanTitle = String(rawTitle).replace(/\s*\(\d+\s+findings?(?:\(s\))?\)\s*$/i, '').trim() || rawTitle;
+                const issueKey = String(it.id || it.kind || cleanTitle || idx);
+                const isOpen = metricsState.openHealthKeys.has(issueKey);
                 return `
                   <div class="zl-issue-item" style="border-bottom:1px solid var(--hair);padding-bottom:8px;">
-                    <div class="zl-prog-row-top zl-issue-toggle" tabindex="0" role="button" aria-expanded="false" aria-controls="zl-issue-detail-${idx}" data-idx="${idx}" style="cursor:pointer;gap:8px;margin-bottom:0;">
+                    <div class="zl-prog-row-top zl-issue-toggle" tabindex="0" role="button" aria-expanded="${isOpen ? 'true' : 'false'}" aria-controls="zl-issue-detail-${idx}" data-idx="${idx}" data-issue-key="${hk(issueKey)}" style="cursor:pointer;gap:8px;margin-bottom:0;">
                       <span class="zl-trunc" style="color:var(--frappe-text)" title="${hk(cleanTitle)}">${h(cleanTitle)}</span>
-                      <span class="zl-mono" style="color:${sevColor};flex-shrink:0;">${n} <span class="zl-issue-chev">▾</span></span>
+                      <span class="zl-mono" style="color:${sevColor};flex-shrink:0;">${n} <span class="zl-issue-chev">${isOpen ? '▴' : '▾'}</span></span>
                     </div>
-                    <div class="zl-issue-detail" id="zl-issue-detail-${idx}" hidden style="margin-top:8px;padding:10px;border-radius:6px;background:var(--frappe-base);font-size:12px;">
+                    <div class="zl-issue-detail" id="zl-issue-detail-${idx}" ${isOpen ? '' : 'hidden'} style="margin-top:8px;padding:10px;border-radius:6px;background:var(--frappe-base);font-size:12px;">
                       ${it.detail ? `<p style="margin:0 0 8px;color:var(--frappe-subtext1);line-height:1.45;">${h(it.detail)}</p>` : ''}
                       ${refs.map((ref) => {
                         const file = ref.replace(/^f:/, '');
@@ -653,6 +657,11 @@
       el.setAttribute('aria-expanded', String(expanded));
       const chev = el.querySelector('.zl-issue-chev');
       if (chev) chev.textContent = expanded ? '▴' : '▾';
+      const key = el.dataset.issueKey;
+      if (key) {
+        if (expanded) metricsState.openHealthKeys.add(key);
+        else metricsState.openHealthKeys.delete(key);
+      }
     };
     bindRowActivation(main, '.zl-issue-toggle', toggleIssue);
     main.querySelectorAll('[data-metric-code]').forEach((btn) => {

@@ -599,6 +599,13 @@
   padding: min(9vh, 76px) 16px 24px;
   font-family: var(--sans, 'Inter', system-ui, -apple-system, sans-serif);
   color: var(--frappe-text, var(--text, #c6d0f5));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+#zl-code-search.is-open {
+  opacity: 1;
+  pointer-events: auto;
 }
 #zl-code-search[hidden] { display: none; }
 
@@ -613,6 +620,14 @@
   box-shadow: 0 24px 64px rgba(0, 0, 0, .55);
   overflow: hidden;
   min-width: 0;
+  opacity: 0;
+  transform: translate3d(0, -10px, 0) scale(0.975);
+  will-change: transform, opacity;
+  transition: transform 180ms cubic-bezier(.22, 1, .36, 1), opacity 160ms ease;
+}
+#zl-code-search.is-open .zl-cs-dialog {
+  opacity: 1;
+  transform: none;
 }
 
 .zl-cs-hdr {
@@ -1048,6 +1063,72 @@
     padding: 8px 10px;
   }
 }
+
+.zl-code-skeleton {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.zl-cs-skeleton-label {
+  font-family: var(--mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 11.5px;
+  color: var(--frappe-subtext0, var(--text-3, #a5adce));
+}
+.zl-cs-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.zl-cs-skeleton-ln {
+  width: 34px;
+  height: 11px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  background: var(--frappe-surface0, rgba(198, 208, 245, .10));
+}
+.zl-cs-skeleton-bar {
+  height: 12px;
+  border-radius: 4px;
+  background: linear-gradient(
+    90deg,
+    var(--frappe-surface0, rgba(198, 208, 245, .08)) 25%,
+    var(--frappe-surface1, rgba(198, 208, 245, .18)) 50%,
+    var(--frappe-surface0, rgba(198, 208, 245, .08)) 75%
+  );
+  background-size: 200% 100%;
+  animation: zl-cs-shimmer 1.35s ease-in-out infinite;
+}
+@keyframes zl-cs-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+:root[data-theme="light"] .zl-cs-skeleton-ln {
+  background: rgba(15, 23, 42, .08);
+}
+:root[data-theme="light"] .zl-cs-skeleton-bar {
+  background: linear-gradient(
+    90deg,
+    rgba(15, 23, 42, .06) 25%,
+    rgba(15, 23, 42, .14) 50%,
+    rgba(15, 23, 42, .06) 75%
+  );
+  background-size: 200% 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #zl-code-search,
+  .zl-cs-dialog,
+  .zl-code-skeleton,
+  .zl-code-skeleton * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation: none !important;
+  }
+  .zl-cs-dialog {
+    transform: none;
+  }
+}
 `;
   document.head.appendChild(style);
 
@@ -1246,7 +1327,17 @@
       return;
     }
     if (state.loading && !state.flatMatches.length) {
-      elResults.innerHTML = '<div class="zl-cs-empty">Searching workspace…</div>';
+      const widths = ['48%', '76%', '62%', '84%', '54%', '70%'];
+      const skelRows = widths.map((w) => (
+        `<div class="zl-cs-skeleton-row" aria-hidden="true">`
+        + `<span class="zl-cs-skeleton-ln"></span>`
+        + `<span class="zl-cs-skeleton-bar" style="width:${w}"></span>`
+        + `</div>`
+      )).join('');
+      elResults.innerHTML = `<div class="zl-code-skeleton" role="status" aria-busy="true">`
+        + `<div class="zl-cs-skeleton-label">Searching workspace…</div>`
+        + skelRows
+        + `</div>`;
       elInput.removeAttribute('aria-activedescendant');
       return;
     }
@@ -1405,7 +1496,8 @@
     state.abortCtrl = ctrl;
     state.loading = true;
     state.error = '';
-    renderStatus();
+    if (!state.flatMatches.length) renderResults();
+    else renderStatus();
 
     const params = new URLSearchParams();
     params.set('q', q);
@@ -1509,6 +1601,45 @@
   }
 
   // ---------- Open / Close / Public Lifecycle ----------
+  let closeHideTimer = 0;
+  let openRaf1 = 0;
+  let openRaf2 = 0;
+
+  function prefersReducedMotion() {
+    return Boolean(
+      typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)')?.matches
+    );
+  }
+
+  function cancelModalTransition() {
+    if (closeHideTimer) {
+      clearTimeout(closeHideTimer);
+      closeHideTimer = 0;
+    }
+    if (openRaf1 && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(openRaf1);
+    }
+    if (openRaf2 && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(openRaf2);
+    }
+    openRaf1 = 0;
+    openRaf2 = 0;
+  }
+
+  function finishModalHide() {
+    if (closeHideTimer) {
+      clearTimeout(closeHideTimer);
+      closeHideTimer = 0;
+    }
+    if (!state.open) modal.hidden = true;
+  }
+
+  modal.addEventListener('transitionend', (ev) => {
+    if (ev && ev.target && ev.target !== modal && ev.target !== elDialog) return;
+    if (!state.open) finishModalHide();
+  });
+
   function open(initialQuery, opts = {}) {
     ensureGraphIndex();
     const wasOpen = state.open;
@@ -1548,8 +1679,26 @@
       queryProvided = true;
     }
 
+    cancelModalTransition();
     state.open = true;
-    modal.hidden = false;
+    const shouldAnimateOpen = !wasOpen
+      && !prefersReducedMotion()
+      && typeof getComputedStyle === 'function'
+      && typeof requestAnimationFrame === 'function';
+    if (shouldAnimateOpen) {
+      modal.classList.remove('is-open');
+      modal.hidden = false;
+      openRaf1 = requestAnimationFrame(() => {
+        openRaf1 = 0;
+        openRaf2 = requestAnimationFrame(() => {
+          openRaf2 = 0;
+          if (state.open) modal.classList.add('is-open');
+        });
+      });
+    } else {
+      modal.hidden = false;
+      modal.classList.add('is-open');
+    }
     elInput.value = state.query;
     syncFilterControls();
 
@@ -1583,8 +1732,17 @@
       state.loading = false;
     }
     abortPendingFetch();
+    cancelModalTransition();
     state.open = false;
-    modal.hidden = true;
+    modal.classList.remove('is-open');
+    const shouldAnimateClose = !prefersReducedMotion()
+      && typeof getComputedStyle === 'function'
+      && !modal.hidden;
+    if (shouldAnimateClose) {
+      closeHideTimer = setTimeout(finishModalHide, 220);
+    } else {
+      modal.hidden = true;
+    }
     const prev = state.prevFocus;
     state.prevFocus = null;
     if (restoreFocus && prev && prev.isConnected && typeof prev.focus === 'function') {

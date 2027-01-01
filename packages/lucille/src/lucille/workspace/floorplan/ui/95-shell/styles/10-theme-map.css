@@ -106,6 +106,9 @@ body.zl-has-sidebar #tour {
 body.zl-has-sidebar:not(.exported) #tour {
   bottom: 164px !important;
 }
+body.zl-has-sidebar.zl-ask-offline:not(.exported) #tour {
+  bottom: 64px !important;
+}
 @media (max-width: 700px) {
   body.zl-has-sidebar #tour {
     left: calc(var(--zl-side-w) + 8px) !important;
@@ -136,7 +139,11 @@ body.zl-shell-active #zl-tip-layer { display: none !important; }
 #modal { z-index: 1025 !important; }
 #toast { z-index: 1030 !important; }
 body.zl-has-sidebar #toast {
-  left: calc(var(--zl-side-w) + (100% - var(--zl-side-w) - var(--pw, 0px)) / 2) !important;
+  left: 50% !important;
+  transform: translateX(calc(-50% + (var(--zl-side-w) - var(--pw, 0px)) / 2));
+}
+body.zl-has-sidebar #toast.on {
+  transform: translateX(calc(-50% + (var(--zl-side-w) - var(--pw, 0px)) / 2)) translateY(-4px);
 }
 
 /* Keep #legend checkboxes keyboard-focusable (sr-only instead of display: none) */
@@ -185,13 +192,50 @@ body.zl-has-sidebar #flowbar .zl-flow-ctrls {
     bottom: auto !important;
     top: calc(var(--hh, 64px) + 12px) !important;
     flex-direction: column;
-    border-radius: 26px;
+    border-radius: 20px;
+    background: var(--elev);
+    border: 1px solid var(--hair);
+    box-shadow: var(--shadow-card);
     z-index: 5;
+  }
+  body.zl-has-sidebar #panel {
+    background: var(--elev);
+    border: 1px solid var(--hair);
+    box-shadow: var(--shadow-lift);
   }
   body.zl-has-sidebar #context {
     max-width: min(520px, calc(100% - var(--pw, 0px) - 104px));
   }
-  /* De-duplicate description when right #panel is open showing the same item */
+  /* Quiet single-line canvas caption & de-duplicate description when right #panel is open */
+  body.zl-has-sidebar:not(.no-panel) #context {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 7px;
+    top: calc(var(--hh, 64px) + 6px);
+  }
+  body.zl-has-sidebar:not(.no-panel) #context .k {
+    font-size: 11px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-3);
+  }
+  body.zl-has-sidebar:not(.no-panel) #context .k::after {
+    content: "·";
+    margin-left: 1px;
+    color: var(--text-4);
+  }
+  body.zl-has-sidebar:not(.no-panel) #context h1 {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-2);
+  }
+  body.zl-has-sidebar:not(.no-panel) #context > p {
+    flex-basis: 100%;
+    margin-top: 2px;
+  }
   body.zl-has-sidebar:not(.no-panel) #context .cd,
   body.zl-has-sidebar:not(.no-panel) #context .cx,
   body.zl-has-sidebar:not(.no-panel) #context .ctx-more {
@@ -204,6 +248,46 @@ body.zl-has-sidebar #flowbar .zl-flow-ctrls {
     width: min(720px, calc(100% - var(--pw, 0px) - 48px)) !important;
     min-width: 0 !important;
   }
+  body.zl-has-sidebar.zl-ask-offline #ask {
+    width: auto !important;
+    max-width: min(520px, calc(100% - var(--pw, 0px) - 48px)) !important;
+    bottom: 16px;
+  }
+}
+/* Quieter Inspector business-rule cards (reduce box-in-box nesting) */
+#panel .zl-rpills {
+  gap: 10px;
+  margin: 2px 0 12px;
+}
+#panel .zl-rpill {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+#panel .zl-rcard {
+  margin-top: 0;
+  padding: 12px 0;
+  border-radius: 0;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--hair);
+}
+#panel .zl-rcard:first-of-type {
+  border-top: 0;
+  padding-top: 4px;
+}
+#panel .zl-rcard:last-of-type {
+  padding-bottom: 2px;
+}
+#panel .zl-rules {
+  margin-top: 9px;
+  gap: 8px;
+}
+#panel .zl-rules li {
+  line-height: 1.5;
 }
 /* Cap Full Map dropdown menu heights so they never clip past viewport bottom */
 body.zl-has-sidebar #flowmenu {
@@ -224,6 +308,10 @@ body.zl-has-sidebar #ask-input {
   body.zl-has-sidebar #ask {
     width: calc(100% - var(--pw, 0px) - 24px) !important;
     min-width: 0 !important;
+  }
+  body.zl-has-sidebar.zl-ask-offline #ask {
+    width: auto !important;
+    max-width: calc(100% - var(--pw, 0px) - 24px) !important;
   }
 }
 @media (max-width: 700px) {
@@ -383,3 +471,22 @@ header .hr #hdr-ext {
   fill: var(--frappe-lavender) !important;
 }
 
+/* Mobile overlay sidebar drawer: keep map chrome pinned to slim rail width */
+@media (max-width: 640px) {
+  :root,
+  html:not(.zl-side-collapsed) {
+    --zl-side-w: 68px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.zl-has-sidebar > header,
+  body.zl-has-sidebar #stage,
+  body.zl-has-sidebar #tour,
+  #zl-tip-layer {
+    transition: none !important;
+  }
+  #stage .edge.zl-sync-hi .flow {
+    animation: none !important;
+  }
+}

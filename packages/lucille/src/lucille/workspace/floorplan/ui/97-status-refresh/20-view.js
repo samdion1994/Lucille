@@ -423,5 +423,7 @@
   });
 
   if (SERVER) S.loadStatus();
-  if (location.hash === '#view=status') window.ZL_SHOW_VIEW?.('status');
+  if (typeof location !== 'undefined' && /(?:^#|[?&])view=status(?:&|$)/.test(location.hash || '')) {
+    window.ZL_SHOW_VIEW?.('status', { force: true, fromHash: true, preserveCode: true });
+  }
 })();

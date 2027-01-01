@@ -146,7 +146,7 @@
     window.addEventListener('pointerdown', (ev) => { if (isOpen() && !el.contains(ev.target) && !btn.contains(ev.target)) menu.close(); }, true);
     window.addEventListener('keydown', (ev) => {
       if (!isOpen()) return;
-      if (ev.key === 'Escape') { ev.stopImmediatePropagation(); ev.preventDefault(); menu.close(); }
+      if (ev.key === 'Escape') { ev.stopImmediatePropagation(); ev.preventDefault(); menu.close(); btn?.focus?.(); }
       else if (ev.target?.tagName !== 'INPUT') ev.stopPropagation();
     }, true);
     window.addEventListener('resize', () => { if (isOpen()) place(); });

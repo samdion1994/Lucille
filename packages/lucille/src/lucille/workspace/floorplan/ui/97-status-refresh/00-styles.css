@@ -349,3 +349,16 @@
 @media (max-width: 640px) {
   .zl-st-kv { grid-template-columns: 1fr; gap: 4px; }
 }
+@media (prefers-reduced-motion: reduce) {
+  .zl-status-dot.refreshing,
+  .zl-st-spin {
+    animation: none !important;
+  }
+  .zl-status-dot,
+  .zl-st-btn,
+  .zl-st-switch,
+  .zl-st-switch::after,
+  .zl-st-chev {
+    transition: none !important;
+  }
+}

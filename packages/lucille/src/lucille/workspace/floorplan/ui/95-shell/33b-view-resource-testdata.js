@@ -12,18 +12,71 @@
     openInMap,
   } = S;
 
-  function renderResourceTestData(item) {
+  function buildBreadcrumb(items) {
+    if (typeof S.renderBreadcrumb === 'function') return S.renderBreadcrumb(items);
+    const nav = document.createElement('nav');
+    nav.className = 'zl-breadcrumb';
+    nav.setAttribute('aria-label', 'Breadcrumb');
+    items.forEach((it, idx) => {
+      if (idx > 0) {
+        const sep = document.createElement('span');
+        sep.className = 'zl-crumb-sep';
+        sep.setAttribute('aria-hidden', 'true');
+        sep.textContent = '/';
+        nav.appendChild(sep);
+      }
+      if (typeof it.onClick === 'function' && idx < items.length - 1) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'zl-crumb-btn';
+        btn.textContent = it.label;
+        btn.addEventListener('click', it.onClick);
+        nav.appendChild(btn);
+      } else {
+        const span = document.createElement('span');
+        span.className = 'zl-crumb-cur';
+        if (idx === items.length - 1) span.setAttribute('aria-current', 'page');
+        span.textContent = it.label;
+        nav.appendChild(span);
+      }
+    });
+    return nav;
+  }
+
+  function renderResourceTestData(item, opts = {}) {
     const main = S.main;
     if (!main) return;
+    const detailOpts = (opts && typeof opts === 'object') ? opts : {};
     const SERVER = S.SERVER;
     const d = item.dataset;
     const layouts = d?.layouts || [];
     let layIdx = 0, recIdx = 0, viewIdx = 0;
     let rows = 10, seed = '', fmt = 'csv', busy = false, out = null, reqSeq = 0;
     const canGenerate = !!(SERVER && SERVER.token && !SC.exported);
+    const resKey = typeof S.resourceDetailKey === 'function'
+      ? S.resourceDetailKey(item)
+      : (item.id && item.id !== 'n:' ? item.id : `${item.type || 'RES'}:${item.name || d?.name || ''}`);
+    S.setDetailRoute?.('resources', `testdata:${resKey}`, {
+      skipPush: Boolean(detailOpts.skipPush),
+      fromHash: Boolean(detailOpts.fromHash),
+      label: `${item.name || d?.name || 'Resource'} · Test Data`,
+      kind: 'Test Data',
+      run: () => {
+        S.setView?.('resources', { skipRender: true, skipPush: true });
+        renderResourceTestData(item);
+      },
+    });
+    main.scrollTop = 0;
     const host = document.createElement('div');
     main.innerHTML = '';
     main.appendChild(host);
+
+    const goBackToResources = () => {
+      reqSeq++;
+      if (typeof S.clearDetailRoute === 'function') S.clearDetailRoute('resources');
+      else if (S.views.resources) S.views.resources();
+      else S.setView?.('resources');
+    };
 
     function paint() {
       if (!host.isConnected) return;
@@ -35,20 +88,24 @@
 
       host.innerHTML = `
         <div class="zl-page">
-          <div class="zl-detail-actions">
-            <button type="button" class="zl-back-btn" id="zl-resd-back">← Back to Resources</button>
-            <div class="zl-detail-actions-right">
-              <button type="button" class="zl-back-btn" id="zl-resd-inspect">Inspect layout →</button>
-              ${item.id && SC.exists(item.id) ? `<button type="button" class="zl-back-btn" id="zl-resd-map">Open in map →</button>` : ''}
+          <div class="zl-detail-topbar">
+            <div class="zl-detail-topbar-left">
+              <button type="button" class="zl-back-btn" id="zl-resd-back" aria-label="Back to Resources" title="Back to Resources">←</button>
+              <div id="zl-resd-crumb"></div>
             </div>
+            <div class="zl-detail-actions-right"></div>
           </div>
-          <header class="zl-page-hdr">
-            <div>
-              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <header class="zl-page-hdr zl-detail-hdr">
+            <div class="zl-detail-hdr-main">
+              <div class="zl-detail-title-row">
                 <h1>Generate Test Data — ${h(d.name)}</h1>
                 <span class="zl-badge">${h(item.badge)}</span>
               </div>
               <p>${h(item.usage)} · ${layouts.length} ${layouts.length === 1 ? 'COBOL record layout' : 'COBOL record layouts'}</p>
+              <div class="zl-detail-actions">
+                <button type="button" class="zl-btn zl-btn-ghost" id="zl-resd-inspect">Inspect layout →</button>
+                ${item.id && SC.exists(item.id) ? `<button type="button" class="zl-btn zl-btn-ghost" id="zl-resd-map">Map →</button>` : ''}
+              </div>
             </div>
           </header>
 
@@ -59,7 +116,7 @@
               ${records.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 10px;">${records.map((rc, i) => `<button type="button" class="zl-filter-pill ${i === recIdx ? 'active' : ''}" aria-pressed="${i === recIdx ? 'true' : 'false'}" data-ridx="${i}">${h(rc.name || 'Record ' + (i + 1))}</button>`).join('')}</div>` : ''}
               ${views.length > 1 ? `<div class="zl-filter-bar" style="padding:0 0 10px;">${views.map((vw, i) => `<button type="button" class="zl-filter-pill ${i === viewIdx ? 'active' : ''}" aria-pressed="${i === viewIdx ? 'true' : 'false'}" data-vidx="${i}">${h(vw.redefines ? vw.name + ' REDEFINES ' + vw.redefines : 'As declared')}</button>`).join('')}</div>` : ''}
 
-              <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin:12px 0 16px;padding:14px 16px;border-radius:8px;background:var(--frappe-mantle);border:1px solid var(--hair);">
+              <div class="zl-resd-controls">
                 <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--frappe-subtext1);">
                   Rows
                   <input id="zl-resd-rows" type="number" min="1" max="10000" value="${hk(rows)}" style="width:90px;padding:6px 8px;border-radius:6px;border:1px solid var(--hair-2);background:var(--frappe-base);color:var(--frappe-text);font-family:var(--mono);font-size:12px;">
@@ -77,10 +134,10 @@
                     <option value="hex" ${fmt === 'hex' ? 'selected' : ''}>Hex dump</option>
                   </select>
                 </label>
-                <button type="button" class="zl-back-btn" id="zl-resd-gen" ${(!canGenerate || busy) ? 'disabled' : ''} style="border-color:var(--frappe-lavender);color:var(--frappe-lavender);">
+                <button type="button" class="zl-btn zl-btn-primary" id="zl-resd-gen" ${(!canGenerate || busy) ? 'disabled' : ''}>
                   ${busy ? 'Generating…' : 'Generate test data'}
                 </button>
-                ${out && !out.error ? `<button type="button" class="zl-back-btn" id="zl-resd-dl">Download</button>` : ''}
+                ${out && !out.error ? `<button type="button" class="zl-btn zl-btn-ghost" id="zl-resd-dl">Download</button>` : ''}
               </div>
 
               ${!canGenerate ? `<p style="font-size:12.5px;color:var(--frappe-subtext0);">Live generation requires <code>lu floorplan serve</code>. CLI equivalent: <code>lu testdata --rows ${h(rows)}</code></p>` : ''}
@@ -92,11 +149,24 @@
         </div>
       `;
 
-      document.getElementById('zl-resd-back')?.addEventListener('click', () => {
-        reqSeq++;
-        if (S.views.resources) S.views.resources();
-        else S.setView?.('resources');
-      });
+      const crumbSlot = host.querySelector('#zl-resd-crumb');
+      if (crumbSlot) {
+        crumbSlot.replaceWith(buildBreadcrumb([
+          { label: 'Resources', onClick: goBackToResources },
+          { label: item.name || d?.name || 'Resource', onClick: () => { reqSeq++; S.renderResourceDetail?.(item); } },
+          { label: 'Test Data' },
+        ]));
+      }
+
+      document.getElementById('zl-resd-back')?.addEventListener('click', goBackToResources);
+      const actionsRight = host.querySelector('.zl-detail-actions-right');
+      if (actionsRight) {
+        const copyBtn = S.renderCopyLinkButton?.({
+          title: `Copy shareable link to ${item.name || d?.name || 'Resource'} test data`,
+        });
+        if (copyBtn) actionsRight.appendChild(copyBtn);
+        else actionsRight.hidden = true;
+      }
       document.getElementById('zl-resd-inspect')?.addEventListener('click', () => {
         reqSeq++;
         S.renderResourceDetail?.(item);

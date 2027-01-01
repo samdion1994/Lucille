@@ -84,8 +84,9 @@ function edgeMenu(e) {
 function canvasMenu() {
   return [
     { label: 'Fit to screen', icon: 'fit', hint: 'F', run: () => fit(true) },
+    { label: 'Copy link to view', icon: 'copy', run: copyMapShareUrl },
     state.container !== 'root' ? { label: 'Up one level', icon: 'left', hint: '⌫', run: up } : null,
-    state.container !== 'root' ? { label: 'Back to overview', icon: 'home', run: () => go('root') } : null,
+    state.container !== 'root' ? { label: 'Back to overview', icon: 'home', run: () => go('root', { forceRoot: true }) } : null,
     '-',
     { label: 'Search', icon: 'search', hint: '/', run: openPalette },
     EXPORTED ? (HOST_ASK ? { label: 'Ask about this view', icon: 'spark', run: () => askHost(state.container !== 'root' && state.container !== 'q:answer' ? [state.container] : []) } : null) : { label: 'Ask about this view', icon: 'spark', run: () => { if (state.container !== 'root' && state.container !== 'q:answer') addAskContext(state.container); askInput.focus(); } },
@@ -104,16 +105,131 @@ window.addEventListener('pointerdown', (ev) => { if (!ctxEl.hidden && !ctxEl.con
 window.addEventListener('blur', closeMenu);
 
 // ======================= pan / zoom =======================
+const prefersReducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+let camRaf = 0, inertiaRaf = 0, renderRaf = 0, camTarget = null, fadeTimer = 0;
+
+function cancelCamera() {
+  if (camRaf) { cancelAnimationFrame(camRaf); camRaf = 0; }
+  if (inertiaRaf) { cancelAnimationFrame(inertiaRaf); inertiaRaf = 0; }
+  camTarget = null;
+  vp.classList.remove('anim', 'moving');
+}
+let lastZoomPct = null, lastUserViewport = null;
+function ensureZoomPctEl() {
+  let el = $('#z-pct');
+  const z = $('#zoom');
+  if (!el && z) {
+    el = document.createElement('button');
+    el.type = 'button';
+    el.id = 'z-pct';
+    el.className = 'z-pct';
+    el.textContent = '100%';
+    el.title = 'Fit map to view (F)';
+    el.setAttribute('aria-label', 'Zoom 100%, fit map to view');
+    el.onclick = () => fit(true);
+    const zFit = $('#z-fit');
+    if (zFit && zFit.parentNode === z) z.insertBefore(el, zFit.nextSibling);
+    else z.appendChild(el);
+  }
+  return el;
+}
+function syncZoomHud() {
+  const pct = Math.max(1, Math.round((Number(state.t?.k) || 1) * 100));
+  const modified = Boolean(state.userViewport);
+  const pctChanged = pct !== lastZoomPct;
+  const modChanged = modified !== lastUserViewport;
+  if (!pctChanged && !modChanged) return;
+  const pctEl = ensureZoomPctEl();
+  if (pctEl) {
+    if (pctChanged) pctEl.textContent = pct + '%';
+    if (modChanged) {
+      pctEl.classList.toggle('is-modified', modified);
+      pctEl.title = modified ? 'Reset view (F)' : 'Fit map to view (F)';
+    }
+    pctEl.setAttribute('aria-label', modified ? `Zoom ${pct}%, reset view` : `Zoom ${pct}%, fit map to view`);
+  }
+  const fitEl = $('#z-fit');
+  if (fitEl && modChanged) {
+    fitEl.classList.toggle('is-modified', modified);
+    const label = modified ? 'Reset view (F)' : 'Fit map to view (F)';
+    fitEl.title = label;
+    fitEl.setAttribute('aria-label', label);
+  }
+  lastZoomPct = pct;
+  lastUserViewport = modified;
+}
 function applyTransform() {
   const { x, y, k } = state.t;
   vp.style.transform = `translate(${x}px,${y}px) scale(${k})`;
   svg.classList.toggle('lod-low', k < 0.42);
   svg.classList.toggle('lod-mid', k >= 0.42 && k < 0.65);
+  syncZoomHud();
+}
+function scheduleTransform() {
+  if (renderRaf) return;
+  renderRaf = requestAnimationFrame(() => { renderRaf = 0; applyTransform(); });
 }
 const stageRect = () => svg.getBoundingClientRect();
-function setT(t, animate) {
-  state.t = t;
-  if (animate) { vp.classList.add('anim'); requestAnimationFrame(applyTransform); setTimeout(() => vp.classList.remove('anim'), 520); } else applyTransform();
+function saveViewport(container = state.container) {
+  if (!container || container.startsWith('q:') || !state.layout) return;
+  const cur = camTarget || state.t;
+  state.viewports.set(container, { x: cur.x, y: cur.y, k: cur.k, userViewport: !!state.userViewport });
+}
+function markUserViewport() {
+  state.userViewport = true;
+  syncZoomHud();
+  saveViewport();
+}
+function hasUserViewport() {
+  return Boolean(state.userViewport);
+}
+function setT(t, animate, duration = 300, save = true) {
+  cancelCamera();
+  if (renderRaf) { cancelAnimationFrame(renderRaf); renderRaf = 0; }
+  const curK = Number.isFinite(state.t?.k) && state.t.k > 0 ? state.t.k : 1;
+  const k = Number.isFinite(t?.k) && t.k > 0 ? clamp(t.k, 0.08, 2.5) : curK;
+  const x = Number.isFinite(t?.x) ? t.x : (Number.isFinite(state.t?.x) ? state.t.x : 0);
+  const y = Number.isFinite(t?.y) ? t.y : (Number.isFinite(state.t?.y) ? state.t.y : 0);
+  const to = { x, y, k };
+  if (!animate || prefersReducedMotion() || typeof requestAnimationFrame !== 'function') {
+    state.t = to;
+    applyTransform();
+    return;
+  }
+  const from = {
+    x: Number.isFinite(state.t?.x) ? state.t.x : to.x,
+    y: Number.isFinite(state.t?.y) ? state.t.y : to.y,
+    k: curK,
+  };
+  if (Math.abs(from.x - to.x) < 0.5 && Math.abs(from.y - to.y) < 0.5 && Math.abs(from.k - to.k) < 0.0005) {
+    state.t = to;
+    applyTransform();
+    return;
+  }
+  camTarget = to;
+  const targetContainer = state.container;
+  vp.classList.add('moving');
+  const start = performance.now();
+  const dur = clamp(duration, 120, 420);
+  const step = (now) => {
+    const p = Math.min(1, Math.max(0, (now - start) / dur));
+    const e = 1 - Math.pow(1 - p, 3); // cubic-out
+    state.t = {
+      x: from.x + (to.x - from.x) * e,
+      y: from.y + (to.y - from.y) * e,
+      k: from.k + (to.k - from.k) * e,
+    };
+    applyTransform();
+    if (p < 1) {
+      camRaf = requestAnimationFrame(step);
+    } else {
+      camRaf = 0;
+      camTarget = null;
+      vp.classList.remove('moving');
+      if (save && state.container === targetContainer) saveViewport(targetContainer);
+    }
+  };
+  camRaf = requestAnimationFrame(step);
 }
 /** The canvas area not covered by the header, context title, details panel and ask bar. */
 function freeArea() {
@@ -123,53 +239,143 @@ function freeArea() {
   const panelW = open && !sheet ? $('#panel').offsetWidth + 32 : 0;
   // the whole heading is kept clear (a long description used to run over the boxes), but never more than 45% of the map
   const top = ($('header').offsetHeight || 64) + 8 + Math.min(r.height * 0.45, $('#context').offsetHeight + 8);
-  const bottom = open && sheet ? $('#panel').offsetHeight + 24 : $('#ask').offsetHeight + 36;
+  const askSheetEl = $('#ask-sheet');
+  const closingSheetH = askSheetEl && !askSheetEl.hidden && askSheetEl.classList.contains('closing')
+    ? askSheetEl.offsetHeight + 10
+    : 0;
+  const askH = Math.max(0, ($('#ask')?.offsetHeight || 0) - closingSheetH);
+  const bottom = open && sheet ? $('#panel').offsetHeight + 24 : askH + 36;
   return { x: 16, y: top, w: Math.max(200, r.width - panelW - 32), h: Math.max(140, r.height - top - bottom) };
 }
-function fit(animate) {
-  const b = state.bounds; if (!b) return;
+function computeFitTransform() {
+  const b = state.bounds; if (!b) return null;
   const a = freeArea();
   const k = Math.min(a.w / (b.w + 40), a.h / (b.h + 20), 1.1);
-  setT({ k, x: a.x + (a.w - b.w * k) / 2 - b.x * k, y: a.y + Math.max(0, (a.h - b.h * k) / 2) - b.y * k }, animate);
+  return { k, x: a.x + (a.w - b.w * k) / 2 - b.x * k, y: a.y + Math.max(0, (a.h - b.h * k) / 2) - b.y * k };
 }
-function zoomBy(f, cx, cy) {
+function fit(animate) {
+  const t = computeFitTransform(); if (!t) return;
+  state.userViewport = false;
+  syncZoomHud();
+  setT(t, animate, 320);
+  saveViewport();
+}
+function zoomBy(f, cx, cy, animate = true, duration = 220) {
+  if (!Number.isFinite(f) || f <= 0) return;
   const r = stageRect();
   cx ??= r.width / 2; cy ??= r.height / 2;
-  const k = clamp(state.t.k * f, 0.08, 2.5);
-  setT({ k, x: cx - (cx - state.t.x) * (k / state.t.k), y: cy - (cy - state.t.y) * (k / state.t.k) }, false);
+  const base = camTarget || state.t;
+  const baseK = Number.isFinite(base.k) && base.k > 0 ? base.k : 1;
+  const k = clamp(baseK * f, 0.08, 2.5);
+  const next = { k, x: cx - (cx - base.x) * (k / baseK), y: cy - (cy - base.y) * (k / baseK) };
+  state.userViewport = true;
+  syncZoomHud();
+  if (animate) {
+    setT(next, true, duration);
+  } else {
+    cancelCamera();
+    state.t = next;
+    scheduleTransform();
+    saveViewport();
+  }
 }
 // wheel/pinch zooms around the cursor; two-finger trackpad scroll pans
 svg.addEventListener('wheel', (ev) => {
   ev.preventDefault();
   const r = stageRect();
   const trackpadPan = !ev.ctrlKey && ev.deltaMode === 0 && (Math.abs(ev.deltaX) > 0 || Math.abs(ev.deltaY) < 40);
-  if (trackpadPan) setT({ ...state.t, x: state.t.x - ev.deltaX, y: state.t.y - ev.deltaY }, false);
-  else zoomBy(Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0018)), ev.clientX - r.left, ev.clientY - r.top);
+  if (trackpadPan) {
+    cancelCamera();
+    state.t = { ...state.t, x: state.t.x - ev.deltaX, y: state.t.y - ev.deltaY };
+    markUserViewport();
+    scheduleTransform();
+  } else {
+    const cx = ev.clientX - r.left, cy = ev.clientY - r.top;
+    const factor = Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0018));
+    const discreteWheel = !ev.ctrlKey && (ev.deltaMode !== 0 || Math.abs(ev.deltaY) >= 80);
+    zoomBy(factor, cx, cy, discreteWheel, 150);
+  }
 }, { passive: false });
 let drag = null;
 const fingers = new Map(); let pinch = null; // touch only: the fingers on the map, and the pinch they make
 let swallowClick = false; // touch screens don't reliably send a click after a drag or pinch, so a flag (cleared at the next touch) stops the end of a gesture selecting a box
+let dragClickSuppress = null, dragClickTimer = 0;
+function clearDragClickSuppress() {
+  if (dragClickTimer) { clearTimeout(dragClickTimer); dragClickTimer = 0; }
+  if (dragClickSuppress) { svg.removeEventListener('click', dragClickSuppress, { capture: true }); dragClickSuppress = null; }
+}
 svg.addEventListener('click', (e) => { if (swallowClick) { swallowClick = false; e.stopPropagation(); } }, true);
 svg.addEventListener('pointerdown', (ev) => {
   if (ev.button !== 0) return;
+  cancelCamera();
   if (ev.pointerType === 'touch') {
     if (fingers.size >= 2) return; // a third finger is ignored
-    fingers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY }); swallowClick = false; vp.classList.remove('anim'); // a glide still running would keep moving the map under the finger
-    if (fingers.size === 2) { if (drag?.moved) swallowClick = true; drag = null; svg.classList.remove('panning'); hideTip(); pinch = { ...pinchNow(), t: { ...state.t }, moved: false }; return; }
+    fingers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY }); swallowClick = false;
+    if (fingers.size === 2) { if (drag?.moved) swallowClick = true; drag = null; svg.classList.remove('panning'); vp.classList.remove('moving'); hideTip(); pinch = { ...pinchNow(), t: { ...state.t }, moved: false }; return; }
   }
-  drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, tx: state.t.x, ty: state.t.y, moved: false };
+  const now = performance.now();
+  drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, tx: state.t.x, ty: state.t.y, moved: false, lx: ev.clientX, ly: ev.clientY, lt: now, vx: 0, vy: 0 };
 });
 window.addEventListener('pointermove', (ev) => {
   if (!drag || ev.pointerId !== drag.id) return; // only the finger that started the drag moves the map
   const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
   if (!drag.moved && Math.hypot(dx, dy) < 4) return;
-  drag.moved = true; svg.classList.add('panning'); hideTip();
-  setT({ ...state.t, x: drag.tx + dx, y: drag.ty + dy }, false);
+  const now = performance.now();
+  const dt = Math.max(1, now - drag.lt);
+  if (dt < 120) {
+    const ivx = (ev.clientX - drag.lx) / dt, ivy = (ev.clientY - drag.ly) / dt;
+    drag.vx = drag.vx * 0.45 + ivx * 0.55;
+    drag.vy = drag.vy * 0.45 + ivy * 0.55;
+  } else {
+    drag.vx = 0; drag.vy = 0;
+  }
+  drag.lx = ev.clientX; drag.ly = ev.clientY; drag.lt = now;
+  drag.moved = true; svg.classList.add('panning'); vp.classList.add('moving'); hideTip();
+  state.t = { ...state.t, x: drag.tx + dx, y: drag.ty + dy };
+  markUserViewport();
+  scheduleTransform();
 });
+function startInertia(vx, vy) {
+  if (prefersReducedMotion() || typeof requestAnimationFrame !== 'function') return;
+  let last = performance.now();
+  let cvx = clamp(vx, -2.4, 2.4), cvy = clamp(vy, -2.4, 2.4);
+  vp.classList.add('moving');
+  const step = (now) => {
+    const dt = Math.min(34, Math.max(1, now - last));
+    last = now;
+    const decay = Math.pow(0.91, dt / 16.67);
+    cvx *= decay; cvy *= decay;
+    if (Math.hypot(cvx, cvy) < 0.03) {
+      inertiaRaf = 0;
+      vp.classList.remove('moving');
+      saveViewport();
+      return;
+    }
+    state.t = { ...state.t, x: state.t.x + cvx * dt, y: state.t.y + cvy * dt };
+    applyTransform();
+    inertiaRaf = requestAnimationFrame(step);
+  };
+  inertiaRaf = requestAnimationFrame(step);
+}
 const endDrag = (ev) => {
   if (!drag || ev.pointerId !== drag.id) return;
-  if (drag.moved) { if (ev.pointerType === 'touch') swallowClick = true; else svg.addEventListener('click', (e) => e.stopPropagation(), { capture: true, once: true }); }
-  drag = null; svg.classList.remove('panning');
+  const d = drag;
+  if (d.moved) {
+    if (ev.pointerType === 'touch') {
+      swallowClick = true;
+    } else {
+      clearDragClickSuppress();
+      dragClickSuppress = (e) => { e.stopPropagation(); clearDragClickSuppress(); };
+      svg.addEventListener('click', dragClickSuppress, { capture: true });
+      dragClickTimer = setTimeout(clearDragClickSuppress, 0);
+    }
+  }
+  drag = null; svg.classList.remove('panning'); vp.classList.remove('moving');
+  if (d.moved && ev.type === 'pointerup' && performance.now() - d.lt < 75 && Math.hypot(d.vx, d.vy) > 0.16) {
+    startInertia(d.vx, d.vy);
+  } else if (d.moved) {
+    saveViewport();
+  }
 };
 window.addEventListener('pointerup', endDrag);
 window.addEventListener('pointercancel', endDrag); // the browser took the touch over: end the drag instead of leaving it stuck
@@ -181,26 +387,33 @@ window.addEventListener('pointermove', (ev) => {
   fingers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
   if (!pinch || fingers.size !== 2) return;
   const now = pinchNow(), r = stageRect(), t0 = pinch.t;
-  const k = clamp(t0.k * now.d / pinch.d, 0.08, 2.5), f = k / t0.k;
+  const k0 = Number.isFinite(t0.k) && t0.k > 0 ? t0.k : 1;
+  const k = clamp(k0 * now.d / pinch.d, 0.08, 2.5), f = k / k0;
   pinch.moved = true;
-  setT({ k, x: (now.x - r.left) - ((pinch.x - r.left) - t0.x) * f, y: (now.y - r.top) - ((pinch.y - r.top) - t0.y) * f }, false);
+  state.t = { k, x: (now.x - r.left) - ((pinch.x - r.left) - t0.x) * f, y: (now.y - r.top) - ((pinch.y - r.top) - t0.y) * f };
+  markUserViewport();
+  scheduleTransform();
 });
 const liftFinger = (ev) => {
   if (!fingers.delete(ev.pointerId)) return;
-  if (pinch?.moved) swallowClick = true; // lifting a finger after a pinch isn't a tap
-  if (fingers.size < 2) pinch = null;
+  if (pinch?.moved) { swallowClick = true; saveViewport(); } // lifting a finger after a pinch isn't a tap
+  if (fingers.size < 2) { pinch = null; vp.classList.remove('moving'); }
 };
 window.addEventListener('pointerup', liftFinger);
 window.addEventListener('pointercancel', liftFinger);
 // on a touch device the browser's address bar sliding in and out resizes the window by a few pixels, mid-gesture: that must not re-fit the map
-let lastWidth = innerWidth;
+let lastWidth = innerWidth, resizeTimer = 0;
 window.addEventListener('resize', () => {
   const heightOnly = innerWidth === lastWidth; lastWidth = innerWidth;
   if (matchMedia('(pointer: coarse)').matches && (heightOnly || drag || pinch)) return;
-  fit(false);
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    resizeTimer = 0;
+    if (!state.userViewport) fit(false);
+  }, 80);
 });
-$('#z-in').onclick = () => zoomBy(1.25);
-$('#z-out').onclick = () => zoomBy(0.8);
+$('#z-in').onclick = () => zoomBy(1.25, undefined, undefined, true);
+$('#z-out').onclick = () => zoomBy(0.8, undefined, undefined, true);
 $('#z-fit').onclick = () => fit(true);
 
 // ======================= navigation =======================
@@ -215,32 +428,134 @@ function setHash(container, sel) {
   const s = p.toString();
   try { if (location.hash.slice(1) !== s) history.pushState(null, '', s ? '#' + s : location.pathname + location.search); } catch {}
 }
+function getShareUrl() {
+  const base = String(location.href || '').split('#')[0];
+  let container = state.container || 'root';
+  let sel = typeof state.selected === 'string' ? state.selected : null;
+  if (container.startsWith('q:')) {
+    const prev = state.prevMap;
+    container = prev && (prev.container === 'root' || parentOf.has(prev.container)) ? prev.container : 'root';
+    sel = prev && typeof prev.selected === 'string' ? prev.selected : null;
+  }
+  const p = new URLSearchParams();
+  const kept = new URLSearchParams(String(location.hash || '').slice(1));
+  for (const key of ['tour', 'ask']) if (kept.get(key) !== null) p.set(key, kept.get(key));
+  if (container === 'root' && !sel) {
+    p.set('view', 'map');
+  } else {
+    if (container !== 'root') p.set('v', container);
+    if (sel) p.set('s', sel);
+  }
+  if (kept.get('code')) {
+    p.set('code', kept.get('code'));
+    if (kept.get('line')) p.set('line', kept.get('line'));
+    if (kept.get('end')) p.set('end', kept.get('end'));
+  }
+  const s = p.toString();
+  return s ? `${base}#${s}` : base;
+}
+function copyMapShareUrl() {
+  if (typeof window.ZL_SHELL?.copyShareLink === 'function') {
+    window.ZL_SHELL.copyShareLink();
+    return;
+  }
+  copy(getShareUrl()).then((ok) => { if (ok) toast('Link copied to clipboard'); });
+}
 function readHash() {
   const p = new URLSearchParams(location.hash.slice(1));
-  let v = p.get('v') || 'root', s = p.get('s');
+  let v = p.get('v') || p.get('c') || 'root', s = p.get('s');
   if (v !== 'root' && !parentOf.has(v)) v = 'root';
   if (s && !parentOf.has(s) && !s.startsWith('x:') && !s.startsWith('m:')) s = null;
   return { v, s };
 }
 window.addEventListener('popstate', () => { const { v, s } = readHash(); go(v, { select: s, push: false }); });
 
-async function go(container, { select: sel = null, push = true, zoomFrom = null, after, force = false } = {}) {
+function backToMap() {
+  if (state.flow) stopFlow();
+  const prev = state.prevMap;
+  state.prevMap = null;
+  if (prev && (prev.container === 'root' || parentOf.has(prev.container))) {
+    return go(prev.container, { select: prev.selected, restore: true, zoomOut: true });
+  }
+  return go('root', { forceRoot: true, restore: true, zoomOut: true });
+}
+
+let goSeq = 0;
+async function go(container, opts = {}) {
+  const seq = ++goSeq;
+  let { select: sel = null, push = true, zoomFrom = null, zoomOut = false, after, force = false, forceRoot = false, restore = false, skipFit = false } = opts;
   hideTip();
   custom.panel = null;
-  const changed = container !== state.container;
+  const fromContainer = state.container;
+  // Leaving an ad-hoc answer/impact/screen board via "Back to map" returns to the prior container & viewport
+  if (fromContainer === 'q:answer' && container === 'root' && !forceRoot && !('select' in opts) && state.prevMap) {
+    const prev = state.prevMap;
+    state.prevMap = null;
+    if (prev.container === 'root' || parentOf.has(prev.container)) {
+      container = prev.container;
+      sel = prev.selected;
+      restore = true;
+      zoomOut = true;
+    }
+  }
+  if (container === 'q:answer' && fromContainer && !fromContainer.startsWith('q:')) {
+    state.prevMap = { container: fromContainer, selected: state.selected };
+  }
+  if (fromContainer && !fromContainer.startsWith('q:')) saveViewport(fromContainer);
+  const changed = container !== fromContainer;
   state.container = container; state.selected = sel;
   if (push) setHash(container, sel);
   if (!changed && state.layout && !force) { applySelection(); renderPanel(); if (after) after(); return; }
+  const reduced = prefersReducedMotion();
   const c = zoomFrom && state.layout?.children.find((x) => x.id === zoomFrom);
-  if (c) {
+  clearTimeout(fadeTimer);
+  if (c && !reduced) {
     const r = stageRect();
-    const k = Math.min(r.width / c.width, r.height / c.height) * 0.6;
-    setT({ k, x: r.width / 2 - (c.x + c.width / 2) * k, y: r.height / 2 - (c.y + c.height / 2) * k }, true);
-    vp.style.opacity = '0';
-    await new Promise((ok) => setTimeout(ok, 260));
+    if (r.width > 0 && r.height > 0 && c.width > 0 && c.height > 0) {
+      const k = clamp(Math.min(r.width / c.width, r.height / c.height) * 0.6, 0.08, 2.5);
+      setT({ k, x: r.width / 2 - (c.x + c.width / 2) * k, y: r.height / 2 - (c.y + c.height / 2) * k }, true, 220, false);
+      vp.classList.add('fade');
+      vp.style.opacity = '0';
+      await new Promise((ok) => setTimeout(ok, 190));
+      if (seq !== goSeq) return;
+    }
+  } else if (zoomOut && state.layout && !reduced) {
+    const r = stageRect();
+    if (r.width > 0 && r.height > 0) {
+      const cx = r.width / 2, cy = r.height / 2;
+      const baseK = Number.isFinite(state.t?.k) && state.t.k > 0 ? state.t.k : 1;
+      const k = clamp(baseK * 0.88, 0.08, 2.5);
+      setT({ k, x: cx - (cx - state.t.x) * (k / baseK), y: cy - (cy - state.t.y) * (k / baseK) }, true, 170, false);
+      vp.classList.add('fade');
+      vp.style.opacity = '0';
+      await new Promise((ok) => setTimeout(ok, 150));
+      if (seq !== goSeq) return;
+    }
   }
-  vp.classList.remove('anim'); vp.style.opacity = '0';
-  await render({ after: () => { vp.classList.add('anim'); requestAnimationFrame(() => { vp.style.opacity = '1'; }); setTimeout(() => vp.classList.remove('anim'), 340); renderPanel(); if (after) after(); } });
+  cancelCamera();
+  vp.classList.remove('fade');
+  if (!reduced) vp.style.opacity = '0';
+  const saved = !force && !skipFit && (restore || !zoomFrom) ? state.viewports.get(container) : null;
+  const useSaved = Boolean(saved && saved.userViewport);
+  state.userViewport = useSaved;
+  syncZoomHud();
+  await render({
+    skipFit: skipFit || useSaved,
+    restoreTransform: useSaved ? { x: saved.x, y: saved.y, k: saved.k } : null,
+    animateRestore: false,
+    after: () => {
+      if (seq !== goSeq) return;
+      if (!reduced) {
+        vp.classList.add('fade');
+        requestAnimationFrame(() => { if (seq === goSeq) vp.style.opacity = '1'; });
+        fadeTimer = setTimeout(() => vp.classList.remove('fade'), 260);
+      } else {
+        vp.style.opacity = '1';
+      }
+      renderPanel();
+      if (after) after();
+    },
+  });
 }
 function open(item) {
   if (item.startsWith('x:')) { reveal(connEntity(item)); return; }
@@ -256,29 +571,49 @@ function open(item) {
   closeSheet();
   go(item, { zoomFrom: item });
 }
-function up() { if (state.container === 'root') return; closeSheet(); const from = state.container; go(parentOf.get(from) || 'root', { select: from }); }
+function up() {
+  if (state.container === 'root') return;
+  closeSheet();
+  if (state.container === 'q:answer') { backToMap(); return; }
+  const from = state.container;
+  go(parentOf.get(from) || 'root', { select: from, restore: true, zoomOut: true });
+}
 function reveal(item) {
-  if (item === 'root') return go('root');
+  if (item === 'root') return go('root', { forceRoot: true });
   const container = parentOf.get(item) || 'root';
-  go(container, { select: item, after: () => { const g = state.chipEls.get(item); if (g) { g.classList.remove('flash'); void g.getBBox(); g.classList.add('flash'); centerOn(item); } } });
+  const same = container === state.container && !!state.layout;
+  const focusItem = () => {
+    const g = state.chipEls.get(item);
+    if (g) { g.classList.remove('flash'); void g.getBBox(); g.classList.add('flash'); }
+    const hasTarget = Boolean(state.layout?.children.find((x) => x.id === item));
+    if (!same) {
+      // Initialize to the destination container's fit transform before gliding (or snapping) to the target card
+      const ft = computeFitTransform();
+      if (ft) { state.t = ft; applyTransform(); }
+    }
+    if (hasTarget) centerOn(item, true);
+    else if (!same) fit(false);
+  };
+  go(container, { select: item, skipFit: !same, after: focusItem });
 }
 /** Moves the map just far enough that a box isn't hidden behind the top bar or the sheet; the zoom and everything else stay as they are. */
 function bringIntoView(item) {
   const c = state.layout?.children.find((x) => x.id === item); if (!c) return;
-  const a = freeArea(), { k, x, y } = state.t;
+  const a = freeArea(), { k, x, y } = camTarget || state.t;
   const box = { l: c.x * k + x, t: c.y * k + y, w: c.width * k, h: c.height * k };
   let dx = 0, dy = 0;
   if (box.l + box.w > a.x + a.w) dx = a.x + a.w - (box.l + box.w);
   if (box.l + dx < a.x) dx = a.x - box.l;
   if (box.t + box.h > a.y + a.h) dy = a.y + a.h - (box.t + box.h);
   if (box.t + dy < a.y) dy = a.y - box.t;
-  if (dx || dy) setT({ k, x: x + dx, y: y + dy }, true);
+  if (dx || dy) setT({ k, x: x + dx, y: y + dy }, true, 260);
 }
-function centerOn(item) {
+function centerOn(item, animate = true) {
   const c = state.layout?.children.find((x) => x.id === item); if (!c) return;
   const a = freeArea();
-  const k = Math.max(state.t.k, 0.75);
-  setT({ k, x: a.x + a.w / 2 - (c.x + c.width / 2) * k, y: a.y + a.h / 2 - (c.y + c.height / 2) * k }, true);
+  const baseK = (camTarget || state.t).k;
+  const k = Math.max(baseK, 0.75);
+  setT({ k, x: a.x + a.w / 2 - (c.x + c.width / 2) * k, y: a.y + a.h / 2 - (c.y + c.height / 2) * k }, animate, 320);
 }
 
 // ======================= selection =======================
@@ -339,7 +674,7 @@ function renderCrumbs() {
     const b = document.createElement('button');
     b.textContent = revealHidden(item === 'root' ? 'Overview' : item === 'q:answer' ? `${state.answer.kind || 'Answer'}: ${state.answer.title}` : info(item).name);
     if (item === state.container) b.className = 'cur';
-    b.onclick = () => go(item, { select: path[idx + 1] || null });
+    b.onclick = () => go(item, { select: path[idx + 1] || null, forceRoot: item === 'root', restore: true, zoomOut: true });
     c.appendChild(b);
   });
   $('#btn-up').hidden = state.container === 'root';

@@ -84,7 +84,10 @@ phoneQuery.addEventListener('change', sheetRole); sheetRole();
 const setPanel = (on) => {
   const was = !document.body.classList.contains('no-panel'); document.body.classList.toggle('no-panel', !on); $('#btn-panel').setAttribute('aria-expanded', String(on));
   if (!isPhone()) store.set('panel', on);
-  if (was !== on && !isPhone()) fit(true);
+  if (was !== on && !isPhone()) {
+    if (!state.userViewport) fit(true);
+    else if (on && typeof state.selected === 'string') bringIntoView(state.selected);
+  }
   if (was !== on && isPhone()) {
     if (on && keyboardUser) { sheetReturn = document.activeElement; panel.focus({ preventScroll: true }); }
     else if (!on && sheetReturn) { if (panel.contains(document.activeElement) || document.activeElement === document.body) sheetReturn.focus?.({ preventScroll: true }); sheetReturn = null; }
@@ -100,24 +103,69 @@ new ResizeObserver(syncHeader).observe(headerEl); syncHeader(); window.addEventL
 const zoomEl = $('#zoom'), zoomHome = zoomEl.parentNode, zoomNext = zoomEl.nextSibling;
 const placeZoom = () => { if (isPhone()) headerEl.insertBefore(zoomEl, headerEl.querySelector('.hc')); else zoomHome.insertBefore(zoomEl, zoomNext); syncHeader(); };
 phoneQuery.addEventListener('change', placeZoom); placeZoom();
+syncZoomHud();
+if (!$('#btn-share') && $('#btn-panel')?.parentNode) {
+  const shareBtn = document.createElement('button');
+  shareBtn.type = 'button';
+  shareBtn.id = 'btn-share';
+  shareBtn.className = 'btn icon';
+  shareBtn.title = 'Copy shareable link';
+  shareBtn.setAttribute('aria-label', 'Copy shareable link');
+  shareBtn.innerHTML = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
+  shareBtn.onclick = (ev) => { ev.stopPropagation(); copyMapShareUrl(); };
+  $('#btn-panel').parentNode.insertBefore(shareBtn, $('#btn-panel'));
+  syncHeader();
+}
 $('#btn-panel').onclick = () => setPanel(document.body.classList.contains('no-panel'));
 Object.assign(state.kinds, store.get('kinds', {}));
+function navigateCards(dir) {
+  const items = state.layout?.children || [];
+  if (!items.length) return;
+  const curId = typeof state.selected === 'string' ? state.selected : document.activeElement?.closest?.('.node')?.dataset?.id || null;
+  const cur = curId ? items.find((c) => c.id === curId) : null;
+  let target = null;
+  if (!cur) {
+    target = items.slice().sort((a, b) => a.x - b.x || a.y - b.y)[0];
+  } else {
+    const cx = cur.x + cur.width / 2, cy = cur.y + cur.height / 2;
+    let bestScore = Infinity;
+    for (const c of items) {
+      if (c.id === cur.id) continue;
+      const dx = (c.x + c.width / 2) - cx, dy = (c.y + c.height / 2) - cy;
+      let primary = 0, perp = 0;
+      if (dir === 'Right') { if (dx <= 10) continue; primary = dx; perp = Math.abs(dy); }
+      else if (dir === 'Left') { if (dx >= -10) continue; primary = -dx; perp = Math.abs(dy); }
+      else if (dir === 'Down') { if (dy <= 10) continue; primary = dy; perp = Math.abs(dx); }
+      else if (dir === 'Up') { if (dy >= -10) continue; primary = -dy; perp = Math.abs(dx); }
+      const score = primary + perp * 2.2;
+      if (score < bestScore) { bestScore = score; target = c; }
+    }
+  }
+  if (!target) return;
+  select(target.id);
+  bringIntoView(target.id);
+  state.chipEls?.get(target.id)?.focus?.({ preventScroll: true });
+}
 window.addEventListener('keydown', (ev) => {
   if (pal.classList.contains('open') || ev.target.tagName === 'INPUT') return;
+  if (ev.defaultPrevented || document.body.classList.contains('zl-shell-active') || document.documentElement.classList.contains('zl-arch-on') || $('#modal')?.classList.contains('open') || document.getElementById('zl-cmd-palette')?.hidden === false) return;
+  if (ev.target && (/^(TEXTAREA|SELECT)$/.test(ev.target.tagName || '') || ev.target.isContentEditable)) return;
   if (ev.key === '/' || (ev.key === 'k' && (ev.metaKey || ev.ctrlKey))) { ev.preventDefault(); openPalette(); }
   else if (ev.key === 'Backspace') { ev.preventDefault(); up(); }
   else if (ev.key === 'Escape') {
     if (!ctxEl.hidden || fm.classList.contains('open') || legendEl.classList.contains('open')) { closeMenu(); fm.classList.remove('open'); legendEl.classList.remove('open'); }
+    else if (!sheet.hidden) { sheet.querySelector('[data-act="close"]')?.click(); }
     else if (isPhone() && !document.body.classList.contains('no-panel')) closeSheet(); // on a phone the first Escape puts the details sheet away
     else if (state.flow) stopFlow(); else if (state.selected) select(null); else up();
   }
   else if (ev.key === 'f' || ev.key === 'F') fit(true);
   else if (ev.key === 'p' || ev.key === 'P') $('#btn-panel').click();
-  else if (ev.key === 'Enter' && typeof state.selected === 'string') open(state.selected);
+  else if (ev.key === 'Enter' && typeof state.selected === 'string' && !ev.target?.closest?.('button, a, [role="button"]')) open(state.selected);
   else if (state.flow && ev.key === 'ArrowRight') $('#fl-next')?.click();
   else if (state.flow && ev.key === 'ArrowLeft') $('#fl-prev')?.click();
-  else if (ev.key === '=' || ev.key === '+') zoomBy(1.2);
-  else if (ev.key === '-') zoomBy(0.83);
+  else if (!state.flow && !ev.altKey && !ev.ctrlKey && !ev.metaKey && /^Arrow(Up|Down|Left|Right)$/.test(ev.key)) { ev.preventDefault(); navigateCards(ev.key.slice(5)); }
+  else if (ev.key === '=' || ev.key === '+') zoomBy(1.2, undefined, undefined, true);
+  else if (ev.key === '-') zoomBy(0.83, undefined, undefined, true);
 });
 // ======================= extension API =======================
 // Features in assets/ui/*.js are inlined after this script and talk to the viewer only through
@@ -139,6 +187,19 @@ function showModal({ title = '', html = '', actions = [] } = {}) {
   m.classList.add('open');
   return { close, el: box };
 }
+$('#modal').addEventListener('keydown', (ev) => {
+  const m = $('#modal');
+  if (!m.classList.contains('open')) return;
+  if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); m.querySelector('[data-close]')?.click(); return; }
+  if (ev.key === 'Tab') {
+    const focusables = [...m.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter((el) => !el.hidden && !el.closest('[hidden]'));
+    if (!focusables.length) return;
+    ev.preventDefault();
+    const cur = focusables.indexOf(document.activeElement);
+    const next = cur < 0 ? (ev.shiftKey ? focusables.length - 1 : 0) : (cur + (ev.shiftKey ? -1 : 1) + focusables.length) % focusables.length;
+    focusables[next]?.focus();
+  }
+});
 let toastTimer = null;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2200); }
 function showBoard({ title, question = '', answer = '', items = [], steps = [], edges = [], kind = '', icon: ic = '' }) {
@@ -166,7 +227,8 @@ window.Floorplan = Object.freeze({
   // html helpers
   h, hk, revealHidden, icon, iconI, fmt, plural, md,
   // navigation
-  go, reveal, select, open, up, fit, render: (o) => render({ keepTransform: true, ...o }), refreshPanel: () => renderPanel(),
+  go, reveal, select, open, up, backToMap, fit, hasUserViewport, setPanelOpen: (on) => setPanel(!!on), render: (o) => render({ keepTransform: true, ...o }), refreshPanel: () => renderPanel(),
+  getShareUrl,
   showBoard, playFlow, startFlow, stopFlow: () => { if (state.flow) stopFlow(); },
   freeArea: () => freeArea(),
   closeMenus: () => { closeMenu(); fm.classList.remove('open'); legendEl.classList.remove('open'); },

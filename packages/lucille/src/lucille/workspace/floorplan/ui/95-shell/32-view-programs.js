@@ -429,9 +429,94 @@
     }
   }
 
-  function renderProgramDetail(prog, returnFn, backLabel = 'Back to Programs') {
+  function langOf(f) {
+    const k = (f.l || f.k || f.lang || '').toUpperCase();
+    if (f.kind === 'copybook' || k === 'COPYBOOK' || /\.(cpy|copy)$/i.test(f.p || '')) return 'COPYBOOK';
+    if (k === 'BMS' || /\.bms$/i.test(f.p || '')) return 'BMS';
+    if (k === 'COBOL' || /\.(cbl|cob)$/i.test(f.p || '')) return 'COBOL';
+    if (k === 'ASM' || k === 'HLASM' || /\.(asm|s)$/i.test(f.p || '')) return 'ASM';
+    if (k === 'REXX' || /\.rexx?$/i.test(f.p || '')) return 'REXX';
+    if (k === 'PLI' || k === 'PL/I' || /\.(pli|pl1)$/i.test(f.p || '')) return 'PL/I';
+    if (k === 'JCL' || /\.(jcl|proc)$/i.test(f.p || '')) return 'JCL';
+    return k || 'OTHER';
+  }
+
+  function buildBreadcrumb(items) {
+    if (typeof S.renderBreadcrumb === 'function') return S.renderBreadcrumb(items);
+    const nav = document.createElement('nav');
+    nav.className = 'zl-breadcrumb';
+    nav.setAttribute('aria-label', 'Breadcrumb');
+    items.forEach((it, idx) => {
+      if (idx > 0) {
+        const sep = document.createElement('span');
+        sep.className = 'zl-crumb-sep';
+        sep.setAttribute('aria-hidden', 'true');
+        sep.textContent = '/';
+        nav.appendChild(sep);
+      }
+      if (typeof it.onClick === 'function' && idx < items.length - 1) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'zl-crumb-btn';
+        btn.textContent = it.label;
+        btn.addEventListener('click', it.onClick);
+        nav.appendChild(btn);
+      } else {
+        const span = document.createElement('span');
+        span.className = 'zl-crumb-cur';
+        if (idx === items.length - 1) span.setAttribute('aria-current', 'page');
+        span.textContent = it.label;
+        nav.appendChild(span);
+      }
+    });
+    return nav;
+  }
+
+  function findProgByParam(param) {
+    const raw = String(param || '').trim();
+    if (!raw) return null;
+    const clean = raw.replace(/^f:/, '');
+    const f = files.find((x) => x.p === clean)
+      || files.find((x) => String(x.name || '').toUpperCase() === clean.toUpperCase());
+    if (!f) return null;
+    const lang = langOf(f);
+    return {
+      path: f.p,
+      name: f.name || (f.p || '').split('/').pop(),
+      lang,
+      desc: f.d || `${formatLangLabel(lang)} member`,
+      loc: f.loc || 0,
+    };
+  }
+
+  function renderProgramDetail(prog, returnFn, backLabel = 'Back to Programs', opts = {}) {
     const main = S.main;
     if (!main) return;
+    const detailOpts = (opts && typeof opts === 'object') ? opts : {};
+    const trail = Array.isArray(detailOpts.trail) ? detailOpts.trail : [];
+    const isProgramsList = !returnFn || returnFn === renderPrograms || returnFn === S.views.programs;
+    const goBack = () => {
+      if (isProgramsList && typeof S.clearDetailRoute === 'function') {
+        S.clearDetailRoute('programs');
+      } else {
+        (returnFn || renderPrograms)();
+      }
+    };
+    if (isProgramsList || S.getCurrentView?.() === 'programs') {
+      S.setDetailRoute?.('programs', prog.path, {
+        skipPush: Boolean(detailOpts.skipPush),
+        fromHash: Boolean(detailOpts.fromHash),
+        label: prog.name,
+        kind: 'Program',
+        sub: prog.path,
+        codePath: prog.path,
+        run: () => {
+          S.setView?.('programs', { skipRender: true, skipPush: true });
+          renderProgramDetail(prog, renderPrograms);
+        },
+      });
+    }
+    main.scrollTop = 0;
     const cvEnabled = hasCodeViewer();
     const isLiveServer = Boolean(getLiveServer());
     const progFile = files.find((f) => f.p === prog.path);
@@ -532,33 +617,37 @@
 
     main.innerHTML = `
       <div class="zl-page">
-        <div class="zl-detail-actions">
-          <button type="button" class="zl-back-btn" id="zl-prog-back">← ${h(backLabel)}</button>
-          <div class="zl-detail-actions-right">
-            ${cvEnabled ? `<button type="button" class="zl-back-btn zl-code-btn-primary" id="zl-prog-source" aria-label="View source of ${hk(prog.name)}">${ICONS.code}<span>View source</span></button>` : ''}
-            ${cvEnabled && isLiveServer ? `<button type="button" class="zl-back-btn" id="zl-prog-export-spec" aria-label="Export living specification for ${hk(prog.name)}">${ICONS.export_ico}<span>Export Spec</span></button>` : ''}
-            <button type="button" class="zl-back-btn" id="zl-prog-impact">Impact →</button>
-            ${inCrud ? '<button type="button" class="zl-back-btn" id="zl-prog-crud">CRUD →</button>' : ''}
-            ${SC.exists('f:' + prog.path) ? `<button type="button" class="zl-back-btn" id="zl-prog-map">Open in map →</button>` : ''}
+        <div class="zl-detail-topbar">
+          <div class="zl-detail-topbar-left">
+            <button type="button" class="zl-back-btn" id="zl-prog-back" aria-label="${hk(backLabel)}" title="${hk(backLabel)}">←</button>
+            <div id="zl-prog-crumb"></div>
           </div>
+          <div class="zl-detail-actions-right"></div>
         </div>
-        <header class="zl-page-hdr">
-          <div>
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px;">
+        <header class="zl-page-hdr zl-detail-hdr">
+          <div class="zl-detail-hdr-main">
+            <div class="zl-detail-title-row">
               <h1 class="zl-mono">${h(prog.name)}</h1>
-              <span class="zl-badge ${prog.lang === 'COBOL' ? '' : 'blue'}">${h(formatLangLabel(prog.lang))}</span>
+              <span class="zl-badge ${prog.lang === 'COBOL' ? '' : 'blue'}" title="${hk(formatLangLabel(prog.lang))}">${h(formatLangLabel(prog.lang))}</span>
               ${hot?.cc ? `<span class="zl-badge peach">CC ${h(hot.cc)}</span>` : ''}
               ${progRt ? runtimeBadgeHtml(progRt) : ''}
             </div>
             <p>${h(prog.desc)}</p>
-            <p class="zl-mono" style="font-size:12px;color:var(--frappe-subtext0);margin-top:4px;">${cvEnabled ? `<button type="button" class="zl-path-btn" id="zl-prog-path-btn" title="View source of ${hk(prog.path)}">${h(prog.path)}</button>` : h(prog.path)} · ${prog.loc.toLocaleString()} LOC${rtDetailMeta ? ` · ${h(rtDetailMeta)}` : ''}</p>
+            <p class="zl-mono zl-detail-meta">${cvEnabled ? `<button type="button" class="zl-path-btn" id="zl-prog-path-btn" title="View source of ${hk(prog.path)}">${h(prog.path)}</button>` : h(prog.path)} · ${prog.loc.toLocaleString()} LOC${rtDetailMeta ? ` · ${h(rtDetailMeta)}` : ''}</p>
+            <div class="zl-detail-actions">
+              ${cvEnabled ? `<button type="button" class="zl-btn zl-btn-primary zl-code-btn-primary" id="zl-prog-source" aria-label="View source of ${hk(prog.name)}">${ICONS.code}<span>View source</span></button>` : ''}
+              ${cvEnabled && isLiveServer ? `<button type="button" class="zl-btn zl-btn-ghost" id="zl-prog-export-spec" aria-label="Export living specification for ${hk(prog.name)}">${ICONS.export_ico}<span>Export Spec</span></button>` : ''}
+              <button type="button" class="zl-btn zl-btn-ghost" id="zl-prog-impact" title="Analyze change impact for ${hk(prog.name)}">Impact →</button>
+              ${inCrud ? `<button type="button" class="zl-btn zl-btn-ghost" id="zl-prog-crud" title="Open CRUD matrix for ${hk(prog.name)}">CRUD →</button>` : ''}
+              ${SC.exists('f:' + prog.path) ? `<button type="button" class="zl-btn zl-btn-ghost" id="zl-prog-map" title="Open ${hk(prog.name)} in interactive map">Map →</button>` : ''}
+            </div>
           </div>
         </header>
 
         ${calls.length ? `
           <div class="zl-detail-sec">
             <h2>Calls (${calls.length})</h2>
-            <div class="zl-table-scroll zl-table-compact">
+            <div class="zl-table-scroll zl-table-compact zl-detail-list">
               <div class="zl-table-body">
                 ${calls.map((c) => {
                   const name = Array.isArray(c) ? c[0] : (c.name || c.target || '');
@@ -570,10 +659,10 @@
                     ? `<button type="button" class="zl-inline-code-btn" data-prog-target-code="${hk(target)}" data-prog-target-label="${hk(name)}" title="View source of ${hk(target)}" aria-label="View source of ${hk(name)}">${ICONS.code}</button>`
                     : '';
                   return `<div class="zl-row ${exists ? 'zl-prog-call' : 'zl-row-static'}" ${exists ? `tabindex="0" role="button" data-target="${hk(target)}"` : ''}>
-                    <div class="zl-col-4 zl-mono zl-cell-title">${h(name)}</div>
-                    <div class="zl-col-3">${via ? `<span class="zl-badge blue">${h(via)}</span>` : '<span class="zl-badge muted">CALL</span>'}</div>
-                    <div class="zl-col-3 zl-mono zl-cell-muted">${lineChipsHtml(rawLines, prog.path, `${via || 'CALL'} ${name}`)}</div>
-                    <div class="zl-col-2 zl-right zl-mono zl-cell-muted"${codeBtn ? ' style="display:flex;align-items:center;justify-content:flex-end;gap:6px;"' : ''}>${codeBtn}<span>${exists ? 'Inspect →' : 'External'}</span></div>
+                    <div class="zl-col-4 zl-mono zl-cell-title zl-trunc" title="${hk(name)}">${h(name)}</div>
+                    <div class="zl-col-3">${via ? `<span class="zl-badge blue" title="${hk(via)}">${h(via)}</span>` : '<span class="zl-badge muted" title="CALL">CALL</span>'}</div>
+                    <div class="zl-col-2 zl-mono zl-cell-muted">${lineChipsHtml(rawLines, prog.path, `${via || 'CALL'} ${name}`)}</div>
+                    <div class="zl-col-3 zl-right zl-mono zl-cell-muted zl-detail-row-act">${codeBtn}<span>${exists ? 'Inspect →' : 'External'}</span></div>
                   </div>`;
                 }).join('')}
               </div>
@@ -584,7 +673,7 @@
         ${copies.length ? `
           <div class="zl-detail-sec">
             <h2>Copybooks (${copies.length})</h2>
-            <div class="zl-table-scroll zl-table-compact">
+            <div class="zl-table-scroll zl-table-compact zl-detail-list">
               <div class="zl-table-body">
                 ${copies.map((c) => {
                   const name = Array.isArray(c) ? c[0] : (c.name || '');
@@ -595,10 +684,10 @@
                     ? `<button type="button" class="zl-inline-code-btn" data-prog-target-code="${hk(target)}" data-prog-target-label="${hk(name)}" title="View source of ${hk(target)}" aria-label="View source of ${hk(name)}">${ICONS.code}</button>`
                     : '';
                   return `<div class="zl-row ${exists ? 'zl-prog-call' : 'zl-row-static'}" ${exists ? `tabindex="0" role="button" data-target="${hk(target)}"` : ''}>
-                    <div class="zl-col-4 zl-mono zl-cell-title">${h(name)}</div>
-                    <div class="zl-col-3"><span class="zl-badge blue">Copybook</span></div>
-                    <div class="zl-col-3 zl-mono zl-cell-muted">${lineChipsHtml(rawLines, prog.path, `COPY ${name}`)}</div>
-                    <div class="zl-col-2 zl-right zl-mono zl-cell-muted"${codeBtn ? ' style="display:flex;align-items:center;justify-content:flex-end;gap:6px;"' : ''}>${codeBtn}<span>${exists ? 'Inspect →' : 'IBM / External'}</span></div>
+                    <div class="zl-col-4 zl-mono zl-cell-title zl-trunc" title="${hk(name)}">${h(name)}</div>
+                    <div class="zl-col-3"><span class="zl-badge blue" title="Copybook">Copybook</span></div>
+                    <div class="zl-col-2 zl-mono zl-cell-muted">${lineChipsHtml(rawLines, prog.path, `COPY ${name}`)}</div>
+                    <div class="zl-col-3 zl-right zl-mono zl-cell-muted zl-detail-row-act">${codeBtn}<span>${exists ? 'Inspect →' : 'External'}</span></div>
                   </div>`;
                 }).join('')}
               </div>
@@ -609,7 +698,7 @@
         ${dataRefs.length ? `
           <div class="zl-detail-sec">
             <h2>Data Accessed (${dataRefs.length})</h2>
-            <div class="zl-table-scroll zl-table-compact">
+            <div class="zl-table-scroll zl-table-compact zl-detail-list">
               <div class="zl-table-body">
                 ${dataRefs.map((d) => {
                   const name = Array.isArray(d) ? d[0] : (d.name || '');
@@ -620,10 +709,11 @@
                   const findBtn = cvEnabled && !hasLines && name
                     ? `<button type="button" class="zl-inline-code-btn" data-prog-query="${hk(name)}" data-prog-query-ctx="${hk(`${name} · ${access || kind}`)}" title="Find ${hk(name)} in ${hk(prog.path)}" aria-label="Find ${hk(name)} in source">${ICONS.code}</button>`
                     : '';
+                  const badgeLbl = access || kind;
                   return `<div class="zl-row zl-row-static">
-                    <div class="zl-col-4 zl-mono zl-cell-title zl-trunc">${h(name)}</div>
-                    <div class="zl-col-3"><span class="zl-badge ${access.includes('write') ? 'peach' : 'green'}">${h(access || kind)}</span></div>
-                    <div class="zl-col-5 zl-right zl-mono zl-cell-muted"${cvEnabled ? ' style="display:flex;align-items:center;justify-content:flex-end;gap:6px;"' : ''}>${hasLines ? lineChipsHtml(rawLines, prog.path, `${name} · ${access || kind}`) : (cvEnabled ? `<span>${h(kind)}</span>${findBtn}` : h(kind))}</div>
+                    <div class="zl-col-4 zl-mono zl-cell-title zl-trunc" title="${hk(name)}">${h(name)}</div>
+                    <div class="zl-col-3"><span class="zl-badge ${access.includes('write') ? 'peach' : 'green'}" title="${hk(badgeLbl)}">${h(badgeLbl)}</span></div>
+                    <div class="zl-col-5 zl-right zl-mono zl-cell-muted zl-detail-row-act">${hasLines ? lineChipsHtml(rawLines, prog.path, `${name} · ${badgeLbl}`) : (cvEnabled ? `<span>${h(kind)}</span>${findBtn}` : `<span>${h(kind)}</span>`)}</div>
                   </div>`;
                 }).join('')}
               </div>
@@ -662,7 +752,43 @@
       </div>
     `;
 
-    document.getElementById('zl-prog-back').addEventListener('click', () => (returnFn || renderPrograms)());
+    const crumbSlot = document.getElementById('zl-prog-crumb');
+    if (crumbSlot) {
+      const rootLabel = isProgramsList ? 'Programs' : (String(backLabel || '').replace(/^Back to\s+/i, '').trim() || 'Back');
+      const crumbs = [{ label: rootLabel, onClick: goBack }];
+      trail.forEach((prev, idx) => {
+        crumbs.push({
+          label: prev.name,
+          onClick: () => renderProgramDetail(prev, returnFn, backLabel, { trail: trail.slice(0, idx) }),
+        });
+      });
+      crumbs.push({ label: prog.name });
+      crumbSlot.replaceWith(buildBreadcrumb(crumbs));
+    }
+
+    document.getElementById('zl-prog-back').addEventListener('click', goBack);
+    const actionsRight = main.querySelector('.zl-detail-actions-right');
+    if (actionsRight) {
+      const pinBtn = S.renderPinButton?.({
+        key: `file:${prog.path}`,
+        label: prog.name,
+        sub: prog.path,
+        kind: 'Program',
+        view: 'programs',
+        detail: prog.path,
+        codePath: prog.path,
+      });
+      if (pinBtn) actionsRight.appendChild(pinBtn);
+      const isProgramsRoute = isProgramsList || S.getCurrentView?.() === 'programs';
+      const copyOpts = {
+        title: `Copy shareable link to ${prog.name}`,
+      };
+      if (!isProgramsRoute && prog.path) {
+        copyOpts.hash = `#view=programs&detail=${encodeURIComponent(String(prog.path)).replace(/%2F/gi, '/')}`;
+      }
+      const copyBtn = S.renderCopyLinkButton?.(copyOpts);
+      if (copyBtn) actionsRight.appendChild(copyBtn);
+    }
     document.getElementById('zl-prog-source')?.addEventListener('click', (ev) => openCode(prog.path, { label: prog.name, triggerEl: ev.currentTarget }));
     document.getElementById('zl-prog-export-spec')?.addEventListener('click', (ev) => openSpecModal(prog, ev.currentTarget));
     document.getElementById('zl-prog-path-btn')?.addEventListener('click', (ev) => openCode(prog.path, { label: prog.name, triggerEl: ev.currentTarget }));
@@ -711,7 +837,15 @@
       const t = el.dataset.target;
       const f = fileByPath.get(t);
       if (!f) return;
-      renderProgramDetail({ path: f.p, name: f.name || f.p.split('/').pop(), lang: (f.l || f.kind || '').toUpperCase(), desc: f.d || '', loc: f.loc || 0 }, returnFn || renderPrograms, backLabel);
+      const nextProg = {
+        path: f.p,
+        name: f.name || f.p.split('/').pop(),
+        lang: langOf(f),
+        desc: f.d || '',
+        loc: f.loc || 0,
+      };
+      const nextTrail = [...trail.filter((x) => x.path !== nextProg.path), prog];
+      renderProgramDetail(nextProg, returnFn || renderPrograms, backLabel, { trail: nextTrail });
     });
   }
 
@@ -720,17 +854,6 @@
     if (!main) return;
     const rtRoot = (S.G || G || {}).runtime;
     const hasRuntime = Boolean(rtRoot && rtRoot.hasStats);
-    const langOf = (f) => {
-      const k = (f.l || f.k || f.lang || '').toUpperCase();
-      if (f.kind === 'copybook' || k === 'COPYBOOK' || /\.(cpy|copy)$/i.test(f.p || '')) return 'COPYBOOK';
-      if (k === 'BMS' || /\.bms$/i.test(f.p || '')) return 'BMS';
-      if (k === 'COBOL' || /\.(cbl|cob)$/i.test(f.p || '')) return 'COBOL';
-      if (k === 'ASM' || k === 'HLASM' || /\.(asm|s)$/i.test(f.p || '')) return 'ASM';
-      if (k === 'REXX' || /\.rexx?$/i.test(f.p || '')) return 'REXX';
-      if (k === 'PLI' || k === 'PL/I' || /\.(pli|pl1)$/i.test(f.p || '')) return 'PL/I';
-      if (k === 'JCL' || /\.(jcl|proc)$/i.test(f.p || '')) return 'JCL';
-      return k || 'OTHER';
-    };
     // Deduplicate outgoing call edges (l.k === 'call') against code.calls
     const callTargetsByFile = new Map();
     const normTarget = (raw) => {
@@ -795,7 +918,7 @@
             <h1>Programs</h1>
             <p>COBOL, JCL, ASM, REXX, PL/I, BMS and Copybooks</p>
           </div>
-          ${searchBoxHtml('zl-prog-search', 'Search program, path, or summary...')}
+          ${searchBoxHtml('zl-prog-search', 'Search program, path, or summary...', query)}
         </header>
         <div class="zl-filter-bar" id="zl-prog-pills">
           ${langs.map((l) => `<button type="button" class="zl-filter-pill ${l === activeLang ? 'active' : ''}" aria-pressed="${l === activeLang ? 'true' : 'false'}" data-lang="${hk(l)}">${h(formatLangLabel(l, true))} (${counts.get(l)})</button>`).join('')}
@@ -831,6 +954,78 @@
     const pagerBtns = document.getElementById('zl-prog-pager-btns');
     const prevBtn = document.getElementById('zl-prog-prev');
     const nextBtn = document.getElementById('zl-prog-next');
+    let currentSlice = [];
+    const activateProgRow = (el) => {
+      const it = currentSlice[+el.dataset.pidx];
+      if (it) renderProgramDetail(it, renderPrograms);
+    };
+
+    const renderProgRowHtml = (r, i, cvEnabled) => {
+      let codeBtn = '';
+      if (cvEnabled) {
+        codeBtn = r.path
+          ? `<button type="button" class="zl-icon-btn" data-prog-code="${i}" title="${hk('View source of ' + r.path)}" aria-label="${hk('View source of ' + r.name)}">${ICONS.code}</button>`
+          : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable" aria-label="Source path unavailable">${ICONS.code}</button>`;
+      } else {
+        const vsUrl = editorHref(r.path);
+        codeBtn = vsUrl
+          ? `<a class="zl-icon-btn" href="${hk(vsUrl)}" data-prog-vs="${i}" title="${hk('Open ' + r.path + ' in VS Code')}" aria-label="${hk('Open ' + r.path + ' in VS Code')}">${ICONS.code}</a>`
+          : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable" aria-label="Source path unavailable">${ICONS.code}</button>`;
+      }
+      const hasMap = SC.exists('f:' + r.path);
+      const mapBtn = hasMap
+        ? `<button type="button" class="zl-icon-btn" data-prog-map="${i}" title="View in map" aria-label="View in map">${ICONS.map}</button>`
+        : `<button type="button" class="zl-icon-btn" disabled title="Not on map" aria-label="Not on map">${ICONS.map}</button>`;
+      const langLabel = formatLangLabel(r.lang);
+      const rtHtml = hasRuntime && r.runtime ? runtimeBadgeHtml(r.runtime) : '';
+      return `
+        <div class="zl-row" tabindex="0" role="button" data-pidx="${i}" data-path="${hk(r.path)}" title="${hk(r.name)} (${hk(r.path)}) — Click to inspect details">
+          <div class="zl-col-2 zl-mono zl-cell-title zl-trunc" title="${hk(r.path)}">${h(r.name)}</div>
+          <div class="${langColCls} zl-prog-lang-cell"><span class="zl-badge ${r.lang === 'COBOL' ? '' : r.lang === 'COPYBOOK' || r.lang === 'BMS' ? 'blue' : 'muted'}" title="${hk(langLabel)}">${h(langLabel)}</span>${rtHtml}</div>
+          <div class="${descColCls} zl-cell-muted zl-trunc" title="${hk(r.desc)}">${h(r.desc)}</div>
+          <div class="zl-col-1 zl-right zl-mono zl-cell-muted">${r.loc.toLocaleString()}</div>
+          <div class="zl-col-1 zl-right zl-mono zl-cell-muted">${r.calls}</div>
+          <div class="zl-col-2 zl-right">
+            <div class="zl-icon-actions">
+              ${mapBtn}
+              <button type="button" class="zl-icon-btn" disabled data-prog-test="${i}" title="Coming soon" aria-label="Test (Coming soon)">${ICONS.flask}</button>
+              ${codeBtn}
+            </div>
+          </div>
+        </div>
+      `;
+    };
+
+    const bindProgRowRange = (slice, rowNodes) => {
+      if (!rowNodes.length) return;
+      bindRowActivation({ querySelectorAll: () => rowNodes }, '.zl-row', activateProgRow);
+      for (const row of rowNodes) {
+        row.querySelectorAll('[data-prog-map]').forEach((btn) => {
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const r = slice[+btn.dataset.progMap];
+            if (r) openInMap('f:' + r.path);
+          });
+        });
+        row.querySelectorAll('[data-prog-vs]').forEach((lnk) => {
+          lnk.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+          });
+        });
+        row.querySelectorAll('[data-prog-code]').forEach((btn) => {
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const r = slice[+btn.dataset.progCode];
+            if (r && r.path) openCode(r.path, { label: r.name, triggerEl: btn });
+          });
+        });
+        row.querySelectorAll('[data-prog-test]').forEach((btn) => {
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+          });
+        });
+      }
+    };
 
     function draw() {
       const q = query.trim().toLowerCase();
@@ -850,71 +1045,15 @@
       updateSortHeaders(main, sortKey, sortDir);
       const total = list.length;
       const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-      if (page > pages) page = pages;
+      if (page > pages) { page = pages; progState.page = page; }
       const start = (page - 1) * PAGE_SIZE;
       const slice = list.slice(start, start + PAGE_SIZE);
+      currentSlice = slice;
 
       empty.hidden = total > 0;
       const cvEnabled = hasCodeViewer();
-      body.innerHTML = slice.map((r, i) => {
-        let codeBtn = '';
-        if (cvEnabled) {
-          codeBtn = r.path
-            ? `<button type="button" class="zl-icon-btn" data-prog-code="${i}" title="${hk('View source of ' + r.path)}" aria-label="${hk('View source of ' + r.name)}">${ICONS.code}</button>`
-            : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable" aria-label="Source path unavailable">${ICONS.code}</button>`;
-        } else {
-          const vsUrl = editorHref(r.path);
-          codeBtn = vsUrl
-            ? `<a class="zl-icon-btn" href="${hk(vsUrl)}" data-prog-vs="${i}" title="${hk('Open ' + r.path + ' in VS Code')}" aria-label="${hk('Open ' + r.path + ' in VS Code')}">${ICONS.code}</a>`
-            : `<button type="button" class="zl-icon-btn" disabled title="Source path unavailable" aria-label="Source path unavailable">${ICONS.code}</button>`;
-        }
-        const hasMap = SC.exists('f:' + r.path);
-        const mapBtn = hasMap
-          ? `<button type="button" class="zl-icon-btn" data-prog-map="${i}" title="View in map" aria-label="View in map">${ICONS.map}</button>`
-          : `<button type="button" class="zl-icon-btn" disabled title="Not on map" aria-label="Not on map">${ICONS.map}</button>`;
-        const rtHtml = hasRuntime && r.runtime ? runtimeBadgeHtml(r.runtime) : '';
-        return `
-        <div class="zl-row" tabindex="0" role="button" data-pidx="${i}" data-path="${hk(r.path)}" title="${hk(r.name)} (${hk(r.path)}) — Click to inspect details">
-          <div class="zl-col-2 zl-mono zl-cell-title zl-trunc" title="${hk(r.path)}">${h(r.name)}</div>
-          <div class="${langColCls} zl-prog-lang-cell"><span class="zl-badge ${r.lang === 'COBOL' ? '' : r.lang === 'COPYBOOK' || r.lang === 'BMS' ? 'blue' : 'muted'}">${h(formatLangLabel(r.lang))}</span>${rtHtml}</div>
-          <div class="${descColCls} zl-cell-muted zl-trunc" title="${hk(r.desc)}">${h(r.desc)}</div>
-          <div class="zl-col-1 zl-right zl-mono zl-cell-muted">${r.loc.toLocaleString()}</div>
-          <div class="zl-col-1 zl-right zl-mono zl-cell-muted">${r.calls}</div>
-          <div class="zl-col-2 zl-right">
-            <div class="zl-icon-actions">
-              ${mapBtn}
-              <button type="button" class="zl-icon-btn" disabled data-prog-test="${i}" title="Coming soon" aria-label="Test (Coming soon)">${ICONS.flask}</button>
-              ${codeBtn}
-            </div>
-          </div>
-        </div>
-      `;
-      }).join('');
-      bindRowActivation(body, '.zl-row', (el) => renderProgramDetail(slice[+el.dataset.pidx], renderPrograms));
-      body.querySelectorAll('[data-prog-map]').forEach((btn) => {
-        btn.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          const r = slice[+btn.dataset.progMap];
-          if (r) openInMap('f:' + r.path);
-        });
-      });
-      body.querySelectorAll('[data-prog-vs]').forEach((lnk) => {
-        lnk.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-        });
-      });
-      body.querySelectorAll('[data-prog-code]').forEach((btn) => {
-        btn.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          const r = slice[+btn.dataset.progCode];
-          if (r && r.path) openCode(r.path, { label: r.name, triggerEl: btn });
-        });
-      });
-      body.querySelectorAll('[data-prog-test]').forEach((btn) => {
-        btn.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-        });
-      });
+      body.innerHTML = slice.map((r, i) => renderProgRowHtml(r, i, cvEnabled)).join('');
+      bindProgRowRange(slice, [...body.querySelectorAll('.zl-row')]);
       countEl.textContent = total ? `Showing ${start + 1}–${Math.min(start + PAGE_SIZE, total)} of ${total} programs` : '0 programs';
       pageEl.textContent = `Page ${page} of ${pages}`;
       pagerBtns.hidden = pages <= 1;
@@ -971,10 +1110,25 @@
       });
     });
     prevBtn.addEventListener('click', () => { if (page > 1) { page--; syncProgState(); draw(); } });
-    nextBtn.addEventListener('click', () => { page++; syncProgState(); draw(); });
+    nextBtn.addEventListener('click', () => { if (!nextBtn.disabled) { page++; syncProgState(); draw(); } });
+    S.bindListKeyNav?.(body, {
+      rowSelector: '.zl-row',
+      onActivate: activateProgRow,
+      onPrevPage: () => { if (page > 1) { page--; syncProgState(); draw(); } },
+      onNextPage: () => { if (!nextBtn.disabled) { page++; syncProgState(); draw(); } },
+    });
     draw();
   }
 
   S.renderProgramDetail = renderProgramDetail;
+  S.registerDetailHandler?.('programs', (detailParam, opts = {}) => {
+    const prog = findProgByParam(detailParam);
+    if (!prog) return false;
+    renderProgramDetail(prog, renderPrograms, 'Back to Programs', {
+      skipPush: Boolean(opts?.skipPush),
+      fromHash: Boolean(opts?.fromHash),
+    });
+    return true;
+  });
   S.registerView('programs', renderPrograms);
 })();

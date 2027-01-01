@@ -44,6 +44,8 @@
   // one page of the matrix: at most this many columns and rows are drawn
   const MAX_COLS = 80;
   const ROWS_PER_PAGE = 100;
+  const CHUNK_THRESHOLD = 80;
+  const CHUNK_BATCH = 40;
 
   function widthCss() {
     const rules = [];
@@ -77,22 +79,70 @@
   const grip = (key) => `<span class="zl-col-grip" data-grip="${key}" title="Drag to resize"></span>`;
 
   // drag a header's right edge: its column (pinned or not) takes the width
-  function startResize(ev, key, th) {
+  function startResize(ev, key, th, gripEl = null) {
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    if (!ev.pointerType && ev.button && ev.button !== 0) return;
     ev.preventDefault();
     ev.stopPropagation();
     const startX = ev.clientX;
     const startW = th.getBoundingClientRect().width;
-    const move = (e) => {
-      crudState.widths[key] = Math.max(40, Math.round(startW + e.clientX - startX));
-      applyWidths();
+    const pid = typeof ev.pointerId === 'number' ? ev.pointerId : null;
+    const usePointer = pid !== null && typeof gripEl?.setPointerCapture === 'function';
+    if (usePointer) {
+      try { gripEl.setPointerCapture(pid); } catch { /* ignore capture errors */ }
+    }
+    gripEl?.classList?.add?.('is-resizing');
+    let pendingW = null;
+    let rafId = 0;
+    const flush = () => {
+      rafId = 0;
+      if (pendingW !== null) {
+        crudState.widths[key] = pendingW;
+        pendingW = null;
+        applyWidths();
+      }
     };
-    const up = () => {
+    const move = (e) => {
+      if (usePointer && typeof e.pointerId === 'number' && e.pointerId !== pid) return;
+      pendingW = Math.max(40, Math.round(startW + e.clientX - startX));
+      if (typeof requestAnimationFrame === 'function') {
+        if (!rafId) rafId = requestAnimationFrame(flush);
+      } else {
+        flush();
+      }
+    };
+    const up = (e) => {
+      if (usePointer && e && typeof e.pointerId === 'number' && e.pointerId !== pid) return;
+      if (rafId && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      flush();
+      gripEl?.classList?.remove?.('is-resizing');
+      if (usePointer) {
+        try { gripEl.releasePointerCapture?.(pid); } catch { /* already released */ }
+        gripEl?.removeEventListener?.('pointermove', move);
+        gripEl?.removeEventListener?.('pointerup', up);
+        gripEl?.removeEventListener?.('pointercancel', up);
+      }
+      document.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
       document.removeEventListener('mousemove', move);
       window.removeEventListener('mouseup', up);
       window.removeEventListener('blur', up);
     };
-    document.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    if (usePointer) {
+      gripEl.addEventListener('pointermove', move);
+      gripEl.addEventListener('pointerup', up);
+      gripEl.addEventListener('pointercancel', up);
+      document.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
+    } else {
+      document.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', up);
+    }
     window.addEventListener('blur', up);
   }
 
@@ -128,6 +178,25 @@
     return typeof window.ZL_OPEN_CODE === 'function';
   }
 
+  function packHtmlChunks(items, firstLimit, batchLimit) {
+    const chunks = [];
+    let buf = '';
+    let count = 0;
+    let limit = firstLimit;
+    for (const it of items) {
+      buf += it.html;
+      count += it.rows;
+      if (count >= limit) {
+        chunks.push(buf);
+        buf = '';
+        count = 0;
+        limit = batchLimit;
+      }
+    }
+    if (buf) chunks.push(buf);
+    return chunks;
+  }
+
   function renderJobFocusedTable(groups, stores, api) {
     const showCode = hasCodeViewer();
     const cols = api.pageOf(stores.length, crudState.colPage, MAX_COLS);
@@ -148,7 +217,8 @@
     }
     const pg = api.pageOf(flat.length, crudState.rowPage, ROWS_PER_PAGE);
     crudState.rowPage = pg.page;
-    const shownGroups = regroup(flat.slice(pg.start, pg.end));
+    const pageFlat = flat.slice(pg.start, pg.end);
+    const shownGroups = regroup(pageFlat);
     const colHead = shown.map((s) => {
       const st = crud.stores[s];
       const t = storeTypeLabel(st);
@@ -156,9 +226,9 @@
       return `<th class="zl-crud-col" scope="col" data-col="${s}"><button type="button" class="zl-crud-btn" data-store="${s}" title="${SC.hk(tip)}">${h(heads.get(s))}</button>${grip(`c:${s}`)}</th>`;
     }).join('');
     const typeHead = shown.map((s) => `<th class="zl-crud-type-hdr">${typeBadgeHtml(crud.stores[s])}</th>`).join('');
-    const body = shownGroups.map((g) => {
+    const groupBlocks = shownGroups.map((g) => {
       const spans = stepRuns(g.rows);
-      return g.rows.map((r, idx) => {
+      const html = g.rows.map((r, idx) => {
         const groupCls = idx === 0 ? ' class="zl-crud-group-start"' : '';
         const kindTag = g.kind === 'proc' ? 'PROC' : (g.kind === 'job' ? 'job' : '');
         const jobTd = idx === 0
@@ -181,14 +251,21 @@
         const cells = shown.map((s) => renderCellTd(g, r, s, r.cells.get(s))).join('');
         return `<tr${groupCls}>${jobTd}${stepTds}${ddTd}${cells}</tr>`;
       }).join('');
-    }).join('');
+      return { html, rows: g.rows.length };
+    });
+    const body = groupBlocks.map((b) => b.html).join('');
     const corner = (key, label) => `<th class="zl-crud-corner zl-crud-pin-${key}" scope="col">${label}${grip(key)}</th>`;
+    const headHtml = `<thead><tr>${corner('job', 'Job / Member')}${corner('proc', 'PROC')}${corner('step', 'Step')}${corner('prog', 'Program')}${corner('dd', 'DD')}${colHead}</tr><tr><th class="zl-crud-subhdr zl-crud-pin-job" colspan="5" scope="row">Dataset type</th>${typeHead}</tr></thead>`;
+    const bodyChunks = pageFlat.length > CHUNK_THRESHOLD ? packHtmlChunks(groupBlocks, CHUNK_THRESHOLD, CHUNK_BATCH) : [];
     return {
       empty: !flat.length,
+      rowCount: pageFlat.length,
       countText: `${memberTotal} ${memberTotal === 1 ? 'member' : 'members'} · ${stepTotal} ${stepTotal === 1 ? 'step' : 'steps'} · ${stores.length} stores${cols.pages > 1 ? ` (stores ${cols.start + 1}–${cols.end} in this view)` : ''}`,
       colPager: api.pagerHtml('zl-crud-cols', cols, stores.length, 'stores (columns)'),
       rowPager: api.pagerHtml('zl-crud-rows', pg, flat.length, 'rows'),
-      html: `<table class="zl-crud-table"><thead><tr>${corner('job', 'Job / Member')}${corner('proc', 'PROC')}${corner('step', 'Step')}${corner('prog', 'Program')}${corner('dd', 'DD')}${colHead}</tr><tr><th class="zl-crud-subhdr zl-crud-pin-job" colspan="5" scope="row">Dataset type</th>${typeHead}</tr></thead><tbody>${body}</tbody></table>`,
+      shellHtml: `<table class="zl-crud-table">${headHtml}<tbody></tbody></table>`,
+      bodyChunks,
+      html: `<table class="zl-crud-table">${headHtml}<tbody>${body}</tbody></table>`,
     };
   }
 
@@ -212,19 +289,28 @@
       return `<th class="zl-crud-group-col" colspan="${g.rows.length}" scope="colgroup"><button type="button" class="zl-crud-btn" data-member="${g.member}" title="${SC.hk(g.ref.slice(2))}: click for the impact of a change">${h(g.name)}${kindTag ? `<span class="zl-crud-kind-tag">${kindTag}</span>` : ''}</button>${codeBtnHtml(g.ref, g.name, `CRUD · ${g.name}`)}</th>`;
     }).join('');
     const stepHead = shownCols.map(({ row }, i) => `<th class="zl-crud-col zl-crud-step-col" scope="col" data-col="r${i}"><span class="zl-crud-step-tag">${h(stepLabel(row) || '—')}</span>${procTagHtml(row)}${progHtml(row)}${row.dd ? `<span class="zl-crud-step-tag">DD ${h(row.dd)}</span>` : ''}${grip(`c:r${i}`)}</th>`).join('');
-    const body = pageStores.map((s) => {
+    const rowBlocks = pageStores.map((s) => {
       const st = crud.stores[s];
       const t = storeTypeLabel(st);
       const tip = `${st.name} (${t || st.kind}): click for the impact of a change`;
       const cells = shownCols.map(({ group, row }) => renderCellTd(group, row, s, row.cells.get(s))).join('');
-      return `<tr><th class="zl-crud-ds-cell zl-crud-pin-ds" scope="row"><button type="button" class="zl-crud-btn" data-store="${s}" title="${SC.hk(tip)}">${breakDots(st.name)}</button></th><td class="zl-crud-type-cell zl-crud-pin-type">${typeBadgeHtml(st)}</td>${cells}</tr>`;
-    }).join('');
+      return {
+        html: `<tr><th class="zl-crud-ds-cell zl-crud-pin-ds" scope="row"><button type="button" class="zl-crud-btn" data-store="${s}" title="${SC.hk(tip)}">${breakDots(st.name)}</button></th><td class="zl-crud-type-cell zl-crud-pin-type">${typeBadgeHtml(st)}</td>${cells}</tr>`,
+        rows: 1,
+      };
+    });
+    const body = rowBlocks.map((b) => b.html).join('');
+    const headHtml = `<thead><tr><th class="zl-crud-corner zl-crud-pin-ds" rowspan="2" scope="col">Dataset / Store${grip('ds')}</th><th class="zl-crud-corner zl-crud-pin-type" rowspan="2" scope="col">Type${grip('type')}</th>${groupHead}</tr><tr>${stepHead}</tr></thead>`;
+    const bodyChunks = pageStores.length > CHUNK_THRESHOLD ? packHtmlChunks(rowBlocks, CHUNK_THRESHOLD, CHUNK_BATCH) : [];
     return {
       empty: !visibleStores.length,
+      rowCount: pageStores.length,
       countText: `${stores.length} stores · ${groups.length} ${groups.length === 1 ? 'member' : 'members'} · ${totalCols} ${totalCols === 1 ? 'step' : 'steps'}${cols.pages > 1 ? ` (steps ${cols.start + 1}–${cols.end} in this view)` : ''}`,
       colPager: api.pagerHtml('zl-crud-cols', cols, totalCols, 'steps (columns)'),
       rowPager: api.pagerHtml('zl-crud-rows', pg, visibleStores.length, 'stores (rows)'),
-      html: `<table class="zl-crud-table"><thead><tr><th class="zl-crud-corner zl-crud-pin-ds" rowspan="2" scope="col">Dataset / Store${grip('ds')}</th><th class="zl-crud-corner zl-crud-pin-type" rowspan="2" scope="col">Type${grip('type')}</th>${groupHead}</tr><tr>${stepHead}</tr></thead><tbody>${body}</tbody></table>`,
+      shellHtml: `<table class="zl-crud-table">${headHtml}<tbody></tbody></table>`,
+      bodyChunks,
+      html: `<table class="zl-crud-table">${headHtml}<tbody>${body}</tbody></table>`,
     };
   }
 
@@ -303,7 +389,74 @@
       state.target = target;
       api.setView('impact');
     };
+    let activeChunkRender = null;
+    const cancelChunkRender = () => {
+      if (activeChunkRender) {
+        activeChunkRender.cancel?.();
+        activeChunkRender = null;
+      }
+    };
+    const bindHeaderGrips = (root) => {
+      if (!root?.querySelectorAll) return;
+      root.querySelectorAll('[data-grip]').forEach((el) => {
+        const resizeEv = typeof PointerEvent !== 'undefined' || 'onpointerdown' in el ? 'pointerdown' : 'mousedown';
+        el.addEventListener(resizeEv, (ev) => startResize(ev, el.dataset.grip, el.parentElement, el));
+        el.addEventListener('click', (ev) => ev.stopPropagation());
+      });
+    };
+    const bindCrudInteractions = (root) => {
+      if (!root?.querySelectorAll) return;
+      root.querySelectorAll('[data-member]').forEach((el) => el.addEventListener('click', () => setImpactTarget(crud.members[+el.dataset.member].ref)));
+      root.querySelectorAll('[data-store]').forEach((el) => el.addEventListener('click', () => setImpactTarget(+el.dataset.store)));
+      root.querySelectorAll('[data-prog]').forEach((el) => el.addEventListener('click', () => setImpactTarget(el.dataset.prog)));
+      if (hasCodeViewer()) {
+        root.querySelectorAll('[data-crud-code]').forEach((el) => el.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const openCode = api?.openCode || window.ZL_OPEN_CODE;
+          if (!openCode) return;
+          const rawLines = String(el.dataset.crudLines || '').split(',').map((n) => parseInt(n, 10)).filter((n) => Number.isFinite(n) && n > 0);
+          const opts = { context: el.dataset.crudCtx || '', label: el.dataset.crudLabel || '', triggerEl: el };
+          if (rawLines.length > 1) { opts.lines = rawLines; opts.line = rawLines[0]; }
+          else if (rawLines.length === 1) opts.line = rawLines[0];
+          if (el.dataset.crudQuery) opts.query = el.dataset.crudQuery;
+          openCode(el.dataset.crudCode, opts);
+        }));
+      }
+    };
+    const streamCrudChunksFallback = (tbody, chunks, onBatch, onDone) => {
+      tbody.innerHTML = '';
+      let idx = 0;
+      const appendOne = () => {
+        const html = chunks[idx++];
+        if (typeof tbody.insertAdjacentHTML === 'function') tbody.insertAdjacentHTML('beforeend', html);
+        else tbody.innerHTML += html;
+        onBatch();
+      };
+      appendOne();
+      if (idx >= chunks.length) {
+        onDone?.();
+        return { cancel() {} };
+      }
+      let cancelled = false;
+      let rafId = null;
+      const step = () => {
+        rafId = null;
+        if (cancelled || tbody.isConnected === false) return;
+        appendOne();
+        if (idx < chunks.length) rafId = requestAnimationFrame(step);
+        else onDone?.();
+      };
+      rafId = requestAnimationFrame(step);
+      return {
+        cancel() {
+          cancelled = true;
+          if (rafId !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
+        },
+      };
+    };
     function draw() {
+      cancelChunkRender();
       const { groups, stores, redCount, yellowCount } = filteredModel();
       const rendered = crudState.axis === 'dataset'
         ? renderDatasetFocusedTable(groups, stores, api)
@@ -318,29 +471,53 @@
       api.bindPager(rowPager, 'zl-crud-rows', (n) => { crudState.rowPage = n; draw(); wrap.scrollTop = 0; });
       const riskSummary = (redCount || yellowCount) ? ` · ${redCount} red · ${yellowCount} yellow` : '';
       main.querySelector('#zl-crud-count').textContent = rendered.countText + riskSummary;
+      const canChunk = rendered.bodyChunks.length > 1
+        && typeof wrap.querySelector === 'function'
+        && typeof requestAnimationFrame === 'function';
+      if (canChunk) {
+        wrap.innerHTML = rendered.shellHtml;
+        applyWidths();
+        const thead = wrap.querySelector('thead');
+        const tbody = wrap.querySelector('tbody');
+        if (tbody && typeof tbody.insertAdjacentHTML === 'function') {
+          if (thead) {
+            bindHeaderGrips(thead);
+            bindCrudInteractions(thead);
+          }
+          let boundRows = 0;
+          const bindNewRows = () => {
+            const trs = tbody.querySelectorAll ? [...tbody.querySelectorAll('tr')] : [];
+            for (let i = boundRows; i < trs.length; i++) bindCrudInteractions(trs[i]);
+            boundRows = trs.length;
+          };
+          const renderChunked = window.ZL_SHELL?.renderChunkedRows;
+          if (typeof renderChunked === 'function') {
+            activeChunkRender = renderChunked(
+              tbody,
+              rendered.bodyChunks,
+              (chunkHtml) => chunkHtml,
+              {
+                chunkSize: 1,
+                clear: true,
+                onChunk: bindNewRows,
+                onDone: () => { activeChunkRender = null; },
+              },
+            );
+          } else {
+            activeChunkRender = streamCrudChunksFallback(
+              tbody,
+              rendered.bodyChunks,
+              bindNewRows,
+              () => { activeChunkRender = null; },
+            );
+          }
+          return;
+        }
+      }
       wrap.innerHTML = rendered.html;
       applyWidths();
-      wrap.querySelectorAll('[data-grip]').forEach((el) => {
-        el.addEventListener('mousedown', (ev) => startResize(ev, el.dataset.grip, el.parentElement));
-        el.addEventListener('click', (ev) => ev.stopPropagation());
-      });
-      wrap.querySelectorAll('[data-member]').forEach((el) => el.addEventListener('click', () => setImpactTarget(crud.members[+el.dataset.member].ref)));
-      wrap.querySelectorAll('[data-store]').forEach((el) => el.addEventListener('click', () => setImpactTarget(+el.dataset.store)));
-      wrap.querySelectorAll('[data-prog]').forEach((el) => el.addEventListener('click', () => setImpactTarget(el.dataset.prog)));
-      if (hasCodeViewer()) {
-        wrap.querySelectorAll('[data-crud-code]').forEach((el) => el.addEventListener('click', (ev) => {
-          ev.preventDefault();
-          ev.stopPropagation();
-          const openCode = api?.openCode || window.ZL_OPEN_CODE;
-          if (!openCode) return;
-          const rawLines = String(el.dataset.crudLines || '').split(',').map((n) => parseInt(n, 10)).filter((n) => Number.isFinite(n) && n > 0);
-          const opts = { context: el.dataset.crudCtx || '', label: el.dataset.crudLabel || '', triggerEl: el };
-          if (rawLines.length > 1) { opts.lines = rawLines; opts.line = rawLines[0]; }
-          else if (rawLines.length === 1) opts.line = rawLines[0];
-          if (el.dataset.crudQuery) opts.query = el.dataset.crudQuery;
-          openCode(el.dataset.crudCode, opts);
-        }));
-      }
+      bindHeaderGrips(wrap);
+      bindCrudInteractions(wrap);
     }
     const firstPage = () => { crudState.rowPage = 1; crudState.colPage = 1; };
     // a search still waiting for the pause in typing is taken before a pill
@@ -352,16 +529,33 @@
       firstPage();
       return true;
     };
+    const segTone = (group, key, active) => {
+      if (!active) return '';
+      if (group === 'risk' && key === 'warn') return 'is-warn';
+      if (group === 'risk' && key === 'red') return 'is-danger';
+      if (((group === 'kind' || group === 'rows') && key !== 'all') || (group === 'procs' && key === 'show')) return 'is-filtered';
+      return '';
+    };
     api.bindSearchBox('zl-crud-search', (val) => { crudState.query = val; firstPage(); draw(); }, 200);
     const bindSeg = (group) => {
-      main.querySelectorAll(`[data-${group}]`).forEach((b) => b.addEventListener('click', () => {
+      const btns = [...main.querySelectorAll(`[data-${group}]`)];
+      btns.forEach((b) => b.addEventListener('click', () => {
         const val = b.dataset[group];
-        takeTyped();
+        const typedChanged = takeTyped();
+        if (crudState[group] === val && !typedChanged) return;
         crudState[group] = val;
         firstPage();
-        renderCrud(main, api);
-        const safeVal = cssEscape(val);
-        main.querySelector?.(`[data-${group}="${safeVal}"]`)?.focus?.();
+        btns.forEach((btn) => {
+          const k = btn.dataset[group];
+          const active = k === val;
+          const tone = segTone(group, k, active);
+          btn.classList?.toggle?.('active', active);
+          btn.classList?.toggle?.('is-filtered', tone === 'is-filtered');
+          btn.classList?.toggle?.('is-warn', tone === 'is-warn');
+          btn.classList?.toggle?.('is-danger', tone === 'is-danger');
+          btn.setAttribute?.('aria-pressed', active ? 'true' : 'false');
+        });
+        draw();
       }));
     };
     ['axis', 'kind', 'rows', 'risk', 'procs'].forEach(bindSeg);

@@ -367,7 +367,9 @@
     };
     const id = 'f:' + p;
     if (programs.has(p)) forcedPrograms.add(p);
-    if (typeof document !== 'undefined') {
+    if (typeof window !== 'undefined' && typeof window.Floorplan?.setPanelOpen === 'function') {
+      window.Floorplan.setPanelOpen(true);
+    } else if (typeof document !== 'undefined') {
       document.body?.classList?.remove('no-panel');
       document.getElementById?.('btn-panel')?.setAttribute?.('aria-expanded', 'true');
     }
