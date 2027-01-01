@@ -4,6 +4,19 @@ All notable changes to lucille are recorded here. From 1.0.0 on, release-please
 writes each entry from the Conventional Commits merged since the previous
 release (see `.github/workflows/release-please.yml`).
 
+## [2.9.0](https://github.com/samdion1994/Lucille/compare/v2.8.0...v2.9.0) (2027-01-01)
+
+
+### Features
+
+* **floorplan:** add integrated code viewer ([#246](https://github.com/samdion1994/Lucille/issues/246)) ([370441f](https://github.com/samdion1994/Lucille/commit/370441f1259555705096526b6c5aa72f6fa4c40d))
+* **platform:** modernization platform (field-impact, pr-impact, slice, spec, runtime stats, live mock runner) ([#249](https://github.com/samdion1994/Lucille/issues/249)) ([d605bae](https://github.com/samdion1994/Lucille/commit/d605bae17e64a1327b4880b10f894565f0c2f0a8))
+
+
+### Bug Fixes
+
+* resolve 64 Wave-4 bugs across MCP security, floorplan, workspace, COBOL, mock, scan, JCL, PL/I, HLASM, and defs ([#247](https://github.com/samdion1994/Lucille/issues/247)) ([46073b1](https://github.com/samdion1994/Lucille/commit/46073b10d81976a982d8be497794e39fbf292553))
+
 ## [2.8.0](https://github.com/samdion1994/Lucille/compare/v2.7.0...v2.8.0) (2026-12-29)
 
 
