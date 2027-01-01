@@ -132,3 +132,7 @@ mock improve	0	usage: lu mock improve
 cobol format	0	usage: lu cobol format
 cobol rename	0	usage: lu cobol rename
 cobol chunks	0	usage: lu cobol chunks
+field-impact	0	usage: lu field-impact
+pr-impact	0	usage: lu pr-impact
+slice	0	usage: lu slice
+spec	0	usage: lu spec

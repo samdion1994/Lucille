@@ -265,7 +265,7 @@ results: 293 data items, 566 field flows
 database: oraclemix.db
 ```
 
-`--db FILE|URL` accepts a SQLite file path or a PostgreSQL URL (`postgresql://...`, requiring `lucille[postgres]`; default: `$LUCILLE_DB_URL`, `[scan].db` in `lucille.toml`, or `./.lucille/lucille-connections.db`). `--incremental` reuses what an earlier scan of the same database read and reparses only the files that changed; `--no-results` skips storing per-program COBOL analysis tables for a faster scan; `--suffix-only` turns off content sniffing of files without a known suffix; `--jobs N` sets the worker count; `-v` / `--debug` / `--trace` and `--log-file FILE` log per-phase timing. See [Scan database](scan-database.md) for the full schema (tables, views, and example SQL queries).
+`--db FILE|URL` accepts a SQLite file path or a PostgreSQL URL (`postgresql://...`, requiring `lucille[postgres]`; default: `$LUCILLE_DB_URL`, `[scan].db` in `lucille.toml`, or `./.lucille/lucille-connections.db`). `--incremental` reuses what an earlier scan of the same database read and reparses only the files that changed; `--import-stats PATH` imports production runtime execution statistics from a CSV or JSON file (SMF, CICS, JCL, or DB2 records with `name`/`program`/`tran`/`job`, `executions`/`count`/`runs`, optional `kind`, `avg_ms`, `cpu_ms`, `last_run`, `period_days`, `dynamic_targets`, and `source`), persisted in the `runtime_stats` table and preserved across `--incremental` scans when `--import-stats` is omitted; `--no-results` skips storing per-program COBOL analysis tables for a faster scan; `--suffix-only` turns off content sniffing of files without a known suffix; `--jobs N` sets the worker count; `-v` / `--debug` / `--trace` and `--log-file FILE` log per-phase timing. See [Scan database](scan-database.md) for the full schema (tables, views, and example SQL queries).
 
 ## `lu floorplan`
 
@@ -484,6 +484,133 @@ CI-ID,CI-NAME,CI-BALANCE
 `jobflow-testdata/README.md` lists each file with its record length, record count, key, the record and program it came from and where it goes: the dataset to upload it as, and the job to run after when a job of the checkout loads the dataset from a flat file with `REPRO`. It then lists the fields made to agree across files, each with the MOVE that says they should, what was left out and why, and the FTP commands to upload. `--rows N` (`-n N`) sets the records per file (default `100`), `--seed N` gives other values (the same seed writes the same files), `--mask` masks non-key PII fields (SSN, card numbers, emails, DOB, names, keyed by `--seed` or `LUCILLE_MASK_KEY`), `--encoding ascii` writes records as a GnuCOBOL-compiled program reads them (accepted by `lu mock screens` on a `TESTDATA` line), and `--format json` prints the report as data. Without `--out` the files go to `./.lucille/testdata`; the database is found as `lu docs` finds it. A folder holding a `README.md` this command did not write is left alone.
 
 Letters, digits, spaces and the common punctuation are the same bytes under every EBCDIC code page; the output and the README name any file holding a character that is not (`!`, `[`, `]`, `^`, `|`, `@`, `#`, `$` and others), which is right for 037 and to be checked on a system using another. The values fit each field's PICTURE, USAGE and level 88 values and nothing more: a program may still reject a record on a rule of its own. Not generated, and named in the output: a file whose record is mostly one opaque field (including a single block redefined elsewhere) and variable-length records. A record with an inline `REDEFINES` overlay is generated through one overlay, with a note naming it. Fields are matched across files where a program moves a field into another file's key, passes a key to a called program, or uses it as an `EXEC CICS` `RIDFLD` bound to a dataset in a CSD; files only CICS programs read are not generated. The files have not been loaded on z/OS by Lucille. [The use case](../use-cases/test-data.md) shows a whole application. Delete `jobflow.db` and `jobflow-testdata` afterwards.
+
+## `lu field-impact`
+
+Analyzes cross-program COBOL field and record-layout impact across a checkout: current and proposed byte lengths (`--new-pic`), sibling offset shifts inside enclosing records, `REDEFINES` overlay collisions, `MOVE`/`LINKAGE` truncations, JCL `LRECL` mismatches, DB2 DDL column width mismatches, and CICS BMS screen field truncations.
+
+```bash
+lu field-impact WS-FEE tests/cobol/samples/lineage --new-pic "9(9)V99"
+```
+
+**Output:**
+
+```text
+Field Impact Report: WS-FEE
+Size: 7B -> 11B (+4B, new PIC 9(9)V99)
+Summary: severity=high  programs=3  copybooks=0  risks=2
+
+Definitions
+Path        Line  Level  Record  PIC      Usage    Offset  Bytes
+----------  ----  -----  ------  -------  -------  ------  -------
+READER.cbl  23    01     WS-FEE  9(5)V99  DISPLAY  0       7 -> 11
+WRITER.cbl  24    01     WS-FEE  9(5)V99  DISPLAY  0       7 -> 11
+
+Truncation & Linkage Risks
+Severity  Kind              Program  Line  Target   Detail
+--------  ----------------  -------  ----  -------  ------------------------------------------------------------------------------------
+high      linkage_mismatch  SUBPGM   10    LK-FEE   CALL 'SUBPGM' USING WS-FEE (11B) at param 1 exceeds LK-FEE (7B)
+...
+```
+
+`--copybook NAME` restricts field definitions to a specific copybook name or relative path; `--format text|json|markdown` selects the report format; `-o FILE` / `--out FILE` writes the report to a file instead of stdout.
+
+## `lu pr-impact`
+
+Analyzes pull-request change risk, mainframe blast radius (programs, copybooks, CICS transactions, batch jobs, BMS screens, DB2 tables, and datasets), COBOL business-rule diffs, and affected `.cut` mock test coverage. Diffs `--base REF` against `--head REF` (or the working tree), or analyzes an explicit file list with `--files PATH[,PATH...]`.
+
+```bash
+lu pr-impact examples/mock/custprog --files CUSTPROG.cbl
+```
+
+**Output:**
+
+```text
+PR Impact Analysis — Risk: LOW
+Changed files (1): CUSTPROG.cbl
+
+Risk reasons:
+  - 1 program(s) affected
+  - 1 data store(s) affected
+
+Blast radius:
+  Programs (1): CUSTPROG.cbl
+  Copybooks (0): none
+  CICS transactions (0): none
+  Batch jobs (0): none
+  Screens (0): none
+  DB2 tables (1): CUSTOMERS
+  Datasets (0): none
+
+Business-rule diff: +0 added, ~0 modified, -0 removed
+
+Mock coverage: 1/1 (100.0%)
+  Affected suites (1): CUSTPROG.cut
+```
+
+`--format text|markdown|json` selects output format (Markdown is ready to post as a PR comment via `actions/pr-impact`); `--out FILE` writes the report to disk; `--run-mocks` runs affected `.cut` suites via `lu mock run`; `--fail-on-risk medium|high|critical` and `--fail-on-uncovered` exit `1` as CI gates when risk reaches the threshold or an affected program lacks a `.cut` mock suite.
+
+## `lu slice`
+
+Strangler-Fig Extraction Planner: ranks candidate vertical slices by extraction readiness (`0–100`, `ready` / `moderate` / `coupled`), identifies shared mutable stores and dynamic boundaries, synthesizes an OpenAPI 3.1 interface contract (`--openapi` or `--format openapi`), and builds a characterization `.cut` mock test plan (`--scaffold-mocks`).
+
+```bash
+lu slice examples/mock/oraclemix/src --by batch
+```
+
+**Output:**
+
+```text
+Strangler-Fig Extraction Plan (batch) — examples/mock/oraclemix/src
+Slices: 6 (ready: 3, moderate: 3, coupled: 0)
+
+ #  SLICE                    TIER      SCORE  PROGS  CALLS(I/O) STORES DYN MAXCC  MOCK%
+------------------------------------------------------------------------------------------
+ 1  job.IMSJOB               ready        90      1  0/0             0   0     4   0.0%
+ 2  job.CUSTJOB              ready        83      3  0/0             0   1     4   0.0%
+ 3  job.MISCJOB              ready        83      3  0/0             0   1     3   0.0%
+ 4  job.ACCTJOB              moderate     63      1  0/0             1   1     4   0.0%
+ 5  job.DB2JOB               moderate     63      1  0/0             1   1     4   0.0%
+ 6  job.VSAMJOB              moderate     50      4  0/0             2   0     8   0.0%
+
+Selected slice: Job IMSJOB (job.IMSJOB) — 90/100 [ready]
+...
+```
+
+`--by domain|transaction|batch` chooses how vertical slices are grouped (default: `domain`); `--target ID` focuses on a specific slice id, domain, transaction, job, or program; `--db FILE` reuses an existing `lu scan` database (SQLite or PostgreSQL URL); `--format text|json|markdown|openapi` and `--out FILE` control output formatting and destination.
+
+## `lu spec`
+
+Generates a living functional specification and automated `EVALUATE`/`IF` decision tables for a COBOL program, CICS transaction, or JCL batch job, including entry points, inputs/outputs (`LINKAGE`/`FILE`/`WORKING-STORAGE` with `PIC`, `88`-level values, and copybook origin), extracted business rules, error codes and side effects, dynamic-call caveats, and `.cut` mock verification coverage.
+
+```bash
+lu spec WRITER tests/cobol/samples/lineage
+```
+
+**Output:**
+
+```markdown
+# Functional Specification: WRITER
+
+## Overview & Entry Points
+
+| Attribute | Value |
+|---|---|
+| Target | `WRITER` (program) |
+| Path(s) | `WRITER.cbl` |
+| Language | COBOL |
+| Lines of Code | 47 |
+| Summary | COBOL program. Connections out: 1 calls, 2 data links. |
+
+### Callers
+- `FEEJOB` (job) — `FEEJOB.jcl`
+
+### Batch Steps
+- Job `FEEJOB` step `STEP010` -> `WRITER` (datasets: PROD.TRAN.DAILY(0))
+...
+```
+
+`--format markdown|json|text` selects the output format (default: `markdown`); `--out FILE` writes the specification to disk instead of stdout.
 
 ## `lu bench`
 

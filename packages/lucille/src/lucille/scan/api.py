@@ -77,6 +77,12 @@ from lucille.scan.relations import (
     segment_stores,
 )
 from lucille.scan.runner import scan_repository
+from lucille.scan.runtime_stats import (
+    RuntimeStatRow,
+    load_runtime_stats_file,
+    read_runtime_stats,
+    write_runtime_stats,
+)
 from lucille.scan.testdata.build import CODE_PAGE as TESTDATA_CODE_PAGE
 from lucille.scan.testdata.build import INVARIANT as TESTDATA_INVARIANT
 from lucille.scan.testdata.build import (
@@ -133,6 +139,7 @@ __all__ = [
     "ProgressLine",
     "RelationConn",
     "RelationFile",
+    "RuntimeStatRow",
     "ScanGraph",
     "ScanSummary",
     "ScannedFile",
@@ -172,6 +179,7 @@ __all__ = [
     "list_tables",
     "load_graph",
     "load_relations",
+    "load_runtime_stats_file",
     "load_testdata_plan",
     "main",
     "match_testdata_keys",
@@ -179,6 +187,7 @@ __all__ = [
     "open_metrics_database",
     "program_records",
     "query_lineage",
+    "read_runtime_stats",
     "read_snapshot",
     "guarded_read",
     "redact_db_url",
@@ -188,4 +197,5 @@ __all__ = [
     "stale_files",
     "table_columns",
     "testdata_dataset_name",
+    "write_runtime_stats",
 ]

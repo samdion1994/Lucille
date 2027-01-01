@@ -112,6 +112,8 @@ _LIMITS = {
     "/api/mockdata": 5_000,
     "/api/mock/dependencies": 5_000,
     "/api/mock/generate": 20_000,
+    "/api/mock/suites": 5_000,
+    "/api/mock/run": 10_000,
     "/api/refresh": 1_000,
     "/api/refresh/auto": 1_000,
     # a dismissal carries its issue's whole file_counts map (up to 20,000
@@ -304,6 +306,7 @@ class MapServer:
             "sourceContract": self.code_viewer,
             "sourceSymbols": self.code_viewer,
             "sourceDataflow": self.code_viewer,
+            "mockRunner": True,
         }
 
     def _agent_for(self, engine: str) -> tuple[Agent | None, str | None]:
@@ -562,13 +565,19 @@ class MapServer:
             return {"error": str(exc)}
 
     def mock(self, action: str, body: dict[str, Any]) -> dict[str, Any]:
-        """``dependencies`` or ``generate`` for a COBOL program on the map
-        (``{"error": ...}`` when it cannot be done)."""
-        run = mocks.dependencies if action == "dependencies" else mocks.generate
+        """``dependencies``, ``generate``, ``suites``, or ``run`` for COBOL
+        programs on the map (``{"error": ...}`` when it cannot be done)."""
+        actions = {
+            "dependencies": mocks.dependencies,
+            "generate": mocks.generate,
+            "suites": mocks.suites,
+            "run": mocks.run,
+        }
+        run_action = actions[action]
         with self.lock:
             graph = self.graph
         try:
-            return run(self.repo, graph, body)
+            return run_action(self.repo, graph, body)
         except mocks.MockError as exc:
             return {"error": str(exc)}
 
@@ -717,6 +726,55 @@ class MapServer:
             field,
             exclude_dirs=(self.out,),
         )
+
+    def field_impact(
+        self,
+        field: str,
+        *,
+        new_pic: str | None = None,
+        copybook: str | None = None,
+    ) -> dict[str, Any]:
+        """Analyze cross-program COBOL field impact for ``GET /api/field-impact``."""
+        from lucille.workspace.field_impact import analyze_field_impact
+
+        return analyze_field_impact(
+            self.repo, field, new_pic=new_pic, copybook=copybook
+        )
+
+    def slice_plan(
+        self,
+        *,
+        group_by: str = "domain",
+        target: str | None = None,
+        include_openapi: bool = False,
+    ) -> dict[str, Any]:
+        """Plan Strangler-Fig slices for ``GET /api/slice``."""
+        from lucille.workspace.slice import plan_slices
+
+        with self.lock:
+            graph = self.graph
+        return plan_slices(
+            self.repo,
+            group_by=group_by,
+            target=target,
+            graph=graph,
+            include_openapi=include_openapi,
+        )
+
+    def spec_report(self, target: str, *, fmt: str = "json") -> dict[str, Any]:
+        """Generate a living functional specification for ``GET /api/spec``."""
+        from lucille.workspace.spec import format_markdown, generate_spec
+
+        with self.lock:
+            graph = self.graph
+        report = generate_spec(self.repo, target, graph=graph)
+        if fmt == "markdown":
+            return {
+                "target": target,
+                "markdown": format_markdown(report),
+                "spec": report,
+            }
+        return report
 
     def export(self, body: dict[str, Any]) -> tuple[str, str]:
         """A read-only copy of the map: (file name, page)."""
@@ -1452,6 +1510,16 @@ class Handler(BaseHTTPRequestHandler):
         if body is not None:
             self._json(self.server.map.mock("generate", body))
 
+    def mock_suites(self) -> None:
+        body = self._body(_LIMITS["/api/mock/suites"])
+        if body is not None:
+            self._json(self.server.map.mock("suites", body))
+
+    def mock_run(self) -> None:
+        body = self._body(_LIMITS["/api/mock/run"])
+        if body is not None:
+            self._json(self.server.map.mock("run", body))
+
     def ask(self) -> None:
         body = self._body(_LIMITS["/api/ask"])
         if body is None:
@@ -1679,6 +1747,79 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._json(payload, status=200)
 
+    def field_impact(self) -> None:
+        if not self._require_code_viewer():
+            return
+        params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        raw_field = (params.get("field") or [""])[0].strip()
+        if not raw_field:
+            self._json(
+                {"error": "field query parameter is required", "code": "bad_request"},
+                status=400,
+            )
+            return
+        new_pic = (params.get("new_pic") or [""])[0].strip() or None
+        copybook = (params.get("copybook") or [""])[0].strip() or None
+        try:
+            payload = self.server.map.field_impact(
+                raw_field, new_pic=new_pic, copybook=copybook
+            )
+        except ValueError as exc:
+            self._json({"error": str(exc), "code": "bad_request"}, status=400)
+            return
+        self._json(payload, status=200)
+
+    def slice_plan(self) -> None:
+        from lucille.workspace.slice import SliceError
+
+        if not self._require_code_viewer():
+            return
+        params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        group_by = (params.get("by") or ["domain"])[0].strip().lower() or "domain"
+        target = (params.get("target") or [""])[0].strip() or None
+        try:
+            include_openapi = _parse_source_flag(params, "openapi", default=False)
+            payload = self.server.map.slice_plan(
+                group_by=group_by, target=target, include_openapi=include_openapi
+            )
+        except source.SourceError as exc:
+            self._json(exc.payload(), status=exc.status)
+            return
+        except SliceError as exc:
+            status = 404 if "unknown target" in str(exc).lower() else 400
+            self._json({"error": str(exc), "code": "bad_request"}, status=status)
+            return
+        self._json(payload, status=200)
+
+    def spec_report(self) -> None:
+        from lucille.workspace.spec import SpecError
+
+        if not self._require_code_viewer():
+            return
+        params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        target = (params.get("target") or [""])[0].strip()
+        if not target:
+            self._json(
+                {"error": "target query parameter is required", "code": "bad_request"},
+                status=400,
+            )
+            return
+        fmt = (params.get("format") or ["json"])[0].strip().lower() or "json"
+        if fmt not in ("json", "markdown"):
+            self._json(
+                {"error": "format must be json or markdown", "code": "bad_request"},
+                status=400,
+            )
+            return
+        try:
+            payload = self.server.map.spec_report(target, fmt=fmt)
+        except SpecError as exc:
+            msg = str(exc)
+            status = 404 if "not found" in msg.lower() else 400
+            self._json({"error": msg, "code": "bad_request"}, status=status)
+            return
+        self._json(payload, status=200)
+
 
 def _parse_source_line(params: dict[str, list[str]], name: str) -> int | None:
     raw = (params.get(name) or [""])[0].strip()
@@ -1731,6 +1872,9 @@ _ROUTES: dict[tuple[str, str], Callable[[Handler], None]] = {
     ("GET", "/api/source/contract"): Handler.source_contract,
     ("GET", "/api/source/symbols"): Handler.source_symbols,
     ("GET", "/api/source/dataflow"): Handler.source_dataflow,
+    ("GET", "/api/field-impact"): Handler.field_impact,
+    ("GET", "/api/slice"): Handler.slice_plan,
+    ("GET", "/api/spec"): Handler.spec_report,
     ("GET", "/api/flows"): Handler.flows,
     ("POST", "/api/flows"): Handler.flows,
     ("DELETE", "/api/flows"): Handler.flows,
@@ -1744,6 +1888,8 @@ _ROUTES: dict[tuple[str, str], Callable[[Handler], None]] = {
     ("POST", "/api/mockdata"): Handler.mockdata,
     ("POST", "/api/mock/dependencies"): Handler.mock_dependencies,
     ("POST", "/api/mock/generate"): Handler.mock_generate,
+    ("POST", "/api/mock/suites"): Handler.mock_suites,
+    ("POST", "/api/mock/run"): Handler.mock_run,
     ("GET", "/api/refresh/status"): Handler.refresh_status,
     ("GET", "/api/refresh/history"): Handler.refresh_history,
     ("POST", "/api/refresh"): Handler.refresh_trigger,

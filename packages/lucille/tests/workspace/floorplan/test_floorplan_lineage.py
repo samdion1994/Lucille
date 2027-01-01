@@ -93,7 +93,7 @@ def _build_map(tmp_path: Path) -> tuple[Path, dict[str, object]]:
     db = tmp_path / "scan.db"
     scan_repository(repo, db)
     scan = load_scan(db)
-    assert scan.version == 12
+    assert scan.version == 13
     assert len(scan.data_relations) > 0
     graph = build_graph(scan, repo)
     out_dir = tmp_path / "map"

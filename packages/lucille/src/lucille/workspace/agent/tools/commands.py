@@ -145,6 +145,10 @@ COMMANDS: tuple[str, ...] = (
     "bench",
     "docs",
     "testdata",
+    "field-impact",
+    "pr-impact",
+    "slice",
+    "spec",
 )
 
 #: Commands that are not offered, and why: each runs until it is stopped
@@ -232,6 +236,10 @@ READ_COMMANDS: frozenset[str] = frozenset(
         "defs",
         "cache info",
         "floorplan query",
+        "field-impact",
+        "pr-impact",
+        "slice",
+        "spec",
     }
 )
 
@@ -239,6 +247,7 @@ READ_COMMANDS: frozenset[str] = frozenset(
 #: argparse takes any unambiguous start of a long flag).
 WRITE_FLAGS: tuple[str, ...] = (
     "--output",
+    "--out",
     "--profile-output",
     "--write-baseline",
     "--coverage-out",
@@ -246,6 +255,8 @@ WRITE_FLAGS: tuple[str, ...] = (
     "--junit-xml",
     "--emit-test",
     "--summary-file",
+    "--scaffold-mocks",
+    "--run-mocks",
     # a cache of pickles under the folder given, inside the root
     "--cache-dir",
     # in-place source mutators (`lint --fix`, `format -i/--in-place`, `rename -i/--in-place`)

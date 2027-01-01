@@ -18,7 +18,11 @@ ACTIONS = sorted((REPO / "actions").glob("*/action.yml"))
 
 
 def test_both_actions_are_there() -> None:
-    assert [a.parent.name for a in ACTIONS] == ["cobol-lint", "jcl-lint"]
+    assert [a.parent.name for a in ACTIONS] == [
+        "cobol-lint",
+        "jcl-lint",
+        "pr-impact",
+    ]
 
 
 @pytest.mark.parametrize("action", ACTIONS, ids=lambda a: a.parent.name)

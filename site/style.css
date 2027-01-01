@@ -336,7 +336,7 @@ pre code {
 
 .switcher {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   border-top: 1px solid var(--rule);
   border-bottom: 1px solid var(--rule);
   margin-bottom: 1.1rem;
@@ -348,6 +348,7 @@ pre code {
   border: 0;
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
+  min-width: 0;
   padding: 0.85rem 0.75rem 0.8rem 0;
   text-align: left;
   cursor: pointer;
@@ -376,8 +377,11 @@ pre code {
   display: block;
   margin-top: 0.14rem;
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .switch-btn[aria-selected="true"] .switch-cmd {
@@ -488,20 +492,20 @@ pre code {
   background: var(--bg-subtle);
   border: 1px solid var(--rule);
   border-radius: 4px;
+  min-width: 0;
 }
 
 .clip-cmd-box code {
+  flex: 1 1 auto;
+  min-width: 0;
   background: none;
   padding: 0;
   font-size: 0.79rem;
+  line-height: 1.45;
   color: var(--ink);
-  overflow-x: auto;
-  white-space: nowrap;
-  scrollbar-width: none;
-}
-
-.clip-cmd-box code::-webkit-scrollbar {
-  display: none;
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 /* Editorial Sections */
@@ -521,10 +525,169 @@ pre code {
   margin: 0 0 0.6rem;
 }
 
+.eyebrow {
+  margin: 0 0 0.4rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem 1.5rem;
+}
+
+.section-head > div:first-child {
+  flex: 1 1 480px;
+  min-width: 0;
+}
+
+.section-cta {
+  padding-top: 0.2rem;
+}
+
 .section-copy {
   margin: 0 0 1.35rem;
   max-width: 62ch;
   color: var(--ink-soft);
+}
+
+/* Live Floorplan & Code Viewer Feature Grid */
+.feature-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.feature-card {
+  padding: 1rem 1.05rem;
+  background: var(--bg-subtle);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+}
+
+.feature-card h3 {
+  font-family: var(--font-sans);
+  font-size: 0.96rem;
+  font-weight: 600;
+  line-height: 1.35;
+  margin: 0 0 0.4rem;
+  color: var(--ink);
+}
+
+.feature-card p {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.54;
+  color: var(--ink-soft);
+}
+
+.feature-card-wide {
+  grid-column: 1 / -1;
+}
+
+.feature-card-row {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr;
+  gap: 1rem 1.4rem;
+  align-items: center;
+}
+
+.card-tag {
+  margin: 0 0 0.35rem !important;
+  font-size: 0.8rem !important;
+  color: var(--muted) !important;
+}
+
+/* Modernization Platform CLI Grid */
+.platform-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.platform-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1rem 1.05rem;
+  background: var(--bg-subtle);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  min-width: 0;
+}
+
+.platform-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem 0.75rem;
+}
+
+.platform-card h3 {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 0.96rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.platform-card h3 code {
+  background: none;
+  padding: 0;
+  font-size: 0.92em;
+  font-weight: 500;
+}
+
+.card-badge {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--accent);
+  border: 1px solid var(--rule-strong);
+  border-radius: 3px;
+  padding: 0.08rem 0.42rem;
+  white-space: nowrap;
+}
+
+.platform-card p {
+  margin: 0;
+  font-size: 0.91rem;
+  line-height: 1.56;
+  color: var(--ink-soft);
+  flex: 1;
+}
+
+.mini-cmd-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.44rem 0.48rem 0.44rem 0.68rem;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  min-width: 0;
+}
+
+.mini-cmd-box code {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: none;
+  padding: 0;
+  font-size: 0.73rem;
+  line-height: 1.45;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 /* Benchmark Figure */
@@ -688,6 +851,19 @@ pre code {
   .clip-meta {
     grid-template-columns: 1fr;
     gap: 0.85rem;
+  }
+
+  .feature-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .feature-card-row {
+    grid-template-columns: 1fr;
+    gap: 0.85rem;
+  }
+
+  .platform-grid {
+    grid-template-columns: 1fr;
   }
 
   .topnav {

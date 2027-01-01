@@ -66,6 +66,37 @@ def testdata_main(argv: list[str], prog: str = "lu testdata") -> int:
     return main(argv, prog=prog)
 
 
+def field_impact_main(argv: list[str], prog: str = "lu field-impact") -> int:
+    """Run ``lu field-impact`` (:mod:`lucille.workspace.field_impact.cli`)."""
+    from lucille.workspace.field_impact.cli import main
+
+    return main(argv, prog=prog)
+
+
+def pr_impact_main(argv: list[str], prog: str = "lu pr-impact") -> int:
+    """Run ``lu pr-impact`` (:mod:`lucille.workspace.pr_impact.cli`)."""
+    from lucille.workspace.pr_impact.cli import main
+
+    return main(argv, prog=prog)
+
+
+def slice_main(argv: list[str], prog: str = "lu slice") -> int:
+    """Run ``lu slice`` (:mod:`lucille.workspace.slice.cli`)."""
+    from lucille.workspace.slice.cli import main
+
+    return main(argv, prog=prog)
+
+
+def spec_main(argv: list[str], prog: str = "lu spec") -> int:
+    """Run ``lu spec`` (:mod:`lucille.workspace.spec.cli`)."""
+    from lucille.workspace.spec.cli import main
+
+    try:
+        return main(argv, prog=prog)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 2
+
+
 def stored_graph_parts(
     root: Path,
     copybook_paths: Iterable[str],
@@ -92,7 +123,11 @@ __all__ = [
     "bench_main",
     "cobol_commands",
     "docs_main",
+    "field_impact_main",
     "floorplan_main",
+    "pr_impact_main",
+    "slice_main",
+    "spec_main",
     "stored_graph_parts",
     "testdata_main",
 ]

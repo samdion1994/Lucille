@@ -178,6 +178,157 @@
     }
     const totalWorkloads = Math.max(1, imsTxCount + cicsTxCount + batchJobCount);
 
+    // 6. Production Runtime Reality (present ONLY when runtime stats were imported)
+    const rtRoot = (S.G || G || {}).runtime;
+    const hasRuntime = Boolean(rtRoot && rtRoot.hasStats);
+    const fmtRuns = (n) => {
+      const v = Number(n);
+      if (!Number.isFinite(v) || v < 0) return '0';
+      if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+      if (v >= 1_000) return `${(v / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+      return v.toLocaleString();
+    };
+    const runtimeSectionHtml = hasRuntime ? (() => {
+      const fileByUpper = new Map();
+      for (const f of files) {
+        if (!f || !f.p) continue;
+        if (f.name) fileByUpper.set(String(f.name).toUpperCase(), f);
+        const stem = String(f.p).split('/').pop().replace(/\.[^.]+$/, '').toUpperCase();
+        if (stem && !fileByUpper.has(stem)) fileByUpper.set(stem, f);
+      }
+      const byName = rtRoot.byName || {};
+      const entries = Object.entries(byName).map(([name, info]) => {
+        const up = String(name).toUpperCase();
+        const mf = fileByUpper.get(up) || null;
+        return {
+          name: up,
+          path: mf?.p || '',
+          ref: mf?.p ? 'f:' + mf.p : '',
+          executions: Number(info?.executions) || 0,
+          avgMs: typeof info?.avgMs === 'number' ? info.avgMs : null,
+          tier: info?.dead ? 'dead' : String(info?.tier || 'warm').toLowerCase(),
+          dead: Boolean(info?.dead || String(info?.tier || '').toLowerCase() === 'dead'),
+        };
+      });
+      for (const f of files) {
+        if (!f?.runtime) continue;
+        const up = String(f.name || f.p.split('/').pop().replace(/\.[^.]+$/, '')).toUpperCase();
+        if (entries.some((e) => e.name === up)) continue;
+        entries.push({
+          name: up,
+          path: f.p,
+          ref: 'f:' + f.p,
+          executions: Number(f.runtime.executions) || 0,
+          avgMs: typeof f.runtime.avgMs === 'number' ? f.runtime.avgMs : null,
+          tier: f.runtime.dead ? 'dead' : String(f.runtime.tier || 'warm').toLowerCase(),
+          dead: Boolean(f.runtime.dead || String(f.runtime.tier || '').toLowerCase() === 'dead'),
+        });
+      }
+      const topTraffic = entries
+        .filter((e) => !e.dead && e.executions > 0)
+        .sort((a, b) => b.executions - a.executions)
+        .slice(0, 5);
+      const deadList = entries
+        .filter((e) => e.dead)
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .slice(0, 5);
+      const sources = Array.isArray(rtRoot.sources) && rtRoot.sources.length
+        ? rtRoot.sources.join(', ')
+        : 'Imported telemetry';
+      const periodLabel = typeof rtRoot.periodDays === 'number' && rtRoot.periodDays > 0
+        ? `${rtRoot.periodDays}-day window`
+        : 'Snapshot';
+      const totalExecs = Number(rtRoot.totalExecutions) || entries.reduce((s, e) => s + e.executions, 0);
+      const hotCount = Number.isFinite(Number(rtRoot.hotProgramCount))
+        ? Number(rtRoot.hotProgramCount)
+        : entries.filter((e) => e.tier === 'hot').length;
+      const deadCount = Number.isFinite(Number(rtRoot.deadProgramCount))
+        ? Number(rtRoot.deadProgramCount)
+        : entries.filter((e) => e.dead).length;
+      const totalItems = Number(rtRoot.totalRecords) || 0;
+      const itemsLabel = totalItems
+        ? ` · ${totalItems.toLocaleString()} ${totalItems === 1 ? 'item' : 'items'}`
+        : '';
+
+      return `
+        <section class="zl-runtime-section" id="zl-runtime-reality" aria-label="Production Activity">
+          <div class="zl-runtime-hdr">
+            <div>
+              <h2>Production Activity</h2>
+              <p>${h(periodLabel)} · ${h(sources)}${itemsLabel}</p>
+            </div>
+          </div>
+          <div class="zl-runtime-kpis">
+            <div class="zl-runtime-kpi">
+              <span class="zl-runtime-kpi-lbl">Total Runs</span>
+              <strong class="zl-mono zl-runtime-kpi-val">${h(fmtRuns(totalExecs))}</strong>
+            </div>
+            <div class="zl-runtime-kpi">
+              <span class="zl-runtime-kpi-lbl">High Traffic</span>
+              <strong class="zl-mono zl-runtime-kpi-val is-hot">${hotCount.toLocaleString()}</strong>
+            </div>
+            <div class="zl-runtime-kpi">
+              <span class="zl-runtime-kpi-lbl">Unused</span>
+              <strong class="zl-mono zl-runtime-kpi-val is-dead">${deadCount.toLocaleString()}</strong>
+            </div>
+            <div class="zl-runtime-kpi">
+              <span class="zl-runtime-kpi-lbl">Window</span>
+              <strong class="zl-mono zl-runtime-kpi-val is-meta" title="${hk(`${periodLabel} · ${sources}`)}">${h(periodLabel)}</strong>
+            </div>
+          </div>
+          <div class="zl-runtime-lists">
+            <div class="zl-metric-card zl-runtime-list-card">
+              <div class="zl-metric-hdr">
+                <div>
+                  <h2>Busiest Programs</h2>
+                  <p>Highest production run volume</p>
+                </div>
+                <span class="zl-mono" style="font-size:12px;color:var(--frappe-red)">Top ${topTraffic.length}</span>
+              </div>
+              <div class="zl-prog-list">
+                ${topTraffic.map((e) => {
+                  const codeBtn = cvEnabled && e.path
+                    ? `<button type="button" class="zl-inline-code-btn" data-metric-code="${hk(e.path)}" data-metric-label="${hk(e.name)}" data-metric-ctx="${hk(`Activity · ${e.name} (${fmtRuns(e.executions)} runs)`)}" title="View source of ${hk(e.path)}" aria-label="View source of ${hk(e.name)}">${ICONS.code}</button>`
+                    : '';
+                  const hotPill = e.tier === 'hot'
+                    ? ' <span class="zl-badge zl-rt-badge zl-rt-hot" data-rt-tier="hot">Hot</span>'
+                    : '';
+                  return `
+                    <div class="zl-prog-row-top ${e.ref ? 'zl-metric-link' : ''}" ${e.ref ? `tabindex="0" role="button" data-ref="${hk(e.ref)}" title="Click to open ${hk(e.name)} on the map" style="cursor:pointer;gap:8px;"` : 'style="cursor:default;gap:8px;"'}>
+                      <span class="zl-mono zl-trunc" style="color:var(--frappe-text)">${h(e.name)}${hotPill}</span>
+                      <span class="zl-mono" style="color:var(--frappe-subtext0);flex-shrink:0;display:inline-flex;align-items:center;gap:6px;"><span>${h(fmtRuns(e.executions))} runs${e.avgMs !== null ? ` · ${e.avgMs.toFixed(1)} ms` : ''}</span>${codeBtn}${e.ref ? '<span class="zl-hover-hint">→</span>' : ''}</span>
+                    </div>
+                  `;
+                }).join('') || '<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">No production runs recorded.</p>'}
+              </div>
+            </div>
+            <div class="zl-metric-card zl-runtime-list-card">
+              <div class="zl-metric-hdr">
+                <div>
+                  <h2>Unused in Production</h2>
+                  <p>Zero observed runs — safe candidates to retire</p>
+                </div>
+                <span class="zl-mono" style="font-size:12px;color:var(--frappe-yellow)">${deadCount} total</span>
+              </div>
+              <div class="zl-prog-list">
+                ${deadList.map((e) => {
+                  const codeBtn = cvEnabled && e.path
+                    ? `<button type="button" class="zl-inline-code-btn" data-metric-code="${hk(e.path)}" data-metric-label="${hk(e.name)}" data-metric-ctx="${hk(`Unused · ${e.name}`)}" title="View source of ${hk(e.path)}" aria-label="View source of ${hk(e.name)}">${ICONS.code}</button>`
+                    : '';
+                  return `
+                    <div class="zl-prog-row-top ${e.ref ? 'zl-metric-link' : ''}" ${e.ref ? `tabindex="0" role="button" data-ref="${hk(e.ref)}" title="Click to open ${hk(e.name)} on the map" style="cursor:pointer;gap:8px;"` : 'style="cursor:default;gap:8px;"'}>
+                      <span class="zl-mono zl-trunc" style="color:var(--frappe-text)">${h(e.name)}</span>
+                      <span class="zl-mono" style="flex-shrink:0;display:inline-flex;align-items:center;gap:6px;"><span class="zl-badge zl-rt-badge zl-rt-dead" data-rt-tier="dead" title="0 production runs observed">Unused</span>${codeBtn}${e.ref ? '<span class="zl-hover-hint">→</span>' : ''}</span>
+                    </div>
+                  `;
+                }).join('') || '<p style="font-size:13px;color:var(--frappe-subtext0);margin:0;">All tracked programs executed in production.</p>'}
+              </div>
+            </div>
+          </div>
+        </section>
+      `;
+    })() : '';
+
     main.innerHTML = `
       <div class="zl-page">
         <header class="zl-page-hdr">
@@ -186,6 +337,7 @@
             <p>Coverage, hotspots, resources &amp; unresolved dependencies across ${h(projectName)}</p>
           </div>
         </header>
+        ${runtimeSectionHtml}
         <div class="zl-metrics-grid">
           <section class="zl-metric-card">
             <div class="zl-metric-hdr">

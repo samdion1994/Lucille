@@ -361,8 +361,59 @@ def _unused_issue(scan: ScanData) -> _Issue | None:
     return issue
 
 
+def _dead_program_entries(
+    graph: dict[str, Any], period: object
+) -> list[tuple[str, str]]:
+    dead_files: list[tuple[str, str]] = []
+    for entry in graph.get("files") or []:
+        if not isinstance(entry, dict) or entry.get("kind") != "program":
+            continue
+        rt = entry.get("runtime")
+        path = str(entry.get("p") or "")
+        if not path or not isinstance(rt, dict) or not rt.get("dead"):
+            continue
+        days = rt.get("periodDays") or period
+        note = (
+            f"0 executions in production over {days} days"
+            if days
+            else "0 executions in production runtime stats"
+        )
+        dead_files.append((path, note))
+    return dead_files
+
+
+def _dead_in_prod_issue(graph: dict[str, Any] | None) -> _Issue | None:
+    if not isinstance(graph, dict):
+        return None
+    runtime = graph.get("runtime")
+    if not isinstance(runtime, dict) or not runtime.get("hasStats"):
+        return None
+    dead_files = _dead_program_entries(graph, runtime.get("periodDays"))
+    if not dead_files:
+        return None
+    n = len(dead_files)
+    issue = _Issue(
+        "runtime:dead_in_prod",
+        "dead_in_prod",
+        "low",
+        f"{_plural(n, 'program')} {_verb(n, 'has', 'have')} zero production executions",
+        "Imported production runtime statistics recorded zero executions for "
+        "these programs (or omitted them while recording other programs). "
+        "Verify seasonal, annual, or disaster-recovery schedules before retiring.",
+        "Review each dead-in-production program against yearly batch schedules "
+        "and CICS/IMS transaction logs before scheduling retirement.",
+    )
+    for path, note in dead_files:
+        issue.add(path, note, 1)
+    return issue
+
+
 def build_health(
-    scan: ScanData, root: Path, lint: LintFn | None = None
+    scan: ScanData,
+    root: Path,
+    lint: LintFn | None = None,
+    *,
+    graph: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The graph's ``health``: the scan's findings, and lint's: the stored
     findings when the scan has them, else those *lint* finds when given
@@ -376,6 +427,7 @@ def build_health(
         _missing_issue(scan, by_id, "program"),
         _dynamic_issue(scan, by_id),
         _unused_issue(scan),
+        _dead_in_prod_issue(graph),
     ]
     issues = [i for i in found if i is not None]
     if scan.lint is not None:

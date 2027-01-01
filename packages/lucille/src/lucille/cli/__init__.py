@@ -29,7 +29,8 @@ GROUPS: dict[str, str] = {
 
 #: The shared verbs, in help order. ``config migrate`` and ``cache`` are
 #: core's; ``mcp`` is lucille.mcp's; ``scan``, ``entry-points``,
-#: ``call-tree`` and ``metrics`` are lucille.scan's; ``floorplan``, ``docs`` and
+#: ``call-tree`` and ``metrics`` are lucille.scan's; ``floorplan``, ``docs``,
+#: ``testdata``, ``field-impact``, ``pr-impact``, ``slice``, ``spec`` and
 #: ``bench`` are lucille.workspace's, run directly; ``ask``,
 #: ``init`` and ``defs`` are lucille.workspace's and ``config`` is cobol's, all
 #: run by cobol's command line (:func:`_cobol_main`).
@@ -47,6 +48,10 @@ TOP: dict[str, str] = {
     "metrics": "Risk, blast radius, size and test status of a checkout or one item",
     "docs": "Write Markdown pages for every program and job of a checkout",
     "testdata": "Generate input files for a checkout's batch programs, for z/OS",
+    "field-impact": "Check what breaks when a COBOL field or copybook changes",
+    "pr-impact": "Score pull-request risk, rule diffs, and mock coverage",
+    "slice": "Rank extraction candidates and generate OpenAPI contracts",
+    "spec": "Generate functional specs and decision tables from code",
     "bench": "Benchmark lucille on a checkout (speed, coverage, resolution)",
     "cache": "Per-user caches, toolchains and plugins",
     "cache info": "Where lucille keeps per-user state, and its size",
@@ -264,6 +269,36 @@ def _run_group(group: str, rest: list[str]) -> int:
     return mock_api.main(rest, prog=prog)
 
 
+_WORKSPACE_TOP = frozenset(
+    {
+        "floorplan",
+        "docs",
+        "testdata",
+        "field-impact",
+        "pr-impact",
+        "slice",
+        "spec",
+        "bench",
+    }
+)
+
+
+def _run_workspace(head: str, rest: list[str]) -> int:
+    from lucille.workspace import api as workspace_api
+
+    dispatch = {
+        "floorplan": workspace_api.floorplan_main,
+        "docs": workspace_api.docs_main,
+        "testdata": workspace_api.testdata_main,
+        "field-impact": workspace_api.field_impact_main,
+        "pr-impact": workspace_api.pr_impact_main,
+        "slice": workspace_api.slice_main,
+        "spec": workspace_api.spec_main,
+        "bench": workspace_api.bench_main,
+    }
+    return dispatch[head](rest, f"lu {head}")
+
+
 def _run_top(head: str, rest: list[str]) -> int:
     if head == "mcp":
         from lucille.mcp import api as mcp_api
@@ -273,22 +308,8 @@ def _run_top(head: str, rest: list[str]) -> int:
         from lucille.scan import api as scan_api
 
         return scan_api.main(rest, prog="lu scan")
-    if head == "floorplan":
-        from lucille.workspace import api as workspace_api
-
-        return workspace_api.floorplan_main(rest, prog="lu floorplan")
-    if head == "docs":
-        from lucille.workspace import api as workspace_api
-
-        return workspace_api.docs_main(rest, prog="lu docs")
-    if head == "testdata":
-        from lucille.workspace import api as workspace_api
-
-        return workspace_api.testdata_main(rest, prog="lu testdata")
-    if head == "bench":
-        from lucille.workspace import api as workspace_api
-
-        return workspace_api.bench_main(rest, prog="lu bench")
+    if head in _WORKSPACE_TOP:
+        return _run_workspace(head, rest)
     if head == "entry-points":
         from lucille.scan import api as scan_api
 

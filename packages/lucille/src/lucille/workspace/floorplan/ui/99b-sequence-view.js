@@ -362,6 +362,7 @@
       links: Array.isArray(graph.links) ? graph.links : [],
       nodes: Array.isArray(graph.nodes) ? graph.nodes : [],
       allFlows: [...flowById.values()],
+      runtime: graph.runtime && graph.runtime.hasStats ? graph.runtime : null,
     };
   }
 
@@ -907,6 +908,9 @@
         rightLine: Math.max(0, Math.floor(Number(spec.rightLine) || 0)),
       };
       if (spec.dynamicKind) stepRec.dynamicKind = String(spec.dynamicKind);
+      if (Array.isArray(spec.observedTargets) && spec.observedTargets.length) {
+        stepRec.observedTargets = [...spec.observedTargets];
+      }
       steps.push(stepRec);
       return stepRec;
     }
@@ -1117,7 +1121,41 @@
       });
   }
 
-  function createDynamicTracker(col) {
+  function getObservedDynamicTargets(idx, sourcePath, sourceLabel) {
+    if (!idx) return [];
+    const seen = new Set();
+    const out = [];
+    const collect = (arr) => {
+      if (!Array.isArray(arr)) return;
+      for (const t of arr) {
+        const clean = String(t || '').trim().toUpperCase();
+        if (clean && !seen.has(clean)) {
+          seen.add(clean);
+          out.push(clean);
+        }
+      }
+    };
+    const norm = normalizePath(sourcePath || '');
+    const fileEntry = norm ? idx.filesByPath?.get(norm) : null;
+    if (fileEntry?.runtime?.dynamicTargets) {
+      collect(fileEntry.runtime.dynamicTargets);
+    }
+    const byName = idx.runtime?.byName;
+    if (byName && typeof byName === 'object') {
+      const keys = new Set();
+      if (sourceLabel) keys.add(String(sourceLabel).trim().toUpperCase());
+      if (norm) keys.add(stemOf(norm).toUpperCase());
+      if (fileEntry?.name) keys.add(String(fileEntry.name).trim().toUpperCase());
+      for (const k of keys) {
+        if (k && byName[k]?.dynamicTargets) {
+          collect(byName[k].dynamicTargets);
+        }
+      }
+    }
+    return out;
+  }
+
+  function createDynamicTracker(col, idx = null) {
     const dynamics = [];
     const byExact = new Map();
     const bySoft = new Map();
@@ -1129,7 +1167,11 @@
       const sourcePath = normalizePath(spec.sourcePath || '');
       const sourceLabel = String(spec.sourceLabel || stemOf(sourcePath) || 'Source').trim();
       const line = Math.max(0, Math.floor(Number(spec.line) || 0));
-      const detail = String(spec.detail || '').trim() || defaultDynamicDetail(kind, target);
+      const observedTargets = getObservedDynamicTargets(idx, sourcePath, sourceLabel);
+      const baseDetail = String(spec.detail || '').trim() || defaultDynamicDetail(kind, target);
+      const detail = observedTargets.length && !baseDetail.includes('Prod targets:') && !baseDetail.includes('Observed in prod:')
+        ? `${baseDetail} — Prod targets: ${observedTargets.join(', ')}`
+        : baseDetail;
       const targetKey = target.toUpperCase();
       const exactKey = `${sourcePath}|${kind}|${targetKey}|${line}`;
       const softKey = `${sourcePath}|${kind}|${targetKey}`;
@@ -1170,6 +1212,7 @@
         detail,
         kind: 'dynamic',
         dynamicKind: kind,
+        observedTargets,
         leftPath: sourcePath,
         rightPath: '',
         target: target || kind,
@@ -1184,6 +1227,7 @@
         sourceLabel,
         line,
         detail,
+        observedTargets,
       };
       dynamics.push(dyn);
       const entry = { dyn, step };
@@ -1606,7 +1650,7 @@
     const liveMap = buildLiveAnalysisMap(opts || {}, jclPath);
     const jclLiveAnalysis = (jclPath && liveMap.get(jclPath)) || opts?.liveAnalysis || null;
     const orderedSteps = collectJclSteps(idx, item, jclLiveAnalysis);
-    const dynTracker = createDynamicTracker(col);
+    const dynTracker = createDynamicTracker(col, idx);
 
     const liveJclDynamics = getLiveDynamicsForPath(liveMap, jclPath, true)
       .map((d) => ({ ...d, consumed: false }));
@@ -1971,7 +2015,7 @@
     const rootName = String(isCics ? item.entryName : item.progName || stemOf(rootPath) || 'PROGRAM').toUpperCase();
     const rootLifeId = `pgm:${rootPath || rootName}`;
     const liveMap = buildLiveAnalysisMap(opts || {}, rootPath);
-    const dynTracker = createDynamicTracker(col);
+    const dynTracker = createDynamicTracker(col, idx);
 
     if (isCics) {
       const tranId = `tran:${item.tranCode}`;
@@ -2264,6 +2308,8 @@
       `.zl-seq-num-txt { fill: ${p.numText}; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 9.5px; font-weight: 700; }`,
       `.zl-seq-kind-dynamic .zl-seq-num-bg { fill: ${p.dynamicFill}; stroke: ${p.dynamic}; }`,
       `.zl-seq-kind-dynamic .zl-seq-num-txt { fill: ${p.dynamicText}; }`,
+      `.zl-seq-prod-hint-bg { fill: ${p.card}; stroke: ${p.read}; stroke-width: 1; }`,
+      `.zl-seq-prod-hint-txt { fill: ${p.read}; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 9.5px; font-weight: 600; }`,
     ].join('\n');
   }
 
@@ -2285,11 +2331,24 @@
     const HEADER_Y = 16;
     const STEP_START_Y = HEADER_Y + HEADER_H + 34;
     const ROW_H = 52;
+    const PROD_HINT_EXTRA_H = 24;
     const SHOW_FOOTER_CAPS = steps.length >= 6;
     const PAD_BOTTOM = SHOW_FOOTER_CAPS ? 74 : 28;
 
+    const getObservedTargets = (st) => (
+      st.kind === 'dynamic' && Array.isArray(st.observedTargets) && st.observedTargets.length
+        ? st.observedTargets
+        : null
+    );
+    const stepYs = [];
+    let cursorY = STEP_START_Y;
+    for (let i = 0; i < steps.length; i += 1) {
+      stepYs.push(cursorY);
+      cursorY += ROW_H + (getObservedTargets(steps[i]) ? PROD_HINT_EXTRA_H : 0);
+    }
+
     const width = Math.max(540, PAD_X * 2 + lifelines.length * COL_W);
-    const stemEndY = STEP_START_Y + Math.max(1, steps.length) * ROW_H + 6;
+    const stemEndY = (steps.length ? cursorY : STEP_START_Y + ROW_H) + 6;
     const height = stemEndY + PAD_BOTTOM;
 
     const xOf = new Map();
@@ -2375,7 +2434,7 @@
       const fx = xOf.get(st.fromId);
       const tx = xOf.get(st.toId);
       if (fx === undefined || tx === undefined) return;
-      const y = STEP_START_Y + idxPos * ROW_H;
+      const y = stepYs[idxPos];
       const stepNum = idxPos + 1;
       const same = st.fromId === st.toId;
       const dir = tx >= fx ? 1 : -1;
@@ -2397,9 +2456,23 @@
       const markerId = `zl-seq-arr-${st.kind || 'call'}`;
       const aria = `Step ${stepNum}: ${st.detail || st.label}`;
       const dynAttr = st.dynamicKind ? ` data-dynamic-kind="${escAttr(st.dynamicKind)}"` : '';
+      const obsTargets = getObservedTargets(st);
+      const obsAttr = obsTargets ? ` data-observed-targets="${escAttr(obsTargets.join(','))}"` : '';
+      let obsChipSvg = '';
+      if (obsTargets) {
+        const hintLabel = trunc(`Prod targets: ${obsTargets.join(', ')}`, 38);
+        const hintW = Math.min(268, Math.max(110, Math.round(hintLabel.length * 6.0 + 18)));
+        const hintH = 18;
+        const hintX = Math.max(8, Math.min(width - hintW - 8, Math.round(midX - hintW / 2)));
+        const hintY = y + 7;
+        obsChipSvg = `<g class="zl-seq-prod-hint">`
+          + `<rect class="zl-seq-prod-hint-bg" x="${hintX}" y="${hintY}" width="${hintW}" height="${hintH}" rx="9"/>`
+          + `<text class="zl-seq-prod-hint-txt" x="${hintX + Math.round(hintW / 2)}" y="${hintY + 12.5}" text-anchor="middle">${escHtml(hintLabel)}</text>`
+          + '</g>';
+      }
 
       parts.push(
-        `<g class="zl-seq-step zl-seq-kind-${escAttr(st.kind)}" data-step-idx="${idxPos}" data-step-num="${stepNum}" data-kind="${escAttr(st.kind)}"${dynAttr} data-left-path="${escAttr(st.leftPath || '')}" data-right-path="${escAttr(st.rightPath || '')}" data-target="${escAttr(st.target || '')}" tabindex="0" role="button" aria-label="${escAttr(aria)}">`
+        `<g class="zl-seq-step zl-seq-kind-${escAttr(st.kind)}" data-step-idx="${idxPos}" data-step-num="${stepNum}" data-kind="${escAttr(st.kind)}"${dynAttr}${obsAttr} data-left-path="${escAttr(st.leftPath || '')}" data-right-path="${escAttr(st.rightPath || '')}" data-target="${escAttr(st.target || '')}" tabindex="0" role="button" aria-label="${escAttr(aria)}">`
         + `<title>${escHtml(st.detail || st.label)}</title>`
         + `<path class="zl-seq-hit" d="${pathD}"/>`
         + `<path class="zl-seq-arrow" d="${pathD}" marker-end="url(#${escAttr(markerId)})"/>`
@@ -2407,6 +2480,7 @@
         + `<text class="zl-seq-num-txt" x="${badgeX}" y="${badgeY + 3.5}" text-anchor="middle">${stepNum}</text>`
         + `<rect class="zl-seq-pill" x="${pillX}" y="${pillY}" width="${pillW}" height="${pillH}" rx="11"/>`
         + `<text class="zl-seq-pill-txt" x="${pillX + Math.round(pillW / 2)}" y="${pillY + 14.5}" text-anchor="middle">${escHtml(pillText)}</text>`
+        + obsChipSvg
         + '</g>',
       );
     });
@@ -2828,9 +2902,13 @@
           const lbl = formatDynamicLabel(d.kind, d.target);
           const loc = `${d.sourceLabel || stemOf(d.sourcePath) || 'Source'}${d.line ? `:${d.line}` : ''}`;
           const tip = `${d.detail || lbl}${d.sourcePath ? ` — ${d.sourcePath}${d.line ? `:${d.line}` : ''}` : ''}`;
+          const obsHtml = Array.isArray(d.observedTargets) && d.observedTargets.length
+            ? `<span class="zl-seq-prod-chip">Prod targets: ${escHtml(d.observedTargets.join(', '))}</span>`
+            : '';
           return `<button type="button" class="zl-seq-dyn-chip" data-dyn-idx="${idxPos}" data-kind="${escAttr(d.kind)}" title="${escAttr(tip)}">`
             + `<span class="zl-seq-dyn-chip-lbl">${escHtml(lbl)}</span>`
             + `<span class="zl-seq-dyn-chip-loc">${escHtml(loc)}</span>`
+            + obsHtml
             + '</button>';
         }).join('')
         : '';

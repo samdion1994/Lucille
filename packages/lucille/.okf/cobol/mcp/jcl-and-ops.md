@@ -165,10 +165,11 @@ JCL tools import `lucille.jcl` at call time and read JCL through
 * **`CommandTools` (`agent/tools/commands.py`):**
   * `run_command` (`readOnlyHint=True`, `_READS_ONLY`, sets
     `LUCILLE_READ_ONLY=1`, restricts to `READ_COMMANDS` — incl. `cobol chunks`,
-    `cobol format`, `cobol rename` — refuses `WRITE_FLAGS` incl.
-    `--summary-file`, `--cache-dir`, `--fix`, and `--in-place` via `_writes()`
-    using cached `--help` option resolution `_parse_options()` /
-    `_parse_valued()` so `-i` is blocked when aliasing `--in-place` or inside
+    `cobol format`, `cobol rename`, `field-impact`, `pr-impact`, `slice`,
+    `spec` — refuses `WRITE_FLAGS` incl. `--out`, `--summary-file`,
+    `--scaffold-mocks`, `--run-mocks`, `--cache-dir`, `--fix`, and `--in-place`
+    via `_writes()` using cached `--help` option resolution `_parse_options()`
+    / `_parse_valued()` so `-i` is blocked when aliasing `--in-place` or inside
     unrecognized short clusters in `_cluster_writes` without blocking read-only
     `-i` flags, allows `--help`/`-h` before `--`) and
     `run_write_command` (`destructiveHint=True`, `_WRITES_FILES`, any
