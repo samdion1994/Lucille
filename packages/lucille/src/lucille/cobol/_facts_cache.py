@@ -107,6 +107,7 @@ def _held() -> dict[tuple[str, bool], tuple[sqlite3.Connection, tuple[int, int]]
         _HELD.pid = pid
         _HELD.depth = 0
         _HELD.connections = {}
+        _HELD.pg_connections = {}
     held: dict[tuple[str, bool], tuple[sqlite3.Connection, tuple[int, int]]] = (
         _HELD.connections
     )
@@ -206,6 +207,10 @@ def close_connections() -> None:
         with contextlib.suppress(sqlite3.Error):
             con.close()
     held.clear()
+    for con in getattr(_HELD, "pg_connections", {}).values():
+        with contextlib.suppress(Exception):
+            con.close()
+    _HELD.pg_connections = {}
 
 
 def _identity(path: str) -> tuple[int, int]:
@@ -255,6 +260,34 @@ def _connection(database: Path, *, write: bool) -> Iterator[sqlite3.Connection]:
         found = (_open(database, write), identity)
         held[key] = found
     yield found[0]
+
+
+@contextlib.contextmanager
+def _postgres_connection(target: str, *, write: bool) -> Iterator[DbConnection]:
+    """A connection to a PostgreSQL database: the reused one while
+    :func:`reusing_connections` is in force, else one of its own, closed
+    after the block. Opening one costs about 40ms on the LAN against about
+    1ms per query on an open one, so the per-file connections the cache
+    used to open paid it for every file."""
+    if not getattr(_HELD, "depth", 0) or getattr(_HELD, "pid", None) != os.getpid():
+        con = _connect_db(target, readonly=not write)
+        try:
+            yield con
+        finally:
+            con.close()
+        return
+    _held()
+    pg: dict[tuple[str, bool], DbConnection] = getattr(
+        _HELD, "pg_connections", {}
+    )
+    if not pg:
+        _HELD.pg_connections = pg = {}
+    key = (target, write)
+    con = pg.get(key)
+    if con is None:
+        con = _connect_db(target, readonly=not write)
+        pg[key] = con
+    yield con
 
 
 def is_database(directory: str | Path) -> bool:
@@ -592,12 +625,9 @@ class FactsCache:
         assert self.database is not None
         query = "SELECT stamps, facts FROM file_results WHERE digest = ?"
         if isinstance(self.database, str):
-            # PostgreSQL: a connection of its own, never held
-            con = _connect_db(self.database, readonly=True)
-            try:
+            # PostgreSQL: the reused connection while one may be held
+            with _postgres_connection(self.database, write=False) as con:
                 return list(con.execute(query, (self._digest(path),)).fetchall())
-            finally:
-                con.close()
         with _connection(self.database, write=False) as lite:
             # fetchall: a statement left unfinished would hold its read lock
             return lite.execute(query, (self._digest(path),)).fetchall()
@@ -616,9 +646,8 @@ class FactsCache:
     def _write_row(self, path: str, entry: dict[str, Any]) -> None:
         assert self.database is not None
         if isinstance(self.database, str):
-            # PostgreSQL: a connection of its own, never held or batched
-            con = _connect_db(self.database, readonly=False)
-            try:
+            # PostgreSQL: the reused connection while one may be held
+            with _postgres_connection(self.database, write=True) as con:
                 with con:
                     exec_script(con, RESULTS_TABLE)
                     upsert_file_results(
@@ -629,8 +658,6 @@ class FactsCache:
                         json.dumps(entry["stamps"]),
                         zlib.compress(json.dumps(entry["facts"]).encode("utf-8"), 6),
                     )
-            finally:
-                con.close()
             return
         row = (
             self._digest(path),

@@ -415,6 +415,8 @@ def _build_trees_parallel(
     silently dropped. Workers load the graph themselves from ``con``'s
     file in their warm-up (sending it to each worker would pickle the
     whole graph once per worker, in the parent)."""
+    if is_postgres(con):
+        return [_walk_entry(graph, entry) for entry in entries]
     try:
         row = con.execute(
             "SELECT file FROM pragma_database_list WHERE name = 'main'"

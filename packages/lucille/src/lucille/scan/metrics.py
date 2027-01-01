@@ -581,6 +581,8 @@ def _reaching_parallel(con: DbConnection, jobs: int) -> dict[int, set[int]] | No
 def _sqlite_db_path(con: DbConnection) -> str:
     """The file *con* reads and writes, or ``""`` when it is not a file
     database (PostgreSQL, in memory)."""
+    if is_postgres(con):
+        return ""
     try:
         row = con.execute(
             "SELECT file FROM pragma_database_list WHERE name = 'main'"
