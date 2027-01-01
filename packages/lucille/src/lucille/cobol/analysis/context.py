@@ -4,7 +4,7 @@ Several analyzers need the same expensive facts about a program: the
 cross-reference (:class:`~.xref.XrefReport`), the control flow graph
 (:class:`~.program_flow.ProgramFlowReport`), the procedure index
 (:class:`~._procedures.ProcedureIndex`), the value tracker's dynamic CALL
-targets and the dead-code report. Before :class:`ProgramContext`, each
+targets, the dead-code report and the unused-variable report. Before :class:`ProgramContext`, each
 one rebuilt them, so ``lint`` alone ran the flow analyzer several times and
 ``gen-fixtures`` built the cross-reference in three places.
 
@@ -42,6 +42,7 @@ from .dead_code import DeadCodeAnalyzer, DeadCodeReport
 
 if TYPE_CHECKING:
     from .program_flow import ProgramFlowReport
+    from .unused_variables import UnusedVariableReport
     from .value_tracker import DynamicCallAnalyzer
     from .xref import XrefReport
 
@@ -70,6 +71,9 @@ class ProgramContext:
         self._procedures_built = False
         self._dynamic_calls: DynamicCallAnalyzer | None = None
         self._dead_code: DeadCodeReport | None = None
+        self._unused: dict[
+            tuple[bool, frozenset[str] | None], UnusedVariableReport
+        ] = {}
         self._layout: ProgramLayoutIndex | None = None
         self._units: dict[int, ProgramContext] = {}
 
@@ -135,7 +139,7 @@ class ProgramContext:
             from .value_tracker import DynamicCallAnalyzer
 
             analyzer = DynamicCallAnalyzer()
-            analyzer.analyze(self.ast)
+            analyzer.analyze(self.ast, context=self)
             self._dynamic_calls = analyzer
         return self._dynamic_calls
 
@@ -161,6 +165,41 @@ class ProgramContext:
         if self._dead_code is None:
             self._dead_code = DeadCodeAnalyzer().analyze(self.ast)
         return self._dead_code
+
+    def unused_variables(
+        self,
+        *,
+        include_copybook_variables: bool = True,
+        copybook_item_names: set[str] | None = None,
+    ) -> UnusedVariableReport:
+        """The unit's unreferenced data items
+        (:class:`~.unused_variables.UnusedVariableAnalyzer`), built once per
+        ``(include_copybook_variables, copybook_item_names)`` pair and shared
+        by every reader of that provenance view. A reader must not mutate the
+        report."""
+        # An empty provenance set grades exactly like none (no item is in
+        # it), so it shares the default run; only excluding copybook
+        # variables makes None and an empty set differ (the caveat).
+        if not copybook_item_names:
+            names: frozenset[str] | None = (
+                None
+                if include_copybook_variables or copybook_item_names is None
+                else frozenset()
+            )
+        else:
+            names = frozenset(copybook_item_names)
+        key = (include_copybook_variables, names)
+        report = self._unused.get(key)
+        if report is None:
+            from .unused_variables import UnusedVariableAnalyzer
+
+            report = UnusedVariableAnalyzer().analyze(
+                self.ast,
+                include_copybook_variables=include_copybook_variables,
+                copybook_item_names=copybook_item_names,
+            )
+            self._unused[key] = report
+        return report
 
     def unit(self, program: CobolProgram) -> ProgramContext:
         """The context of *program*: this one when it is this context's own

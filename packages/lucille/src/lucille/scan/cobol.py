@@ -586,10 +586,14 @@ def _derive_facts(
     note: str | None,
     settings: CobolSettings,
     copybook_dirs: Sequence[str] = (),
+    ctx: Any = None,
 ) -> tuple[Any, dict[str, Any]]:
     """The facts of one parse, derived once here instead of by every later
     question. Returns the payload and the stamps of the files the parse
-    read; raises when the parse has no AST (the caller keeps the file)."""
+    read; raises when the parse has no AST (the caller keeps the file).
+    *ctx* is the parse's shared ``ProgramContext`` when the caller has one:
+    the view and the graph builder reuse its analyzers instead of building
+    fresh ones."""
     source_map = _absolute_source_map(
         getattr(result, "expansion_source_map", None) or None, rel, path
     )
@@ -600,13 +604,16 @@ def _derive_facts(
         display=_display_for(rel, path),
         read_lines=_read_lines_for(rel, path),
         caveats=_derivation_caveats(result, note),
+        root=ctx,
     )
     from lucille.cobol.api import CodebaseGraphBuilder
 
     builder = CodebaseGraphBuilder(copybook_paths=list(copybook_dirs))
     builder.begin_build()
     with cobol_api.using_site_abend_programs(settings.abend_programs):
-        facts = derive_facts(view, display=rel, path=path or rel, builder=builder)
+        facts = derive_facts(
+            view, display=rel, path=path or rel, builder=builder, context=ctx
+        )
     return facts, _derivation_stamps(result, source_map, rel, path, copybook_dirs)
 
 
@@ -804,7 +811,7 @@ def extract_program(
         out.measures["lint"] = findings.cobol_lint(result, rel, path or rel, text, ctx)
         try:
             out.facts, out.facts_stamps = _derive_facts(
-                result, rel, path, note, settings, copybook_dirs
+                result, rel, path, note, settings, copybook_dirs, ctx
             )
         except Exception:  # a derivation failure costs only the stored facts
             logger.debug("facts of %s not derived", rel, exc_info=True)

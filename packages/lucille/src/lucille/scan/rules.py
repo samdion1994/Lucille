@@ -260,7 +260,9 @@ def program_rules(result: Any, rel: str, ctx: Any = None) -> dict[str, Any]:
         return {}
     try:
         report = cobol_api.stamp_report_origins(
-            cobol_api.BusinessRuleExtractor().analyze(ast).to_dict(),
+            cobol_api.BusinessRuleExtractor()
+            .analyze(ctx if ctx is not None else ast)
+            .to_dict(),
             getattr(result, "expansion_source_map", None),
         )
         # the program's ProgramContext, when the caller has one: its flow

@@ -54,8 +54,6 @@ from ..parsers.statements.ibm_exec_statements import ExecCicsStatement
 from ._names import IDENTIFIER_TOKEN_RE
 from ._procedures import ProcedureIndex
 from .caveats import merge_caveats
-from .dead_code import DeadCodeAnalyzer, DeadCodeItem
-from .program_flow.condition_text import render_condition_text
 
 # The identifier-vs-literal helpers (``_NON_IDENTIFIER_WORDS``) are reused
 # verbatim from unused_variables.py: the same reserved-word/figurative
@@ -65,9 +63,11 @@ from .program_flow.condition_text import render_condition_text
 # benefit -- unlike the walking-discipline tuples other analysis modules
 # duplicate (those differ per module's own traversal needs), this is a
 # single well-defined "is this token a name" question both modules ask.
+from .context import ProgramContext
+from .dead_code import DeadCodeItem
+from .program_flow.condition_text import render_condition_text
 from .unused_variables import (
     _NON_IDENTIFIER_WORDS,
-    UnusedVariableAnalyzer,
     UnusedVariableItem,
 )
 
@@ -673,7 +673,7 @@ class RedundancyAnalyzer:
 
     def analyze(
         self,
-        ast: CobolProgram,
+        ast: CobolProgram | ProgramContext,
         *,
         min_clone_statements: int = 3,
         copybook_item_names: set[str] | None = None,
@@ -681,7 +681,10 @@ class RedundancyAnalyzer:
         """Analyze a COBOL program for redundancy.
 
         Args:
-            ast: The parsed COBOL program AST.
+            ast: The parsed COBOL program AST, or a
+                :class:`~.context.ProgramContext` whose dead-code and
+                unused-variable reports are then shared with the caller
+                instead of rebuilt. A bare AST gets a context for this call.
             min_clone_statements: Minimum leaf-statement count a paragraph
                 must have to be eligible for clone-group reporting; below
                 this, two trivially-small paragraphs (e.g. a bare ``EXIT.``)
@@ -695,10 +698,10 @@ class RedundancyAnalyzer:
             A RedundancyReport combining dead-code/unused-variable ratios
             with detected duplicate-paragraph clone groups.
         """
-        dead_report = DeadCodeAnalyzer().analyze(ast)
-        unused_report = UnusedVariableAnalyzer().analyze(
-            ast, copybook_item_names=copybook_item_names
-        )
+        ctx = ProgramContext.of(ast)
+        ast = ctx.ast
+        dead_report = ctx.dead_code
+        unused_report = ctx.unused_variables(copybook_item_names=copybook_item_names)
 
         report = RedundancyReport(
             program_name=ast.program_name,

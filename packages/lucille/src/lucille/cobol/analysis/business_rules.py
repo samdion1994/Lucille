@@ -123,7 +123,8 @@ from ._procedures import (
     unique,
 )
 from .caveats import caveats_text, input_caveats
-from .dead_code import DeadCodeAnalyzer
+from .context import ProgramContext
+from .dead_code import DeadCodeAnalyzer, DeadCodeReport
 from .program_flow.condition_text import render_condition_text
 from .unused_variables import collect_declared_items
 from .xref import (
@@ -529,8 +530,13 @@ class BusinessRuleExtractor:
                     if via not in rule.reached_via:
                         rule.reached_via.append(via)
 
-    def analyze(self, ast: CobolProgram) -> BusinessRuleReport:
-        """Extract the business rules of *ast* (one program unit)."""
+    def analyze(self, ast: CobolProgram | ProgramContext) -> BusinessRuleReport:
+        """Extract the business rules of *ast* (one program unit), or of a
+        :class:`~.context.ProgramContext` whose procedure index and dead-code
+        report are then shared with the caller instead of rebuilt. A bare AST
+        gets a context for this call."""
+        ctx = ProgramContext.of(ast)
+        ast = ctx.ast
         self._declared = set()
         self._condition_names = {}
         self._technical = set()
@@ -545,7 +551,9 @@ class BusinessRuleExtractor:
         )
         if ast.procedure_division is None:
             return report
-        self._procedures = ProcedureIndex.build(ast.procedure_division)
+        self._procedures = ctx.procedures or ProcedureIndex.build(
+            ast.procedure_division
+        )
 
         self._collect_declarations(ast)
         self._collect_technical_items(ast)
@@ -554,7 +562,9 @@ class BusinessRuleExtractor:
             name = (para.paragraph_name or "").upper()
             self._walk(para.statements, name, section_name, guards=[], owner=None)
 
-        dead_paras, dead_sections = _dead_procedures(ast, self._procedures)
+        dead_paras, dead_sections = _dead_procedures(
+            ast, self._procedures, ctx.dead_code
+        )
         for rule in self._rules:
             rule_sec = rule.section.upper() if rule.section is not None else None
             rule.in_dead_code = (rule_sec, rule.procedure) in dead_paras or (
@@ -1356,10 +1366,14 @@ def _receivers(stmt: ArithmeticStatement | ComputeStatement, names: list[str]) -
 
 
 def _dead_procedures(
-    ast: CobolProgram, procedures: ProcedureIndex
+    ast: CobolProgram,
+    procedures: ProcedureIndex,
+    dead_report: DeadCodeReport | None = None,
 ) -> tuple[set[tuple[str | None, str]], set[str]]:
     """``(dead_paragraphs, dead_sections)`` keyed by ``(section, name)`` and
-    section name so same-named paragraphs in different sections stay distinct."""
+    section name so same-named paragraphs in different sections stay distinct.
+    *dead_report* is the unit's dead-code report when the caller has one
+    (a shared ``ProgramContext``); otherwise one is built here."""
     by_key: dict[tuple[str, str | None], tuple[str | None, str]] = {
         (entry.name, entry.qualified_name): (entry.section, entry.name)
         for entry in procedures.entries
@@ -1367,7 +1381,11 @@ def _dead_procedures(
     }
     dead_paras: set[tuple[str | None, str]] = set()
     dead_sections: set[str] = set()
-    for item in DeadCodeAnalyzer().analyze(ast).dead_items:
+    for item in (
+        dead_report.dead_items
+        if dead_report is not None
+        else DeadCodeAnalyzer().analyze(ast).dead_items
+    ):
         upper = item.name.upper()
         if item.procedure_type == "SECTION":
             dead_sections.add(upper)

@@ -234,8 +234,12 @@ def _named(items: list[dict[str, Any]]) -> list[list[Any]]:
     return sorted(rows, key=lambda r: (r[1] or 0, r[0]))
 
 
-def _code_shape(ast: Any) -> dict[str, int]:
-    report = cobol_api.ComplexityAnalyzer().analyze(ast).to_dict()
+def _code_shape(ast: Any, ctx: Any = None) -> dict[str, int]:
+    report = (
+        cobol_api.ComplexityAnalyzer()
+        .analyze(ctx if ctx is not None else ast)
+        .to_dict()
+    )
     procedures = report.get("procedures", [])
     statements = ast.get_all_statements()
     return {
@@ -294,7 +298,11 @@ def _dead_and_unused(result: Any, rel: str, ctx: Any = None) -> dict[str, Any]:
         dead["dead_code"] += cobol_api.stamp_report_origins(
             report.to_dict(), source_map
         ).get("dead_code", [])
-        unused_report = cobol_api.UnusedVariableAnalyzer().analyze(unit)
+        unused_report = (
+            ctx.unit(unit).unused_variables()
+            if ctx is not None
+            else cobol_api.UnusedVariableAnalyzer().analyze(unit)
+        )
         via_group_lines.update(getattr(unused_report, "via_group_lines", ()))
         unused["unused_variables"] += cobol_api.stamp_report_origins(
             unused_report.to_dict(), source_map
@@ -337,7 +345,7 @@ def program_measures(result: Any, rel: str, ctx: Any = None) -> dict[str, Any]:
         return {}
     out: dict[str, Any] = {}
     for part in (
-        lambda: _code_shape(result.ast),
+        lambda: _code_shape(result.ast, ctx),
         lambda: _dead_and_unused(result, rel, ctx),
     ):
         try:

@@ -1792,8 +1792,12 @@ class LintAnalyzer:
         ctx: ProgramContext | None = None,
     ) -> list[LintFinding]:
 
-        result = UnusedVariableAnalyzer().analyze(
-            ast, copybook_item_names=copybook_item_names
+        result = (
+            ctx.unused_variables(copybook_item_names=copybook_item_names)
+            if ctx is not None
+            else UnusedVariableAnalyzer().analyze(
+                ast, copybook_item_names=copybook_item_names
+            )
         )
         findings: list[LintFinding] = []
         using = (

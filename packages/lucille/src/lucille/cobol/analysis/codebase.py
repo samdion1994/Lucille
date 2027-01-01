@@ -1441,11 +1441,14 @@ class CodebaseGraphBuilder:
         self._copy_sites = {}
         self._copybook_stamps = None
 
-    def absorb(self, batch_result: BatchResult) -> GraphPart:
+    def absorb(self, batch_result: BatchResult, *, context: Any = None) -> GraphPart:
         """What one file adds to the graph: its program nodes and CALL edges
         from the parse, and its COPY edges from its raw text. Parts of
         different files are independent (each may come from another process)
-        and :meth:`assemble` joins them."""
+        and :meth:`assemble` joins them. *context* is the parse's shared
+        root ``ProgramContext`` when the caller has one: the value tracker
+        runs for the units are then the ones already built, not fresh
+        ones per unit."""
         path = str(batch_result.path)
         part = GraphPart(path=path)
         units_by_path: dict[str, list[str]] = {}
@@ -1457,6 +1460,7 @@ class CodebaseGraphBuilder:
             part.errors,
             units_by_path,
             part.declared,
+            context,
         )
         part.unit_ids = units_by_path.get(path)
         if not (part.unit_ids == [] and not os.path.exists(path)):
@@ -1755,6 +1759,7 @@ class CodebaseGraphBuilder:
         scoped: Callable[[str], str],
         trackers: dict[int, DynamicCallAnalyzer],
         user_functions: dict[int, frozenset[str]],
+        context: Any = None,
     ) -> None:
         tracker = trackers.get(id(owner))
         declared_functions = user_functions.get(id(owner))
@@ -1786,8 +1791,13 @@ class CodebaseGraphBuilder:
             and statement.cics_command in _CICS_TRANSFER_KINDS
         ):
             if tracker is None and "PROGRAM" not in statement.literal_options:
-                tracker = trackers[id(owner)] = DynamicCallAnalyzer()
-                tracker.analyze(owner)
+                tracker = trackers[id(owner)] = (
+                    context.unit(owner).dynamic_calls
+                    if context is not None
+                    else DynamicCallAnalyzer()
+                )
+                if context is None:
+                    tracker.analyze(owner)
             self._absorb_cics_transfer(
                 statement,
                 program_id,
@@ -1809,6 +1819,7 @@ class CodebaseGraphBuilder:
         unresolved: list[str],
         unit_ids: list[str],
         declared_ids: list[str],
+        context: Any = None,
     ) -> None:
         program_id = graph_ids[id(unit)]
         declared = _normalize_program_name(unit.program_name or "")
@@ -1849,6 +1860,7 @@ class CodebaseGraphBuilder:
                 scoped,
                 trackers,
                 user_functions,
+                context,
             )
         nodes.append(node)
 
@@ -1861,6 +1873,7 @@ class CodebaseGraphBuilder:
         errors: list[dict[str, Any]],
         units_by_path: dict[str, list[str]],
         declared_ids: list[str],
+        context: Any = None,
     ) -> None:
         path = str(batch_result.path)
         parse_result = batch_result.result
@@ -1889,7 +1902,10 @@ class CodebaseGraphBuilder:
             # Outermost first, so a contained unit's own data pool wins for
             # its own dynamic calls (the outer pass sees it first, the inner
             # pass rewrites it with the narrower, correct scope).
-            DynamicCallAnalyzer().analyze(unit)
+            if context is not None:
+                _ = context.unit(unit).dynamic_calls
+            else:
+                DynamicCallAnalyzer().analyze(unit)
 
         # Only a PROGRAM-ID (outermost, nested or stacked) or a CLASS-ID is a
         # graph node: a FACTORY / OBJECT paragraph or a METHOD-ID cannot be
@@ -1907,6 +1923,7 @@ class CodebaseGraphBuilder:
                 unresolved,
                 unit_ids,
                 declared_ids,
+                context,
             )
 
         units_by_path[path] = unit_ids

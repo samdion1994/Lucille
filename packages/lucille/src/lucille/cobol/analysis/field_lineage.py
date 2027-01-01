@@ -879,8 +879,10 @@ class FieldFlowAnalyzer:
         are not), so the caveat lists only real gaps. The value tracker
         fills CallStatement.possible_values: which programs a dynamic CALL
         can reach, from the MOVEs and VALUE clauses of its identifier. A
-        unit with nested programs runs it afresh: another unit's run may
-        have filled the calls they share with that unit's own values.
+        context's tracker is this unit's own run (``ProgramContext.unit``
+        keeps one per contained program, and ``analyze`` resets its state
+        per unit), so it is reused whatever the unit contains; a bare AST
+        gets a fresh run.
         """
         if context is None:
             undefined = self._xref.analyze(ast).undefined
@@ -888,7 +890,7 @@ class FieldFlowAnalyzer:
             undefined = context.xref.undefined
             # what the operand lookups read: the declarations alone
             self._xref._collect_definitions(ast)
-        if context is not None and context.standalone:
+        if context is not None:
             _ = context.dynamic_calls
         else:
             DynamicCallAnalyzer().analyze(ast)

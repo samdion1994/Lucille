@@ -7,7 +7,10 @@ and initial VALUE clauses in data definitions.
 """
 
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .context import ProgramContext
 
 from .._vocabulary import HIGH_VALUE_WORDS, LOW_VALUE_WORDS, SPACE_WORDS, ZERO_WORDS
 from ..layout.offsets import compute_record_layout, elementary_byte_length
@@ -126,11 +129,17 @@ class DynamicCallAnalyzer:
     def _is_other_unit(self, node: ASTNode) -> bool:
         return isinstance(node, CobolProgram) and node is not self._unit
 
-    def analyze(self, ast: CobolProgram) -> None:
+    def analyze(
+        self, ast: CobolProgram, *, context: ProgramContext | None = None
+    ) -> None:
         """Analyze AST and populate possible values for dynamic CALL statements.
 
         Args:
-            ast: The parsed COBOL program AST
+            ast: The parsed COBOL program AST.
+            context: The parse's shared ``ProgramContext`` when the caller
+                has one: each unit's untracked-write lookup then reuses
+                that unit's memoized cross-reference instead of building a
+                fresh one. A bare AST gets a fresh cross-reference per unit.
         """
         # Procedure and data names are local to a program unit: each
         # contained program is tracked on its own data and MOVEs, never on
@@ -140,9 +149,11 @@ class DynamicCallAnalyzer:
         if not isinstance(units, list) or not units:
             units = [ast]  # a hand-built node tree
         for unit in reversed(units):
-            self._analyze_unit(unit)
+            self._analyze_unit(unit, context)
 
-    def _analyze_unit(self, ast: CobolProgram) -> None:
+    def _analyze_unit(
+        self, ast: CobolProgram, context: ProgramContext | None = None
+    ) -> None:
         """Track values and populate the dynamic CALLs of one program unit."""
         # Reset state
         self._variable_values = {}
@@ -202,7 +213,7 @@ class DynamicCallAnalyzer:
         # STRING/UNSTRING INTO, INITIALIZE, READ INTO, CALL ... USING, a
         # MOVE to its group or a subordinate item) supplies a value this
         # analyzer cannot know -- the value set is incomplete, not exact.
-        self._mark_untracked_writes(ast)
+        self._mark_untracked_writes(ast, context)
         # ... and an item those writes made incomplete passes that on to
         # every item it is MOVEd to (#511).
         self._propagate_incomplete(self._walk(ast))
@@ -1039,6 +1050,7 @@ class DynamicCallAnalyzer:
         ast: CobolProgram,
         call_vars: set[str],
         overlapping: dict[str, set[str]],
+        context: ProgramContext | None = None,
     ) -> None:
         # The cross-reference needs a parsed PROCEDURE DIVISION to walk; a
         # hand-built node tree without one has only the MOVEs below.
@@ -1047,7 +1059,11 @@ class DynamicCallAnalyzer:
         )
         if not has_procedure:
             return
-        report = XrefAnalyzer().analyze(ast)
+        report = (
+            context.unit(ast).xref
+            if context is not None
+            else XrefAnalyzer().analyze(ast)
+        )
         for var in call_vars:
             for name in {var} | overlapping.get(var, set()):
                 entry = report.entry_for(name)
@@ -1109,7 +1125,9 @@ class DynamicCallAnalyzer:
                         if written in overlapping.get(var, ()):
                             self._incomplete_variables.add(var)
 
-    def _mark_untracked_writes(self, ast: CobolProgram) -> None:
+    def _mark_untracked_writes(
+        self, ast: CobolProgram, context: ProgramContext | None = None
+    ) -> None:
         """Mark a dynamic CALL variable incomplete when anything but a MOVE
         to the item itself writes its storage."""
         nodes = self._walk(ast)
@@ -1118,12 +1136,10 @@ class DynamicCallAnalyzer:
         call_vars = self._value_sources(nodes)
         if not call_vars:
             return
-        # Imported here: xref imports the analysis package's siblings.
-
         overlapping = self._overlapping_names(
             [node for node in nodes if isinstance(node, CobolDataItem)]
         )
-        self._mark_xref_untracked_writes(ast, call_vars, overlapping)
+        self._mark_xref_untracked_writes(ast, call_vars, overlapping, context)
         self._mark_overlapping_move_writes(nodes, call_vars, overlapping)
         self._mark_condition_set_writes(nodes, call_vars, overlapping)
 

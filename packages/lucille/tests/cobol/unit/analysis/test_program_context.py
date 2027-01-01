@@ -7,14 +7,18 @@ from unittest import mock
 
 import pytest
 
+from lucille.cobol.analysis.business_rules import BusinessRuleExtractor
 from lucille.cobol.analysis.complexity import ComplexityAnalyzer
 from lucille.cobol.analysis.context import ProgramContext
 from lucille.cobol.analysis.dead_code import DeadCodeAnalyzer
+from lucille.cobol.analysis.field_lineage import FieldFlowAnalyzer
 from lucille.cobol.analysis.lint import LintAnalyzer
 from lucille.cobol.analysis.program_flow import ProgramFlowAnalyzer
 from lucille.cobol.analysis.program_signature import ProgramSignatureExtractor
 from lucille.cobol.analysis.recursion_risk import RecursionRiskAnalyzer
+from lucille.cobol.analysis.redundancy import RedundancyAnalyzer
 from lucille.cobol.analysis.technical_debt import TechnicalDebtAnalyzer
+from lucille.cobol.analysis.unused_variables import UnusedVariableAnalyzer
 from lucille.cobol.analysis.value_tracker import DynamicCallAnalyzer
 from lucille.cobol.analysis.xref import XrefAnalyzer
 from tests.cobol._builders import FAIL_FAST, parse
@@ -165,3 +169,73 @@ def test_lint_and_recursion_share_dead_code_and_dynamic_calls(ast):
         RecursionRiskAnalyzer().analyze(ctx)
     assert dead.call_count == 1
     assert calls.call_count == 1
+
+
+def test_unused_variables_is_built_once_per_provenance(ast):
+    ctx = ProgramContext(ast)
+    with mock.patch.object(
+        UnusedVariableAnalyzer,
+        "analyze",
+        autospec=True,
+        side_effect=UnusedVariableAnalyzer.analyze,
+    ) as unused:
+        default = ctx.unused_variables()
+        assert ctx.unused_variables() is default
+        # an empty provenance set grades exactly like none
+        assert ctx.unused_variables(copybook_item_names=set()) is default
+        # a provenance set is a different view of the same unit
+        provenanced = ctx.unused_variables(copybook_item_names={"WS-A"})
+        assert provenanced is not default
+        assert ctx.unused_variables(copybook_item_names={"WS-A"}) is provenanced
+        # excluding copybook variables makes None and an empty set differ
+        # (the caveat), so they are separate builds
+        assert (
+            ctx.unused_variables(include_copybook_variables=False)
+            is not ctx.unused_variables(
+                include_copybook_variables=False, copybook_item_names=set()
+            )
+        )
+    assert unused.call_count == 4
+
+
+def test_redundancy_and_business_rules_share_context_facts(ast):
+    """Dead code and unused variables are built once for both readers."""
+    ctx = ProgramContext(ast)
+    with (
+        mock.patch.object(
+            DeadCodeAnalyzer,
+            "analyze",
+            autospec=True,
+            side_effect=DeadCodeAnalyzer.analyze,
+        ) as dead,
+        mock.patch.object(
+            UnusedVariableAnalyzer,
+            "analyze",
+            autospec=True,
+            side_effect=UnusedVariableAnalyzer.analyze,
+        ) as unused,
+    ):
+        redundancy = RedundancyAnalyzer().analyze(ctx)
+        rules = BusinessRuleExtractor().analyze(ctx)
+        RedundancyAnalyzer().analyze(ctx)
+        BusinessRuleExtractor().analyze(ctx)
+    assert dead.call_count == 1
+    assert unused.call_count == 1
+    # a bare AST gives the same reports, through a context of its own
+    assert RedundancyAnalyzer().analyze(ast).to_dict() == redundancy.to_dict()
+    assert BusinessRuleExtractor().analyze(ast).to_dict() == rules.to_dict()
+
+
+def test_field_flow_reuses_the_context_tracker(ast):
+    ctx = ProgramContext(ast)
+    with mock.patch.object(
+        DynamicCallAnalyzer,
+        "analyze",
+        autospec=True,
+        side_effect=DynamicCallAnalyzer.analyze,
+    ) as calls:
+        first = FieldFlowAnalyzer().analyze(ctx)
+        FieldFlowAnalyzer().analyze(ctx)
+        _ = ctx.dynamic_calls
+    assert calls.call_count == 1
+    assert FieldFlowAnalyzer().analyze(ast).to_dict() == first.to_dict()

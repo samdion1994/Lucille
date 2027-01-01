@@ -150,6 +150,7 @@ class CobolParseView:
         read_lines: Callable[[str], list[str]] | None = None,
         caveats: list[CaveatNote] | None = None,
         is_copybook: bool = False,
+        root: Any = None,
     ) -> None:
         self._path = path
         self._result = result
@@ -158,6 +159,12 @@ class CobolParseView:
         self._read_lines = read_lines or _empty_lines
         self._caveats = caveats or []
         self._is_copybook = is_copybook
+        # The parse's shared root ProgramContext, when the caller already
+        # built one for the parse: context() then hands out the same
+        # per-unit contexts that caller used, so the facts reuse the
+        # cross-reference, flow graph, value tracker and dead-code report
+        # instead of rebuilding them. None builds fresh contexts here.
+        self._root = root
         self._reports: dict[tuple[str, int], Any] = {}
         self._contexts: dict[int, Any] = {}
 
@@ -182,7 +189,8 @@ class CobolParseView:
         return self._is_copybook
 
     def context(self, unit: Any) -> Any:
-
+        if self._root is not None:
+            return self._root.unit(unit)
         found = self._contexts.get(id(unit))
         if found is None or found.ast is not unit:
             found = self._contexts[id(unit)] = ProgramContext(unit)
@@ -486,8 +494,7 @@ def cics_file_uses(view: Any, unit: Any, note: Note) -> list[dict[str, Any]]:
             row["complete"] = True
         else:
             if tracker is None:
-                tracker = DynamicCallAnalyzer()
-                tracker.analyze(unit)
+                tracker = view.context(unit).dynamic_calls
             values, incomplete = tracker.resolve_variable(fact.value)
             files = list(dict.fromkeys(v.rstrip().upper() for v in values if v.strip()))
             row["files"] = files
@@ -553,9 +560,11 @@ def _field_flow(unit: CobolProgram | ProgramContext) -> Any:
     return FieldFlowAnalyzer().analyze(unit)
 
 
-def _redundancy(unit: CobolProgram) -> Any:
+def _redundancy(ctx: Any) -> Any:
+    """The unit's redundancy report, on the view's context of the unit so
+    its dead-code and unused-variable runs are the ones already built."""
 
-    return RedundancyAnalyzer().analyze(unit)
+    return RedundancyAnalyzer().analyze(ctx)
 
 
 def _debt(view: ParseView, unit: CobolProgram, redundancy: Any) -> Any:
@@ -877,8 +886,7 @@ def _calls(
     def resolve_dynamic(target: str) -> tuple[list[str], bool]:
         nonlocal tracker
         if tracker is None:
-            tracker = DynamicCallAnalyzer()
-            tracker.analyze(unit)
+            tracker = view.context(unit).dynamic_calls
         values, incomplete = tracker.resolve_variable(target)
         values = _call_targets(values)
         return values, bool(values) and not incomplete
@@ -1267,9 +1275,14 @@ def derive_facts(
     display: str,
     path: str,
     builder: Any = None,
+    context: Any = None,
 ) -> DerivedFacts:
     """The facts of one parsed file, from its single parse. *builder*, a
-    ``CodebaseGraphBuilder`` when given, absorbs the file's graph part."""
+    ``CodebaseGraphBuilder`` when given, absorbs the file's graph part;
+    *context*, the parse's shared root ``ProgramContext`` when the caller
+    has one, is handed to it so the graph's value tracker runs are the
+    ones already built (the view is expected to be seeded with the same
+    root, so the rest of the derivation shares them too)."""
 
     facts = DerivedFacts(display=display)
     for caveat in view.caveats:
@@ -1279,7 +1292,8 @@ def derive_facts(
     if builder is not None:
         builder._reported_failures = set()
         facts.graph_part = builder.absorb(
-            BatchResult(path=Path(path), result=view.result, read_error=None)
+            BatchResult(path=Path(path), result=view.result, read_error=None),
+            context=context,
         )
     _scope_facts(view, facts)
     _unit_facts(view, facts)
@@ -1414,7 +1428,7 @@ def _health_facts(view: ParseView, facts: DerivedFacts) -> None:
         name = unit.program_name or "<unnamed>"
         try:
             redundancy = view.report(
-                "redundancy", unit, functools.partial(_redundancy, unit)
+                "redundancy", unit, functools.partial(_redundancy, view.context(unit))
             )
             debt = view.report(
                 "debt",
