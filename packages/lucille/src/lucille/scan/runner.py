@@ -23,7 +23,7 @@ import pickle
 import time
 import uuid
 import zlib
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, MutableMapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -938,20 +938,32 @@ def _list_copybook_manifest(inputs: _Inputs) -> None:
             continue  # unlistable here: workers list it themselves
 
 
-def _init_worker(inputs: _Inputs, context: _ContextData | None = None) -> None:
+def _init_worker(
+    inputs: _Inputs,
+    context: _ContextData | None = None,
+    shared_expansions: MutableMapping[Any, Any] | None = None,
+) -> None:
     """A worker's warm-up: keep the scan-wide inputs for every file it gets,
     so they cross the process boundary once per worker, not once per file.
     Its copybook lookups are kept from file to file: every program probes
     the same folders, which do not change during the scan. *context* is the
     scan's context data, so the worker computes each file's extraction
-    context itself."""
-    from lucille.cobol.api import cached_copybook_lookups, seed_names
+    context itself. *shared_expansions*, when given, is the expansion
+    cache the workers share: a member one of them expanded answers the
+    others."""
+    from lucille.cobol.api import (
+        cached_copybook_lookups,
+        seed_names,
+        set_shared_expansions,
+    )
 
     global _worker_inputs, _worker_context
     _worker_inputs = inputs
     _worker_context = context
     _worker_lookups.enter_context(cached_copybook_lookups())
     seed_names(inputs.copybook_manifest)
+    if shared_expansions is not None:
+        set_shared_expansions(shared_expansions)
 
 
 def _scan_in_worker(source: Source) -> ScannedFile:
@@ -989,30 +1001,51 @@ def _log_worker_done(source: Source, record: ScannedFile) -> None:
         )
 
 
-def _shared_members_cache(
+def _shared_caches(
     ctx: _Context,
-) -> multiprocessing.managers.SyncManager | None:
-    """A member-list cache shared by this extraction's workers, or None.
+) -> tuple[list[multiprocessing.managers.SyncManager], MutableMapping[Any, Any] | None]:
+    """Caches shared by this extraction's workers, and their managers.
 
-    Each worker's copybook lookup otherwise parses a copybook's text once
-    for every worker that touches it. The shared dict is keyed by content
-    hash, so a list one worker read answers the others; it rides into each
-    worker pickled with the context data. Best effort: without a manager
-    the workers keep their own caches, as before.
+    Two dicts, one per manager, so one failing to start leaves the other
+    in place: a member-list cache keyed by content hash (each worker
+    otherwise parses a copybook's text once per worker that touches it;
+    it rides into each worker pickled with the context data), and an
+    expansion cache (each worker otherwise re-expands a member for every
+    program it serves; it rides in as a warm-up argument and sits behind
+    each worker's local LRU). Best effort: without a manager the workers
+    keep their own caches, as before.
     """
-    if ctx.copybooks is None:
-        return None
-    manager: multiprocessing.managers.SyncManager | None = None
-    try:
-        manager = multiprocessing.Manager()
-        ctx.copybooks.shared = manager.dict()
-    except (OSError, RuntimeError):
-        logger.debug("shared copybook members cache not started", exc_info=True)
-        if manager is not None:
-            with contextlib.suppress(OSError, RuntimeError):
-                manager.shutdown()
-        return None
-    return manager
+    managers: list[multiprocessing.managers.SyncManager] = []
+
+    def start(label: str) -> MutableMapping[Any, Any] | None:
+        try:
+            manager = multiprocessing.Manager()
+            store: MutableMapping[Any, Any] = manager.dict()
+        except (OSError, RuntimeError):
+            logger.debug("shared %s cache not started", label, exc_info=True)
+            return None
+        managers.append(manager)
+        return store
+
+    if ctx.copybooks is not None:
+        if (members := start("copybook members")) is not None:
+            ctx.copybooks.shared = members
+    return managers, start("expansion")
+
+
+def _stop_shared_caches(
+    ctx: _Context, managers: list[multiprocessing.managers.SyncManager]
+) -> None:
+    """Shut the shared caches down, once the workers are done.
+
+    The parent's lookup keeps its own cache now: the fallback in
+    ``_scan_all`` computes contexts here, past the shared dict.
+    """
+    for manager in managers:
+        with contextlib.suppress(OSError, RuntimeError):
+            manager.shutdown()
+    if ctx.copybooks is not None:
+        ctx.copybooks.shared = None
 
 
 def _extract(
@@ -1037,7 +1070,7 @@ def _extract(
     preprocessors.stop_idle_runners()
     order = sorted(range(len(sources)), key=lambda i: -ctx.size.get(sources[i].rel, 0))
     results: list[ScannedFile | None] = [None] * len(sources)
-    manager = _shared_members_cache(ctx)
+    managers, shared_expansions = _shared_caches(ctx)
     try:
         finished = iter_isolated(
             _scan_in_worker,
@@ -1050,7 +1083,7 @@ def _extract(
                 else DEFAULT_WORKER_TIMEOUT
             ),
             warmup=_init_worker,
-            warmup_args=(ctx.inputs, _context_data(ctx)),
+            warmup_args=(ctx.inputs, _context_data(ctx), shared_expansions),
             on_start=lambda i: _handed_out(sources[order[i]]),
         )
         try:
@@ -1077,12 +1110,7 @@ def _extract(
         finally:
             finished.close()
     finally:
-        if manager is not None:
-            manager.shutdown()
-            # the parent's lookup keeps its own cache now: the fallback in
-            # _scan_all computes contexts here, past the shared dict
-            if ctx.copybooks is not None:
-                ctx.copybooks.shared = None
+        _stop_shared_caches(ctx, managers)
     return [r for r in results if r is not None]
 
 

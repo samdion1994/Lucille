@@ -18,12 +18,15 @@ answering another request, still reads the disk.
 
 from __future__ import annotations
 
+import logging
 import os
 from collections import OrderedDict
-from collections.abc import Callable, Hashable, Iterator, Mapping
+from collections.abc import Callable, Hashable, Iterator, Mapping, MutableMapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, TypeVar, cast
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "cached_copybook_lookups",
@@ -35,6 +38,7 @@ __all__ = [
     "keep_for_worker",
     "memo",
     "seed_names",
+    "set_shared_expansions",
 ]
 
 T = TypeVar("T")
@@ -47,6 +51,11 @@ class _Facts:
         self.values: dict[Hashable, Any] = {}
         self.expansions: OrderedDict[Hashable, tuple[Any, int]] = OrderedDict()
         self.expansion_bytes = 0
+        #: Expansion results shared with other processes (a scan's
+        #: workers), behind the local LRU above; None for a lone caller.
+        self.shared_expansions: MutableMapping[Hashable, Any] | None = None
+        #: The shared store stopped answering: keep working locally.
+        self.shared_expansions_dead = False
 
 
 _active: ContextVar[_Facts | None] = ContextVar("copybook_lookups", default=None)
@@ -159,6 +168,85 @@ def drop(key: Hashable) -> None:
         facts.values.pop(key, None)
 
 
+#: How many expansion results a shared store keeps: one per distinct
+#: (member, replacements, symbols, resolver configuration) key. The local
+#: LRU in front of it absorbs repeats; the shared store only needs the
+#: hot members, and an unbounded one would hold every distinct key a
+#: scan ever computed.
+MAX_SHARED_EXPANSIONS = 2048
+
+
+def set_shared_expansions(mapping: MutableMapping[Hashable, Any]) -> None:
+    """Attach a store of expansion results shared with other processes
+    (a scan's workers) to the active memo, so a member one worker
+    expanded answers the others. A no-op when no memo is active; callers
+    set it in warm-up, before any lookup."""
+    facts = _active.get()
+    if facts is not None:
+        facts.shared_expansions = mapping
+
+
+def _expansion_store(
+    facts: _Facts,
+    key: Hashable,
+    value: Any,
+    value_size: int,
+    *,
+    max_entries: int,
+    max_bytes: int,
+) -> None:
+    """Put *value* in the local LRU, evicting oldest entries to fit."""
+    if value_size > max_bytes:
+        return
+    while facts.expansions and (
+        len(facts.expansions) >= max_entries
+        or facts.expansion_bytes + value_size > max_bytes
+    ):
+        _, (_, evicted_size) = facts.expansions.popitem(last=False)
+        facts.expansion_bytes -= evicted_size
+    facts.expansions[key] = (value, value_size)
+    facts.expansion_bytes += value_size
+
+
+def _shared_take(facts: _Facts, key: Hashable) -> Any:
+    """A shared expansion for *key*, or None (absent, or the store is
+    gone: then the caller works locally, as without a shared store)."""
+    if facts.shared_expansions is None or facts.shared_expansions_dead:
+        return None
+    try:
+        return facts.shared_expansions.get(key)
+    except Exception:
+        logger.debug("shared expansion cache unavailable", exc_info=True)
+        facts.shared_expansions_dead = True
+        return None
+
+
+def _shared_drop(facts: _Facts, key: Hashable) -> None:
+    """Remove a stale shared expansion, so a later caller recomputes it."""
+    if facts.shared_expansions is None or facts.shared_expansions_dead:
+        return
+    try:
+        facts.shared_expansions.pop(key, None)
+    except Exception:
+        logger.debug("shared expansion cache unavailable", exc_info=True)
+        facts.shared_expansions_dead = True
+
+
+def _shared_store(facts: _Facts, key: Hashable, value: Any) -> None:
+    """Put *value* in the shared store, evicting its oldest entry when
+    full. Best effort, like :func:`_shared_take`."""
+    shared = facts.shared_expansions
+    if shared is None or facts.shared_expansions_dead:
+        return
+    try:
+        if key not in shared and len(shared) >= MAX_SHARED_EXPANSIONS:
+            shared.pop(next(iter(shared)), None)
+        shared[key] = value
+    except Exception:
+        logger.debug("shared expansion cache unavailable", exc_info=True)
+        facts.shared_expansions_dead = True
+
+
 def memo_expansion(
     key: Hashable,
     compute: Callable[[], T],
@@ -170,8 +258,11 @@ def memo_expansion(
 ) -> T:
     """Cache a reusable expansion result within the active filesystem scope.
 
-    Expansion values are larger than ordinary filesystem facts, so this LRU
-    has both entry and estimated-byte limits. Invalidated entries are replaced.
+    Expansion values are larger than ordinary filesystem facts, so the
+    local LRU has both entry and estimated-byte limits. When a shared
+    store is attached, it sits behind the local LRU: a hit there is still
+    checked with *valid* and kept locally for the next repeat. Invalidated
+    entries are replaced.
     """
     facts = _active.get()
     if facts is None:
@@ -187,17 +278,32 @@ def memo_expansion(
         facts.expansions.pop(key)
         facts.expansion_bytes -= value_size
 
+    shared_value = _shared_take(facts, key)
+    if shared_value is not None:
+        if valid(shared_value):
+            _expansion_store(
+                facts,
+                key,
+                shared_value,
+                size(shared_value),
+                max_entries=max_entries,
+                max_bytes=max_bytes,
+            )
+            return cast(T, shared_value)
+        _shared_drop(facts, key)
+
     value = compute()
     value_size = size(value)
+    _expansion_store(
+        facts,
+        key,
+        value,
+        value_size,
+        max_entries=max_entries,
+        max_bytes=max_bytes,
+    )
     if value_size <= max_bytes:
-        while facts.expansions and (
-            len(facts.expansions) >= max_entries
-            or facts.expansion_bytes + value_size > max_bytes
-        ):
-            _, (_, evicted_size) = facts.expansions.popitem(last=False)
-            facts.expansion_bytes -= evicted_size
-        facts.expansions[key] = (value, value_size)
-        facts.expansion_bytes += value_size
+        _shared_store(facts, key, value)
     return value
 
 

@@ -255,6 +255,7 @@ if TYPE_CHECKING:
         cached_copybook_lookups,
         copybook_lookups_paused,
         seed_names,
+        set_shared_expansions,
     )
     from .preprocess._fs_memo import keep_for_worker as keep_copybook_lookups
     from .preprocess._system_copybooks import (
@@ -357,6 +358,7 @@ _LAZY: dict[str, str] = {
     "copybook_lookups_paused": ".preprocess._fs_memo",
     "keep_copybook_lookups": ".preprocess._fs_memo:keep_for_worker",
     "seed_names": ".preprocess._fs_memo",
+    "set_shared_expansions": ".preprocess._fs_memo",
     "expand_copybooks": ".preprocess",
     "normalize_fixed_format": ".preprocess",
     "strip_compiler_directives": ".preprocess",
@@ -595,6 +597,7 @@ __all__ = [
     "copybook_lookups_paused",
     "keep_copybook_lookups",
     "seed_names",
+    "set_shared_expansions",
     # Whether a program's nearest namesake shadows the farther ones (``lu scan``)
     "shadows_namesakes",
     # One fixed-format line's columns (sequence, indicator, code areas)
