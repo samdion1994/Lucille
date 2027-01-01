@@ -1106,3 +1106,39 @@ contained program; pinned in `tests/scan/test_scan_analyzer_dedup.py` and
 tables byte-identical; `file_facts` blobs differ only in pickle byte
 layout, `scope_files.key` and `file_results.digest` are build-fingerprint
 stamps, the rest is timestamps) and unchanged health scores.
+
+## Compact `file_facts` blobs for the fill (item 3)
+
+`change-scope`'s fill used to unpickle every whole `DerivedFacts`
+payload (`stored_facts`) and re-encode core + heavy JSON/zlib in
+`_Batch._file`, and the facts store paid the same unpickle on a cold
+start. Extraction now also stores three compact columns in
+`file_facts` (schema 15): `core` (`core_payload`, the `facts_json`
+shape without heavy fields), `heavy` (`heavy_payload`, the
+`encode_heavy` shape) and `scope` (`scope_payload`, a zlib-pickled
+`ScopePayload` of scope, scope rows, statements and uses). `synced()`
+writes `scope_files` rows straight from the scope blobs
+(`stored_scope` + `write_stored`, core and heavy copied verbatim);
+`stored_core` / `heavy_facts` serve the facts store from `core` /
+`heavy` instead of unpickling `payload`. Graph parts are kept from
+the `core` blobs (`_keep_stored_graph_parts`), so `copybook-impact`
+still reuses them. Stale or unreadable blobs fall back to computing
+the file.
+
+`lu scan --jobs 16 examples`, full rebuild (stash A/B on one checkout,
+fresh database, single runs):
+
+| | change-scope | reach | storing results | wall |
+|---|---|---|---|---|
+| before | 16.56s | 16.57s | 39.61s | 87.9s |
+| after | 12.63s | 12.64s | 35.80s | 70.4s |
+
+The fill's pair is down ~24%; the rest of the remaining change-scope
+time is stamp validation over every file (`files()`). Equivalence: a
+fresh `lu scan` before/after produced databases with identical row
+counts on all 31 tables, identical content on every table compared
+(`connections`, `data_items`, `field_flows`, `scope_files` rows,
+`statements`, `scope_names`, …) and `file_results` facts identical
+after stamp normalization; only `file_facts` gained the three new
+columns, and `scope_files.key` / `file_results.digest` carry the new
+build fingerprint.

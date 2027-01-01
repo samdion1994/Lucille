@@ -163,16 +163,27 @@ file when unexpanded, else `null` with `unmapped-location`. Join hops have no
   * `scope_files.core` (`facts_json.encode`/`decode`, schema 7) and
     `scope_files.heavy` (`encode_heavy`, schema 8) hydrate `FactsStore._load`
     and `_load_heavy_scan` when per-user cache is cold.
+  * `file_facts.core` (`core_payload`, scan schema 15) hydrates
+    `FactsStore._load` through `stored_core` (version-gated, no whole-facts
+    unpickle), and `file_facts.heavy` hydrates `_load_heavy_scan` through
+    `heavy_facts` — dual-source: the extraction's heavy blob first (stamps
+    from its `file_facts.scope` payload, `scope_rows` restored with it),
+    else the `scope_files` row under this key.
   * `scope_files.uses` / `program_dd_uses` (`FileFacts.uses`), `scope_names` /
     `scope_rows` (`FileFacts.scope`: `ScopeFacts`), and `statements` /
     `statement_operands` (sorted JSON keys for determinism) answer
     `change_scope`, `find_statements`, `dataset_users`, and `jobs_running`
     without reparsing.
-  * `scope_store.synced()` streams computed facts via `FactsStore.on_computed`
-    to `_Streamed` (batches of 64, `synchronous = NORMAL`, stopping cleanly on
-    Ctrl+C or lock failure) and populates `file_results` graph parts
-    (`_keep_graph_parts` when `_parses_as_graph_command` holds) so
-    `copybook-impact` / `codebase-graph` reuse them.
+  * `scope_store.synced()` first writes the missing files' `scope_files`
+    rows from `file_facts.scope` blobs (`stored_scope` + `write_stored`:
+    core and heavy copied verbatim, nothing re-encoded; graph parts kept
+    from the `core` blobs via `_keep_stored_graph_parts`) and computes only
+    the files without a current scope blob, streaming those via
+    `FactsStore.on_computed` to `_Streamed` (batches of 64,
+    `synchronous = NORMAL`, stopping cleanly on Ctrl+C or lock failure)
+    and populating `file_results` graph parts (`_keep_graph_parts` when
+    `_parses_as_graph_command` holds) so `copybook-impact` /
+    `codebase-graph` reuse them.
 * **Warm-up & progress (`warmup.py`):** `warm_indexes()` runs `warm()` (pooled
   outside `Workspace.lock` with `_busy` cleared so callers wait instead of
   recomputing, or serial under `Workspace.lock` -> `FactsStore.lock`), then

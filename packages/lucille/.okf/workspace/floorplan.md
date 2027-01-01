@@ -18,7 +18,7 @@ lu floorplan serve [<repo>] [--out DIR] [--port 4378] [--engine auto|claude|copi
 ```
 
 * Default output: `<repo>/.lucille/floorplan/` (with `.gitignore` of `*`). Without `--db`, `build` refreshes the checkout's `.lucille/lucille-connections.db` incrementally (when last scanned from that checkout and readers will find it via `cli._readers_see` / `scan_data.configured_map_db`), storing COBOL results; an explicit `--out` elsewhere keeps `<out>/.cache/scan.db`. A linked `.lucille` or default map folder is refused.
-* Exit codes: 0 written; 2 missing repo, unreadable DB, unsupported scan schema (`ScanDataError`; `SCHEMA_VERSIONS` reads 2..13), or `ArchitectureError` / `ServeError` / `AIError` / `ConfigError`.
+* Exit codes: 0 written; 2 missing repo, unreadable DB, unsupported scan schema (`ScanDataError`; `SCHEMA_VERSIONS` reads 2..15), or `ArchitectureError` / `ServeError` / `AIError` / `ConfigError`.
 
 ## Data loading, graph construction, and views
 
