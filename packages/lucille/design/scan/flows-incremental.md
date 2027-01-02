@@ -1,6 +1,9 @@
 # Incremental flows and metrics (dirty-set carry)
 
-Status: design only. No implementation. Supersedes the "incremental
+Status: design + P1–P4 prototypes done (2027-01-01). Selective
+flows (SQL-side carry) is digest-identical on all six P3/P4
+scenarios and saves ~1.5s (14%) of write_flows on changed
+incremental scans; not yet ported. Supersedes the "incremental
 flows/metrics" candidate left open by Item 9 / Item 9 prototype /
 Item 10 in [performance.md](performance.md). PostgreSQL unchanged:
 full recompute, as today.
@@ -237,19 +240,51 @@ Consequences:
   dirty emission applies directly; split them during P4 if a
   builder resists restriction.
 
-## Prototype plan (remaining, before any implementation)
+## Prototype results (P3/P4, measured 2027-01-01)
 
-1. **P3 — dirty-set prototype** in the session scratch area (not
-   the repo): diff new vs previous connections by path; measure
-   diff cost and dirty-set sizes for scripted changes (one COBOL
-   file, one copybook, one deleted file, one new job that reaches
-   a traited program, one new file stealing nearest resolution).
-2. **P4 — selective flows prototype**: implement §2 against a
-   throwaway DB pair and prove digest equivalence (all
-   `entry_points`/`flow_nodes` rows, ids canonicalized by path,
-   `detail_json` decoded) against a full recompute for each P3
-   scenario. Then, and only then, port into `flows.py` /
-   `store._fill_flows`.
+Scratch prototype (`p3_p4_proto.py`, session files, not the repo)
+on copies of the committed `examples` DB: the "new" DB is a copy
+with scripted mutations standing in for a re-extracted scan, and
+both arms see the identical mutated input. Digest = canonical
+`entry_points`/`flow_nodes` trees (entry keyed by kind/name/file
+path/programs/detail, decoded; ids ignored). Single runs, three
+arms per scenario:
+
+| Scenario | Full | Python carry | SQL carry | Dirty sources / reverse-reach | Carried / walked |
+|---|---|---|---|---|---|
+| no change | 10.89s | 11.70s | **9.14s** | 0 / 0 | 1757 / 0 |
+| one file edited | 10.80s | 11.88s | **9.22s** | 1 / 21 | 1737 / 20 |
+| copybook edited | 10.63s | 11.83s | **9.32s** | 0 / 0 | 1757 / 0 |
+| file deleted | 10.84s | 11.98s | **9.41s** | 21 / 20 | 1737 / 20 |
+| new job suppresses entry | 10.89s | 11.85s | **9.28s** | 1 / 1 | 1757 / 1 |
+| resolution steal | 10.66s | 12.51s | **9.41s** | 1 / 21 | 1737 / 20 |
+
+All 18 arm pairs digest-identical, counts identical. Verdicts:
+
+- **Correctness proven**, including the hard cases: entry
+  suppression by a new job (entry set changes) and a deleted
+  file's incoming rows going unresolved. The `copybook` scenario
+  degenerated to no-change (the mutation changed no connection
+  rows, correctly detected as 0 dirty sources) — a copybook edit
+  that changes no connection row needs no re-walk.
+- **Python remap carry is break-even** (11.7–12.5s vs full
+  10.6–10.9s): fetching 2.69M previous rows into Python and
+  remapping them costs what the walk saved.
+- **SQL-side carry wins ~1.5s (14%) consistently**: one
+  `INSERT … SELECT` with a `ROW_NUMBER()` id remap over
+  (entry order, old id), parent remap via a temp node map.
+  Carried nodes take ids 1..C in entry order, walked entries
+  C+1… — only parent-before-child order within an entry is
+  load-bearing for readers, and it is preserved.
+- **The diff is cheap** (0.72s for both databases). The insert
+  and indexes (~9s of the ~10.8s full run) are the floor; even
+  a perfect carry cannot go below them.
+- Porting decision: selective flows is a real but modest win
+  (~1.5s on changed incremental scans). Porting it means
+  ~150 lines in `flows.py` + digest-equivalence tests + OKF
+  update. Metrics selective carry (reaching restriction, up
+  to 2.47s of 5s) is unprototyped and likely worth more;
+  prototype it before deciding whether either lands.
 
 ## Correctness invariants (tests must cover)
 

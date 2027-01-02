@@ -1371,3 +1371,32 @@ batch derivation stays in-process. Insert and indexes are
 already `bulk_cache`-wrapped and modest (1.31s / 1.46s), so no
 cheap win remains in `write_relations`; <60s still requires
 incremental flows/metrics or a cheaper whole-graph derivation.
+
+## Item 11: selective flows carry (prototyped: correct, saves ~1.5s)
+
+Design in [flows-incremental.md](flows-incremental.md) (P1/P2
+phase splits: `find_entry_points` 0.10s, flows insert 7.65s
+dominates walks 5.49s, metrics `_reach` 0.11s, `_entry_points_reaching`
+2.47s serial = jobs 8). P3/P4 prototype on copies of the
+committed `examples` DB (5,855 files, 1,757 entries, 2,694,080
+`flow_nodes` rows), three arms per scripted change — full
+`flows.write_flows`, Python-remap selective carry, SQL-side
+selective carry — digest-compared as canonical trees:
+
+| Scenario | Full | Python carry | SQL carry |
+|---|---|---|---|
+| no change | 10.89s | 11.70s | **9.14s** |
+| one file edited | 10.80s | 11.88s | **9.22s** |
+| file deleted | 10.84s | 11.98s | **9.41s** |
+| new job suppresses entry | 10.89s | 11.85s | **9.28s** |
+| resolution steal | 10.66s | 12.51s | **9.41s** |
+
+All 18 arm pairs digest-identical. Python-remap carry is
+break-even (fetching and remapping 2.69M rows in Python costs
+what the walk saves); SQL-side carry (one `INSERT … SELECT`,
+`ROW_NUMBER()` id remap) wins ~1.5s (14%) consistently. The
+dirty-set diff itself costs 0.72s. The insert and indexes are
+the floor: even a perfect carry cannot go below ~9s. Selective
+flows is a real but modest win on changed incremental scans,
+not ported yet; metrics selective carry (reaching restriction,
+up to 2.47s of 5s) is unprototyped and likely worth more.
