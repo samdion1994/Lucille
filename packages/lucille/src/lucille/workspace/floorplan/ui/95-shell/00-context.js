@@ -35,6 +35,11 @@
     table_grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="9" x2="9" y2="21"/><line x1="15" y1="9" x2="15" y2="21"/></svg>',
     impact: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>',
     refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>',
+    help: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.8 2.8 0 0 1 5.4 1c0 1.8-2.6 2.3-2.6 4"/><circle cx="12" cy="17.2" r="0.9" fill="currentColor" stroke="none"/></svg>',
+    keyboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="6" y1="9" x2="6.01" y2="9"/><line x1="10" y1="9" x2="10.01" y2="9"/><line x1="14" y1="9" x2="14.01" y2="9"/><line x1="18" y1="9" x2="18.01" y2="9"/><line x1="6" y1="13" x2="6.01" y2="13"/><line x1="18" y1="13" x2="18.01" y2="13"/><line x1="8" y1="15" x2="16" y2="15"/></svg>',
+    sparkles: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/><path d="m19 15 .9 2.1 2.1.9-2.1.9L19 21l-.9-2.1-2.1-.9 2.1-.9L19 15z"/></svg>',
+    home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10.5 9-7.5 9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>',
+    sidebar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>',
   };
 
   // ---------- Graph Data Caches & Accessors ----------
@@ -302,6 +307,25 @@
     if (url) location.href = url;
   }
 
+  function hasCodeSearch() {
+    return typeof window.ZL_OPEN_CODE_SEARCH === 'function';
+  }
+
+  function openCodeSearch(query = '', opts = {}) {
+    const q = String(query ?? '');
+    const options = opts && typeof opts === 'object' ? opts : {};
+    if (typeof window.ZL_OPEN_CODE_SEARCH === 'function') {
+      window.ZL_OPEN_CODE_SEARCH(q, options);
+      return true;
+    }
+    if (typeof window.ZL_CODE_SEARCH?.open === 'function') {
+      window.ZL_CODE_SEARCH.open(q, options);
+      return true;
+    }
+    SC.toast?.('Code search is not available in this view.');
+    return false;
+  }
+
   function highlightInlineCode(text, lang) {
     if (hasCodeViewer() && typeof window.ZL_CODE_VIEWER?.highlightText === 'function') {
       try {
@@ -472,6 +496,8 @@
     editorHref,
     hasCodeViewer,
     openCode,
+    hasCodeSearch,
+    openCodeSearch,
     highlightInlineCode,
     resourceSourceInfo,
     ensureCodeViewerDocked,
@@ -485,7 +511,12 @@
     // Populated by sibling 95-shell/* modules during boot:
     main: null,
     sidebar: null,
+    topbar: null,
+    helpPopover: null,
     setView: null,
+    syncTopbarView: null,
+    closeHelpPopover: null,
+    toggleSidebar: null,
     openEngineMenu: null,
     closeEngineMenu: null,
     syncEngineBadges: null,
@@ -502,5 +533,6 @@
   };
 
   window.ZL_HAS_CODE_VIEWER = hasCodeViewer;
+  window.ZL_HAS_CODE_SEARCH = hasCodeSearch;
   window.ZL_SHELL = shell;
 })();

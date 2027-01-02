@@ -47,7 +47,7 @@
     return FIELD_CAT_COLOR[f.cat] || '#babbf1';
   }
 
-  function renderResourceDetail(item) {
+  function renderResourceDetail(item, returnFn, backLabel = 'Back to Resources') {
     const main = S.main;
     if (!main) return;
     main.scrollTop = 0;
@@ -259,8 +259,9 @@
               ? { text: 'Reader', cls: 'blue' }
               : { text: 'Uses', cls: '' };
         const onMap = SC.exists('f:' + p);
-        const canOpen = onMap || fileByPath.has(p);
-        return { p, badge, onMap, canOpen };
+        const hasFile = fileByPath.has(p);
+        const canOpen = hasFile || onMap;
+        return { p, badge, onMap, hasFile, canOpen };
       });
       const refsHtml = userRows.length ? `
         <div class="zl-detail-sec">
@@ -272,9 +273,9 @@
             </div>
             <div class="zl-table-body">
               ${userRows.map((u) => `
-                <div class="zl-row ${u.canOpen ? 'zl-res-ref' : 'zl-row-static'}" ${u.canOpen ? `tabindex="0" role="button" data-ref="${hk('f:' + u.p)}" data-path="${hk(u.p)}" title="Click to open ${hk(u.p)} ${u.onMap ? 'in the map' : 'details'}"` : ''}>
+                <div class="zl-row ${u.canOpen ? 'zl-res-ref' : 'zl-row-static'}" ${u.canOpen ? `tabindex="0" role="button" data-ref="${hk('f:' + u.p)}" data-path="${hk(u.p)}" title="Click to inspect ${hk(u.p)}"` : ''}>
                   <div class="zl-col-8 zl-mono zl-cell-title zl-trunc" title="${hk(u.p)}">${h(u.p)}</div>
-                  <div class="zl-col-4 zl-right"${cvEnabled ? ' style="display:flex;align-items:center;justify-content:flex-end;gap:6px;"' : ''}><span class="zl-badge ${u.badge.cls}">${h(u.badge.text)}</span>${cvEnabled ? `<button type="button" class="zl-inline-code-btn" data-res-user-code="${hk(u.p)}" data-res-user-ctx="${hk(`Resource · ${item.name} · ${u.badge.text}`)}" title="View source of ${hk(u.p)}" aria-label="View source of ${hk(u.p)}">${ICONS.code}</button>` : ''}</div>
+                  <div class="zl-col-4 zl-right" style="display:flex;align-items:center;justify-content:flex-end;gap:6px;"><span class="zl-badge ${u.badge.cls}">${h(u.badge.text)}</span>${u.onMap ? `<button type="button" class="zl-inline-code-btn" data-res-user-map="${hk('f:' + u.p)}" title="Open ${hk(u.p)} in map" aria-label="Open ${hk(u.p)} in map">${ICONS.map}</button>` : ''}${cvEnabled ? `<button type="button" class="zl-inline-code-btn" data-res-user-code="${hk(u.p)}" data-res-user-ctx="${hk(`Resource · ${item.name} · ${u.badge.text}`)}" title="View source of ${hk(u.p)}" aria-label="View source of ${hk(u.p)}">${ICONS.code}</button>` : ''}</div>
                   ${u.canOpen ? '<span class="zl-row-arrow">→</span>' : ''}
                 </div>
               `).join('')}
@@ -283,14 +284,18 @@
         </div>
       ` : '';
 
+      const validItemId = item.id && item.id !== 'n:' ? item.id : '';
       main.innerHTML = `
         <div class="zl-page">
           <div class="zl-detail-actions">
-            <button type="button" class="zl-back-btn" id="zl-res-back">← Back to Resources</button>
+            <button type="button" class="zl-back-btn" id="zl-res-back">← ${h(backLabel || 'Back to Resources')}</button>
             <div class="zl-detail-actions-right">
               ${cvEnabled && resSrc?.path ? `<button type="button" class="zl-back-btn zl-code-btn-primary" id="zl-res-source" aria-label="View source of ${hk(resSrc.label)}">${ICONS.code}<span>View source</span></button>` : ''}
               <button type="button" class="zl-back-btn" id="zl-res-lineage">Data lineage →</button>
-              ${item.id && SC.exists(item.id) ? `<button type="button" class="zl-back-btn" id="zl-res-map">Open in map →</button>` : ''}
+              <button type="button" class="zl-back-btn" id="zl-res-impact">Impact →</button>
+              <button type="button" class="zl-back-btn" id="zl-res-crud">CRUD →</button>
+              <button type="button" class="zl-back-btn" id="zl-res-neighborhood">Neighborhood</button>
+              ${validItemId && SC.exists(validItemId) ? `<button type="button" class="zl-back-btn" id="zl-res-map">Open in map →</button>` : ''}
             </div>
           </div>
           <header class="zl-page-hdr">
@@ -307,7 +312,7 @@
         </div>
       `;
 
-      document.getElementById('zl-res-back').addEventListener('click', renderResources);
+      document.getElementById('zl-res-back').addEventListener('click', () => (typeof returnFn === 'function' ? returnFn : renderResources)());
       document.getElementById('zl-res-source')?.addEventListener('click', (ev) => {
         if (!resSrc?.path) return;
         openCode(resSrc.path, {
@@ -320,7 +325,10 @@
         });
       });
       document.getElementById('zl-res-lineage')?.addEventListener('click', () => window.ZL_OPEN_LINEAGE?.(lineageName(item), lineageKind(item)));
-      document.getElementById('zl-res-map')?.addEventListener('click', () => openInMap(item.id));
+      document.getElementById('zl-res-impact')?.addEventListener('click', () => window.ZL_OPEN_IMPACT?.(validItemId || item.name));
+      document.getElementById('zl-res-crud')?.addEventListener('click', () => window.ZL_OPEN_CRUD?.(item.name));
+      document.getElementById('zl-res-neighborhood')?.addEventListener('click', () => window.ZL_OPEN_NEIGHBORHOOD?.(validItemId || ('res:' + item.name)));
+      document.getElementById('zl-res-map')?.addEventListener('click', () => openInMap(validItemId));
       main.querySelectorAll('[data-lidx]').forEach((b) => b.addEventListener('click', () => { layoutIdx = +b.dataset.lidx; recIdx = 0; viewIdx = 0; draw(); }));
       main.querySelectorAll('[data-ridx]').forEach((b) => b.addEventListener('click', () => { recIdx = +b.dataset.ridx; viewIdx = 0; draw(); }));
       main.querySelectorAll('[data-vidx]').forEach((b) => b.addEventListener('click', () => { viewIdx = +b.dataset.vidx; draw(); }));
@@ -362,18 +370,34 @@
         }
         openCode(b.dataset.resSymPath, opts);
       }));
+      main.querySelectorAll('[data-res-user-map]').forEach((b) => b.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (b.dataset.resUserMap) openInMap(b.dataset.resUserMap);
+      }));
       main.querySelectorAll('[data-res-user-code]').forEach((b) => b.addEventListener('click', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
         openCode(b.dataset.resUserCode, { context: b.dataset.resUserCtx || '', triggerEl: b });
       }));
       bindRowActivation(main, '.zl-res-ref', (el) => {
+        const f = fileByPath.get(el.dataset.path);
+        if (f && typeof S.renderProgramDetail === 'function') {
+          S.renderProgramDetail(
+            {
+              path: f.p,
+              name: f.name || f.p.split('/').pop(),
+              lang: (f.l || f.kind || '').toUpperCase(),
+              desc: f.d || '',
+              loc: f.loc || 0,
+            },
+            () => renderResourceDetail(item, returnFn, backLabel),
+            'Back to Resource',
+          );
+          return;
+        }
         const ref = el.dataset.ref;
         if (ref && SC.exists(ref)) openInMap(ref);
-        else {
-          const f = fileByPath.get(el.dataset.path);
-          if (f) S.renderProgramDetail?.({ path: f.p, name: f.name || f.p.split('/').pop(), lang: (f.l || f.kind || '').toUpperCase(), desc: f.d || '', loc: f.loc || 0 }, () => renderResourceDetail(item), 'Back to Resource');
-        }
       });
     }
     draw();

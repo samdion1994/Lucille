@@ -20,7 +20,7 @@ from typing import Any
 
 from lucille.core.lines import split_source_lines
 from lucille.core.paths import find_executable
-from lucille.workspace.floorplan import source
+from lucille.workspace.floorplan import source, source_intel
 
 logger = logging.getLogger(__name__)
 
@@ -1209,15 +1209,30 @@ def _read_source_symbols_with_lines(
     rel_posix, lines, _enc = source.read_source_lines(
         repo, rel_posix, exclude_dirs=exclude_dirs
     )
-    _name, language, _kind, _in_map = source.file_metadata(rel_posix, graph)
-    if language.lower() != "cobol":
+    _name, language, file_kind, _in_map = source.file_metadata(rel_posix, graph)
+    is_cobol = language.lower() in ("cobol", "copybook") or (
+        PurePosixPath(rel_posix).suffix.lower()
+        in (".cbl", ".cob", ".cobol", ".cpy", ".copy", ".cut")
+    )
+    if not is_cobol:
+        non_cobol = source_intel.extract_non_cobol_symbols(
+            lines,
+            language,
+            rel_posix,
+            repo,
+            file_kind=file_kind,
+            graph=graph,
+            exclude_dirs=exclude_dirs,
+            max_symbols=min(source.MAX_DATA_SYMBOLS, source_intel.MAX_DATA_SYMBOLS),
+        )
+        non_syms: dict[str, dict[str, Any]] = non_cobol["symbols"]
         return (
             {
                 "path": rel_posix,
                 "language": language,
-                "symbols": {},
-                "copybooksLoaded": [],
-                "count": 0,
+                "symbols": non_syms,
+                "copybooksLoaded": non_cobol["included"],
+                "count": len(non_syms),
             },
             lines,
         )
@@ -1252,7 +1267,7 @@ def read_source_symbols(
     *,
     exclude_dirs: tuple[Path, ...] = (),
 ) -> dict[str, Any]:
-    """Extract COBOL data-item symbols and resolved copybook definitions."""
+    """Extract COBOL or multi-language mainframe hover symbol definitions."""
     payload, _lines = _read_source_symbols_with_lines(
         repo, graph, raw_path, exclude_dirs=exclude_dirs
     )

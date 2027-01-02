@@ -302,11 +302,18 @@ def test_style_code_and_script_code_escape_closing_tags() -> None:
 def test_page_inlines_recursive_ui_styles_and_scripts_in_deterministic_order() -> None:
     styles = page._ui_styles()
     assert "/* ui/95-shell/styles/10-theme-map.css */" in styles
+    assert "/* ui/95-shell/styles/20-shell-chrome.css */" in styles
+    assert "/* ui/95-shell/styles/30-views-shared.css */" in styles
     assert "/* ui/95-shell/styles/40-views-specific.css */" in styles
     assert "/* ui/96-crud-impact/00-styles.css */" in styles
     assert "/* ui/97-lineage/00-styles.css */" in styles
     assert "/* ui/97-status-refresh/00-styles.css */" in styles
-    assert styles.index("10-theme-map.css") < styles.index("40-views-specific.css")
+    assert (
+        styles.index("10-theme-map.css")
+        < styles.index("20-shell-chrome.css")
+        < styles.index("30-views-shared.css")
+        < styles.index("40-views-specific.css")
+    )
     assert styles.index("95-shell/styles/40-views-specific.css") < styles.index(
         "96-crud-impact/00-styles.css"
     )
@@ -321,6 +328,9 @@ def test_page_inlines_recursive_ui_styles_and_scripts_in_deterministic_order() -
         "/* ui/16-architect-diagram/30-controller.js */",
         "/* ui/90-mock.js */",
         "/* ui/95-shell/00-context.js */",
+        "/* ui/95-shell/10-map-chrome.js */",
+        "/* ui/95-shell/20-chrome.js */",
+        "/* ui/95-shell/30-view-home.js */",
         "/* ui/95-shell/90-router.js */",
         "/* ui/96-crud-impact/10-index.js */",
         "/* ui/96-crud-impact/50-impact-view.js */",

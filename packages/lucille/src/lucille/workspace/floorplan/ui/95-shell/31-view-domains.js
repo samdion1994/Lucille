@@ -1,4 +1,4 @@
-// lucille: Domains grid view.
+// lucille: Domains grid view and Domain Dossier detail view.
 (() => {
   'use strict';
 
@@ -12,14 +12,33 @@
     ICONS,
     files,
     nodes,
+    links,
+    routes,
+    screens,
+    datasets,
+    codeMap,
     uniqueFlows,
+    getDeduplicatedBatchFlows,
+    resourceItems,
+    formatLangLabel,
     searchBoxHtml,
     bindSearchBox,
+    bindRowActivation,
     openInMap,
     hasCodeViewer,
+    openCode,
     shellArg,
     copyText,
   } = S;
+
+  const allFiles = Array.isArray(files) ? files : [];
+  const allNodes = Array.isArray(nodes) ? nodes : [];
+  const allLinks = Array.isArray(links) ? links : [];
+  const allRoutes = Array.isArray(routes) ? routes : [];
+  const allScreens = Array.isArray(screens) ? screens : [];
+  const allDatasets = Array.isArray(datasets) ? datasets : [];
+  const allCodeMap = codeMap && typeof codeMap === 'object' ? codeMap : {};
+  const allUniqueFlows = Array.isArray(uniqueFlows) ? uniqueFlows : [];
 
   // ---------- Extraction Planner Helpers & State ----------
   const sliceState = {
@@ -319,6 +338,999 @@
     `;
   }
 
+  // ---------- Domain Graph Index & Fallback Dossier Engine ----------
+  function normalizeDomainId(raw) {
+    const id = raw && typeof raw === 'object' ? (raw.id || '') : String(raw || '');
+    return id.replace(/^n:/, '');
+  }
+
+  function getDomainNodes() {
+    const areaNodes = allNodes.filter((n) => n && n.id && n.id.startsWith('area.'));
+    return areaNodes.length
+      ? areaNodes
+      : allNodes.filter((n) => n && !n.parent && n.id && !n.id.startsWith('ext.'));
+  }
+
+  function buildDomainIndex() {
+    const domainNodes = getDomainNodes();
+    const domainNodeIds = new Set(domainNodes.map((n) => n.id));
+    const nodeById = new Map(allNodes.filter((n) => n && n.id).map((n) => [n.id, n]));
+    const nodeParent = new Map(allNodes.filter((n) => n && n.id).map((n) => [n.id, n.parent || '']));
+    const rootDomain = (id) => {
+      let cur = String(id || '').replace(/^n:/, '');
+      let guard = 0;
+      while (cur && !domainNodeIds.has(cur) && nodeParent.get(cur) && guard++ < 8) {
+        cur = nodeParent.get(cur);
+      }
+      return cur;
+    };
+
+    const domainMembers = new Map();
+    const domainFiles = new Map();
+    const fileToDomain = new Map();
+    const fileByPath = new Map();
+    const fileByName = new Map();
+
+    const addMember = (domId, ref) => {
+      if (!domId) return;
+      if (!domainMembers.has(domId)) domainMembers.set(domId, new Set());
+      domainMembers.get(domId).add(ref);
+    };
+
+    for (const n of allNodes) {
+      if (n && n.parent) addMember(rootDomain(n.id), 'n:' + n.id);
+    }
+
+    for (const f of allFiles) {
+      if (!f || !f.p) continue;
+      fileByPath.set(f.p, f);
+      const stem = String(f.name || f.p.split('/').pop().replace(/\.[^.]+$/, '')).toUpperCase();
+      if (stem && !fileByName.has(stem)) fileByName.set(stem, f.p);
+      const top = rootDomain(f.n || f.parent || '');
+      if (top) {
+        addMember(top, 'f:' + f.p);
+        if (domainNodeIds.has(top)) {
+          fileToDomain.set(f.p, top);
+          if (!domainFiles.has(top)) domainFiles.set(top, []);
+          domainFiles.get(top).push(f);
+        }
+      }
+    }
+
+    return {
+      domainNodes,
+      domainNodeIds,
+      nodeById,
+      rootDomain,
+      domainMembers,
+      domainFiles,
+      fileToDomain,
+      fileByPath,
+      fileByName,
+    };
+  }
+
+  function findResourceItemFallback(name, nodeId, resItems) {
+    const cleanName = String(name || '').trim();
+    const up = cleanName.toUpperCase();
+    const list = Array.isArray(resItems) ? resItems : [];
+    if (nodeId) {
+      const fullId = nodeId.startsWith('n:') ? nodeId : ('n:' + nodeId);
+      const byId = list.find((it) => it && it.id === fullId);
+      if (byId) return byId;
+    }
+    if (!up) return null;
+    const exact = list.find((it) => it && String(it.name || '').toUpperCase() === up);
+    if (exact) return exact;
+    const suffix = '.' + up;
+    return list.find((it) => it && (
+      String(it.id || '').toUpperCase().endsWith(suffix)
+      || String(it.name || '').toUpperCase().endsWith(suffix)
+    )) || null;
+  }
+
+  function resolveMemberPath(raw, fileByPath, fileByName) {
+    if (!raw) return '';
+    if (typeof raw === 'object') {
+      return resolveMemberPath(raw.path || raw.file || raw.ref || raw.p || raw.name || '', fileByPath, fileByName);
+    }
+    const clean = String(raw).replace(/^f:/, '').trim();
+    if (!clean) return '';
+    if (fileByPath.has(clean)) return clean;
+    const stem = clean.split('/').pop().replace(/\.[^.]+$/, '').toUpperCase();
+    return fileByName.get(stem) || '';
+  }
+
+  function isDataStoreNodeId(ref, nodeById) {
+    const raw = String(ref || '');
+    const id = raw.replace(/^n:/, '');
+    if (!id) return false;
+    if (id.startsWith('ext.datasets.') || id.startsWith('ext.db2.') || id.startsWith('ext.ims.')) return true;
+    const node = nodeById.get(id);
+    return Boolean(node && node.dataset);
+  }
+
+  function storeKindFromNodeId(ref, nodeById) {
+    const id = String(ref || '').replace(/^n:/, '');
+    if (id.startsWith('ext.db2.')) return 'DB2';
+    if (id.startsWith('ext.ims.')) return 'IMS';
+    const node = nodeById.get(id);
+    if (node?.kind) return String(node.kind).toUpperCase();
+    return 'VSAM';
+  }
+
+  function storeNameFromNodeId(ref, nodeById) {
+    const id = String(ref || '').replace(/^n:/, '');
+    const node = nodeById.get(id);
+    if (node?.dataset) return String(node.dataset);
+    if (node?.label) return String(node.label);
+    return id.replace(/^ext\.(?:datasets|db2|ims)\./, '');
+  }
+
+  function parseAccessFlags(kindOrOps) {
+    const txt = Array.isArray(kindOrOps)
+      ? kindOrOps.join(' ').toUpperCase()
+      : String(kindOrOps || '').toUpperCase();
+    const isWrite = /\b(W|WRITE|WRITES|INSERT|UPDATE|DELETE|REWRITE|OUTPUT|EXTEND|CREATE|CREATES|I-O|IO|RW|READWRITE|MODIFY)\b/.test(txt);
+    const isRead = /\b(R|READ|READS|SELECT|FETCH|GET|INPUT|I-O|IO|RW|READWRITE|LOOKUP|BROWSE|USES|DATA)\b/.test(txt) || !isWrite;
+    return { isRead, isWrite };
+  }
+
+  function computeDomainDossierFallback(domainId, idx) {
+    const {
+      domainNodeIds,
+      nodeById,
+      rootDomain,
+      domainMembers,
+      domainFiles,
+      fileToDomain,
+      fileByPath,
+      fileByName,
+    } = idx;
+    const node = nodeById.get(domainId) || null;
+    const label = node?.label || domainId;
+    const summary = node?.summary || node?.d || node?.description || ('Business area in ' + projectName);
+    const members = (domainFiles.get(domainId) || []).slice();
+    const memberPathSet = new Set(members.map((f) => f.p));
+    const memberRefSet = domainMembers.get(domainId) || new Set();
+    const loc = (node?.stats && typeof node.stats.loc === 'number')
+      ? node.stats.loc
+      : members.reduce((acc, f) => acc + (Number(f.loc) || 0), 0);
+
+    // 1. Entry Points (Transactions, Screens, Batch)
+    const txList = [];
+    const seenTx = new Set();
+    const screenByFile = new Map(allScreens.filter((s) => s && s.file).map((s) => [s.file, s]));
+    for (const r of allRoutes) {
+      if (!r) continue;
+      const sc = r.f ? screenByFile.get(r.f) : null;
+      const flowId = sc?.journey || (r.p ? 'tran.' + r.p : '');
+      const fl = flowId ? S.flowById?.get?.(flowId) : null;
+      const inDom = (r.f && memberPathSet.has(r.f))
+        || (sc?.behind || []).some((b) => memberRefSet.has(b.id))
+        || (fl?.steps || []).some((st) => st.ref === 'n:' + domainId || memberRefSet.has(st.ref));
+      if (!inDom) continue;
+      const code = r.p || r.path || sc?.url || '—';
+      const key = `${code}|${r.f || ''}`;
+      if (seenTx.has(key)) continue;
+      seenTx.add(key);
+      const kind = r.m === 'TRAN' ? 'cics' : ((r.m || '').toUpperCase().includes('IMS') ? 'ims' : 'cics');
+      txList.push({
+        code,
+        desc: sc?.name || r.d || fileByPath.get(r.f)?.d || (r.f || '').split('/').pop() || '',
+        file: r.f || sc?.file || '',
+        kind,
+        route: r,
+      });
+    }
+
+    const screenList = [];
+    const seenScreens = new Set();
+    for (const s of allScreens) {
+      if (!s) continue;
+      const inDom = (s.file && memberPathSet.has(s.file))
+        || (s.behind || []).some((b) => memberRefSet.has(b.id));
+      if (!inDom) continue;
+      const key = s.id || `${s.name || s.url || ''}|${s.file || ''}`;
+      if (seenScreens.has(key)) continue;
+      seenScreens.add(key);
+      screenList.push({
+        id: s.id || s.file || s.name || '',
+        name: s.name || s.url || (s.file || '').split('/').pop() || 'Screen',
+        entry: s.url || '',
+        file: s.file || '',
+        desc: s.description || '',
+        raw: s,
+      });
+    }
+
+    const batchFlows = typeof getDeduplicatedBatchFlows === 'function'
+      ? getDeduplicatedBatchFlows()
+      : allUniqueFlows.filter((f) => f && /^(job\.|chain\.|all\.job\.)/.test(f.id || ''));
+    const batchList = [];
+    const seenBatch = new Set();
+    for (const fl of batchFlows) {
+      if (!fl || !fl.id || seenBatch.has(fl.id)) continue;
+      const inDom = (fl.about && memberPathSet.has(fl.about))
+        || (fl.steps || []).some((st) => st.ref === 'n:' + domainId || memberRefSet.has(st.ref));
+      if (!inDom) continue;
+      seenBatch.add(fl.id);
+      const jclPath = fl.about || (fl.steps?.[0]?.ref?.startsWith('f:') ? fl.steps[0].ref.slice(2) : '');
+      batchList.push({
+        id: fl.id,
+        job: fl.id.replace(/^(all\.)?(job|chain)\./, ''),
+        desc: (jclPath && fileByPath.get(jclPath)?.d) || fl.title || fl.description || '',
+        file: jclPath,
+        kind: fl.id.startsWith('chain.') ? 'chain' : 'job',
+        steps: (fl.steps || []).length,
+        flow: fl,
+      });
+    }
+
+    // 2. Cross-Domain Boundaries (Inbound & Outbound)
+    const resolveRefDomain = (ref) => {
+      const s = String(ref || '');
+      if (!s) return '';
+      if (s.startsWith('f:')) return fileToDomain.get(s.slice(2)) || '';
+      if (s.startsWith('n:')) {
+        const nid = s.slice(2);
+        if (nid.startsWith('ext.')) return '';
+        const top = rootDomain(nid);
+        return domainNodeIds.has(top) ? top : '';
+      }
+      return fileToDomain.get(s) || '';
+    };
+    const labelForRef = (ref) => {
+      const s = String(ref || '');
+      if (s.startsWith('f:')) {
+        const p = s.slice(2);
+        const f = fileByPath.get(p);
+        return f?.name || p.split('/').pop() || p;
+      }
+      if (s.startsWith('n:')) {
+        const nid = s.slice(2);
+        return nodeById.get(nid)?.label || nid;
+      }
+      const f = fileByPath.get(s);
+      return f?.name || s;
+    };
+
+    const inboundMap = new Map();
+    const outboundMap = new Map();
+    const seenBoundaryEdge = new Set();
+    const recordCrossEdge = (fromRef, toRef, kind) => {
+      const fromDom = resolveRefDomain(fromRef);
+      const toDom = resolveRefDomain(toRef);
+      if (!fromDom || !toDom || fromDom === toDom) return;
+      if (fromDom !== domainId && toDom !== domainId) return;
+      const normKind = String(kind || 'call').toUpperCase();
+      const edgeKey = `${fromRef}|${toRef}|${normKind}`;
+      if (seenBoundaryEdge.has(edgeKey)) return;
+      seenBoundaryEdge.add(edgeKey);
+      const pair = {
+        from: labelForRef(fromRef),
+        to: labelForRef(toRef),
+        fromPath: String(fromRef).startsWith('f:') ? String(fromRef).slice(2) : '',
+        toPath: String(toRef).startsWith('f:') ? String(toRef).slice(2) : '',
+        kind: normKind,
+      };
+      if (toDom === domainId) {
+        if (!inboundMap.has(fromDom)) inboundMap.set(fromDom, []);
+        inboundMap.get(fromDom).push(pair);
+      } else {
+        if (!outboundMap.has(toDom)) outboundMap.set(toDom, []);
+        outboundMap.get(toDom).push(pair);
+      }
+    };
+
+    for (const l of allLinks) {
+      if (!l || !l.a || !l.b) continue;
+      recordCrossEdge(l.a, l.b, l.k || 'call');
+    }
+    for (const [srcPath, code] of Object.entries(allCodeMap)) {
+      if (!code || typeof code !== 'object') continue;
+      for (const c of code.calls || []) {
+        const name = Array.isArray(c) ? c[0] : (c.name || c.target || '');
+        const rawTgt = Array.isArray(c) ? c[2] : (c.target || '');
+        const via = Array.isArray(c) ? (c[3] || 'CALL') : (c.via || 'CALL');
+        const tgtPath = resolveMemberPath(rawTgt || name, fileByPath, fileByName);
+        if (tgtPath) recordCrossEdge('f:' + srcPath, 'f:' + tgtPath, via);
+      }
+      for (const cp of code.copies || []) {
+        const name = Array.isArray(cp) ? cp[0] : (cp.name || cp.target || '');
+        const rawTgt = Array.isArray(cp) ? cp[2] : (cp.target || '');
+        const tgtPath = resolveMemberPath(rawTgt || name, fileByPath, fileByName);
+        if (tgtPath) recordCrossEdge('f:' + srcPath, 'f:' + tgtPath, 'INCLUDE');
+      }
+    }
+
+    const toNeighborList = (map) => [...map.entries()]
+      .map(([oid, pairs]) => ({
+        id: oid,
+        label: nodeById.get(oid)?.label || oid,
+        count: pairs.length,
+        pairs,
+      }))
+      .sort((a, b) => (b.count - a.count) || a.label.localeCompare(b.label));
+
+    const inboundDomains = toNeighborList(inboundMap);
+    const outboundDomains = toNeighborList(outboundMap);
+
+    // 3. Data Ownership (Private vs. Shared Stores)
+    const resItems = typeof resourceItems === 'function' ? resourceItems() : [];
+    const storeAcc = new Map();
+    const ensureStore = (name, kindHint, nodeId) => {
+      const clean = String(name || '').trim();
+      if (!clean) return null;
+      const key = clean.toUpperCase();
+      if (!storeAcc.has(key)) {
+        const item = S.rel?.findResourceItem?.(clean, kindHint) || findResourceItemFallback(clean, nodeId, resItems);
+        storeAcc.set(key, {
+          name: item?.name || clean,
+          kind: kindHint || item?.type || 'VSAM',
+          item: item || null,
+          nodeId: nodeId || item?.id || '',
+          readers: new Set(),
+          writers: new Set(),
+          domains: new Set(),
+        });
+      } else {
+        const cur = storeAcc.get(key);
+        if (!cur.item) {
+          cur.item = S.rel?.findResourceItem?.(clean, kindHint) || findResourceItemFallback(clean, nodeId, resItems);
+        }
+        if (kindHint && cur.kind === 'VSAM' && kindHint !== 'VSAM') cur.kind = kindHint;
+      }
+      return storeAcc.get(key);
+    };
+
+    const addStoreAccess = (entry, memberPath, isRead, isWrite) => {
+      if (!entry || !memberPath) return;
+      const dom = fileToDomain.get(memberPath);
+      if (isRead) entry.readers.add(memberPath);
+      if (isWrite) entry.writers.add(memberPath);
+      if (dom) entry.domains.add(dom);
+    };
+
+    for (const d of allDatasets) {
+      if (!d || !d.name) continue;
+      const kind = String(d.kind || '').toUpperCase().includes('DB2')
+        ? 'DB2'
+        : String(d.kind || '').toUpperCase().includes('IMS')
+          ? 'IMS'
+          : (d.cics_files?.length || String(d.kind || '').toUpperCase().includes('CICS'))
+            ? 'CICS'
+            : 'VSAM';
+      const dsNode = allNodes.find((n) => n && n.dataset === d.name);
+      const entry = ensureStore(d.name, kind, dsNode ? ('n:' + dsNode.id) : '');
+      for (const r of d.readers || []) {
+        addStoreAccess(entry, resolveMemberPath(r, fileByPath, fileByName), true, false);
+      }
+      for (const w of d.writers || []) {
+        addStoreAccess(entry, resolveMemberPath(w, fileByPath, fileByName), false, true);
+      }
+    }
+
+    for (const l of allLinks) {
+      if (!l || !l.a || !l.b) continue;
+      const aStore = isDataStoreNodeId(l.a, nodeById);
+      const bStore = isDataStoreNodeId(l.b, nodeById);
+      if (bStore && !aStore) {
+        const memberPath = resolveMemberPath(l.a, fileByPath, fileByName);
+        if (!memberPath) continue;
+        const entry = ensureStore(storeNameFromNodeId(l.b, nodeById), storeKindFromNodeId(l.b, nodeById), l.b);
+        const { isRead, isWrite } = parseAccessFlags(l.k);
+        addStoreAccess(entry, memberPath, isRead, isWrite);
+      } else if (aStore && !bStore) {
+        const memberPath = resolveMemberPath(l.b, fileByPath, fileByName);
+        if (!memberPath) continue;
+        const entry = ensureStore(storeNameFromNodeId(l.a, nodeById), storeKindFromNodeId(l.a, nodeById), l.a);
+        const { isRead, isWrite } = parseAccessFlags(l.k);
+        addStoreAccess(entry, memberPath, isRead, isWrite);
+      }
+    }
+
+    for (const [srcPath, code] of Object.entries(allCodeMap)) {
+      if (!code || typeof code !== 'object' || !fileToDomain.has(srcPath)) continue;
+      for (const d of code.data || []) {
+        const name = Array.isArray(d) ? d[0] : (d?.name || d?.store || '');
+        const kindHint = Array.isArray(d) ? (d[1] || '') : (d?.kind || '');
+        const ops = Array.isArray(d) ? (d[2] || '') : (d?.access || d?.ops || d?.mode || '');
+        if (!name) continue;
+        const entry = ensureStore(name, kindHint ? String(kindHint).toUpperCase() : '', '');
+        const { isRead, isWrite } = parseAccessFlags(ops);
+        addStoreAccess(entry, srcPath, isRead, isWrite);
+      }
+    }
+
+    const privateStores = [];
+    const sharedStores = [];
+    for (const entry of storeAcc.values()) {
+      if (!entry.domains.has(domainId)) continue;
+      const otherIds = [...entry.domains].filter((oid) => oid !== domainId);
+      const record = {
+        name: entry.name,
+        item: entry.item,
+        kind: entry.kind,
+        readers: [...entry.readers],
+        writers: [...entry.writers],
+      };
+      if (!otherIds.length) {
+        privateStores.push(record);
+      } else {
+        sharedStores.push({
+          ...record,
+          otherDomains: otherIds
+            .map((oid) => ({ id: oid, label: nodeById.get(oid)?.label || oid }))
+            .sort((a, b) => a.label.localeCompare(b.label)),
+        });
+      }
+    }
+    privateStores.sort((a, b) => a.name.localeCompare(b.name));
+    sharedStores.sort((a, b) => (b.otherDomains.length - a.otherDomains.length) || a.name.localeCompare(b.name));
+
+    return {
+      id: domainId,
+      label,
+      summary,
+      members,
+      loc,
+      entryPoints: {
+        transactions: txList,
+        screens: screenList,
+        batch: batchList,
+      },
+      inboundDomains,
+      outboundDomains,
+      privateStores,
+      sharedStores,
+    };
+  }
+
+  function formatPairEndpoint(val, fileByPath) {
+    if (!val) return '';
+    if (typeof val === 'object') {
+      return String(val.label || val.name || (val.path ? val.path.split('/').pop() : '') || '');
+    }
+    const str = String(val);
+    const clean = str.startsWith('f:') ? str.slice(2) : str;
+    if (fileByPath.has(clean)) {
+      const f = fileByPath.get(clean);
+      return f?.name || clean.split('/').pop() || clean;
+    }
+    if (str.startsWith('f:')) {
+      return clean.split('/').pop() || clean;
+    }
+    return str;
+  }
+
+  function getDomainDossier(rawDomainId) {
+    const domainId = normalizeDomainId(rawDomainId);
+    const idx = buildDomainIndex();
+    const resItems = typeof resourceItems === 'function' ? resourceItems() : [];
+    const relResult = typeof S.rel?.domainDossier === 'function' ? S.rel.domainDossier(domainId) : null;
+    const raw = (relResult && typeof relResult === 'object') ? relResult : computeDomainDossierFallback(domainId, idx);
+
+    const node = idx.nodeById.get(domainId) || null;
+    const members = Array.isArray(raw.members) ? raw.members : (idx.domainFiles.get(domainId) || []);
+    const loc = Number.isFinite(Number(raw.loc))
+      ? Number(raw.loc)
+      : members.reduce((acc, f) => acc + (Number(f?.loc) || 0), 0);
+    const ep = raw.entryPoints || {};
+
+    const normalizeNeighbors = (arr) => (Array.isArray(arr) ? arr : []).map((nb) => {
+      const pairs = Array.isArray(nb.pairs) ? nb.pairs.map((p) => ({
+        from: formatPairEndpoint(p.from, idx.fileByPath),
+        to: formatPairEndpoint(p.to, idx.fileByPath),
+        kind: String(p.kind || 'CALL').toUpperCase(),
+      })) : [];
+      return {
+        id: normalizeDomainId(nb.id),
+        label: nb.label || idx.nodeById.get(normalizeDomainId(nb.id))?.label || normalizeDomainId(nb.id),
+        count: Number.isFinite(Number(nb.count)) ? Number(nb.count) : pairs.length,
+        pairs,
+      };
+    });
+
+    const normalizeStores = (arr, isShared) => (Array.isArray(arr) ? arr : []).map((st) => {
+      const item = st.item || S.rel?.findResourceItem?.(st.name, st.kind) || findResourceItemFallback(st.name, '', resItems);
+      const otherDomains = isShared
+        ? (Array.isArray(st.otherDomains) ? st.otherDomains : []).map((od) => {
+            const oid = normalizeDomainId(od);
+            return {
+              id: oid,
+              label: (od && typeof od === 'object' && od.label) || idx.nodeById.get(oid)?.label || oid,
+            };
+          }).filter((od) => od.id)
+        : [];
+      return {
+        name: st.name || item?.name || 'Store',
+        item: item || null,
+        kind: String(st.kind || item?.type || 'DATA').toUpperCase(),
+        readers: Array.isArray(st.readers) ? st.readers : [],
+        writers: Array.isArray(st.writers) ? st.writers : [],
+        readersCount: Array.isArray(st.readers) ? st.readers.length : (Number(st.readers) || 0),
+        writersCount: Array.isArray(st.writers) ? st.writers.length : (Number(st.writers) || 0),
+        otherDomains,
+      };
+    });
+
+    return {
+      id: domainId,
+      label: raw.label || node?.label || domainId,
+      summary: raw.summary || node?.summary || node?.d || node?.description || ('Business area in ' + projectName),
+      members,
+      loc,
+      entryPoints: {
+        transactions: Array.isArray(ep.transactions) ? ep.transactions : [],
+        screens: Array.isArray(ep.screens) ? ep.screens : [],
+        batch: Array.isArray(ep.batch) ? ep.batch : [],
+      },
+      inboundDomains: normalizeNeighbors(raw.inboundDomains),
+      outboundDomains: normalizeNeighbors(raw.outboundDomains),
+      privateStores: normalizeStores(raw.privateStores, false),
+      sharedStores: normalizeStores(raw.sharedStores, true),
+    };
+  }
+
+  function storeLineageArgs(st) {
+    const it = st.item || null;
+    if (it) {
+      const db = it.type === 'IMS' ? it.devres?.schema?.database : '';
+      const nm = db ? `${db}.${it.name}` : (it.name || st.name);
+      const kd = it.dataset ? 'dataset' : (it.type === 'DB2' ? 'db2_table' : (it.type === 'IMS' ? 'ims_segment' : 'dataset'));
+      return [nm, kd];
+    }
+    const up = String(st.kind || '').toUpperCase();
+    const kd = up.includes('DB2') ? 'db2_table' : (up.includes('IMS') ? 'ims_segment' : 'dataset');
+    return [st.name, kd];
+  }
+
+  function openMemberDetail(f, returnFn, backLabel) {
+    if (!f || !f.p) return;
+    if (typeof S.renderProgramDetail === 'function') {
+      S.renderProgramDetail(
+        {
+          path: f.p,
+          name: f.name || f.p.split('/').pop(),
+          lang: (f.l || f.kind || '').toUpperCase(),
+          desc: f.d || '',
+          loc: Number(f.loc) || 0,
+        },
+        returnFn,
+        backLabel,
+      );
+    } else {
+      openInMap('f:' + f.p);
+    }
+  }
+
+  // ---------- View: Domain Dossier Detail ----------
+  function renderDomainDetail(domainId, returnFn, backLabel = 'Back to Domains') {
+    const main = S.main;
+    if (!main) return;
+    main.scrollTop = 0;
+
+    const dossier = getDomainDossier(domainId);
+    const cvEnabled = hasCodeViewer();
+    const isLiveServer = Boolean(getLiveServer());
+    const sliceEnabled = cvEnabled && isLiveServer;
+    const goBack = typeof returnFn === 'function' ? returnFn : renderDomains;
+    const backToHere = () => renderDomainDetail(dossier.id, goBack, backLabel);
+    const backToDomainLabel = 'Back to ' + dossier.label;
+
+    const txList = dossier.entryPoints.transactions;
+    const scList = dossier.entryPoints.screens;
+    const batchList = dossier.entryPoints.batch;
+    const entryCount = txList.length + scList.length + batchList.length;
+
+    const neighborIds = new Set([
+      ...dossier.inboundDomains.map((d) => d.id),
+      ...dossier.outboundDomains.map((d) => d.id),
+    ]);
+    const fileByPath = new Map(allFiles.filter((f) => f && f.p).map((f) => [f.p, f]));
+
+    const kpis = [
+      { key: 'members', label: 'Members', value: dossier.members.length.toLocaleString() },
+      { key: 'loc', label: 'Total LOC', value: dossier.loc.toLocaleString() },
+      { key: 'entries', label: 'Entry Points', value: entryCount.toLocaleString() },
+      { key: 'private', label: 'Private Stores', value: dossier.privateStores.length.toLocaleString(), tone: 'green' },
+      { key: 'shared', label: 'Shared Stores', value: dossier.sharedStores.length.toLocaleString(), tone: dossier.sharedStores.length ? 'peach' : 'muted' },
+      { key: 'neighbors', label: 'Neighbor Domains', value: neighborIds.size.toLocaleString(), tone: neighborIds.size ? 'blue' : 'muted' },
+    ];
+
+    const renderBoundaryColumn = (idAttr, title, list, emptyText, dir) => `
+      <div class="zl-dossier-panel" id="${hk(idAttr)}" style="background:var(--frappe-mantle);border:1px solid var(--hair);border-radius:10px;padding:16px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;">
+          <h3 style="margin:0;font-size:13px;font-weight:600;color:var(--frappe-text);">${h(title)} (${list.length})</h3>
+          <span class="zl-badge ${dir === 'in' ? 'blue' : 'peach'}">${dir === 'in' ? 'Inbound' : 'Outbound'}</span>
+        </div>
+        ${list.length ? `
+          <div class="zl-dossier-neighbor-list" style="display:flex;flex-direction:column;gap:10px;">
+            ${list.map((nb) => `
+              <div class="zl-dossier-neighbor-card" role="button" tabindex="0" data-domain-jump="${hk(nb.id)}" style="background:var(--frappe-base);border:1px solid var(--hair-2);border-radius:8px;padding:10px 12px;cursor:pointer;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:${nb.pairs.length ? '6px' : '0'};">
+                  <strong style="font-size:13px;color:var(--frappe-text);">${h(nb.label)}</strong>
+                  <div style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0;">
+                    <span class="zl-badge muted">${nb.count} ${nb.count === 1 ? 'link' : 'links'}</span>
+                    <span class="zl-mono" style="font-size:11px;color:var(--frappe-lavender);">Inspect →</span>
+                  </div>
+                </div>
+                ${nb.pairs.length ? `
+                  <div style="display:flex;flex-direction:column;gap:4px;">
+                    ${nb.pairs.slice(0, 4).map((p) => `
+                      <div class="zl-mono" style="font-size:11.5px;color:var(--frappe-subtext1);display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <span>${h(p.from)}</span>
+                        <span style="color:var(--frappe-subtext0);">→</span>
+                        <span>${h(p.to)}</span>
+                        <span class="zl-badge muted" style="font-size:10px;padding:1px 5px;">${h(p.kind)}</span>
+                      </div>
+                    `).join('')}
+                    ${nb.pairs.length > 4 ? `<div class="zl-cell-muted" style="font-size:11px;">+${nb.pairs.length - 4} more</div>` : ''}
+                  </div>
+                ` : ''}
+              </div>
+            `).join('')}
+          </div>
+        ` : `<div class="zl-cell-muted" style="font-size:12.5px;">${h(emptyText)}</div>`}
+      </div>
+    `;
+
+    const renderStoreList = (stores, group) => {
+      if (!stores.length) {
+        return `<div class="zl-cell-muted" style="font-size:12.5px;">${group === 'private'
+          ? 'No private data stores exclusively owned by this domain.'
+          : 'No data stores are shared with other domains.'}</div>`;
+      }
+      return `
+        <div class="zl-table-scroll zl-table-compact">
+          <div class="zl-table-body">
+            ${stores.map((st, idx) => {
+              const rwParts = [];
+              if (st.readersCount) rwParts.push(`${st.readersCount} ${st.readersCount === 1 ? 'reader' : 'readers'}`);
+              if (st.writersCount) rwParts.push(`${st.writersCount} ${st.writersCount === 1 ? 'writer' : 'writers'}`);
+              const rwText = rwParts.join(' · ') || 'Referenced';
+              const sharedChips = group === 'shared' && st.otherDomains.length
+                ? `<div class="zl-dossier-shared-chips" style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">
+                    ${st.otherDomains.map((od) => `<button type="button" class="zl-copy-btn" data-domain-jump="${hk(od.id)}" data-stop-row="1" title="Inspect ${hk(od.label)} domain">${h(od.label)}</button>`).join('')}
+                  </div>`
+                : '';
+              const [linName, linKind] = storeLineageArgs(st);
+              return `
+                <div class="zl-row zl-dossier-store-row" role="button" tabindex="0" data-store-group="${hk(group)}" data-store-idx="${idx}">
+                  <div class="zl-col-4">
+                    <div class="zl-mono zl-cell-title zl-trunc" title="${hk(st.name)}">${h(st.name)}</div>
+                    ${sharedChips}
+                  </div>
+                  <div class="zl-col-3" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <span class="zl-badge ${group === 'private' ? 'green' : 'peach'}">${group === 'private' ? 'Private' : 'Shared'}</span>
+                    <span class="zl-badge muted">${h(st.kind)}</span>
+                  </div>
+                  <div class="zl-col-3 zl-mono zl-cell-muted">${h(rwText)}</div>
+                  <div class="zl-col-2 zl-right" style="display:flex;align-items:center;justify-content:flex-end;gap:6px;">
+                    <button type="button" class="zl-copy-btn" data-domain-lineage="${hk(linName)}" data-domain-lineage-kind="${hk(linKind)}" data-stop-row="1" title="Open data lineage for ${hk(st.name)}">Lineage</button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    };
+
+    const langCounts = new Map([['ALL', dossier.members.length]]);
+    for (const f of dossier.members) {
+      const lang = String(f.l || f.kind || 'OTHER').toUpperCase();
+      langCounts.set(lang, (langCounts.get(lang) || 0) + 1);
+    }
+    const memberLangs = ['ALL', ...[...langCounts.keys()].filter((k) => k !== 'ALL').sort()];
+
+    main.innerHTML = `
+      <div class="zl-page zl-dossier-page" data-domain-id="${hk(dossier.id)}">
+        <div class="zl-detail-actions">
+          <button type="button" class="zl-back-btn" id="zl-domain-back">← ${h(backLabel)}</button>
+          <div class="zl-detail-actions-right">
+            ${sliceEnabled ? `<button type="button" class="zl-back-btn" id="zl-domain-planner">${ICONS.layers}<span>Extraction Planner</span></button>` : ''}
+            <button type="button" class="zl-back-btn" id="zl-domain-neighborhood">${ICONS.lineage}<span>Neighborhood</span></button>
+            <button type="button" class="zl-back-btn" id="zl-domain-path">${ICONS.swap_horiz}<span>Find Path</span></button>
+            <button type="button" class="zl-back-btn" id="zl-domain-map">Open in map →</button>
+          </div>
+        </div>
+
+        <header class="zl-page-hdr">
+          <div style="width:100%;">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px;">
+              <h1>${h(dossier.label)}</h1>
+              <span class="zl-badge muted zl-mono">${h(dossier.id)}</span>
+            </div>
+            <p>${h(dossier.summary)}</p>
+            <div class="zl-dossier-kpis" id="zl-domain-kpis" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:16px;">
+              ${kpis.map((k) => `
+                <div class="zl-dossier-kpi" data-kpi="${hk(k.key)}" style="background:var(--frappe-mantle);border:1px solid var(--hair);border-radius:8px;padding:8px 14px;display:flex;flex-direction:column;gap:2px;min-width:110px;">
+                  <span class="zl-mono zl-dossier-kpi-val" style="font-size:17px;font-weight:600;color:${k.tone === 'green' ? 'var(--frappe-green)' : (k.tone === 'peach' ? 'var(--frappe-peach)' : (k.tone === 'blue' ? 'var(--frappe-blue)' : 'var(--frappe-text)'))};">${h(k.value)}</span>
+                  <span class="zl-dossier-kpi-lbl" style="font-size:11px;color:var(--frappe-subtext0);text-transform:uppercase;letter-spacing:0.04em;">${h(k.label)}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </header>
+
+        <section class="zl-detail-sec" id="zl-domain-entries">
+          <h2>Entry Points (${entryCount})</h2>
+          ${entryCount ? `
+            <div class="zl-dossier-entries-grid" style="display:flex;flex-wrap:wrap;gap:10px;">
+              ${txList.map((tx, idx) => {
+                const code = tx.code || tx.label || tx.p || tx.id || '—';
+                const desc = tx.desc || tx.d || '';
+                const txKindRaw = String(tx.kind || tx.route?.m || 'TRAN').toUpperCase();
+                return `
+                  <button type="button" class="zl-dossier-entry-chip" data-entry-kind="tx" data-entry-idx="${idx}" style="display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border-radius:8px;border:1px solid var(--hair-2);background:var(--frappe-mantle);color:var(--frappe-text);cursor:pointer;text-align:left;font-family:inherit;">
+                    <span class="zl-badge blue">${h(txKindRaw.includes('IMS') ? 'IMS' : 'TRAN')}</span>
+                    <span class="zl-mono" style="font-weight:600;">${h(code)}</span>
+                    ${desc ? `<span class="zl-cell-muted zl-trunc" style="max-width:220px;">${h(desc)}</span>` : ''}
+                  </button>
+                `;
+              }).join('')}
+              ${scList.map((sc, idx) => {
+                const name = sc.name || sc.label || sc.entry || sc.url || 'Screen';
+                const sub = sc.entry && sc.entry !== name ? sc.entry : (sc.desc || '');
+                return `
+                  <button type="button" class="zl-dossier-entry-chip" data-entry-kind="screen" data-entry-idx="${idx}" style="display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border-radius:8px;border:1px solid var(--hair-2);background:var(--frappe-mantle);color:var(--frappe-text);cursor:pointer;text-align:left;font-family:inherit;">
+                    <span class="zl-badge green">SCREEN</span>
+                    <span class="zl-mono" style="font-weight:600;">${h(name)}</span>
+                    ${sub ? `<span class="zl-cell-muted zl-trunc" style="max-width:220px;">${h(sub)}</span>` : ''}
+                  </button>
+                `;
+              }).join('')}
+              ${batchList.map((b, idx) => {
+                const job = b.job || b.label || String(b.id || '').replace(/^(all\.)?(job|chain)\./, '') || 'Job';
+                const desc = b.desc || '';
+                return `
+                  <button type="button" class="zl-dossier-entry-chip" data-entry-kind="batch" data-entry-idx="${idx}" style="display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border-radius:8px;border:1px solid var(--hair-2);background:var(--frappe-mantle);color:var(--frappe-text);cursor:pointer;text-align:left;font-family:inherit;">
+                    <span class="zl-badge peach">${h(b.kind === 'chain' ? 'CHAIN' : 'BATCH')}</span>
+                    <span class="zl-mono" style="font-weight:600;">${h(job)}</span>
+                    ${desc ? `<span class="zl-cell-muted zl-trunc" style="max-width:220px;">${h(desc)}</span>` : ''}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          ` : '<div class="zl-cell-muted" style="font-size:13px;">No direct transactions, screens, or batch jobs enter this domain.</div>'}
+        </section>
+
+        <section class="zl-detail-sec" id="zl-domain-boundaries">
+          <h2>Cross-Domain Boundaries</h2>
+          <div class="zl-dossier-grid-2" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;">
+            ${renderBoundaryColumn('zl-domain-inbound', 'Inbound from Neighboring Domains', dossier.inboundDomains, 'No other domains call into this domain.', 'in')}
+            ${renderBoundaryColumn('zl-domain-outbound', 'Outbound to Neighboring Domains', dossier.outboundDomains, 'This domain does not call out to other domains.', 'out')}
+          </div>
+        </section>
+
+        <section class="zl-detail-sec" id="zl-domain-data">
+          <h2>Data Ownership (Private vs. Shared Stores)</h2>
+          <div style="display:flex;flex-direction:column;gap:18px;">
+            <div id="zl-domain-private-stores">
+              <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+                <span class="zl-badge green">Private Stores (${dossier.privateStores.length})</span>
+                <span class="zl-cell-muted" style="font-size:12px;">Accessed only by members of ${h(dossier.label)}</span>
+              </div>
+              ${renderStoreList(dossier.privateStores, 'private')}
+            </div>
+            <div id="zl-domain-shared-stores">
+              <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+                <span class="zl-badge peach">Shared Stores (${dossier.sharedStores.length})</span>
+                <span class="zl-cell-muted" style="font-size:12px;">Also accessed by neighboring domains (coupling boundary)</span>
+              </div>
+              ${renderStoreList(dossier.sharedStores, 'shared')}
+            </div>
+          </div>
+        </section>
+
+        <section class="zl-detail-sec" id="zl-domain-members">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
+            <h2 style="margin:0;">Member Programs &amp; Files (${dossier.members.length})</h2>
+            ${searchBoxHtml('zl-domain-member-search', 'Filter members by name, path, or description...')}
+          </div>
+          ${memberLangs.length > 2 ? `
+            <div class="zl-filter-bar" id="zl-domain-member-langs" style="padding:0 0 12px;">
+              ${memberLangs.map((lang) => `<button type="button" class="zl-filter-pill ${lang === 'ALL' ? 'active' : ''}" aria-pressed="${lang === 'ALL' ? 'true' : 'false'}" data-member-lang="${hk(lang)}">${h(formatLangLabel(lang, true))} (${langCounts.get(lang)})</button>`).join('')}
+            </div>
+          ` : ''}
+          <div class="zl-table-scroll zl-table-compact">
+            <div class="zl-table-hdr">
+              <div class="zl-col-4">Member</div>
+              <div class="zl-col-2">Type</div>
+              <div class="zl-col-4">Description</div>
+              <div class="zl-col-2 zl-right">LOC · Action</div>
+            </div>
+            <div class="zl-table-body" id="zl-domain-members-body"></div>
+          </div>
+          <div class="zl-empty" id="zl-domain-members-empty" hidden>No members match your filter.</div>
+        </section>
+      </div>
+    `;
+
+    // Wire top action bar
+    document.getElementById('zl-domain-back')?.addEventListener('click', () => goBack());
+    document.getElementById('zl-domain-map')?.addEventListener('click', () => openInMap('n:' + dossier.id));
+    document.getElementById('zl-domain-neighborhood')?.addEventListener('click', () => {
+      window.ZL_OPEN_NEIGHBORHOOD?.('n:' + dossier.id);
+    });
+    document.getElementById('zl-domain-path')?.addEventListener('click', () => {
+      window.ZL_OPEN_CONNECTIONS?.('n:' + dossier.id);
+    });
+    document.getElementById('zl-domain-planner')?.addEventListener('click', () => {
+      sliceState.open = true;
+      renderDomains();
+    });
+
+    // Wire Entry Point clicks
+    main.querySelectorAll('[data-entry-kind]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const kind = btn.dataset.entryKind;
+        const idxNum = Number(btn.dataset.entryIdx);
+        if (kind === 'tx') {
+          const tx = txList[idxNum];
+          if (!tx) return;
+          const target = tx.code || tx.label || tx.p || tx.id || tx;
+          if (typeof S.renderTransactionDetail === 'function') {
+            S.renderTransactionDetail(target, backToHere, backToDomainLabel);
+          } else if (tx.file && fileByPath.has(tx.file)) {
+            openMemberDetail(fileByPath.get(tx.file), backToHere, backToDomainLabel);
+          } else {
+            openInMap(tx.file ? 'f:' + tx.file : 'n:' + dossier.id);
+          }
+        } else if (kind === 'screen') {
+          const sc = scList[idxNum];
+          if (!sc) return;
+          const rawSc = sc.raw || sc.screen || sc;
+          if (typeof S.renderScreenDetail === 'function' && rawSc?.bms_maps?.length) {
+            const screenItem = {
+              id: sc.id || sc.file || sc.name,
+              name: sc.name || sc.label || sc.entry || 'Screen',
+              entry: sc.entry || sc.url || '—',
+              prog: (sc.file || '').split('/').pop().replace(/\.[^.]+$/, ''),
+              file: sc.file || '',
+              desc: sc.desc || rawSc.description || '',
+              fullDesc: sc.desc || rawSc.description || '',
+              tags: Array.isArray(rawSc.tags) ? rawSc.tags : [],
+              raw: rawSc,
+            };
+            S.renderScreenDetail(screenItem, [screenItem], backToHere);
+          } else {
+            openInMap(sc.file ? 'f:' + sc.file : 'n:' + dossier.id);
+          }
+        } else if (kind === 'batch') {
+          const b = batchList[idxNum];
+          if (!b) return;
+          const target = b.id || b.flow?.id || b.job || b;
+          if (typeof S.renderBatchDetail === 'function') {
+            S.renderBatchDetail(target, backToHere, backToDomainLabel);
+          } else if (b.id && typeof S.playInMap === 'function') {
+            S.playInMap(b.id);
+          } else {
+            openInMap(b.file ? 'f:' + b.file : 'n:' + dossier.id);
+          }
+        }
+      });
+    });
+
+    // Wire Neighbor Domain jumps (boundary cards + shared store domain chips)
+    bindRowActivation(main, '.zl-dossier-neighbor-card', (card) => {
+      const targetId = card.dataset.domainJump;
+      if (targetId) renderDomainDetail(targetId, backToHere, backToDomainLabel);
+    });
+    main.querySelectorAll('button[data-domain-jump]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const targetId = btn.dataset.domainJump;
+        if (targetId) renderDomainDetail(targetId, backToHere, backToDomainLabel);
+      });
+    });
+
+    // Wire Store clicks & Lineage buttons
+    bindRowActivation(main, '.zl-dossier-store-row', (row) => {
+      const grp = row.dataset.storeGroup;
+      const idxNum = Number(row.dataset.storeIdx);
+      const st = grp === 'private' ? dossier.privateStores[idxNum] : dossier.sharedStores[idxNum];
+      if (!st) return;
+      if (st.item && typeof S.renderResourceDetail === 'function') {
+        S.renderResourceDetail(st.item, backToHere, backToDomainLabel);
+      } else {
+        const [linName, linKind] = storeLineageArgs(st);
+        window.ZL_OPEN_LINEAGE?.(linName, linKind);
+      }
+    });
+    main.querySelectorAll('[data-domain-lineage]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const nm = btn.dataset.domainLineage || '';
+        const kd = btn.dataset.domainLineageKind || undefined;
+        if (nm) window.ZL_OPEN_LINEAGE?.(nm, kd);
+      });
+    });
+
+    // Wire searchable/filterable Member Programs & Files table
+    let activeLang = 'ALL';
+    let memberQuery = '';
+    const membersBody = document.getElementById('zl-domain-members-body');
+    const membersEmpty = document.getElementById('zl-domain-members-empty');
+    const sortedMembers = dossier.members.slice().sort((a, b) => {
+      const na = String(a.name || a.p || '');
+      const nb = String(b.name || b.p || '');
+      return na.localeCompare(nb);
+    });
+
+    const paintMembers = () => {
+      if (!membersBody) return;
+      const q = memberQuery.trim().toLowerCase();
+      const filtered = sortedMembers.filter((f) => {
+        const lang = String(f.l || f.kind || 'OTHER').toUpperCase();
+        if (activeLang !== 'ALL' && lang !== activeLang) return false;
+        if (!q) return true;
+        const hay = `${f.name || ''} ${f.p || ''} ${f.d || ''} ${lang}`.toLowerCase();
+        return hay.includes(q);
+      });
+
+      if (!filtered.length) {
+        membersBody.innerHTML = '';
+        if (membersEmpty) membersEmpty.hidden = false;
+        return;
+      }
+      if (membersEmpty) membersEmpty.hidden = true;
+      membersBody.innerHTML = filtered.map((f) => {
+        const name = f.name || (f.p || '').split('/').pop();
+        const lang = String(f.l || f.kind || 'OTHER').toUpperCase();
+        const locNum = Number(f.loc) || 0;
+        const codeBtn = cvEnabled
+          ? `<button type="button" class="zl-inline-code-btn" data-domain-member-code="${hk(f.p)}" data-domain-member-label="${hk(name)}" data-stop-row="1" title="View source of ${hk(name)}" aria-label="View source of ${hk(name)}">${ICONS.code}</button>`
+          : '';
+        return `
+          <div class="zl-row zl-domain-member-row" role="button" tabindex="0" data-member-path="${hk(f.p)}">
+            <div class="zl-col-4">
+              <div class="zl-mono zl-cell-title zl-trunc" title="${hk(name)}">${h(name)}</div>
+              <div class="zl-cell-sub zl-trunc" title="${hk(f.p)}">${h(f.p)}</div>
+            </div>
+            <div class="zl-col-2"><span class="zl-badge ${lang === 'COBOL' ? '' : 'blue'}">${h(formatLangLabel(lang))}</span></div>
+            <div class="zl-col-4 zl-cell-muted zl-trunc" title="${hk(f.d || '')}">${h(f.d || '—')}</div>
+            <div class="zl-col-2 zl-right zl-mono zl-cell-muted" style="display:flex;align-items:center;justify-content:flex-end;gap:6px;">
+              <span>${locNum ? locNum.toLocaleString() : '—'}</span>
+              ${codeBtn}
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      bindRowActivation(membersBody, '.zl-domain-member-row', (row) => {
+        const f = fileByPath.get(row.dataset.memberPath || '');
+        if (f) openMemberDetail(f, backToHere, backToDomainLabel);
+      });
+      membersBody.querySelectorAll('[data-domain-member-code]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          openCode(btn.dataset.domainMemberCode || '', { label: btn.dataset.domainMemberLabel || '' });
+        });
+      });
+    };
+
+    bindSearchBox('zl-domain-member-search', (val) => {
+      memberQuery = val;
+      paintMembers();
+    });
+    main.querySelectorAll('#zl-domain-member-langs [data-member-lang]').forEach((pill) => {
+      pill.addEventListener('click', () => {
+        activeLang = pill.dataset.memberLang || 'ALL';
+        main.querySelectorAll('#zl-domain-member-langs [data-member-lang]').forEach((p) => {
+          const on = p.dataset.memberLang === activeLang;
+          p.classList.toggle('active', on);
+          p.setAttribute('aria-pressed', String(on));
+        });
+        paintMembers();
+      });
+    });
+
+    paintMembers();
+  }
+
   // ---------- View: Domains ----------
   function renderDomains() {
     const main = S.main;
@@ -327,42 +1339,19 @@
     const isLiveServer = Boolean(getLiveServer());
     const sliceEnabled = cvEnabled && isLiveServer;
 
-    const areaNodes = nodes.filter((n) => n.id && n.id.startsWith('area.'));
-    const domainNodes = areaNodes.length
-      ? areaNodes
-      : nodes.filter((n) => !n.parent && n.id && !n.id.startsWith('ext.'));
-
-    // Map each domain id -> Set of member refs (`f:<path>` and `n:<childId>`)
-    const domainMembers = new Map();
-    const addMember = (domId, ref) => {
-      if (!domId) return;
-      if (!domainMembers.has(domId)) domainMembers.set(domId, new Set());
-      domainMembers.get(domId).add(ref);
-    };
-    const nodeParent = new Map(nodes.map((n) => [n.id, n.parent || '']));
-    const rootDomain = (id) => {
-      let cur = id;
-      let guard = 0;
-      while (cur && nodeParent.get(cur) && guard++ < 8) cur = nodeParent.get(cur);
-      return cur;
-    };
-    for (const n of nodes) {
-      if (n.parent) addMember(rootDomain(n.id), 'n:' + n.id);
-    }
-    const childCount = new Map();
-    for (const f of files) {
-      const top = rootDomain(f.n || f.parent || '');
-      childCount.set(top, (childCount.get(top) || 0) + 1);
-      addMember(top, 'f:' + f.p);
-    }
+    const idx = buildDomainIndex();
+    const { domainNodes, domainMembers, domainFiles } = idx;
 
     const items = domainNodes.map((n) => {
       const memberSet = domainMembers.get(n.id) || new Set();
+      const childFilesCount = (domainFiles.get(n.id) || []).length;
       const members = (n.stats && typeof n.stats.files === 'number')
         ? n.stats.files
-        : nodes.filter((c) => c.parent === n.id).length + (childCount.get(n.id) || 0);
-      const loc = (n.stats && typeof n.stats.loc === 'number') ? n.stats.loc : 0;
-      const nFlows = uniqueFlows.filter((fl) => (fl.steps || []).some((s) => s.ref === 'n:' + n.id || memberSet.has(s.ref))).length;
+        : allNodes.filter((c) => c.parent === n.id).length + childFilesCount;
+      const loc = (n.stats && typeof n.stats.loc === 'number')
+        ? n.stats.loc
+        : (domainFiles.get(n.id) || []).reduce((acc, f) => acc + (Number(f.loc) || 0), 0);
+      const nFlows = allUniqueFlows.filter((fl) => (fl.steps || []).some((s) => s.ref === 'n:' + n.id || memberSet.has(s.ref))).length;
       return {
         id: n.id,
         label: n.label || n.id,
@@ -394,16 +1383,16 @@
             if (it.loc) parts.push(`${it.loc.toLocaleString()} LOC`);
             if (it.flows) parts.push(`${it.flows} ${it.flows === 1 ? 'flow' : 'flows'}`);
             return `
-            <button type="button" class="zl-domain-card" data-id="${hk(it.id)}" data-search="${hk((it.label + ' ' + it.desc).toLowerCase())}" title="Click to open ${hk(it.label)} in the map">
+            <div class="zl-domain-card" role="button" tabindex="0" data-id="${hk(it.id)}" data-search="${hk((it.label + ' ' + it.desc).toLowerCase())}" title="Click to inspect ${hk(it.label)} domain dossier">
               <div>
                 <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">
                   <h2>${h(it.label)}</h2>
-                  <span class="zl-hover-hint" style="flex-shrink:0;margin-left:0;">Map →</span>
+                  <button type="button" class="zl-copy-btn zl-domain-map-btn" data-domain-map="${hk(it.id)}" data-stop-row="1" title="Open ${hk(it.label)} in the map" aria-label="Open ${hk(it.label)} in the map" style="flex-shrink:0;">Map →</button>
                 </div>
                 <p title="${hk(it.desc)}">${h(it.desc)}</p>
               </div>
               <span class="zl-domain-meta">${parts.map((pt, idx) => `<span class="zl-meta-part">${idx ? '· ' : ''}${h(pt)}</span>`).join('')}</span>
-            </button>
+            </div>
           `;
           }).join('')}
         </section>
@@ -433,7 +1422,16 @@
       const inp = document.getElementById('zl-domain-filter');
       if (inp) { inp.value = ''; inp.dispatchEvent(new Event('input')); inp.focus(); }
     });
-    cards.forEach((c) => c.addEventListener('click', () => openInMap('n:' + c.dataset.id)));
+    bindRowActivation(main, '.zl-domain-card', (c) => {
+      if (c.dataset.id) renderDomainDetail(c.dataset.id, renderDomains, 'Back to Domains');
+    });
+    main.querySelectorAll('[data-domain-map]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const id = btn.dataset.domainMap;
+        if (id) openInMap('n:' + id);
+      });
+    });
 
     if (sliceEnabled) {
       const panelEl = document.getElementById('zl-slice-panel');
@@ -570,10 +1568,15 @@
       });
 
       if (sliceState.open) {
-        paintSlicePanel();
+        if (!sliceState.report && !sliceState.loading) {
+          loadSlices(sliceState.groupBy);
+        } else {
+          paintSlicePanel();
+        }
       }
     }
   }
 
+  S.renderDomainDetail = renderDomainDetail;
   S.registerView('domains', renderDomains);
 })();

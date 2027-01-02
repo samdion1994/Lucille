@@ -1633,3 +1633,853 @@ def test_m2_copybooks_loaded_array_and_m3_scroll_cancels_pending_hover_timer() -
     assert res["numCopybooksLoaded"] == 3
     assert res["tipBeforeScroll"] is False
     assert res["tipAfterScrollAndDwell"] is False
+
+
+def test_cobol_extended_hover_paragraphs_fd_files_calls_cics_sql_and_source_intel_alias() -> (
+    None
+):
+    """COBOL hover cards cover paragraphs/sections, FD/SELECT files with JCL bindings, CALL/COPY/CICS/SQL, and ZL_SOURCE_INTEL."""
+    cobol_lines = [
+        "       IDENTIFICATION DIVISION.",
+        "       PROGRAM-ID. ORDMAIN.",
+        "       ENVIRONMENT DIVISION.",
+        "       INPUT-OUTPUT SECTION.",
+        "       FILE-CONTROL.",
+        "           SELECT CUST-FILE ASSIGN TO UT-S-CUSTDD",
+        "               ORGANIZATION IS SEQUENTIAL",
+        "               FILE STATUS IS WS-STAT.",
+        "       DATA DIVISION.",
+        "       FILE SECTION.",
+        "       FD  CUST-FILE.",
+        "       01  CUST-REC          PIC X(80).",
+        "       WORKING-STORAGE SECTION.",
+        "       01  WS-STAT           PIC X(02).",
+        "       COPY CUSTREC.",
+        "       PROCEDURE DIVISION.",
+        "       0000-MAIN.",
+        "           PERFORM 2000-PROCESS",
+        "           GOBACK.",
+        "       2000-PROCESS.",
+        "           IF WS-STAT = '00'",
+        "              CALL 'ORDCALC' USING CUST-REC",
+        "              EXEC CICS SEND MAP('ORDMAP1') MAPSET('ORDMAP') END-EXEC",
+        "              EXEC SQL SELECT ID FROM ORDERS_TBL END-EXEC",
+        "           END-IF.",
+    ]
+    graph = {
+        "files": [
+            {
+                "p": "cbl/ORDMAIN.cbl",
+                "name": "ORDMAIN",
+                "l": "COBOL",
+                "kind": "program",
+                "loc": 50,
+            },
+            {
+                "p": "cbl/ORDCALC.cbl",
+                "name": "ORDCALC",
+                "l": "COBOL",
+                "kind": "program",
+                "loc": 90,
+                "d": "Calculates customer order discounts",
+            },
+            {
+                "p": "cpy/CUSTREC.cpy",
+                "name": "CUSTREC",
+                "l": "COBOL",
+                "kind": "copybook",
+                "loc": 18,
+                "d": "Shared customer record layout",
+            },
+            {
+                "p": "bms/ORDMAP.bms",
+                "name": "ORDMAP",
+                "l": "BMS",
+                "kind": "bms",
+                "loc": 40,
+            },
+            {
+                "p": "jcl/NIGHTLY.jcl",
+                "name": "NIGHTLY",
+                "l": "JCL",
+                "kind": "job",
+                "loc": 35,
+            },
+        ],
+        "devres": [
+            {
+                "kind": "db2_table",
+                "name": "ORDERS_TBL",
+                "summary": "DB2 customer orders table",
+                "file": "ddl/ORDERS.sql",
+                "schema": {
+                    "kind": "db2",
+                    "source": "ddl/ORDERS.sql",
+                    "pk": ["ORDER_ID"],
+                    "columns": [{"n": "ORDER_ID", "type": "INTEGER", "pk": True}],
+                },
+            }
+        ],
+        "crud": {
+            "members": [{"name": "NIGHTLY", "ref": "f:jcl/NIGHTLY.jcl"}],
+            "stores": [{"name": "PROD.CUST.MASTER", "kind": "dataset"}],
+            "disp": [[0, 0, [["STEP01", "CUSTDD", "SHR", "KEEP", 14]]]],
+        },
+    }
+    res = _run_intel_harness(
+        r"""
+        const SI = window.ZL_SOURCE_INTEL;
+        const CI = window.ZL_COBOL_INTEL;
+        const aliasEqual = SI === CI;
+
+        const paraSym = SI.lookupSymbol('2000-PROCESS');
+        const paraHtml = SI._internal.renderTooltipHtml(paraSym, 'cbl/ORDMAIN.cbl');
+
+        const fdSym = SI.lookupSymbol('CUST-FILE');
+        const fdHtml = SI._internal.renderTooltipHtml(fdSym, 'cbl/ORDMAIN.cbl');
+
+        const callSym = SI.lookupSymbol('ORDCALC');
+        const callHtml = SI._internal.renderTooltipHtml(callSym, 'cbl/ORDMAIN.cbl');
+
+        const copySym = SI.lookupSymbol('CUSTREC');
+        const copyHtml = SI._internal.renderTooltipHtml(copySym, 'cbl/ORDMAIN.cbl');
+
+        const cicsCmd = SI._internal.resolveHoverForLine(
+          "EXEC CICS SEND MAP('ORDMAP1') MAPSET('ORDMAP') END-EXEC",
+          'SEND',
+          { path: 'cbl/ORDMAIN.cbl', language: 'COBOL', lines: VIEWER_STATE.lines }
+        );
+        const cicsMapset = SI._internal.resolveHoverForLine(
+          "EXEC CICS SEND MAP('ORDMAP1') MAPSET('ORDMAP') END-EXEC",
+          'ORDMAP',
+          { path: 'cbl/ORDMAIN.cbl', language: 'COBOL', lines: VIEWER_STATE.lines }
+        );
+        const sqlTbl = SI._internal.resolveHoverForLine(
+          'EXEC SQL SELECT ID FROM ORDERS_TBL END-EXEC',
+          'ORDERS_TBL',
+          { path: 'cbl/ORDMAIN.cbl', language: 'COBOL', lines: VIEWER_STATE.lines }
+        );
+
+        // Clicking "Open Call Tree" inside paragraph hover card opens #zl-para-tree-modal
+        SI._internal.showTooltipForSymbol(paraSym, 'cbl/ORDMAIN.cbl', { left: 20, top: 20, bottom: 40 });
+        const tipEl = document.getElementById('zl-intel-tip');
+        tipEl.querySelector('button[data-act="tip-para-tree"]').click();
+        const paraModalOpened = SI._internal.getState().paraOpen;
+
+        console.log(JSON.stringify({
+          aliasEqual,
+          paraSym,
+          paraHtml,
+          fdSym,
+          fdHtml,
+          callHtml,
+          copyHtml,
+          cicsCmd,
+          cicsMapset,
+          sqlTbl,
+          paraModalOpened,
+        }));
+        """,
+        viewer_state={
+            "open": True,
+            "path": "cbl/ORDMAIN.cbl",
+            "name": "ORDMAIN.cbl",
+            "language": "COBOL",
+            "lines": cobol_lines,
+            "startLine": 1,
+        },
+        graph=graph,
+    )
+
+    assert res["aliasEqual"] is True
+    assert res["paraSym"]["kind"] == "paragraph"
+    assert "0000-MAIN" in str(res["paraHtml"])
+    assert "Open Call Tree" in str(res["paraHtml"])
+    assert "Find in Code" in str(res["paraHtml"])
+    assert res["paraModalOpened"] is True
+
+    assert res["fdSym"]["kind"] == "file"
+    assert "CUSTDD" in str(res["fdHtml"])
+    assert "PROD.CUST.MASTER" in str(res["fdHtml"])
+    assert "Lineage" in str(res["fdHtml"])
+    assert "CRUD" in str(res["fdHtml"])
+
+    assert "Calculates customer order discounts" in str(res["callHtml"])
+    assert "Open in Split" in str(res["callHtml"])
+    assert "Shared customer record layout" in str(res["copyHtml"])
+    assert res["cicsCmd"]["name"] == "EXEC CICS SEND"
+    assert res["cicsMapset"]["path"] == "bms/ORDMAP.bms"
+    assert res["sqlTbl"]["name"] == "ORDERS_TBL"
+    assert res["sqlTbl"]["path"] == "ddl/ORDERS.sql"
+
+
+def test_jcl_and_proc_hover_steps_dds_dotted_dsn_gdg_symbolics_disp_cond_utilities() -> (
+    None
+):
+    """JCL & PROC hover cards decode steps, DDs, dotted/GDG DSNs, &SYMBOLICs, DISP risks, COND/IF, and z/OS utilities."""
+    jcl_lines = [
+        "//NIGHTLY  JOB (ACCT),'BATCH',CLASS=A",
+        "//         SET HLQ=PROD",
+        "//STEP01   EXEC PGM=ORDMAIN,COND=(4,LT)",
+        "//CUSTDD   DD  DSN=&HLQ..CUST.MASTER(+1),DISP=(NEW,CATLG,DELETE)",
+        "//OLDFILE  DD  DSN=PROD.TEMP.WORK,DISP=(OLD,DELETE,DELETE)",
+        "//         IF (STEP01.RC = 0) THEN",
+        "//STEP02   EXEC PGM=IDCAMS",
+        "//SYSIN    DD  *",
+        "//         ENDIF",
+    ]
+    graph = {
+        "files": [
+            {
+                "p": "cbl/ORDMAIN.cbl",
+                "name": "ORDMAIN",
+                "l": "COBOL",
+                "kind": "program",
+                "loc": 120,
+                "d": "Main nightly order processor",
+            },
+        ],
+        "datasets": [
+            {
+                "name": "PROD.CUST.MASTER",
+                "readers": ["BILLRUN"],
+                "writers": ["ORDMAIN"],
+                "layouts": [{"source": {"path": "cpy/CUSTREC.cpy", "line": 1}}],
+                "gdg": {"limit": 7},
+            }
+        ],
+    }
+    res = _run_intel_harness(
+        r"""
+        const SI = window.ZL_SOURCE_INTEL;
+        const opts = { path: 'jcl/NIGHTLY.jcl', language: 'JCL', lines: VIEWER_STATE.lines };
+
+        const stepSym = SI._internal.resolveHoverForLine(VIEWER_STATE.lines[2], 'STEP01', { ...opts, line: 3 });
+        const pgmSym = SI._internal.resolveHoverForLine(VIEWER_STATE.lines[2], 'ORDMAIN', { ...opts, line: 3 });
+        const condSym = SI._internal.resolveHoverForLine(VIEWER_STATE.lines[2], 'COND', { ...opts, line: 3 });
+        const ddSym = SI._internal.resolveHoverForLine(VIEWER_STATE.lines[3], 'CUSTDD', { ...opts, line: 4 });
+        const symParam = SI._internal.resolveHoverForLine(VIEWER_STATE.lines[3], '&HLQ', { ...opts, line: 4 });
+        const dsnGdg = SI._internal.resolveHoverForLine(VIEWER_STATE.lines[3], 'MASTER', { ...opts, line: 4 });
+        const dispNew = SI._internal.resolveHoverForLine(VIEWER_STATE.lines[3], 'CATLG', { ...opts, line: 4 });
+        const dispRisk = SI._internal.resolveHoverForLine(VIEWER_STATE.lines[4], 'DISP', { ...opts, line: 5 });
+        const ifGuard = SI._internal.resolveHoverForLine(VIEWER_STATE.lines[5], 'IF', { ...opts, line: 6 });
+        const utilIdcams = SI._internal.resolveHoverForLine(VIEWER_STATE.lines[6], 'IDCAMS', { ...opts, line: 7 });
+        const utilDfsort = SI._internal.resolveHoverForLine('//S3 EXEC PGM=DFSORT', 'DFSORT', { ...opts, line: 8 });
+        const utilIefbr14 = SI._internal.resolveHoverForLine('//S4 EXEC PGM=IEFBR14', 'IEFBR14', { ...opts, line: 9 });
+        const utilIkjeft01 = SI._internal.resolveHoverForLine('//S5 EXEC PGM=IKJEFT01', 'IKJEFT01', { ...opts, line: 10 });
+        const utilDfhcsdup = SI._internal.resolveHoverForLine('//S6 EXEC PGM=DFHCSDUP', 'DFHCSDUP', { ...opts, line: 11 });
+        const utilDfsrrc00 = SI._internal.resolveHoverForLine('//S7 EXEC PGM=DFSRRC00', 'DFSRRC00', { ...opts, line: 12 });
+
+        // Real DOM dwell hover on JCL line opens tooltip after 180ms!
+        const rowEl = makeEl('div', { class: 'zl-cv-row', 'data-line': '3' });
+        const codeSpan = makeEl('span', { class: 'zl-cv-code' });
+        const stepSpan = makeEl('span', { class: 'zl-tok-label' });
+        stepSpan.textContent = 'STEP01';
+        codeSpan.textContent = '//STEP01   EXEC PGM=ORDMAIN,COND=(4,LT)';
+        codeSpan.appendChild(stepSpan);
+        rowEl.appendChild(codeSpan);
+        mainViewport.appendChild(rowEl);
+
+        stepSpan.dispatch('mousemove', { clientX: 110, clientY: 140 });
+        await new Promise((r) => setTimeout(r, 220));
+        const jclHoverOpen = SI._internal.getState().tipOpen;
+        const jclHoverSym = SI._internal.getState().tipSymbol;
+        const jclTipHtml = document.getElementById('zl-intel-tip').innerHTML;
+
+        console.log(JSON.stringify({
+          stepSym,
+          pgmSym,
+          condSym,
+          ddSym,
+          symParam,
+          dsnGdg,
+          dispNew,
+          dispRisk,
+          ifGuard,
+          utilIdcams,
+          utilNames: [utilDfsort?.name, utilIefbr14?.name, utilIkjeft01?.name, utilDfhcsdup?.name, utilDfsrrc00?.name],
+          jclHoverOpen,
+          jclHoverSym,
+          jclTipHtml,
+        }));
+        """,
+        viewer_state={
+            "open": True,
+            "path": "jcl/NIGHTLY.jcl",
+            "name": "NIGHTLY.jcl",
+            "language": "JCL",
+            "lines": jcl_lines,
+            "startLine": 1,
+        },
+        graph=graph,
+    )
+
+    assert res["stepSym"]["kind"] == "step"
+    assert "PGM=ORDMAIN" in res["stepSym"]["sigBadge"]
+    assert res["pgmSym"]["path"] == "cbl/ORDMAIN.cbl"
+    assert "RUNS when any prior step RC <= 4" in res["condSym"]["summary"]
+    assert res["ddSym"]["kind"] == "dd"
+    assert "ORDMAIN" in json.dumps(res["ddSym"]["kvs"])
+    assert res["symParam"]["kind"] == "symbolic"
+    assert "= PROD" in res["symParam"]["sigBadge"]
+    assert res["dsnGdg"]["name"] == "PROD.CUST.MASTER(+1)"
+    assert "+1 new GDG generation" in json.dumps(res["dsnGdg"])
+    assert "1W / 1R" in res["dsnGdg"]["sigBadge"]
+    assert "CATLG" in res["dispNew"]["summary"]
+    assert "Destructive disposition" in res["dispRisk"]["risk"]
+    assert "STEP01.RC = 0" in res["ifGuard"]["summary"]
+    assert "Access Method Services" in res["utilIdcams"]["summary"]
+    assert res["utilNames"] == [
+        "DFSORT",
+        "IEFBR14",
+        "IKJEFT01",
+        "DFHCSDUP",
+        "DFSRRC00",
+    ]
+    assert res["jclHoverOpen"] is True
+    assert res["jclHoverSym"] == "STEP01"
+    assert "JCL STEP" in str(res["jclTipHtml"])
+    assert "Find in Code" in str(res["jclTipHtml"])
+
+
+def test_pli_and_hlasm_hover_structures_procs_storage_decoders_registers_and_mnemonics() -> (
+    None
+):
+    """PL/I DCL/PROC/%INCLUDE and HLASM CSECT/DSECT/DS/DC byte decoders, R0-R15 registers, and mnemonics."""
+    pli_lines = [
+        " %INCLUDE CUSTINC;",
+        " ORDPLI: PROC(P_ACCT) OPTIONS(MAIN) RETURNS(FIXED BIN(31));",
+        "   DCL INFILE FILE RECORD INPUT SEQUENTIAL;",
+        "   DCL 1 CUST_REC,",
+        "         2 CUST_ID   CHAR(10) INIT('VIP001'),",
+        "         2 CUST_BAL  FIXED DEC(11,2) INIT(0);",
+        "   CALL SUBCALC(CUST_ID);",
+        " END ORDPLI;",
+    ]
+    hlasm_lines = [
+        "ORDASM   CSECT",
+        "R13      EQU   13",
+        "R14      EQU   14",
+        "         STM   R14,R12,12(R13)",
+        "         BASR  R12,0",
+        "         USING *,R12",
+        "         MVC   CUSTKEY,INKEY",
+        "         BCTR  R5,0",
+        "         WTO   'DONE'",
+        "         BR    R14",
+        "SAVEAREA DS    18F                 OS 72-byte save area",
+        "CUSTKEY  DS    CL8",
+        "PACKAMT  DC    PL4'0'",
+        "INDCB    DCB   DDNAME=INDD,DSORG=PS,MACRF=GM,RECFM=FB,LRECL=80",
+        "CUSTDS   DSECT",
+        "INKEY    DS    CL8",
+        "         END",
+    ]
+    res = _run_intel_harness(
+        r"""
+        const SI = window.ZL_SOURCE_INTEL;
+
+        // 1. PL/I symbols
+        const pliOpts = { path: 'pli/ORDPLI.pli', language: 'PL/I', lines: PLI_LINES };
+        const pliInc = SI._internal.resolveHoverForLine(PLI_LINES[0], 'CUSTINC', pliOpts);
+        const pliProc = SI._internal.resolveHoverForLine(PLI_LINES[1], 'ORDPLI', pliOpts);
+        const pliFile = SI._internal.resolveHoverForLine(PLI_LINES[2], 'INFILE', pliOpts);
+        const pliStruct = SI._internal.resolveHoverForLine(PLI_LINES[3], 'CUST_REC', pliOpts);
+        const pliField = SI._internal.resolveHoverForLine(PLI_LINES[4], 'CUST_ID', pliOpts);
+
+        // 2. HLASM symbols, storage byte decoders, registers, and mnemonics
+        const asmOpts = { path: 'asm/ORDASM.asm', language: 'HLASM', lines: HLASM_LINES };
+        const csectSym = SI._internal.resolveHoverForLine(HLASM_LINES[0], 'ORDASM', asmOpts);
+        const r13Sym = SI._internal.resolveHoverForLine(HLASM_LINES[3], 'R13', { ...asmOpts, line: 4 });
+        const r15Sym = SI._internal.resolveHoverForLine('         LR    R15,R0', 'R15', { ...asmOpts, line: 9 });
+        const stmSym = SI._internal.resolveHoverForLine(HLASM_LINES[3], 'STM', { ...asmOpts, line: 4 });
+        const basrSym = SI._internal.resolveHoverForLine(HLASM_LINES[4], 'BASR', { ...asmOpts, line: 5 });
+        const usingSym = SI._internal.resolveHoverForLine(HLASM_LINES[5], 'USING', { ...asmOpts, line: 6 });
+        const mvcSym = SI._internal.resolveHoverForLine(HLASM_LINES[6], 'MVC', { ...asmOpts, line: 7 });
+        const bctrSym = SI._internal.resolveHoverForLine(HLASM_LINES[7], 'BCTR', { ...asmOpts, line: 8 });
+        const saveSym = SI._internal.resolveHoverForLine(HLASM_LINES[10], 'SAVEAREA', { ...asmOpts, line: 11 });
+        const cl8Sym = SI._internal.resolveHoverForLine(HLASM_LINES[11], 'CUSTKEY', { ...asmOpts, line: 12 });
+        const pl4Sym = SI._internal.resolveHoverForLine(HLASM_LINES[12], 'PACKAMT', { ...asmOpts, line: 13 });
+        const dcbSym = SI._internal.resolveHoverForLine(HLASM_LINES[13], 'INDCB', { ...asmOpts, line: 14 });
+        const dsectSym = SI._internal.resolveHoverForLine(HLASM_LINES[14], 'CUSTDS', { ...asmOpts, line: 15 });
+
+        console.log(JSON.stringify({
+          pliInc,
+          pliProc,
+          pliFile,
+          pliStruct,
+          pliField,
+          csectSym,
+          r13Sym,
+          r15Sym,
+          mnemonics: [stmSym?.kind, basrSym?.kind, usingSym?.kind, mvcSym?.kind, bctrSym?.kind],
+          saveSym,
+          cl8Sym,
+          pl4Sym,
+          dcbSym,
+          dsectSym,
+        }));
+        """,
+        graph={
+            "files": [
+                {
+                    "p": "pli/CUSTINC.inc",
+                    "name": "CUSTINC",
+                    "l": "PL/I",
+                    "kind": "copybook",
+                    "loc": 12,
+                }
+            ]
+        },
+        mock_fetch_js=f"null; const PLI_LINES = {json.dumps(pli_lines)}; const HLASM_LINES = {json.dumps(hlasm_lines)}",
+    )
+
+    assert res["pliInc"]["path"] == "pli/CUSTINC.inc"
+    assert res["pliProc"]["kind"] == "procedure"
+    assert "MAIN" in json.dumps(res["pliProc"]["kvs"])
+    assert "FIXED BIN(31)" in json.dumps(res["pliProc"]["kvs"])
+    assert res["pliFile"]["kind"] == "file"
+    assert res["pliStruct"]["kind"] == "structure"
+    assert len(res["pliStruct"]["children"]) == 2
+    assert res["pliField"]["sigBadge"] == "CHAR(10)"
+    assert "'VIP001'" in json.dumps(res["pliField"]["kvs"])
+    assert "1 CUST_REC" in json.dumps(res["pliField"]["kvs"])
+
+    assert res["csectSym"]["kind"] == "csect"
+    assert res["dsectSym"]["kind"] == "dsect"
+    assert res["r13Sym"]["kind"] == "register"
+    assert "Save Area" in res["r13Sym"]["summary"]
+    assert res["r15Sym"]["kind"] == "register"
+    assert "return code" in res["r15Sym"]["summary"].lower()
+    assert res["mnemonics"] == [
+        "mnemonic",
+        "mnemonic",
+        "mnemonic",
+        "mnemonic",
+        "mnemonic",
+    ]
+    assert res["saveSym"]["sigBadge"] == "18 Fullwords · 72 bytes"
+    assert res["cl8Sym"]["sigBadge"] == "Character · 8 bytes"
+    assert res["pl4Sym"]["sigBadge"] == "Packed Decimal · 4 bytes"
+    assert res["dcbSym"]["kind"] == "dcb"
+    assert "DDNAME=INDD" in res["dcbSym"]["sigBadge"]
+
+
+def test_sql_bms_mfs_ims_dbd_psb_csd_and_rexx_hover_cards() -> None:
+    """SQL DDL, BMS/MFS screens, IMS DBD/PSB, CICS CSD, and REXX hover extraction & decoding."""
+    sql_lines = [
+        "CREATE TABLE SHOP.ORDERS (",
+        "  ORDER_ID   INTEGER NOT NULL PRIMARY KEY,",
+        "  STATUS     CHAR(2) NOT NULL WITH DEFAULT 'NW',",
+        "  TOTAL_AMT  DECIMAL(11,2)",
+        ");",
+        "CREATE UNIQUE INDEX IDX_ORD_ID ON SHOP.ORDERS (ORDER_ID);",
+    ]
+    bms_lines = [
+        "ORDMAP   DFHMSD TYPE=&SYSPARM,MODE=INOUT,LANG=COBOL",
+        "ORDMAP1  DFHMDI SIZE=(24,80),LINE=1,COLUMN=1",
+        "CUSTFLD  DFHMDF POS=(4,12),LENGTH=10,ATTRB=(UNPROT,NUM,BRT,IC,FSET),INITIAL='0000000000'",
+        "         DFHMSD TYPE=FINAL",
+    ]
+    mfs_lines = [
+        "ORDFMT   FMT",
+        "         DEV   TYPE=(3270,2)",
+        "         DIV   TYPE=INOUT",
+        "         DPAGE",
+        "ORDDFLD  DFLD  POS=(3,15),LTH=12",
+        "ORDMSG   MSG   TYPE=INPUT,SOR=ORDFMT",
+        "         SEG",
+        "         MFLD  ORDDFLD,LTH=12",
+    ]
+    dbd_lines = [
+        "         DBD   NAME=CUSTDB,ACCESS=HDAM",
+        "         SEGM  NAME=CUSTOMER,PARENT=0,BYTES=120",
+        "         FIELD NAME=(CUSTNO,SEQ,U),BYTES=10,START=1,TYPE=C",
+    ]
+    psb_lines = [
+        "         PCB   TYPE=DB,DBDNAME=CUSTDB,PROCOPT=GOT,KEYLEN=10",
+        "         SENSEG NAME=CUSTOMER,PARENT=0,PROCOPT=GOT",
+        "         PSBGEN LANG=COBOL,PSBNAME=ORDPSB",
+    ]
+    csd_lines = [
+        "DEFINE TRANSACTION(ORD1) GROUP(SHOPGRP)",
+        "       PROGRAM(ORDMAIN) TWASIZE(0)",
+        "DEFINE FILE(CUSTFILE) GROUP(SHOPGRP) DSNAME(PROD.CUST.VSAM)",
+    ]
+    rexx_lines = [
+        "/* Nightly automation exec */",
+        "ADDRESS TSO",
+        "PARSE UPPER ARG env_code run_date",
+        "out_count = 0",
+        "EXECIO '*' DISKR INDD (STEM rec. FINIS)",
+        "CALL init_env",
+        "EXIT 0",
+        "init_env: PROCEDURE EXPOSE env_code rec.",
+        "  PARSE VAR env_code prefix 3 suffix",
+        "  RETURN",
+    ]
+    graph = {
+        "files": [
+            {
+                "p": "cbl/ORDMAIN.cbl",
+                "name": "ORDMAIN",
+                "l": "COBOL",
+                "kind": "program",
+                "loc": 100,
+            },
+            {
+                "p": "ims/CUSTDB.dbd",
+                "name": "CUSTDB",
+                "l": "DBD",
+                "kind": "dbd",
+                "loc": 25,
+            },
+        ],
+        "routes": [
+            {
+                "f": "cbl/ORDMAIN.cbl",
+                "l": 1,
+                "m": "TRAN",
+                "p": "ORD1",
+                "name": "Order Entry",
+            }
+        ],
+        "screens": [
+            {
+                "id": "screen:map:ORDMAP",
+                "url": "MAPSET ORDMAP",
+                "name": "Order Entry Screen",
+                "file": "cbl/ORDMAIN.cbl",
+            }
+        ],
+        "code": {
+            "cbl/ORDMAIN.cbl": {
+                "data": [["SHOP.ORDERS", "table", "write", [40]]],
+            }
+        },
+    }
+    extra_consts = (
+        f"null; const SQL_L = {json.dumps(sql_lines)};"
+        f"const BMS_L = {json.dumps(bms_lines)};"
+        f"const MFS_L = {json.dumps(mfs_lines)};"
+        f"const DBD_L = {json.dumps(dbd_lines)};"
+        f"const PSB_L = {json.dumps(psb_lines)};"
+        f"const CSD_L = {json.dumps(csd_lines)};"
+        f"const REXX_L = {json.dumps(rexx_lines)};"
+    )
+    res = _run_intel_harness(
+        r"""
+        const SI = window.ZL_SOURCE_INTEL;
+
+        // SQL
+        const sqlOpts = { path: 'ddl/ORDERS.sql', language: 'SQL', lines: SQL_L };
+        const tblSym = SI._internal.resolveHoverForLine(SQL_L[0], 'ORDERS', sqlOpts);
+        const statusCol = SI._internal.resolveHoverForLine(SQL_L[2], 'STATUS', { ...sqlOpts, line: 3 });
+        const idxSym = SI._internal.resolveHoverForLine(SQL_L[5], 'IDX_ORD_ID', { ...sqlOpts, line: 6 });
+
+        // BMS & MFS
+        const bmsOpts = { path: 'bms/ORDMAP.bms', language: 'BMS', lines: BMS_L };
+        const mapsetSym = SI._internal.resolveHoverForLine(BMS_L[0], 'ORDMAP', bmsOpts);
+        const bmsFld = SI._internal.resolveHoverForLine(BMS_L[2], 'CUSTFLD', { ...bmsOpts, line: 3 });
+        const bmsAttrb = SI._internal.resolveHoverForLine(BMS_L[2], 'FSET', { ...bmsOpts, line: 3 });
+
+        const mfsOpts = { path: 'mfs/ORDFMT.mfs', language: 'MFS', lines: MFS_L };
+        const mfsDfl = SI._internal.resolveHoverForLine(MFS_L[4], 'ORDDFLD', { ...mfsOpts, line: 5 });
+        const mfsMsg = SI._internal.resolveHoverForLine(MFS_L[5], 'ORDMSG', { ...mfsOpts, line: 6 });
+
+        // IMS DBD / PSB & CICS CSD
+        const dbdOpts = { path: 'ims/CUSTDB.dbd', language: 'DBD', lines: DBD_L };
+        const dbdSeg = SI._internal.resolveHoverForLine(DBD_L[1], 'CUSTOMER', { ...dbdOpts, line: 2 });
+        const dbdFld = SI._internal.resolveHoverForLine(DBD_L[2], 'CUSTNO', { ...dbdOpts, line: 3 });
+
+        const psbOpts = { path: 'ims/ORDPSB.psb', language: 'PSB', lines: PSB_L };
+        const pcbSym = SI._internal.resolveHoverForLine(PSB_L[0], 'PCB', { ...psbOpts, line: 1 });
+        const procoptSym = SI._internal.resolveHoverForLine(PSB_L[0], 'GOT', { ...psbOpts, line: 1 });
+        const sensegSym = SI._internal.resolveHoverForLine(PSB_L[1], 'CUSTOMER', { ...psbOpts, line: 2 });
+
+        const csdOpts = { path: 'csd/SHOP.csd', language: 'CSD', lines: CSD_L };
+        const csdTran = SI._internal.resolveHoverForLine(CSD_L[0], 'ORD1', { ...csdOpts, line: 1 });
+        const csdFile = SI._internal.resolveHoverForLine(CSD_L[2], 'CUSTFILE', { ...csdOpts, line: 3 });
+
+        // REXX
+        const rxOpts = { path: 'rexx/NIGHTLY.rexx', language: 'REXX', lines: REXX_L };
+        const rxAddr = SI._internal.resolveHoverForLine(REXX_L[1], 'TSO', { ...rxOpts, line: 2 });
+        const rxParse = SI._internal.resolveHoverForLine(REXX_L[2], 'PARSE', { ...rxOpts, line: 3 });
+        const rxVar = SI._internal.resolveHoverForLine(REXX_L[3], 'out_count', { ...rxOpts, line: 4 });
+        const rxExecio = SI._internal.resolveHoverForLine(REXX_L[4], 'EXECIO', { ...rxOpts, line: 5 });
+        const rxStem = SI._internal.resolveHoverForLine(REXX_L[7], 'rec.', { ...rxOpts, line: 8 });
+        const rxProc = SI._internal.resolveHoverForLine(REXX_L[7], 'init_env', { ...rxOpts, line: 8 });
+
+        console.log(JSON.stringify({
+          tblSym,
+          statusCol,
+          idxSym,
+          mapsetSym,
+          bmsFld,
+          bmsAttrb,
+          mfsDfl,
+          mfsMsg,
+          dbdSeg,
+          dbdFld,
+          pcbSym,
+          procoptSym,
+          sensegSym,
+          csdTran,
+          csdFile,
+          rxAddr,
+          rxParse,
+          rxVar,
+          rxExecio,
+          rxStem,
+          rxProc,
+        }));
+        """,
+        graph=graph,
+        mock_fetch_js=extra_consts,
+    )
+
+    # SQL assertions (including STATUS column not blocked by COBOL_KEYWORDS!)
+    assert res["tblSym"]["kind"] == "table"
+    assert "ORDMAIN" in json.dumps(res["tblSym"]["kvs"])
+    assert res["statusCol"]["kind"] == "column"
+    assert "CHAR(2) NOT NULL" in res["statusCol"]["sigBadge"]
+    assert "'NW'" in json.dumps(res["statusCol"]["kvs"])
+    assert res["idxSym"]["kind"] == "index"
+
+    # BMS & MFS assertions
+    assert res["mapsetSym"]["kind"] == "mapset"
+    assert "Order Entry Screen" in json.dumps(res["mapsetSym"]["kvs"])
+    assert res["bmsFld"]["kind"] == "bms_field"
+    assert "Row 4, Column 12" in json.dumps(res["bmsFld"]["kvs"])
+    assert "MDT pre-set" in res["bmsAttrb"]["summary"]
+    assert res["mfsDfl"]["kind"] == "mfs_dfld"
+    assert res["mfsMsg"]["kind"] == "mfs_msg"
+
+    # IMS DBD / PSB & CSD assertions
+    assert res["dbdSeg"]["kind"] == "segment"
+    assert "120 bytes" in res["dbdSeg"]["sigBadge"]
+    assert res["dbdFld"]["kindBadge"] == "IMS KEY FIELD"
+    assert "Character (C)" in json.dumps(res["dbdFld"]["kvs"])
+    assert res["pcbSym"]["kind"] == "pcb"
+    assert res["pcbSym"]["splitTargetPath"] == "ims/CUSTDB.dbd"
+    assert "Without integrity lock" in res["procoptSym"]["summary"]
+    assert "dirty read" in res["procoptSym"]["summary"]
+    assert res["sensegSym"]["kind"] == "senseg"
+    assert res["csdTran"]["kindBadge"] == "CSD TRANSACTION"
+    assert res["csdTran"]["splitTargetPath"] == "cbl/ORDMAIN.cbl"
+    assert res["csdFile"]["graphLink"]["store"] == "PROD.CUST.VSAM"
+
+    # REXX assertions
+    assert res["rxAddr"]["name"] == "ADDRESS TSO"
+    assert res["rxParse"]["name"] == "PARSE"
+    assert res["rxVar"]["kind"] == "variable"
+    assert res["rxExecio"]["name"] == "EXECIO"
+    assert "FINIS" in res["rxExecio"]["summary"]
+    assert res["rxStem"]["kindBadge"] == "REXX STEM"
+    assert res["rxProc"]["kind"] == "routine"
+    assert "ENV_CODE" in json.dumps(res["rxProc"]["kvs"])
+
+
+def test_universal_workspace_fallback_split_peek_server_merge_and_action_buttons() -> (
+    None
+):
+    """Split pane, inline COPY/INCLUDE peek hover, live /api/source/symbols merge, workspace graph fallback, and all action buttons."""
+    mock_fetch = r"""
+    (url) => {
+      if (url.includes('/api/source/symbols') && url.includes('ORDPLI')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            path: 'pli/ORDPLI.pli',
+            language: 'PL/I',
+            symbols: {
+              'SERVER_ONLY_SYM': {
+                name: 'SERVER_ONLY_SYM',
+                kind: 'procedure',
+                line: 25,
+                endLine: 48,
+                source: 'pli/ORDPLI.pli',
+                signature: 'SERVER_ONLY_SYM: PROC(X) RETURNS(CHAR(8));',
+                summary: 'Server-extracted PL/I helper procedure',
+                attributes: { options: 'REENTRANT', returns: 'CHAR(8)' },
+                children: ['LOCAL_BUF CHAR(8)'],
+              },
+            },
+            count: 1,
+          }),
+        });
+      }
+      return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
+    }
+    """
+    graph = {
+        "files": [
+            {
+                "p": "cbl/ORDCALC.cbl",
+                "name": "ORDCALC",
+                "l": "COBOL",
+                "kind": "program",
+                "loc": 88,
+                "d": "Order pricing engine",
+                "runtime": {"tier": "hot", "executions": 15200},
+            },
+            {
+                "p": "pli/ORDPLI.pli",
+                "name": "ORDPLI",
+                "l": "PL/I",
+                "kind": "program",
+                "loc": 60,
+            },
+        ],
+        "routes": [
+            {
+                "f": "cbl/ORDCALC.cbl",
+                "l": 12,
+                "m": "TRAN",
+                "p": "ORD1",
+                "name": "Order Pricing",
+            }
+        ],
+        "datasets": [
+            {
+                "name": "PROD.ORDERS",
+                "readers": ["ORDPLI"],
+                "writers": ["ORDCALC"],
+                "layouts": [],
+            }
+        ],
+    }
+    res = _run_intel_harness(
+        r"""
+        const SI = window.ZL_SOURCE_INTEL;
+        const searchCalls = [];
+        const lineageCalls = [];
+        const crudCalls = [];
+        const impactCalls = [];
+        const revealCalls = [];
+
+        window.ZL_OPEN_CODE_SEARCH = (q) => searchCalls.push(q);
+        window.ZL_OPEN_LINEAGE = (s, k) => lineageCalls.push({ s, k });
+        window.ZL_OPEN_CRUD = (q) => crudCalls.push(q);
+        window.ZL_OPEN_IMPACT = (t) => impactCalls.push(t);
+        window.Floorplan.reveal = (id) => revealCalls.push(id);
+
+        // 1. zl-code-loaded for non-COBOL PL/I file fetches /api/source/symbols AND merges with client symbols
+        window.dispatchEvent(new CustomEvent('zl-code-loaded', {
+          detail: { path: 'pli/ORDPLI.pli', language: 'PL/I' },
+        }));
+        await new Promise((r) => setTimeout(r, 25));
+        const serverSym = SI.lookupSymbol('SERVER_ONLY_SYM', 'pli/ORDPLI.pli');
+        const clientMergedSym = SI.lookupSymbol('CLIENT_VAR', 'pli/ORDPLI.pli');
+
+        // 2. Hover inside non-COBOL Split Pane (.zl-cv-split-viewport)
+        const splitRow = makeEl('div', { class: 'zl-cv-row', 'data-line': '2' });
+        const splitCode = makeEl('span', { class: 'zl-cv-code' });
+        const splitTok = makeEl('span', { class: 'zl-tok-label' });
+        splitTok.textContent = 'SPLIT_STEP';
+        splitCode.textContent = '//SPLIT_STEP EXEC PGM=ORDCALC';
+        splitCode.appendChild(splitTok);
+        splitRow.appendChild(splitCode);
+        splitViewport.appendChild(splitRow);
+
+        splitTok.dispatch('click', { altKey: true, clientX: 200, clientY: 180 });
+        const splitTipSym = SI._internal.getState().tipSymbol;
+
+        // 3. Hover inside inline COPY / %INCLUDE Peek Block (.zl-cv-peek)
+        const peekCard = makeEl('div', {
+          class: 'zl-cv-peek',
+          'data-peek-for': '1',
+          'data-peek-path': 'pli/PEEKINC.inc',
+          'data-peek-lang': 'PL/I',
+          'data-peek-start': '1',
+        });
+        const peekCode = makeEl('span', { class: 'zl-cv-code' });
+        peekCode.textContent = 'DCL PEEK_RATE FIXED DEC(7,4) INIT(0.0525);';
+        const peekTok = makeEl('span');
+        peekTok.textContent = 'PEEK_RATE';
+        peekCode.appendChild(peekTok);
+        peekCard.appendChild(peekCode);
+        mainViewport.appendChild(peekCard);
+
+        peekTok.dispatch('click', { altKey: true, clientX: 210, clientY: 200 });
+        const peekTipSym = SI._internal.getState().tipSymbol;
+        const peekTipHtml = document.getElementById('zl-intel-tip').innerHTML;
+
+        // 4. Universal Workspace Graph Fallback + Interactive Action Buttons
+        const wsProg = SI._internal.resolveWorkspaceGraphEntity('ORDCALC', 'pli/ORDPLI.pli', 'PL/I');
+        SI._internal.showTooltipForSymbol(wsProg, 'pli/ORDPLI.pli', { left: 20, top: 20, bottom: 40 });
+        const tipEl = document.getElementById('zl-intel-tip');
+        const wsProgHtml = tipEl.innerHTML;
+        tipEl.querySelector('button[data-act="tip-split"]').click();
+
+        SI._internal.showTooltipForSymbol(wsProg, 'pli/ORDPLI.pli', { left: 20, top: 20, bottom: 40 });
+        tipEl.querySelector('button[data-act="tip-search"]').click();
+
+        SI._internal.showTooltipForSymbol(wsProg, 'pli/ORDPLI.pli', { left: 20, top: 20, bottom: 40 });
+        tipEl.querySelector('button[data-act="tip-graph-impact"]').click();
+
+        SI._internal.showTooltipForSymbol(wsProg, 'pli/ORDPLI.pli', { left: 20, top: 20, bottom: 40 });
+        tipEl.querySelector('button[data-act="tip-map"]').click();
+
+        const wsDs = SI._internal.resolveWorkspaceGraphEntity('PROD.ORDERS', 'pli/ORDPLI.pli', 'PL/I');
+        SI._internal.showTooltipForSymbol(wsDs, 'pli/ORDPLI.pli', { left: 20, top: 20, bottom: 40 });
+        tipEl.querySelector('button[data-act="tip-lineage"]').click();
+
+        SI._internal.showTooltipForSymbol(wsDs, 'pli/ORDPLI.pli', { left: 20, top: 20, bottom: 40 });
+        tipEl.querySelector('button[data-act="tip-crud"]').click();
+
+        const wsTran = SI._internal.resolveWorkspaceGraphEntity('ORD1', 'pli/ORDPLI.pli', 'PL/I');
+
+        console.log(JSON.stringify({
+          serverSym,
+          clientMergedSym,
+          splitTipSym,
+          peekTipSym,
+          peekTipHtml,
+          wsProgHtml,
+          wsTran,
+          openSplitCalls,
+          searchCalls,
+          lineageCalls,
+          crudCalls,
+          impactCalls,
+          revealCalls,
+        }));
+        """,
+        viewer_state={
+            "open": True,
+            "path": "pli/ORDPLI.pli",
+            "name": "ORDPLI.pli",
+            "language": "PL/I",
+            "lines": [" DCL CLIENT_VAR CHAR(16) INIT('LOCAL');"],
+            "startLine": 1,
+            "splitOpen": True,
+            "splitPath": "jcl/SPLIT.jcl",
+            "splitLanguage": "JCL",
+            "splitLines": ["//SPLIT_STEP EXEC PGM=ORDCALC"],
+            "splitStartLine": 1,
+        },
+        server_cfg={
+            "token": "tok-uni",
+            "sourceSymbols": True,
+            "graphSha": "sha-uni",
+        },
+        graph=graph,
+        mock_fetch_js=mock_fetch,
+    )
+
+    assert res["serverSym"]["summary"] == "Server-extracted PL/I helper procedure"
+    assert res["clientMergedSym"]["sigBadge"] == "CHAR(16)"
+    assert res["splitTipSym"] == "SPLIT_STEP"
+    assert res["peekTipSym"] == "PEEK_RATE"
+    assert "FIXED DEC(7,4)" in str(res["peekTipHtml"])
+    assert "HOT · 15,200 runs" in str(res["wsProgHtml"])
+    assert "Order pricing engine" in str(res["wsProgHtml"])
+    assert res["wsTran"]["kind"] == "transaction"
+    assert res["openSplitCalls"] == [{"path": "cbl/ORDCALC.cbl", "opts": {"line": 1}}]
+    assert res["searchCalls"] == ["ORDCALC"]
+    assert res["impactCalls"] == ["f:cbl/ORDCALC.cbl"]
+    assert res["revealCalls"] == ["f:cbl/ORDCALC.cbl"]
+    assert res["lineageCalls"] == [{"s": "PROD.ORDERS", "k": "dataset"}]
+    assert res["crudCalls"] == ["PROD.ORDERS"]
