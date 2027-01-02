@@ -211,6 +211,13 @@ _hooks: dict[Path, tuple[Stamp | None, str, Hook | None, float | None]] = {}
 _warned: set[tuple[Path, Stamp | None, str]] = set()
 #: config path -> (its modules' stamps, their fingerprint)
 _prints: dict[Path, tuple[tuple[object, ...], str]] = {}
+#: path -> (its metadata, its stamp): the content digest of a file is
+#: re-read only when its metadata moves, so repeated stamps of an
+#: unchanged config or hook are stat-only. The cache is per process, so
+#: a same-size edit under identical metadata is caught by the next
+#: process's first stamp; within one process it is missed until the
+#: metadata moves (a forced rebuild fixes any stamp stored meanwhile).
+_stamp_cache: dict[str, tuple[tuple[int, int, int, int, int], Stamp]] = {}
 #: How many commands in this process run with ``--no-config``.
 _suppressed = 0
 #: :data:`DISABLE_ENV` as it was before the outermost ``suppressed()`` block
@@ -366,18 +373,30 @@ _cache_scope: ContextVar[_CacheScope | None] = ContextVar(
 def _stamp(path: Path) -> Stamp | None:
     try:
         info = path.stat()
-        content = _read_regular(path) if _content_stamp_required() else None
     except OSError:
         return None
-    digest = int.from_bytes(hashlib.sha256(content).digest(), "big") if content else 0
-    return (
+    meta = (
         info.st_mtime_ns,
         info.st_size,
         info.st_ctime_ns,
         info.st_ino,
         info.st_mode,
-        digest,
     )
+    with _lock:
+        cached = _stamp_cache.get(str(path))
+        if cached is not None and cached[0] == meta:
+            return cached[1]
+    try:
+        content = _read_regular(path) if _content_stamp_required() else None
+    except OSError:
+        return None
+    digest = int.from_bytes(hashlib.sha256(content).digest(), "big") if content else 0
+    stamp = (*meta, digest)
+    with _lock:
+        if len(_stamp_cache) > 4096:
+            _stamp_cache.clear()
+        _stamp_cache[str(path)] = (meta, stamp)
+    return stamp
 
 
 def _content_stamp_required() -> bool:
@@ -1235,6 +1254,7 @@ def clear_caches() -> None:
         _hooks.clear()
         _warned.clear()
         _prints.clear()
+        _stamp_cache.clear()
         global _memo_bytes
         _memo.clear()
         _memo_bytes = 0

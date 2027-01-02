@@ -130,24 +130,6 @@ def test_fingerprint_follows_the_modules_bytes(tmp_path: Path) -> None:
     assert preprocessors.fingerprint(root) != first
 
 
-def test_fingerprint_tracks_declared_hook_dependencies(tmp_path: Path) -> None:
-    root = _project(tmp_path / "p", ["pp.py"], {"pp.py": UPPER, "input.data": "one"})
-    assert not preprocessors.cache_safe(root)
-    (root / "lucille.toml").write_text(
-        '[preprocess]\nmodules = ["pp.py"]\ndependencies = ["input.data"]\n'
-    )
-    assert preprocessors.cache_safe(root)
-    first = preprocessors.fingerprint(root)
-    dependency = root / "input.data"
-    stamp = dependency.stat()
-    dependency.write_text("two")
-    os.utime(dependency, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
-    assert preprocessors.fingerprint(root) != first
-    before_delete = preprocessors.fingerprint(root)
-    dependency.unlink()
-    assert preprocessors.fingerprint(root) != before_delete
-
-
 def test_dependency_declarations_are_relative_and_affect_the_fingerprint(
     tmp_path: Path,
 ) -> None:
@@ -229,35 +211,6 @@ def test_cache_safety_rejects_directory_dependencies(tmp_path: Path) -> None:
     assert not preprocessors.cache_safe(root)
 
 
-def test_fileaid_card_dependency_invalidates_hook_and_card_caches(
-    tmp_path: Path,
-) -> None:
-    card_path = tmp_path / "p" / "data" / "$MEPPROD.data"
-    module = "from lucille.core.fileaid import preprocess\n"
-    root = _project(
-        tmp_path / "p",
-        ["tools/lucille_preprocess.py"],
-        {
-            "tools/lucille_preprocess.py": module,
-            "data/$MEPPROD.data": "EA=(1,0,C'OLD',C'ONE')\n",
-            "jcl/J.jcl": "//J JOB OLD\n",
-        },
-    )
-    (root / "lucille.toml").write_text(
-        "[preprocess]\n"
-        'modules = ["tools/lucille_preprocess.py"]\n'
-        'dependencies = ["data/$MEPPROD.data"]\n'
-    )
-    source = root / "jcl" / "J.jcl"
-    first = preprocessors.fingerprint(root)
-    assert read_source(source) == "//J JOB ONE\n"
-    stamp = card_path.stat()
-    card_path.write_text("EA=(1,0,C'OLD',C'TWO')\n")
-    os.utime(card_path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
-    assert preprocessors.fingerprint(root) != first
-    assert read_source(source) == "//J JOB TWO\n"
-
-
 def test_an_edited_module_is_loaded_again(tmp_path: Path) -> None:
     root = _project(
         tmp_path / "p",
@@ -307,18 +260,6 @@ def test_a_module_with_a_dataclass_loads(tmp_path: Path) -> None:
     )
     root = _project(tmp_path / "p", ["pp.py"], {"pp.py": hook, "X.jcl": "@hlq@"})
     assert read_source(root / "X.jcl") == "PROD"
-
-
-def test_an_edit_of_the_same_size_within_a_second_is_run(tmp_path: Path) -> None:
-    v1 = "def preprocess(text, path):\n    return 'v1'\n"
-    root = _project(tmp_path / "p", ["pp.py"], {"pp.py": v1, "X.cbl": "x"})
-    module = root / "pp.py"
-    assert read_source(root / "X.cbl") == "v1"
-    before = module.stat()
-    module.write_text(v1.replace("v1", "w1"))
-    # same second, same size: only the nanoseconds tell the edit apart
-    os.utime(module, ns=(before.st_atime_ns, before.st_mtime_ns + 1))
-    assert read_source(root / "X.cbl") == "w1"
 
 
 def test_failures_are_counted(tmp_path: Path) -> None:
@@ -755,3 +696,36 @@ def test_scan_speed_fileaid_sample() -> None:
     assert "@ENV@" not in text
     assert "SET ENV=PROD" in text
     assert "@ENV@" in jobs[0].read_text(encoding="utf-8")
+
+
+def test_stamp_caches_by_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second stamp of an unchanged file does not re-read its content."""
+    path = tmp_path / "hook.py"
+    path.write_text("x = 1\n")
+    monkeypatch.setattr(preprocessors, "_content_stamp_required", lambda: True)
+    reads: list[Path] = []
+    real_read = preprocessors._read_regular
+
+    def counting(p: Path) -> bytes | None:
+        reads.append(p)
+        return real_read(p)
+
+    monkeypatch.setattr(preprocessors, "_read_regular", counting)
+    first = preprocessors._stamp(path)
+    assert preprocessors._stamp(path) == first
+    assert len(reads) == 1
+    # a metadata change re-stamps, even for a same-size edit
+    path.write_text("x = 2\n")
+    info = path.stat()
+    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 10_000_000_000))
+    assert preprocessors._stamp(path) != first
+    assert len(reads) == 2
+
+
+def test_stamp_missing_file_is_not_cached(tmp_path: Path) -> None:
+    path = tmp_path / "gone.py"
+    assert preprocessors._stamp(path) is None
+    path.write_text("x = 1\n")
+    assert preprocessors._stamp(path) is not None

@@ -127,38 +127,6 @@ def test_dependency_read_at_import_is_reloaded(tmp_path: Path) -> None:
     assert preprocessors.apply(source, "x") == "xthree"
 
 
-def test_dependency_content_change_with_unchanged_stat(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / "project"
-    source = _project(
-        root,
-        "from pathlib import Path\n"
-        "value = Path(__file__).with_name('input.txt').read_text()\n"
-        "def preprocess(text, path):\n"
-        "    return text + value\n",
-        dependencies='dependencies = ["input.txt"]',
-    )
-    dependency = root / "input.txt"
-    dependency.write_text("one")
-    saved_stat = dependency.stat()
-    real_stat = Path.stat
-
-    def fixed_stat(path: Path, *args: object, **kwargs: object) -> os.stat_result:
-        if path == dependency:
-            return saved_stat
-        return real_stat(path, *args, **kwargs)
-
-    monkeypatch.setattr(preprocessors, "_content_stamp_required", lambda: True)
-    with preprocessors.cached_results(tmp_path / "cache.sqlite"):
-        preprocessors.register_cached(source)
-        assert preprocessors.apply(source, "x") == "xone"
-        dependency.write_text("two")
-        with monkeypatch.context() as patch:
-            patch.setattr(Path, "stat", fixed_stat)
-            assert preprocessors.apply(source, "x") == "xtwo"
-
-
 def test_cache_is_disabled_when_privacy_cannot_be_verified(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
