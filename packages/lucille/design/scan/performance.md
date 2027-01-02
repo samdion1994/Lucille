@@ -1398,5 +1398,33 @@ what the walk saves); SQL-side carry (one `INSERT … SELECT`,
 dirty-set diff itself costs 0.72s. The insert and indexes are
 the floor: even a perfect carry cannot go below ~9s. Selective
 flows is a real but modest win on changed incremental scans,
-not ported yet; metrics selective carry (reaching restriction,
-up to 2.47s of 5s) is unprototyped and likely worth more.
+not ported yet; metrics selective carry (reaching
+restriction, up to 2.47s of 5s) is prototyped as Item 12.
+
+## Item 12: selective metrics carry (prototyped: correct, saves ~0.7s standalone)
+
+Prototype (`metrics_selective_proto.py`, session files) on
+copies of the committed `examples` DB, flows rewritten with
+real `flows.write_flows` first, then full `write_metrics` vs
+selective `_store`: reaching restricted to dirty entries,
+`file_metrics` rebuilt only for dirty files, clean rows carried
+by one `INSERT … SELECT`, all other tables recomputed as-is.
+All 11 metrics tables digest-identical on all six scenarios:
+
+| Scenario | Full | Selective | Dirty files |
+|---|---|---|---|
+| no change | 5.34s | **4.41s** | 0 |
+| one file edited | 5.31s | **4.64s** | 71 |
+| copybook edited | 5.31s | **4.41s** | 1 |
+| file deleted | 5.32s | **4.83s** | 1315 |
+| new job suppresses entry | 5.39s | **4.45s** | 6 |
+| resolution steal | 5.41s | **4.79s** | 72 |
+
+Reaching drops 2.47s to 0.00-0.14s, but the dirty-set diff
+(1.42-1.72s: signatures plus a second graph load) eats most of
+it. Porting flows and metrics selective together, sharing one
+dirty set, should lift the metrics win to ~2.2s. Blast
+propagation follows `targets` edges, not dependents - found by
+the digest check (a deleted program's includes stayed counted
+in 70 copybooks until the seed set included dirty targets).
+Neither selective stage is ported yet.

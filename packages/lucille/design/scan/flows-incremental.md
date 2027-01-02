@@ -282,9 +282,65 @@ All 18 arm pairs digest-identical, counts identical. Verdicts:
 - Porting decision: selective flows is a real but modest win
   (~1.5s on changed incremental scans). Porting it means
   ~150 lines in `flows.py` + digest-equivalence tests + OKF
-  update. Metrics selective carry (reaching restriction, up
-  to 2.47s of 5s) is unprototyped and likely worth more;
-  prototype it before deciding whether either lands.
+  update. Metrics selective carry was prototyped next (below);
+  the two should land together so the dirty-set diff is paid
+  once.
+
+## Prototype results (metrics selective carry, measured 2027-01-01)
+
+Scratch prototype (`metrics_selective_proto.py`, session files,
+not the repo) on copies of the committed `examples` DB. Flows are
+rewritten with the real `flows.write_flows` first, then the arms
+run on identical inputs: full `metrics.write_metrics` vs a
+selective `_store` that restricts `_entry_points_reaching` to
+dirty entries (entry roots reverse-reaching a dirty source,
+verified by flow-node signature), rebuilds `file_metrics` only
+for dirty files, carries clean `file_metrics` rows from the
+previous DB by one `INSERT … SELECT` plus a `blast_entry_points`
+fix-up for the dirty entries' delta, and recomputes every other
+table exactly as `_store` does. Digest = all 11 metrics tables,
+`file_id` remapped to path, surrogate ids dropped. Single runs,
+`jobs=1` both arms:
+
+| Scenario | Full | Selective | Dirty files / entries | Dirty diff | Reaching |
+|---|---|---|---|---|---|
+| no change | 5.34s | **4.41s** | 0 / 0 | 1.45s | 0.00s |
+| one file edited | 5.31s | **4.64s** | 71 / 0 | 1.72s | 0.00s |
+| copybook edited | 5.31s | **4.41s** | 1 / 0 | 1.43s | 0.00s |
+| file deleted | 5.32s | **4.83s** | 1315 / 20 | 1.72s | 0.14s |
+| new job suppresses entry | 5.39s | **4.45s** | 6 / 1 | 1.42s | 0.00s |
+| resolution steal | 5.41s | **4.79s** | 72 / 20 | 1.72s | 0.13s |
+
+All six scenarios digest-identical, counts identical. Verdicts:
+
+- **Correct but modest**: ~0.5–0.9s (9–17%, ~0.7s average) on
+  `write_metrics`. The reaching restriction works (2.47s → 0.00–0.14s)
+  and clean-row carry costs 0.01s, but the dirty-set diff now
+  dominates the selective arm (1.42–1.72s: connection signatures
+  plus a second `load_graph` for reverse-reach). Standing alone,
+  metrics selective pays the diff twice if flows selective lands
+  first. **Port the two together and share the dirty set**: the
+  diff then costs ~0.7s once, and the metrics win grows to
+  ~2.2s (reaching + file-row rebuild), with flows at ~1.5s.
+- **Blast propagation follows `targets`, not dependents** (found
+  by the digest check, fixed in the prototype): a changed edge
+  adds/removes its source from the `reach` of its target and of
+  everything the target depends on. Dirty files = changed files
+  ∪ dirty sources ∪ dirty targets ∪ targets-closure of those.
+  Seeding from sources alone left a deleted program's includes
+  counted in 70 copybooks' blast counts.
+- **Other tables are the new floor**: `program_code`,
+  `field_metrics`, `dataset_touches`, `dataset_metrics`,
+  `mock_needs`, `test_status`, `risk`, `summaries`,
+  `lint_findings`, `unused_code` still recompute fully (1.6s)
+  plus load+touch (1.1s). Dirty-only emission for these is the
+  follow-up if the shared-diff port lands; `test_status` and
+  `lint_findings` are per-file local, `field_metrics` needs the
+  user-bit aggregation kept global.
+- The `delete` scenario dirties 1315 files (22%) through the
+  targets closure — the dirty-fraction fallback (>50% → full
+  recompute) still leaves headroom, but a port should measure
+  the break-even fraction before fixing the threshold.
 
 ## Correctness invariants (tests must cover)
 
