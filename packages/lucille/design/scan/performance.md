@@ -1464,3 +1464,37 @@ baseline was taken (copybook re-extracts 14.6s of `scan_all`,
 dominating its wall). Both selective stages fall back to full
 recompute when the dirty fraction exceeds 0.5, so unchanged
 large edits still pay the full cost.
+
+## Item 14: extract phase split; fresh-scan <60s is not a tuning win
+
+Phase split in one worker process (`phase_split_extract.py`,
+every-20th largest-first sample, 293 files, warmup pass first):
+8.47s wall, 28.9ms/file, matching the post-stamp-fix Tachyon
+profile (8.54s). Per-phase seconds (50 COBOL programs, 116
+copybooks):
+
+| Phase | Seconds | Share |
+|---|---|---|
+| `cobol._parse` (expansion + parse) | 2.18 | 26% |
+| `cobol._derive_facts` | 2.10 | 25% |
+| `findings.cobol_lint` | 1.56 | 18% |
+| `rules.program_rules` | 0.58 | 7% |
+| non-COBOL dispatch (JCL/PL-I/ASM/defs) | 0.80 | 9% |
+| facts-blob serialization + record | 0.27 | 3% |
+| context computation | 0.25 | 3% |
+| read + decode + sha256 | 0.10 | 1% |
+| everything else | <0.2 each | <2% |
+
+No single phase holds a >=5s wall lever. Parse, facts and lint
+already share one `ProgramContext`; halving all three (an
+optimistic bound) saves ~40% of extract (~17s of the 43.0s
+extract stage in the 88.03s bench run), eliminating lint alone
+saves ~8s wall. Write-side floors are equally bounded: flows
+12.83s -> ~9.5s (insert work), metrics 5.90s -> ~4.4s,
+relations/write_tables ~17.4s -> ~16s. Optimistic floor sum
+(discover+prepare 6.33 + extract ~26 + write ~32) is ~64s,
+before bench variance (+/-8s between batches). Fresh-scan
+<60s therefore needs an extract re-architecture (facts/lint
+computed inside the parse pass, or copybook-expansion caching
+across programs), not a knob turn. Incremental scans already
+beat 60s (Item 13: program 39.84s, copybook 55.16s).
