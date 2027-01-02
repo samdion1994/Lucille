@@ -97,6 +97,13 @@ def spec_main(argv: list[str], prog: str = "lu spec") -> int:
         return exc.code if isinstance(exc.code, int) else 2
 
 
+def lsp_main(argv: list[str], prog: str = "lu lsp") -> int:
+    """Run ``lu lsp`` (:mod:`lucille.workspace.lsp.cli`)."""
+    from lucille.workspace.lsp.cli import main
+
+    return main(argv, prog=prog)
+
+
 def stored_graph_parts(
     root: Path,
     copybook_paths: Iterable[str],
@@ -125,6 +132,7 @@ __all__ = [
     "docs_main",
     "field_impact_main",
     "floorplan_main",
+    "lsp_main",
     "pr_impact_main",
     "slice_main",
     "spec_main",
