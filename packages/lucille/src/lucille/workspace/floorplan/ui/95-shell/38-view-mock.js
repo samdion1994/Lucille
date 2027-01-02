@@ -431,7 +431,7 @@
                           const bList = Array.isArray(st.boundaries) ? st.boundaries : [];
                           const tcCount = Number(st.testCases) || 0;
                           return `
-                            <div class="zl-mock-suite-card${isTargetSuite ? ' is-selected' : ''}${isActiveRes ? ' is-active' : ''}">
+                            <div class="zl-mock-suite-card${isTargetSuite ? ' is-selected' : ''}${isActiveRes ? ' is-active' : ''}" tabindex="0">
                               <div class="zl-mock-suite-top">
                                 <div class="zl-mock-suite-id">
                                   <div class="zl-mono zl-mock-suite-name">${h(st.suiteName || st.cutFile.split('/').pop() || st.cutFile)}</div>
@@ -470,7 +470,7 @@
                         const isGen = mockState.generatingProg === f.p;
                         const rowTip = f.d ? `${f.p} — ${f.d}` : f.p;
                         return `
-                          <div class="zl-mock-prog-row${isSel ? ' zl-mock-row-selected' : ''}">
+                          <div class="zl-mock-prog-row${isSel ? ' zl-mock-row-selected' : ''}" tabindex="0">
                             <span class="zl-mono zl-mock-prog-name zl-trunc" title="${hk(rowTip)}">${h(f.name || f.p)}</span>
                             <div class="zl-mock-prog-actions">
                               <button type="button" class="zl-back-btn zl-mock-gen-btn" data-mock-gen-prog="${hk(f.p)}" ${mockState.generatingProg ? 'disabled' : ''}>
@@ -621,6 +621,13 @@
         mockState.showRawOutput = !mockState.showRawOutput;
         paintRunner();
       });
+      S.bindListKeyNav?.(main, {
+        rowSelector: '.zl-mock-suite-card, .zl-mock-prog-row',
+        onActivate: (el) => {
+          const btn = el.querySelector('[data-mock-run-cut], [data-mock-gen-prog]');
+          if (btn && !btn.disabled) btn.click();
+        },
+      });
     };
 
     loadSuites();
@@ -644,10 +651,18 @@
         });
       });
     }
-    bindRowActivation(main, '.zl-mock-row', (el) => {
+    const activateMockRow = (el) => {
       if (target && el.dataset.path === target.path) openMockOnMap(target.path, target);
       else openInMap('f:' + el.dataset.path);
-    });
+    };
+    bindRowActivation(main, '.zl-mock-row', activateMockRow);
+    const mockTableBody = main.querySelector('.zl-teaser-preview .zl-table-body');
+    if (mockTableBody) {
+      S.bindListKeyNav?.(main, {
+        rowSelector: '.zl-mock-row',
+        onActivate: activateMockRow,
+      });
+    }
     main.querySelectorAll('[data-cmd]').forEach((b) => {
       b.addEventListener('click', (ev) => {
         ev.stopPropagation();

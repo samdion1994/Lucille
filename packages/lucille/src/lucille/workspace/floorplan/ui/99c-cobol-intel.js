@@ -790,6 +790,62 @@
     }
   }
 
+  const animTimers = { tip: null, para: null, df: null, fi: null };
+  const animRafs = { tip: 0, para: 0, df: 0, fi: 0 };
+
+  function syncIntelScrollLock() {
+    if (typeof document !== 'undefined') {
+      document.body?.classList?.toggle?.('zl-intel-scroll-lock', Boolean(state.paraOpen || state.dfOpen || state.fiOpen));
+    }
+  }
+
+  function cancelIntelAnim(key) {
+    if (animTimers[key] !== null) {
+      clearTimeout(animTimers[key]);
+      animTimers[key] = null;
+    }
+    if (animRafs[key]) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(animRafs[key]);
+      animRafs[key] = 0;
+    }
+  }
+
+  function animateShowEl(el, key, isOpenFn = null) {
+    if (!el) return;
+    cancelIntelAnim(key);
+    el.classList?.remove?.('is-closing');
+    el.hidden = false;
+    const reduced = typeof window !== 'undefined' && Boolean(window.ZL_UTIL?.prefersReducedMotion?.());
+    if (typeof requestAnimationFrame === 'function' && !reduced) {
+      animRafs[key] = requestAnimationFrame(() => {
+        animRafs[key] = 0;
+        if (!el.hidden && (!isOpenFn || isOpenFn())) el.classList?.add?.('is-open');
+      });
+    } else {
+      el.classList?.add?.('is-open');
+    }
+  }
+
+  function animateHideEl(el, key, isOpenFn, durationMs = 190) {
+    if (!el) return;
+    cancelIntelAnim(key);
+    el.classList?.remove?.('is-open');
+    const reduced = typeof window !== 'undefined' && Boolean(window.ZL_UTIL?.prefersReducedMotion?.());
+    if (typeof requestAnimationFrame === 'function' && !reduced && !el.hidden) {
+      el.classList?.add?.('is-closing');
+      animTimers[key] = setTimeout(() => {
+        animTimers[key] = null;
+        if (!isOpenFn()) {
+          el.hidden = true;
+          el.classList?.remove?.('is-closing');
+        }
+      }, durationMs);
+    } else {
+      el.hidden = true;
+      el.classList?.remove?.('is-closing');
+    }
+  }
+
   function showTooltipForSymbol(sym, activePath, anchorRect, symbolMap = null) {
     if (!ensureDom() || !elTip || !sym) return;
     clearHoverTimers();
@@ -798,7 +854,7 @@
     state.tipPath = normalizePath(activePath || sym.path || '');
     state.tipAnchorRect = anchorRect || { left: 24, top: 80, bottom: 100 };
     elTip.innerHTML = renderTooltipHtml(sym, state.tipPath, symbolMap);
-    elTip.hidden = false;
+    animateShowEl(elTip, 'tip', () => state.tipOpen);
     positionTooltip(state.tipAnchorRect);
   }
 
@@ -808,7 +864,7 @@
     if (!state.tipOpen && (!elTip || elTip.hidden)) return;
     state.tipOpen = false;
     state.tipSymbol = null;
-    if (elTip) elTip.hidden = true;
+    if (elTip) animateHideEl(elTip, 'tip', () => state.tipOpen, 150);
   }
 
   function scheduleLeaveHide() {
@@ -2591,7 +2647,8 @@
     if (elPtFilter) elPtFilter.value = '';
 
     state.paraOpen = true;
-    elPtModal.hidden = false;
+    syncIntelScrollLock();
+    animateShowEl(elPtModal, 'para', () => state.paraOpen);
     renderParaTreeModal();
     try {
       if (elPtFilter) elPtFilter.focus();
@@ -2603,7 +2660,8 @@
   function closeParaTree(restoreFocus = true) {
     if (!state.paraOpen) return;
     state.paraOpen = false;
-    if (elPtModal) elPtModal.hidden = true;
+    syncIntelScrollLock();
+    if (elPtModal) animateHideEl(elPtModal, 'para', () => state.paraOpen, 190);
     restorePrevFocus(restoreFocus);
   }
 
@@ -2624,7 +2682,8 @@
     state.dfName = String(o.name || vs?.name || baseName(targetPath) || '');
     state.dfHighlightsOn = true;
     state.dfOpen = true;
-    elDfModal.hidden = false;
+    syncIntelScrollLock();
+    animateShowEl(elDfModal, 'df', () => state.dfOpen);
 
     try {
       if (elDfInput) elDfInput.focus();
@@ -2638,7 +2697,8 @@
     if (!state.dfOpen) return;
     state.dfOpen = false;
     state.dfFetchSeq += 1;
-    if (elDfModal) elDfModal.hidden = true;
+    syncIntelScrollLock();
+    if (elDfModal) animateHideEl(elDfModal, 'df', () => state.dfOpen, 210);
     setViewerFlowHighlights([]);
     restorePrevFocus(restoreFocus);
   }
@@ -2653,7 +2713,8 @@
     capturePrevFocus(o.triggerEl);
 
     state.fiOpen = true;
-    elFiModal.hidden = false;
+    syncIntelScrollLock();
+    animateShowEl(elFiModal, 'fi', () => state.fiOpen);
     try {
       if (elFiNewPicInput && field) elFiNewPicInput.focus();
       else if (elFiFieldInput) elFiFieldInput.focus();
@@ -2670,7 +2731,8 @@
     if (!state.fiOpen) return;
     state.fiOpen = false;
     state.fiFetchSeq += 1;
-    if (elFiModal) elFiModal.hidden = true;
+    syncIntelScrollLock();
+    if (elFiModal) animateHideEl(elFiModal, 'fi', () => state.fiOpen, 190);
     restorePrevFocus(restoreFocus);
   }
 

@@ -917,7 +917,7 @@
     for (const [k, v] of entries) {
       if (!k) continue;
       const ek = encodeURIComponent(k);
-      const ev = k === 'code'
+      const ev = (k === 'code' || k === 'detail')
         ? encodeURIComponent(v).replace(/%2F/gi, '/')
         : encodeURIComponent(v);
       parts.push(`${ek}=${ev}`);
@@ -1282,9 +1282,17 @@
   inset: 0;
   background: var(--scrim-2, rgba(35, 38, 52, .72));
   z-index: 1009;
-  display: none;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 180ms ease, visibility 0s linear 180ms;
 }
-#zl-code-backdrop.is-open { display: block; }
+#zl-code-backdrop.is-open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 180ms ease, visibility 0s linear 0s;
+}
 
 /* Drawer shell */
 #zl-code-drawer {
@@ -1300,7 +1308,10 @@
   font-size: 13px;
   overscroll-behavior: contain;
   container-type: inline-size;
-  transition: transform 180ms cubic-bezier(.22, 1, .36, 1), opacity 160ms ease;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition: transform 200ms cubic-bezier(.22, 1, .36, 1), opacity 170ms ease;
 }
 #zl-code-drawer[hidden] { display: none !important; }
 #zl-code-drawer [hidden] { display: none !important; }
@@ -1314,6 +1325,7 @@
   border-top: 0;
   border-right: 0;
   border-bottom: 0;
+  transform: translate3d(28px, 0, 0);
 }
 #zl-code-drawer.is-dock-bottom {
   left: var(--zl-side-w, 0px);
@@ -1326,6 +1338,7 @@
   border-right: 0;
   border-bottom: 0;
   box-shadow: 0 -8px 32px rgba(0, 0, 0, .38);
+  transform: translate3d(0, 28px, 0);
 }
 body:not(.zl-has-sidebar) #zl-code-drawer.is-dock-bottom { left: 0; }
 #zl-code-drawer.is-fullscreen {
@@ -1337,6 +1350,12 @@ body:not(.zl-has-sidebar) #zl-code-drawer.is-dock-bottom { left: 0; }
   border: 0;
   z-index: 1010;
   box-shadow: none;
+  transform: scale(0.985);
+}
+#zl-code-drawer.is-open {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
 }
 #zl-code-drawer.zl-cv-above-overlay { z-index: 1010; }
 #zl-code-drawer.zl-cv-above-overlay.is-dock-bottom { left: 0; }
@@ -1995,6 +2014,60 @@ mark.zl-cv-mark.is-cur {
   font-family: var(--mono, 'JetBrains Mono', ui-monospace, monospace);
   font-size: 12px;
   color: var(--zl-cv-text);
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.zl-code-skeleton {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.zl-code-skeleton-hdr {
+  font-family: var(--mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 11.5px;
+  color: var(--zl-cv-muted);
+  margin-bottom: 4px;
+}
+.zl-code-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.zl-code-skeleton-ln {
+  width: 32px;
+  height: 11px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  background: var(--zl-cv-surface2, rgba(198, 208, 245, .09));
+}
+.zl-code-skeleton-bar {
+  height: 12px;
+  border-radius: 4px;
+  background: linear-gradient(
+    90deg,
+    var(--zl-cv-surface, rgba(198, 208, 245, .08)) 25%,
+    var(--zl-cv-surface2, rgba(198, 208, 245, .18)) 50%,
+    var(--zl-cv-surface, rgba(198, 208, 245, .08)) 75%
+  );
+  background-size: 200% 100%;
+  animation: zl-cv-shimmer 1.35s ease-in-out infinite;
+}
+@keyframes zl-cv-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+:root[data-theme="light"] .zl-code-skeleton-ln {
+  background: rgba(15, 23, 42, .08);
+}
+:root[data-theme="light"] .zl-code-skeleton-bar {
+  background: linear-gradient(
+    90deg,
+    rgba(15, 23, 42, .06) 25%,
+    rgba(15, 23, 42, .14) 50%,
+    rgba(15, 23, 42, .06) 75%
+  );
+  background-size: 200% 100%;
 }
 .zl-cv-meta-grid {
   display: grid;
@@ -3180,6 +3253,25 @@ mark.zl-cv-mark.is-cur {
   .zl-cv-lbl-short { display: inline; }
   .zl-cv-ftr-secondary { display: none !important; }
   .zl-cv-ftr-more-btn { display: inline-flex; flex: 0 0 auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #zl-code-backdrop,
+  #zl-code-drawer,
+  #zl-code-drawer * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+  .zl-code-skeleton,
+  .zl-code-skeleton * {
+    animation: none !important;
+  }
+  #zl-code-drawer.is-dock-right,
+  #zl-code-drawer.is-dock-bottom,
+  #zl-code-drawer.is-fullscreen {
+    transform: none;
+  }
 }
 `;
   document.head.appendChild(style);
@@ -5392,11 +5484,18 @@ mark.zl-cv-mark.is-cur {
       return;
     }
     if (sp.loading) {
-      elSplitViewport.innerHTML = `<div class="zl-cv-state"><div class="zl-cv-card"><p>Loading ${h(sp.path)}…</p></div></div>`;
+      elSplitViewport.innerHTML = renderLoadingSkeletonHtml(sp.path, 10);
       return;
     }
     if (sp.error) {
-      elSplitViewport.innerHTML = `<div class="zl-cv-state"><div class="zl-cv-card"><h3>Unable to load split file</h3><p>${h(sp.error.error || 'Could not load source file.')}</p></div></div>`;
+      const info = describeSourceError(sp.error);
+      elSplitViewport.innerHTML = `<div class="zl-cv-state"><div class="zl-cv-card">`
+        + `<h3>${h(info.title)}</h3>`
+        + `<p>${h(info.detail)}</p>`
+        + (info.cmd
+          ? `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px;"><span class="zl-cv-cmd"><code>${h(info.cmd)}</code><button type="button" class="zl-cv-btn" data-act="copy-serve" data-cmd="${hk(info.cmd)}" title="Copy command">${ICO.copy}<span>Copy</span></button></span></div>`
+          : '')
+        + `</div></div>`;
       return;
     }
     if (sp.lines.length) {
@@ -7191,10 +7290,10 @@ mark.zl-cv-mark.is-cur {
     elViewport.innerHTML = `<div class="zl-cv-state">`
       + `<div class="zl-cv-card">`
       + `<h3>Static export — live source server not running</h3>`
-      + `<p>Full source files are not bundled into static HTML exports. Start the local Floorplan server to browse, search, and jump through source code in the browser:</p>`
+      + `<p>Static HTML exports do not bundle full source text. Start the local Floorplan server with the code viewer enabled to browse, search, and jump through source files in the browser:</p>`
       + `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">`
-      + `<span class="zl-cv-cmd"><code>lu floorplan serve</code>`
-      + `<button type="button" class="zl-cv-btn" data-act="copy-serve" title="Copy command">${ICO.copy}<span>Copy</span></button></span>`
+      + `<span class="zl-cv-cmd"><code>lu floorplan serve --code-viewer</code>`
+      + `<button type="button" class="zl-cv-btn" data-act="copy-serve" data-cmd="lu floorplan serve --code-viewer" title="Copy command">${ICO.copy}<span>Copy</span></button></span>`
       + (ideUrl ? `<a class="zl-cv-load-btn" href="${hk(ideUrl)}" style="text-decoration:none;display:inline-flex;align-items:center;gap:5px;">Open in IDE</a>` : '')
       + `</div></div>`
       + (f && f.d ? `<div class="zl-cv-card"><h3>Summary</h3><p>${h(f.d)}</p>${statsHtml}</div>` : `<div class="zl-cv-card">${statsHtml}</div>`)
@@ -7206,33 +7305,108 @@ mark.zl-cv-mark.is-cur {
       + `</div>`;
   }
 
-  function renderErrorState(err) {
-    cancelPendingChunks();
+  const CODE_SKELETON_WIDTHS = ['38%', '72%', '56%', '84%', '46%', '68%', '78%', '32%', '64%', '88%', '52%', '74%', '42%', '60%'];
+  function renderLoadingSkeletonHtml(pathLabel, count = 14) {
+    const n = Math.max(4, Math.min(24, Math.floor(Number(count) || 14)));
+    const rows = [];
+    for (let i = 0; i < n; i++) {
+      const w = CODE_SKELETON_WIDTHS[i % CODE_SKELETON_WIDTHS.length];
+      rows.push(
+        `<div class="zl-code-skeleton-row" aria-hidden="true">`
+        + `<span class="zl-code-skeleton-ln"></span>`
+        + `<span class="zl-code-skeleton-bar" style="width:${w}"></span>`
+        + `</div>`
+      );
+    }
+    return `<div class="zl-code-skeleton" role="status" aria-busy="true">`
+      + `<div class="zl-code-skeleton-hdr">Loading ${h(pathLabel || 'source')}…</div>`
+      + rows.join('')
+      + `</div>`;
+  }
+
+  function describeSourceError(err) {
     const code = (err && err.code) || 'error';
-    const msg = (err && err.error) || 'Could not load source file.';
-    let title = 'Unable to load source';
-    let detail = msg;
+    const status = Number(err && err.status) || 0;
+    const msg = (err && err.error) || (err && err.message) || 'Could not load source file.';
+    const loc = getLocation();
+    const isFileProto = Boolean(loc && loc.protocol === 'file:');
+
     if (code === 'too_large') {
-      title = 'File exceeds viewer size limit';
       const sz = err.sizeBytes ? `${(err.sizeBytes / (1024 * 1024)).toFixed(2)} MiB` : '';
       const mx = err.maxBytes ? `${(err.maxBytes / (1024 * 1024)).toFixed(1)} MiB` : '5 MiB';
-      detail = `${sz ? `This file is ${sz} ` : 'This file is too large '}(limit ${mx}). Open it directly in your IDE.`;
-    } else if (code === 'binary_file') {
-      title = 'Binary file';
-      detail = 'This file contains binary data and cannot be rendered as source text.';
-    } else if (code === 'forbidden') {
-      title = 'Access restricted';
-      detail = 'This path is outside the scanned repository or excluded by the security policy.';
-    } else if (code === 'not_found') {
-      title = 'File not found on disk';
-      detail = 'The file may have been moved or deleted since the last scan.';
+      return {
+        title: 'File exceeds viewer size limit',
+        detail: `${sz ? `This file is ${sz} ` : 'This file is too large '}(limit ${mx}). Open it directly in your IDE.`,
+        cmd: '',
+        canRetry: true,
+        canReload: false,
+      };
     }
+    if (code === 'binary_file') {
+      return {
+        title: 'Binary file',
+        detail: 'This file contains binary data and cannot be rendered as source text.',
+        cmd: '',
+        canRetry: false,
+        canReload: false,
+      };
+    }
+    if (status === 403 || code === 'forbidden' || code === 'unauthorized') {
+      const isPolicyForbidden = code === 'forbidden';
+      return {
+        title: 'Source access blocked (HTTP 403)',
+        detail: isPolicyForbidden
+          ? 'This file is outside the served repository root, inside the map output directory (--out), or excluded by the source security policy. Serve the repository root directly with the code viewer enabled:'
+          : 'The Floorplan server blocked this source request. Common causes: the file is outside the served repo root, the server was started without --code-viewer, the Host/Origin policy rejected the request, or the server restarted with a new session token (reload the page):',
+        cmd: 'lu floorplan serve <repo> --code-viewer',
+        canRetry: !isPolicyForbidden,
+        canReload: !isPolicyForbidden,
+      };
+    }
+    if (code === 'disabled' || isFileProto) {
+      return {
+        title: isFileProto ? 'Static export — live source unavailable' : 'Live code viewer disabled',
+        detail: 'Static HTML exports do not bundle full source text, or the server was started without --code-viewer. Serve the repository live to inspect source files:',
+        cmd: 'lu floorplan serve --code-viewer',
+        canRetry: !isFileProto,
+        canReload: false,
+      };
+    }
+    if (code === 'not_found' || status === 404) {
+      return {
+        title: 'File not found on disk',
+        detail: 'This file could not be loaded — it may have been moved or deleted since the last scan, or you are viewing a static HTML export that does not bundle full source text. Re-scan or serve live:',
+        cmd: 'lu floorplan serve --code-viewer',
+        canRetry: true,
+        canReload: false,
+      };
+    }
+    return {
+      title: 'Unable to load source',
+      detail: msg,
+      cmd: '',
+      canRetry: true,
+      canReload: false,
+    };
+  }
+
+  function renderErrorState(err) {
+    cancelPendingChunks();
+    const info = describeSourceError(err);
     const ideUrl = state.path && SC.editorUrl ? SC.editorUrl(state.path, state.hlStart || 1) : null;
+    const cmdHtml = info.cmd
+      ? `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px;">`
+        + `<span class="zl-cv-cmd"><code>${h(info.cmd)}</code>`
+        + `<button type="button" class="zl-cv-btn" data-act="copy-serve" data-cmd="${hk(info.cmd)}" title="Copy command">${ICO.copy}<span>Copy</span></button></span>`
+        + `</div>`
+      : '';
     elViewport.innerHTML = `<div class="zl-cv-state"><div class="zl-cv-card">`
-      + `<h3>${h(title)}</h3>`
-      + `<p>${h(detail)}</p>`
+      + `<h3>${h(info.title)}</h3>`
+      + `<p>${h(info.detail)}</p>`
+      + cmdHtml
       + `<div style="display:flex;gap:8px;flex-wrap:wrap;">`
-      + (code !== 'forbidden' && code !== 'binary_file' ? `<button type="button" class="zl-cv-load-btn" data-act="retry">Retry</button>` : '')
+      + (info.canReload ? `<button type="button" class="zl-cv-load-btn" data-act="reload-page">Reload page</button>` : '')
+      + (info.canRetry ? `<button type="button" class="zl-cv-load-btn" data-act="retry">Retry</button>` : '')
       + (ideUrl ? `<a class="zl-cv-load-btn" href="${hk(ideUrl)}" style="text-decoration:none;">Open in IDE</a>` : '')
       + `</div></div></div>`;
   }
@@ -7670,7 +7844,7 @@ mark.zl-cv-mark.is-cur {
       ? { line: targetLine, outline: true }
       : { start: 1, end: 5000, outline: true };
 
-    elViewport.innerHTML = `<div class="zl-cv-state"><div class="zl-cv-card"><p>Loading ${h(path)}…</p></div></div>`;
+    elViewport.innerHTML = renderLoadingSkeletonHtml(path);
     try {
       const data = await apiFetchSource(path, reqOpts, ctrl.signal);
       if (state.fetchCtrl !== ctrl) return;
@@ -7893,6 +8067,45 @@ mark.zl-cv-mark.is-cur {
 
   // ---------- Open / Close Entry Points ----------
   let findTimer = 0;
+  let drawerCloseTimer = 0;
+  let drawerOpenRaf1 = 0;
+  let drawerOpenRaf2 = 0;
+
+  function prefersReducedMotion() {
+    return Boolean(
+      typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)')?.matches
+    );
+  }
+
+  function cancelDrawerTransition() {
+    if (drawerCloseTimer) {
+      clearTimeout(drawerCloseTimer);
+      drawerCloseTimer = 0;
+    }
+    if (drawerOpenRaf1 && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(drawerOpenRaf1);
+    }
+    if (drawerOpenRaf2 && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(drawerOpenRaf2);
+    }
+    drawerOpenRaf1 = 0;
+    drawerOpenRaf2 = 0;
+  }
+
+  function finishDrawerHide() {
+    if (drawerCloseTimer) {
+      clearTimeout(drawerCloseTimer);
+      drawerCloseTimer = 0;
+    }
+    if (!state.open) drawer.hidden = true;
+  }
+
+  drawer.addEventListener('transitionend', (ev) => {
+    if (ev && ev.target && ev.target !== drawer) return;
+    if (ev && ev.propertyName && ev.propertyName !== 'transform') return;
+    if (!state.open) finishDrawerHide();
+  });
 
   function open(rawPath, opts = {}, internalOpts = {}) {
     const path = normalizePath(rawPath);
@@ -8009,8 +8222,27 @@ mark.zl-cv-mark.is-cur {
       });
     }
 
-    drawer.hidden = false;
-    applyLayout();
+    cancelDrawerTransition();
+    const shouldAnimateOpen = !wasOpen
+      && !prefersReducedMotion()
+      && typeof getComputedStyle === 'function'
+      && typeof requestAnimationFrame === 'function';
+    if (shouldAnimateOpen) {
+      drawer.classList.remove('is-open');
+      drawer.hidden = false;
+      applyLayout();
+      drawerOpenRaf1 = requestAnimationFrame(() => {
+        drawerOpenRaf1 = 0;
+        drawerOpenRaf2 = requestAnimationFrame(() => {
+          drawerOpenRaf2 = 0;
+          if (state.open) drawer.classList.add('is-open');
+        });
+      });
+    } else {
+      drawer.hidden = false;
+      applyLayout();
+      drawer.classList.add('is-open');
+    }
     upsertTab(path, state.label, reqLine || 1);
     recordTrailHop(path, state.label, reqLine || 1, internalOpts);
     renderHeader();
@@ -8137,9 +8369,18 @@ mark.zl-cv-mark.is-cur {
     elFindStat.classList.remove('is-err');
     $a('find')?.setAttribute('aria-pressed', 'false');
     $a('goto')?.setAttribute('aria-pressed', 'false');
+    cancelDrawerTransition();
     if (state.layout === 'fullscreen') state.layout = state.prevDock || 'right';
-    drawer.hidden = true;
+    drawer.classList.remove('is-open');
     backdrop.classList.remove('is-open');
+    const shouldAnimateClose = !prefersReducedMotion()
+      && typeof getComputedStyle === 'function'
+      && !drawer.hidden;
+    if (shouldAnimateClose) {
+      drawerCloseTimer = setTimeout(finishDrawerHide, 240);
+    } else {
+      drawer.hidden = true;
+    }
     syncShellLayout();
     if (!internalOpts || !internalOpts.skipHashSync) syncUrlHash();
     const target = state.prevFocus;
@@ -8742,8 +8983,10 @@ mark.zl-cv-mark.is-cur {
         const url = getDeepLink();
         copyText(url).then((ok) => { if (ok) { SC.toast?.('Copied deep link'); announce('Copied deep link'); } });
       } else if (act === 'copy-serve') {
-        const cmd = 'lu floorplan serve';
+        const cmd = actEl.dataset?.cmd || 'lu floorplan serve --code-viewer';
         copyText(cmd).then((ok) => { if (ok) { SC.toast?.(`Copied "${cmd}"`); announce('Copied serve command'); } });
+      } else if (act === 'reload-page') {
+        try { window.location?.reload?.(); } catch {}
       } else if (act === 'load-earlier') {
         loadAdjacentChunk('earlier');
       } else if (act === 'load-more') {
@@ -9284,10 +9527,26 @@ mark.zl-cv-mark.is-cur {
     }, { fromHash: Boolean(fromHashChange) });
   }
 
+  function syncFromHash(fromHashChange = false) {
+    applyHashDeepLink(Boolean(fromHashChange));
+  }
+
+  function scheduleInitialHashSync() {
+    const loc = getLocation();
+    if (!loc || !readDeepLinkFromHash(loc.hash || '').code) return;
+    const run = () => {
+      if (!state.open) applyHashDeepLink(false);
+    };
+    if (typeof queueMicrotask === 'function') queueMicrotask(run);
+    else if (typeof Promise === 'function') Promise.resolve().then(run);
+    else setTimeout(run, 0);
+  }
+
   if (typeof SC.on === 'function') {
     SC.on('ready', () => applyHashDeepLink(false));
   }
   window.addEventListener('hashchange', () => applyHashDeepLink(true));
+  window.addEventListener('popstate', () => applyHashDeepLink(true));
 
   // ---------- Public Global API ----------
   window.ZL_OPEN_CODE = (path, opts) => open(path, opts || {});
@@ -9306,6 +9565,7 @@ mark.zl-cv-mark.is-cur {
     highlightSyncTarget,
     syncOverlayLayer,
     getDeepLink,
+    syncFromHash,
     openSplit: (path, opts) => openSplit(path, opts || {}),
     closeSplit,
     _internal: Object.freeze({
@@ -9358,4 +9618,5 @@ mark.zl-cv-mark.is-cur {
       }),
     }),
   });
+  scheduleInitialHashSync();
 })();

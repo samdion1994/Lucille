@@ -265,7 +265,7 @@ def test_viewer_wording_is_swapped() -> None:
         'data-new tabindex="0" role="button"',
         "const wirePanelRow = (a, fn) => {",
         "panel.querySelector('[data-goroot]')?.addEventListener('click', "
-        "() => { if (state.flow) stopFlow(); go('root'); });",
+        "() => backToMap());",
         'aria-label="Copy path"',
         'aria-label="Close answer"',
         "padding: 1px 4px; border-radius: 5px;",

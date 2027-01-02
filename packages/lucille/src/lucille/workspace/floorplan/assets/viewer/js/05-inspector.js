@@ -70,8 +70,16 @@ function renderPanel() {
   panel.querySelectorAll('[data-open]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); open(a.dataset.open); }));
   panel.querySelectorAll('[data-flow]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); startFlow(a.dataset.flow); }));
   panel.querySelectorAll('[data-sel]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); select(a.dataset.sel); centerOn(a.dataset.sel); }));
-  panel.querySelector('[data-goroot]')?.addEventListener('click', () => go('root'));
+  panel.querySelector('[data-goroot]')?.addEventListener('click', () => backToMap());
   panel.querySelectorAll('[data-copy]').forEach((a) => a.addEventListener('click', () => { copy(a.dataset.copy, { select: a.previousElementSibling }).then((ok) => { if (ok) a.textContent = '✓'; }); }));
+  panel.querySelectorAll('a.row:not([href]):not([tabindex])').forEach((a) => {
+    a.setAttribute('tabindex', '0');
+    if (!a.hasAttribute('role')) a.setAttribute('role', 'button');
+    a.addEventListener('keydown', (ev) => {
+      if (ev.defaultPrevented) return;
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); a.click(); }
+    });
+  });
   emit('panel', { selected: sel, container: state.container });
 }
 
@@ -280,15 +288,36 @@ function runSearch() {
     const ic = it.kind === 'route' ? `<span class="method" style="--m:${methodVar(ii.r.m)}">${h(ii.r.m)}</span>` : `<span class="ico" style="--c:${colorOf(ii)}">${icon(iconKey(ii))}</span>`;
     return `<div class="r${i === 0 ? ' active' : ''}" data-i="${i}">${ic}<span class="rt"><div class="rn">${h(it.name)}</div><div class="rd">${h(it.desc || it.path)}</div></span><span class="rk">${h(it.kind === 'route' ? ii.r.p : it.kind)}</span></div>`;
   }).join('') || '<div class="empty">No matches</div>';
-  sRes.querySelectorAll('.r').forEach((r) => { r.addEventListener('mousedown', (ev) => { ev.preventDefault(); pick(+r.dataset.i); }); r.addEventListener('mousemove', () => setActive(+r.dataset.i)); });
+  sRes.querySelectorAll('.r').forEach((r) => {
+    r.addEventListener('mousedown', (ev) => { ev.preventDefault(); pick(+r.dataset.i); });
+    r.addEventListener('mousemove', (ev) => {
+      if (palMouseX < 0) { palMouseX = ev.clientX; palMouseY = ev.clientY; return; }
+      if (Math.abs(ev.clientX - palMouseX) < 3 && Math.abs(ev.clientY - palMouseY) < 3) return;
+      palMouseX = ev.clientX; palMouseY = ev.clientY;
+      setActive(+r.dataset.i);
+    });
+  });
 }
+let palMouseX = -1, palMouseY = -1;
 function setActive(i) { sActive = i; sRes.querySelectorAll('.r').forEach((r, k) => r.classList.toggle('active', k === i)); sRes.children[i]?.scrollIntoView({ block: 'nearest' }); }
 function pick(i) { const it = sItems[i]; if (!it) return; closePalette(); reveal(it.id); }
 sInput.addEventListener('input', runSearch);
 sInput.addEventListener('keydown', (ev) => {
-  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); setActive(clamp(sActive + (ev.key === 'ArrowDown' ? 1 : -1), 0, sItems.length - 1)); }
+  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); palMouseX = -1; palMouseY = -1; setActive(clamp(sActive + (ev.key === 'ArrowDown' ? 1 : -1), 0, sItems.length - 1)); }
   else if (ev.key === 'Enter') pick(sActive);
-  else if (ev.key === 'Escape') closePalette();
+  else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closePalette(); }
+});
+pal.addEventListener('keydown', (ev) => {
+  if (!pal.classList.contains('open')) return;
+  if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closePalette(); return; }
+  if (ev.key === 'Tab') {
+    const focusables = [...pal.querySelectorAll('input:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter((el) => !el.hidden);
+    if (!focusables.length) return;
+    ev.preventDefault();
+    const cur = focusables.indexOf(document.activeElement);
+    const next = cur < 0 ? 0 : (cur + (ev.shiftKey ? -1 : 1) + focusables.length) % focusables.length;
+    focusables[next]?.focus();
+  }
 });
 pal.addEventListener('mousedown', (ev) => { if (ev.target === pal) closePalette(); });
 $('#search-btn').onclick = openPalette;

@@ -20,7 +20,9 @@
 
   const style = document.createElement('style');
   style.textContent = `
-#zl-arch { position: absolute; z-index: 3; overflow: auto; display: grid; gap: 14px; align-content: start; padding: 4px 2px 24px; }
+#zl-arch { position: absolute; z-index: 3; overflow: auto; display: grid; gap: 14px; align-content: start; padding: 4px 2px 24px; opacity: 0; transform: scale(0.985); transition: opacity 160ms ease, transform 180ms cubic-bezier(.22, 1, .36, 1); }
+#zl-arch.is-open { opacity: 1; transform: scale(1); }
+#zl-arch.is-closing { opacity: 0; transform: scale(0.985); pointer-events: none; }
 #zl-arch[hidden] { display: none; }
 html.zl-arch-on #svg, html.zl-arch-on #context, html.zl-arch-on #zoom { visibility: hidden; }
 #zl-arch .ah { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
@@ -57,6 +59,10 @@ html.zl-arch-on #svg, html.zl-arch-on #context, html.zl-arch-on #zoom { visibili
 #zl-arch .ah .seg button[aria-pressed="true"] { background: var(--menu-solid); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.14); }
 #zl-arch > .cards { display: grid; gap: 14px; align-content: start; }
 @media (max-width: 760px) { #zl-arch .lanes { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) {
+  #zl-arch, #zl-arch .ac { transition: none !important; animation: none !important; }
+  #zl-arch, #zl-arch.is-open, #zl-arch.is-closing { transform: none !important; }
+}
 `;
   document.head.appendChild(style);
 
@@ -212,25 +218,70 @@ html.zl-arch-on #svg, html.zl-arch-on #context, html.zl-arch-on #zoom { visibili
     const top = (document.querySelector('header')?.offsetHeight || 64) + 8;
     Object.assign(board.style, { left: a.x + 'px', top: top + 'px', width: a.w + 'px', height: Math.max(140, a.y + a.h - top) + 'px' });
   }
-  function show() {
+  let isShown = false;
+  let hideTimer = null;
+  let prevFocus = null;
+  let archBtn = null;
+
+  function show(triggerEl = null) {
+    if (hideTimer !== null) { clearTimeout(hideTimer); hideTimer = null; }
+    if (!isShown) prevFocus = triggerEl || document.activeElement || archBtn;
+    isShown = true;
     if (!board.innerHTML) render();
     SC.stopFlow();
     document.documentElement.classList.add('zl-arch-on');
+    board.classList.remove('is-closing');
     board.hidden = false;
     place();
     applyView();
+    if (typeof requestAnimationFrame === 'function' && !window.ZL_UTIL?.prefersReducedMotion?.()) {
+      requestAnimationFrame(() => { if (isShown) board.classList.add('is-open'); });
+    } else {
+      board.classList.add('is-open');
+    }
   }
-  function hide() {
-    if (!board.hidden) DIA()?.unmount();
-    board.hidden = true;
+  function hide(restoreFocus = false) {
+    if (hideTimer !== null) { clearTimeout(hideTimer); hideTimer = null; }
+    const wasShown = isShown || !board.hidden;
+    isShown = false;
+    if (wasShown) DIA()?.unmount();
     document.documentElement.classList.remove('zl-arch-on');
     picked = null;
     mark();
+    if (!board.hidden) {
+      board.classList.remove('is-open');
+      if (typeof requestAnimationFrame === 'function' && !window.ZL_UTIL?.prefersReducedMotion?.()) {
+        board.classList.add('is-closing');
+        hideTimer = setTimeout(() => {
+          hideTimer = null;
+          if (!isShown) {
+            board.hidden = true;
+            board.classList.remove('is-closing');
+          }
+        }, 180);
+      } else {
+        board.hidden = true;
+        board.classList.remove('is-closing');
+      }
+    }
+    const target = prevFocus || archBtn;
+    prevFocus = null;
+    if (restoreFocus && target && typeof target.focus === 'function' && target.isConnected !== false) {
+      try { target.focus(); } catch { /* ignore focus errors */ }
+    }
   }
-  window.addEventListener('resize', () => { if (!board.hidden) place(); });
-  SC.on('panel', () => { if (!board.hidden) requestAnimationFrame(place); });
+  window.addEventListener('resize', () => { if (isShown && !board.hidden) place(); });
+  SC.on('panel', () => { if (isShown && !board.hidden) requestAnimationFrame(place); });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape' || !isShown || ev.defaultPrevented) return;
+    if (document.body?.classList?.contains('zl-shell-active')) return;
+    if (document.querySelector('#modal.open, #palette.open, #ctxmenu:not([hidden]), #flowmenu.open, #legend.open, #ask-sheet:not([hidden]), #ask-warn.compact.expanded, #zl-cmd-palette:not([hidden]), #zl-shortcuts-modal:not([hidden]), #zl-sequence-modal:not([hidden]), #zl-code-drawer:not([hidden]), #zl-code-search:not([hidden]), #zl-para-tree-modal:not([hidden]), #zl-dataflow-modal:not([hidden]), #zl-field-impact-modal:not([hidden]), #zl-spec-modal:not([hidden])')) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    hide(true);
+  });
 
-  SC.addHeaderButton({ id: 'zl-arch-btn', label: 'Big picture', icon: 'home', title: 'Online, batch and the data they share, on one board', onClick: () => (board.hidden ? show() : hide()) });
+  archBtn = SC.addHeaderButton({ id: 'zl-arch-btn', label: 'Big picture', icon: 'home', title: 'Online, batch and the data they share, on one board', onClick: () => (isShown ? hide(true) : show(archBtn)) });
   const sync = () => (window.ZL_MODE && window.ZL_MODE() === 'architect' ? show() : hide());
   window.addEventListener('zl-mode', sync);
   SC.on('ready', sync);

@@ -22,6 +22,8 @@
   } = S;
 
   // ---------- View: Transaction ----------
+  const txState = { activeKind: 'all', query: '', page: 1, sortKey: null, sortDir: 'asc' };
+
   function renderTransaction() {
     const main = S.main;
     if (!main) return;
@@ -86,7 +88,7 @@
       }
     }
 
-    let activeKind = 'all', query = '', page = 1, sortKey = null, sortDir = 'asc';
+    if (!['all', 'cics', 'ims'].includes(txState.activeKind)) txState.activeKind = 'all';
     main.innerHTML = `
       <div class="zl-page">
         <header class="zl-page-hdr">
@@ -94,12 +96,12 @@
             <h1>Transactions</h1>
             <p>CICS and IMS online entry points</p>
           </div>
-          ${searchBoxHtml('zl-tx-search', 'Search transaction, program, or tag...')}
+          ${searchBoxHtml('zl-tx-search', 'Search transaction, program, or tag...', txState.query)}
         </header>
         <div class="zl-filter-bar" id="zl-tx-pills">
-          <button type="button" class="zl-filter-pill active" aria-pressed="true" data-kind="all">All (${items.length})</button>
-          <button type="button" class="zl-filter-pill" aria-pressed="false" data-kind="cics">CICS Transactions (${items.filter((x) => x.kind === 'cics').length})</button>
-          <button type="button" class="zl-filter-pill" aria-pressed="false" data-kind="ims">IMS Entry (${items.filter((x) => x.kind === 'ims').length})</button>
+          <button type="button" class="zl-filter-pill ${txState.activeKind === 'all' ? 'active' : ''}" aria-pressed="${txState.activeKind === 'all' ? 'true' : 'false'}" data-kind="all">All (${items.length})</button>
+          <button type="button" class="zl-filter-pill ${txState.activeKind === 'cics' ? 'active' : ''}" aria-pressed="${txState.activeKind === 'cics' ? 'true' : 'false'}" data-kind="cics">CICS Transactions (${items.filter((x) => x.kind === 'cics').length})</button>
+          <button type="button" class="zl-filter-pill ${txState.activeKind === 'ims' ? 'active' : ''}" aria-pressed="${txState.activeKind === 'ims' ? 'true' : 'false'}" data-kind="ims">IMS Entry (${items.filter((x) => x.kind === 'ims').length})</button>
         </div>
         <div class="zl-table-scroll zl-tx-table">
           <div class="zl-table-hdr">
@@ -129,21 +131,26 @@
     const pagerBtns = document.getElementById('zl-tx-pager-btns');
     const prevBtn = document.getElementById('zl-tx-prev');
     const nextBtn = document.getElementById('zl-tx-next');
+    const activateTxRow = (el) => {
+      if (el.dataset.flow) S.playInMap(el.dataset.flow);
+      else S.openInMap('f:' + el.dataset.file);
+    };
     function draw() {
-      const q = query.trim().toLowerCase();
-      let list = items.filter((r) => (activeKind === 'all' || r.kind === activeKind)
+      const q = txState.query.trim().toLowerCase();
+      let list = items.filter((r) => (txState.activeKind === 'all' || r.kind === txState.activeKind)
         && (!q || r.code.toLowerCase().includes(q) || r.desc.toLowerCase().includes(q) || r.prog.toLowerCase().includes(q) || r.tags.some((t) => t.toLowerCase().includes(q))));
-      if (sortKey) {
+      if (txState.sortKey) {
+        const k = txState.sortKey;
         list = list.slice().sort((a, b) => {
-          const cmp = sortKey === 'programs' ? a.programs - b.programs : String(a[sortKey]).localeCompare(String(b[sortKey]));
-          return sortDir === 'asc' ? cmp : -cmp;
+          const cmp = k === 'programs' ? a.programs - b.programs : String(a[k]).localeCompare(String(b[k]));
+          return txState.sortDir === 'asc' ? cmp : -cmp;
         });
       }
-      updateSortHeaders(main, sortKey, sortDir);
+      updateSortHeaders(main, txState.sortKey, txState.sortDir);
       const total = list.length;
       const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-      if (page > pages) page = pages;
-      const start = (page - 1) * PAGE_SIZE;
+      if (txState.page > pages) txState.page = pages;
+      const start = (txState.page - 1) * PAGE_SIZE;
       const slice = list.slice(start, start + PAGE_SIZE);
       empty.hidden = total > 0;
       const cvEnabled = hasCodeViewer();
@@ -184,10 +191,7 @@
         </div>
       `;
       }).join('');
-      bindRowActivation(body, '.zl-row', (el) => {
-        if (el.dataset.flow) S.playInMap(el.dataset.flow);
-        else S.openInMap('f:' + el.dataset.file);
-      });
+      bindRowActivation(body, '.zl-row', activateTxRow);
       body.querySelectorAll('[data-tx-seq]').forEach((btn) => {
         btn.addEventListener('click', (ev) => {
           ev.stopPropagation();
@@ -224,6 +228,7 @@
           const r = slice[+btn.dataset.txInspect];
           const f = r && files.find((x) => x.p === r.file);
           if (!f) return;
+          S.setView?.('programs', { skipRender: true, skipPush: true });
           S.renderProgramDetail?.(
             {
               path: f.p,
@@ -232,22 +237,22 @@
               desc: f.d || '',
               loc: f.loc || 0,
             },
-            renderTransaction,
-            'Back to Transactions'
+            () => S.setView?.('transaction', { replace: true }),
+            'Back to Transactions',
           );
         });
       });
       countEl.textContent = total ? `Showing ${start + 1}–${Math.min(start + PAGE_SIZE, total)} of ${total} transactions` : '0 transactions';
-      pageEl.textContent = `Page ${page} of ${pages}`;
+      pageEl.textContent = `Page ${txState.page} of ${pages}`;
       pagerBtns.hidden = pages <= 1;
-      prevBtn.disabled = page <= 1;
-      nextBtn.disabled = page >= pages;
+      prevBtn.disabled = txState.page <= 1;
+      nextBtn.disabled = txState.page >= pages;
     }
-    bindSearchBox('zl-tx-search', (val) => { query = val; page = 1; draw(); });
+    bindSearchBox('zl-tx-search', (val) => { txState.query = val; txState.page = 1; draw(); });
     main.querySelectorAll('#zl-tx-pills .zl-filter-pill').forEach((b) => {
       b.addEventListener('click', () => {
-        activeKind = b.dataset.kind;
-        page = 1;
+        txState.activeKind = b.dataset.kind;
+        txState.page = 1;
         main.querySelectorAll('#zl-tx-pills .zl-filter-pill').forEach((x) => {
           const on = x === b;
           x.classList.toggle('active', on);
@@ -259,14 +264,20 @@
     main.querySelectorAll('.zl-sort-btn').forEach((b) => {
       b.addEventListener('click', () => {
         const k = b.dataset.sort;
-        sortDir = sortKey === k && sortDir === 'asc' ? 'desc' : 'asc';
-        sortKey = k;
-        page = 1;
+        txState.sortDir = txState.sortKey === k && txState.sortDir === 'asc' ? 'desc' : 'asc';
+        txState.sortKey = k;
+        txState.page = 1;
         draw();
       });
     });
-    prevBtn.addEventListener('click', () => { if (page > 1) { page--; draw(); } });
-    nextBtn.addEventListener('click', () => { page++; draw(); });
+    prevBtn.addEventListener('click', () => { if (txState.page > 1) { txState.page--; draw(); } });
+    nextBtn.addEventListener('click', () => { if (!nextBtn.disabled) { txState.page++; draw(); } });
+    S.bindListKeyNav?.(main, {
+      rowSelector: '.zl-row',
+      onActivate: activateTxRow,
+      onPrevPage: () => { if (txState.page > 1) { txState.page--; draw(); } },
+      onNextPage: () => { if (!nextBtn.disabled) { txState.page++; draw(); } },
+    });
     draw();
   }
 

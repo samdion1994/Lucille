@@ -2522,10 +2522,17 @@
   }
 
   // ---------- Modal State & DOM ----------
+  const MIN_ZOOM = 0.4;
+  const MAX_ZOOM = 2.0;
+  const ZOOM_STEP = 0.15;
+
   const state = {
     open: false,
     showDataIo: true,
     focusDynamics: false,
+    zoom: 1,
+    svgWidth: 0,
+    svgHeight: 0,
     model: null,
     visibleSteps: [],
     visibleLifelines: [],
@@ -2562,12 +2569,17 @@
   let elSubtitle = null;
   let elFlowSelect = null;
   let elIoToggle = null;
+  let elZoomOut = null;
+  let elZoomReset = null;
+  let elZoomIn = null;
+  let elZoomFit = null;
   let elExportBtn = null;
   let elCloseBtn = null;
   let elStage = null;
   let elCount = null;
   let elLegDynamic = null;
   let hoveredEl = null;
+  let closeTimer = null;
 
   const handledEvents = new WeakSet();
 
@@ -2596,6 +2608,12 @@
       '    <div class="zl-seq-controls">',
       '      <select class="zl-seq-select" id="zl-seq-flow-select" aria-label="Select execution flow"></select>',
       '      <button type="button" class="zl-seq-btn" id="zl-seq-io-toggle" aria-pressed="true" title="Toggle datasets and DB2 table I/O steps">Show Data I/O</button>',
+      '      <div class="zl-seq-zoom-group" role="group" aria-label="Diagram zoom">',
+      '        <button type="button" class="zl-seq-btn zl-seq-zoom-btn" id="zl-seq-zout" title="Zoom out" aria-label="Zoom out">−</button>',
+      '        <button type="button" class="zl-seq-btn zl-seq-zoom-pct" id="zl-seq-zreset" title="Reset zoom to 100%" aria-label="Reset zoom to 100%">100%</button>',
+      '        <button type="button" class="zl-seq-btn zl-seq-zoom-btn" id="zl-seq-zin" title="Zoom in" aria-label="Zoom in">+</button>',
+      '        <button type="button" class="zl-seq-btn zl-seq-zoom-btn" id="zl-seq-zfit" title="Fit diagram to view">Fit</button>',
+      '      </div>',
       '      <button type="button" class="zl-seq-btn" id="zl-seq-export-btn" title="Download sequence diagram as SVG">Export SVG</button>',
       '      <button type="button" class="zl-seq-btn zl-seq-close" id="zl-seq-close-btn" aria-label="Close execution sequence diagram" title="Close (Esc)">×</button>',
       '    </div>',
@@ -2629,6 +2647,10 @@
     elSubtitle = modal.querySelector('#zl-seq-subtitle');
     elFlowSelect = modal.querySelector('#zl-seq-flow-select');
     elIoToggle = modal.querySelector('#zl-seq-io-toggle');
+    elZoomOut = modal.querySelector('#zl-seq-zout');
+    elZoomReset = modal.querySelector('#zl-seq-zreset');
+    elZoomIn = modal.querySelector('#zl-seq-zin');
+    elZoomFit = modal.querySelector('#zl-seq-zfit');
     elExportBtn = modal.querySelector('#zl-seq-export-btn');
     elCloseBtn = modal.querySelector('#zl-seq-close-btn');
     elStage = modal.querySelector('#zl-seq-stage');
@@ -2640,6 +2662,38 @@
       window.ZL_UTIL.bindDragPan(elStage);
     }
     return true;
+  }
+
+  function applySequenceZoom(nextZoom, clientX, clientY, resetScroll = false) {
+    const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, +Number(nextZoom).toFixed(2)));
+    const prevZoom = state.zoom || 1;
+    state.zoom = clamped;
+    if (elZoomReset) elZoomReset.textContent = `${Math.round(clamped * 100)}%`;
+    const svgEl = elStage?.querySelector?.('svg');
+    if (!svgEl || typeof svgEl.setAttribute !== 'function' || !state.svgWidth || !state.svgHeight) return;
+    const cs = typeof getComputedStyle === 'function' ? getComputedStyle(elStage) : null;
+    const padX = Number.isFinite(parseFloat(cs?.paddingLeft)) ? parseFloat(cs.paddingLeft) : 20;
+    const padY = Number.isFinite(parseFloat(cs?.paddingTop)) ? parseFloat(cs.paddingTop) : 16;
+    const rect = typeof elStage.getBoundingClientRect === 'function' ? elStage.getBoundingClientRect() : null;
+    const localX = rect && typeof clientX === 'number' ? clientX - rect.left : (elStage.clientWidth || 0) / 2;
+    const localY = rect && typeof clientY === 'number' ? clientY - rect.top : (elStage.clientHeight || 0) / 2;
+    const prevScaledW = Math.round(state.svgWidth * prevZoom);
+    const prevOffX = Math.max(padX, Math.round(((elStage.clientWidth || 0) - prevScaledW) / 2));
+    const docX = (elStage.scrollLeft + localX - prevOffX) / prevZoom;
+    const docY = (elStage.scrollTop + localY - padY) / prevZoom;
+
+    svgEl.setAttribute('width', String(Math.round(state.svgWidth * clamped)));
+    svgEl.setAttribute('height', String(Math.round(state.svgHeight * clamped)));
+
+    if (resetScroll) {
+      elStage.scrollLeft = 0;
+      elStage.scrollTop = 0;
+    } else {
+      const newScaledW = Math.round(state.svgWidth * clamped);
+      const newOffX = Math.max(padX, Math.round(((elStage.clientWidth || 0) - newScaledW) / 2));
+      elStage.scrollLeft = Math.max(0, Math.round(docX * clamped + newOffX - localX));
+      elStage.scrollTop = Math.max(0, Math.round(docY * clamped + padY - localY));
+    }
   }
 
   function contractKindForStep(step, left, right) {
@@ -2797,6 +2851,33 @@
       });
     }
 
+    if (elZoomOut) {
+      elZoomOut.addEventListener('click', () => applySequenceZoom((state.zoom || 1) - ZOOM_STEP));
+    }
+    if (elZoomIn) {
+      elZoomIn.addEventListener('click', () => applySequenceZoom((state.zoom || 1) + ZOOM_STEP));
+    }
+    if (elZoomReset) {
+      elZoomReset.addEventListener('click', () => applySequenceZoom(1));
+    }
+    if (elZoomFit) {
+      elZoomFit.addEventListener('click', () => {
+        if (!state.svgWidth || !state.svgHeight || !elStage) return;
+        const fit = Math.min(
+          ((elStage.clientWidth || 800) - 40) / state.svgWidth,
+          ((elStage.clientHeight || 500) - 32) / state.svgHeight,
+        );
+        applySequenceZoom(Math.max(MIN_ZOOM, Math.min(1, fit)), undefined, undefined, true);
+      });
+    }
+
+    elStage.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const factor = Math.max(0.75, Math.min(1.33, Math.exp(-e.deltaY * 0.0022)));
+      applySequenceZoom((state.zoom || 1) * factor, e.clientX, e.clientY);
+    }, { passive: false });
+
     elExportBtn.addEventListener('click', () => exportCurrentSvg());
 
     const activateStageTarget = (target) => {
@@ -2934,12 +3015,20 @@
     state.visibleSteps = filtered.steps;
 
     const rendered = renderSequenceSvg(m, { showDataIo: state.showDataIo, standalone: false });
-    if (!rendered.svg) {
+    state.svgWidth = rendered.width || 0;
+    state.svgHeight = rendered.height || 0;
+    const hasSvg = Boolean(rendered.svg);
+    if (!hasSvg) {
       elStage.innerHTML = '<div class="zl-seq-empty">No execution steps found for this selection.</div>';
       elExportBtn.disabled = true;
     } else {
       elStage.innerHTML = rendered.svg;
       elExportBtn.disabled = false;
+      if (state.zoom !== 1) applySequenceZoom(state.zoom);
+      else if (elZoomReset) elZoomReset.textContent = '100%';
+    }
+    for (const zb of [elZoomOut, elZoomReset, elZoomIn, elZoomFit]) {
+      if (zb) zb.disabled = !hasSvg;
     }
 
     syncDynamicsFocusUi();
@@ -3099,6 +3188,7 @@
     state.model = buildSequenceModel(getGraph(), modelOpts);
     if (state.model.activeFlowId !== prevFlowId) {
       state.focusDynamics = false;
+      state.zoom = 1;
     }
     renderCurrent();
 
@@ -3134,11 +3224,25 @@
   function open(opts) {
     if (!ensureDom()) return null;
     const o = opts && typeof opts === 'object' ? opts : {};
+    if (closeTimer !== null) {
+      clearTimeout(closeTimer);
+      closeTimer = null;
+    }
     if (!state.open) {
       state.prevFocus = o.triggerEl || (typeof document !== 'undefined' ? document.activeElement : null);
     }
     state.open = true;
+    modal.classList?.remove?.('is-closing');
     modal.hidden = false;
+    if (typeof document !== 'undefined') {
+      document.body?.classList?.add?.('zl-seq-scroll-lock');
+    }
+    const reduced = typeof window !== 'undefined' && Boolean(window.ZL_UTIL?.prefersReducedMotion?.());
+    if (typeof requestAnimationFrame === 'function' && !reduced) {
+      requestAnimationFrame(() => { if (state.open) modal?.classList?.add?.('is-open'); });
+    } else {
+      modal.classList?.add?.('is-open');
+    }
     loadFlow(o);
     try {
       if (elFlowSelect && !elFlowSelect.disabled) elFlowSelect.focus();
@@ -3151,12 +3255,35 @@
     if (!state.open) return;
     state.open = false;
     state.focusDynamics = false;
+    if (closeTimer !== null) {
+      clearTimeout(closeTimer);
+      closeTimer = null;
+    }
     if (hoveredEl) {
       hoveredEl.classList?.remove('is-hovered');
       hoveredEl = null;
     }
     clearDiagramSync();
-    if (modal) modal.hidden = true;
+    if (typeof document !== 'undefined') {
+      document.body?.classList?.remove?.('zl-seq-scroll-lock');
+    }
+    if (modal) {
+      modal.classList?.remove?.('is-open');
+      const reduced = typeof window !== 'undefined' && Boolean(window.ZL_UTIL?.prefersReducedMotion?.());
+      if (typeof requestAnimationFrame === 'function' && !reduced && !modal.hidden) {
+        modal.classList?.add?.('is-closing');
+        closeTimer = setTimeout(() => {
+          closeTimer = null;
+          if (!state.open && modal) {
+            modal.hidden = true;
+            modal.classList?.remove?.('is-closing');
+          }
+        }, 190);
+      } else {
+        modal.hidden = true;
+        modal.classList?.remove?.('is-closing');
+      }
+    }
     const prev = state.prevFocus;
     state.prevFocus = null;
     if (restoreFocus && prev && typeof prev.focus === 'function' && prev.isConnected !== false) {
@@ -3173,7 +3300,16 @@
     const nodes = elDialog.querySelectorAll(
       'button:not([disabled]), select:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
     );
-    return [...nodes].filter((el) => !el.hidden && !el.disabled);
+    return [...nodes].filter((el) => {
+      if (el.hidden || el.disabled) return false;
+      if (typeof el.closest === 'function' && el.closest('[hidden]')) return false;
+      let cur = el.parentNode;
+      while (cur && cur !== elDialog) {
+        if (cur.hidden) return false;
+        cur = cur.parentNode;
+      }
+      return true;
+    });
   }
 
   function handleKeydown(e) {

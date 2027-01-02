@@ -35,6 +35,12 @@
     table_grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="9" x2="9" y2="21"/><line x1="15" y1="9" x2="15" y2="21"/></svg>',
     impact: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>',
     refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>',
+    menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>',
+    close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
+    pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
+    link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
+    keyboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01"/><path d="M10 9h.01"/><path d="M14 9h.01"/><path d="M18 9h.01"/><path d="M8 13h.01"/><path d="M12 13h.01"/><path d="M16 13h.01"/><path d="M7 16h10"/></svg>',
+    chevron_down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
   };
 
   // ---------- Graph Data Caches & Accessors ----------
@@ -431,9 +437,673 @@
     });
   }
 
+  function prefersReducedMotion() {
+    try {
+      return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+    } catch {
+      return false;
+    }
+  }
+
+  function renderBreadcrumb(items) {
+    const nav = document.createElement('nav');
+    nav.className = 'zl-breadcrumb';
+    nav.setAttribute('aria-label', 'Breadcrumb');
+    const list = Array.isArray(items) ? items.filter((it) => it && it.label != null) : [];
+    list.forEach((item, idx) => {
+      if (idx > 0) {
+        const sep = document.createElement('span');
+        sep.className = 'zl-crumb-sep';
+        sep.setAttribute('aria-hidden', 'true');
+        sep.textContent = '/';
+        nav.appendChild(sep);
+      }
+      const isLast = idx === list.length - 1;
+      if (!isLast && typeof item.onClick === 'function') {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'zl-crumb-btn';
+        btn.textContent = String(item.label);
+        if (item.title) btn.title = String(item.title);
+        btn.addEventListener('click', (ev) => item.onClick(ev));
+        nav.appendChild(btn);
+      } else {
+        const span = document.createElement('span');
+        span.className = 'zl-crumb-cur';
+        span.textContent = String(item.label);
+        if (isLast) span.setAttribute('aria-current', 'page');
+        if (item.title) span.title = String(item.title);
+        nav.appendChild(span);
+      }
+    });
+    return nav;
+  }
+
+  const listKeyNavHandlers = new WeakMap();
+  function unbindListKeyNav(container) {
+    if (!container) return;
+    const prev = listKeyNavHandlers.get(container);
+    if (prev && typeof container.removeEventListener === 'function') {
+      container.removeEventListener('keydown', prev);
+    }
+    listKeyNavHandlers.delete(container);
+  }
+  function bindListKeyNav(container, opts = {}) {
+    if (!container || typeof container.addEventListener !== 'function') return () => {};
+    unbindListKeyNav(container);
+    const rowSelector = opts.rowSelector || '.zl-row';
+    const isInteractiveTag = (el) => {
+      if (!el) return false;
+      const tag = String(el.tagName || '').toUpperCase();
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el.isContentEditable);
+    };
+    const visibleRows = () => [...container.querySelectorAll(rowSelector)].filter((el) => (
+      !el.hidden
+      && el.style?.display !== 'none'
+      && el.offsetParent !== null
+      && !el.closest?.('[hidden]')
+    ));
+    const runPageTurn = (ev, fn) => {
+      const active = document.activeElement;
+      const prevRow = active && typeof active.closest === 'function' ? active.closest(rowSelector) : null;
+      const wasInRow = Boolean(prevRow && container.contains(prevRow));
+      const firstBefore = visibleRows()[0] || null;
+      ev.preventDefault();
+      fn(ev);
+      const rowsAfter = visibleRows();
+      const detached = wasInRow && (prevRow.isConnected === false || !container.contains(prevRow));
+      const activeAfter = document.activeElement;
+      const droppedFocus = !activeAfter || activeAfter === document.body || activeAfter.isConnected === false;
+      if (rowsAfter[0] !== firstBefore || detached || droppedFocus) {
+        const target = rowsAfter[0] || container;
+        if (target && typeof target.focus === 'function') {
+          try { target.focus({ preventScroll: true }); } catch { /* ignore */ }
+        }
+        if (rowsAfter[0]) rowsAfter[0].scrollIntoView?.({ block: 'nearest' });
+      }
+    };
+    const handler = (ev) => {
+      if (!ev || ev.defaultPrevented || ev.isComposing || ev.keyCode === 229) return;
+      const active = document.activeElement;
+      if (isInteractiveTag(active)) return;
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+
+      if (ev.key === '[' && typeof opts.onPrevPage === 'function') {
+        runPageTurn(ev, opts.onPrevPage);
+        return;
+      }
+      if (ev.key === ']' && typeof opts.onNextPage === 'function') {
+        runPageTurn(ev, opts.onNextPage);
+        return;
+      }
+
+      const currentRow = active && typeof active.closest === 'function' ? active.closest(rowSelector) : null;
+      const inRow = Boolean(currentRow && container.contains(currentRow));
+
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        const activeTag = String(active?.tagName || '').toUpperCase();
+        if (!inRow && (activeTag === 'BUTTON' || activeTag === 'A')) return;
+        const rows = visibleRows();
+        if (!rows.length) return;
+        const idx = inRow ? rows.indexOf(currentRow) : -1;
+        let nextIdx;
+        if (ev.key === 'ArrowDown') nextIdx = idx < 0 ? 0 : Math.min(rows.length - 1, idx + 1);
+        else nextIdx = idx < 0 ? rows.length - 1 : Math.max(0, idx - 1);
+        const target = rows[nextIdx];
+        if (!target) return;
+        ev.preventDefault();
+        if (typeof target.focus === 'function') target.focus();
+        target.scrollIntoView?.({ block: 'nearest' });
+        return;
+      }
+
+      if ((ev.key === 'Home' || ev.key === 'End') && inRow) {
+        const rows = visibleRows();
+        if (!rows.length) return;
+        const target = ev.key === 'Home' ? rows[0] : rows[rows.length - 1];
+        if (!target) return;
+        ev.preventDefault();
+        if (typeof target.focus === 'function') target.focus();
+        target.scrollIntoView?.({ block: 'nearest' });
+        return;
+      }
+
+      if (ev.key === 'Enter' && inRow && typeof opts.onActivate === 'function') {
+        const nested = ev.target && typeof ev.target.closest === 'function'
+          ? ev.target.closest('button, a, input, select, [data-stop-row]')
+          : null;
+        if (nested && nested !== currentRow) return;
+        ev.preventDefault();
+        opts.onActivate(currentRow, ev);
+      }
+    };
+    listKeyNavHandlers.set(container, handler);
+    container.addEventListener('keydown', handler);
+    return () => {
+      if (listKeyNavHandlers.get(container) === handler) {
+        listKeyNavHandlers.delete(container);
+        container.removeEventListener?.('keydown', handler);
+      }
+    };
+  }
+
+  const MAX_RECENT = 8;
+  const recentItems = [];
+  function recordRecent(entry) {
+    if (!entry || !entry.label) return;
+    const key = String(entry.key || `${entry.kind || ''}:${entry.label}:${entry.sub || ''}`);
+    const idx = recentItems.findIndex((r) => r.key === key);
+    if (idx >= 0) recentItems.splice(idx, 1);
+    recentItems.unshift({
+      key,
+      kind: String(entry.kind || 'Recent'),
+      label: String(entry.label),
+      sub: String(entry.sub || ''),
+      view: String(entry.view || ''),
+      detail: entry.detail != null ? String(entry.detail) : '',
+      codePath: entry.codePath || '',
+      codeLine: entry.codeLine || 1,
+      run: typeof entry.run === 'function' ? entry.run : null,
+    });
+    if (recentItems.length > MAX_RECENT) recentItems.length = MAX_RECENT;
+  }
+  function getRecentItems() {
+    return recentItems.slice();
+  }
+
+  // ---------- Transient Shell Toast & Shareable Copy-Link ----------
+  let toastHideTimer = null;
+  let toastRemoveTimer = null;
+
+  function ensureToastEl() {
+    let el = document.getElementById('zl-shell-toast');
+    if (el) return el;
+    if (!document.body || typeof document.createElement !== 'function') return null;
+    el = document.createElement('div');
+    el.id = 'zl-shell-toast';
+    el.className = 'zl-shell-toast';
+    el.classList?.add('zl-shell-toast');
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
+    el.setAttribute('aria-atomic', 'true');
+    el.hidden = true;
+    document.body.appendChild(el);
+    return el;
+  }
+
+  function showToast(message, opts = {}) {
+    const text = String(message ?? '').trim();
+    if (!text) return;
+    const el = ensureToastEl();
+    if (!el) return;
+    clearTimeout(toastHideTimer);
+    clearTimeout(toastRemoveTimer);
+    el.textContent = text;
+    el.hidden = false;
+    const reduced = prefersReducedMotion();
+    if (reduced || typeof requestAnimationFrame !== 'function') {
+      el.classList.add('is-visible');
+    } else {
+      el.classList.remove('is-visible');
+      requestAnimationFrame(() => {
+        if (!el.hidden) el.classList.add('is-visible');
+      });
+    }
+    const duration = Math.max(800, Number(opts?.duration) || 2200);
+    toastHideTimer = setTimeout(() => {
+      el.classList.remove('is-visible');
+      if (prefersReducedMotion()) {
+        el.hidden = true;
+      } else {
+        toastRemoveTimer = setTimeout(() => {
+          if (!el.classList.contains('is-visible')) el.hidden = true;
+        }, 220);
+      }
+    }, duration);
+  }
+
+  function resolveShareUrl(opts = {}) {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    if (o.url) return String(o.url);
+    const view = o.view || shell.getCurrentView?.();
+    if (view === 'map' && typeof window.Floorplan?.getShareUrl === 'function') {
+      try {
+        const mapUrl = window.Floorplan.getShareUrl();
+        if (mapUrl) return String(mapUrl);
+      } catch { /* fall back to window.location.href */ }
+    }
+    const href = String(window.location?.href || '');
+    if (o.hash) {
+      const base = href.split('#')[0];
+      const hStr = String(o.hash);
+      return base + (hStr.startsWith('#') ? hStr : '#' + hStr);
+    }
+    if (href) return href;
+    return String(window.location?.hash || '');
+  }
+
+  async function copyShareLink(opts = {}) {
+    const url = resolveShareUrl(opts);
+    if (!url) return false;
+    let ok = false;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(url);
+        ok = true;
+      }
+    } catch { /* fall back to execCommand */ }
+    if (!ok && typeof document !== 'undefined' && document.body && typeof document.createElement === 'function') {
+      const prevFocus = document.activeElement;
+      let ta = null;
+      try {
+        ta = document.createElement('textarea');
+        ta.value = url;
+        ta.setAttribute('readonly', '');
+        ta.setAttribute('aria-hidden', 'true');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.left = '-9999px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        if (typeof ta.select === 'function') ta.select();
+        if (typeof ta.setSelectionRange === 'function') ta.setSelectionRange(0, url.length);
+        if (typeof document.execCommand === 'function') {
+          ok = Boolean(document.execCommand('copy'));
+        }
+      } catch {
+        ok = false;
+      } finally {
+        if (ta && ta.parentNode && typeof ta.parentNode.removeChild === 'function') {
+          try { ta.parentNode.removeChild(ta); } catch { /* ignore */ }
+        } else if (ta && typeof ta.remove === 'function') {
+          try { ta.remove(); } catch { /* ignore */ }
+        }
+        if (prevFocus && prevFocus !== ta && prevFocus.isConnected !== false && typeof prevFocus.focus === 'function') {
+          try { prevFocus.focus({ preventScroll: true }); } catch { /* ignore */ }
+        }
+      }
+    }
+    if (!ok && typeof SC.copy === 'function') {
+      try { ok = Boolean(await SC.copy(url)); } catch { ok = false; }
+    }
+    if (ok) {
+      showToast(opts?.toastMessage || 'Link copied to clipboard');
+    } else {
+      showToast('Unable to copy link');
+    }
+    return ok;
+  }
+
+  function renderCopyLinkButton(opts = {}) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'zl-btn zl-copy-link-btn';
+    btn.classList?.add('zl-btn', 'zl-copy-link-btn');
+    const labelText = String(opts?.label || 'Copy link');
+    btn.title = String(opts?.title || 'Copy shareable link');
+    btn.setAttribute('aria-label', btn.title);
+    btn.innerHTML = `${ICONS.link}<span class="zl-btn-label">${h(labelText)}</span>`;
+    let resetTimer = null;
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const span = btn.querySelector('.zl-btn-label');
+      copyShareLink(opts).then((ok) => {
+        if (!ok || !span) return;
+        clearTimeout(resetTimer);
+        span.textContent = 'Copied';
+        btn.classList.add('is-copied');
+        resetTimer = setTimeout(() => {
+          span.textContent = labelText;
+          btn.classList.remove('is-copied');
+        }, 1400);
+      });
+    });
+    return btn;
+  }
+
+  // ---------- Pinned Watchlist (persisted per repo in localStorage) ----------
+  const MAX_PINNED = 40;
+  const pinRepoScope = String(projectName || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  const pinRootRaw = String(G.meta?.root || G.meta?.repo || '').trim();
+  let pinRootHash = '';
+  if (pinRootRaw) {
+    let hash = 2166136261;
+    for (let i = 0; i < pinRootRaw.length; i += 1) {
+      hash ^= pinRootRaw.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    pinRootHash = (hash >>> 0).toString(36).slice(0, 7);
+  }
+  const pinScopeParts = [pinRepoScope, pinRootHash].filter(Boolean);
+  const PINNED_KEY = pinScopeParts.length
+    ? `zl-pinned-items:v1:${pinScopeParts.join(':')}`
+    : 'zl-pinned-items:v1';
+
+  function normalizePinnedItem(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const key = String(raw.key || '').trim();
+    const label = String(raw.label || '').trim();
+    if (!key || !label) return null;
+    return {
+      key,
+      label,
+      sub: String(raw.sub || ''),
+      kind: String(raw.kind || 'Item'),
+      view: String(raw.view || ''),
+      detail: raw.detail != null ? String(raw.detail) : '',
+      codePath: String(raw.codePath || ''),
+    };
+  }
+
+  function loadPinnedItems() {
+    try {
+      if (typeof localStorage === 'undefined' || !localStorage?.getItem) return [];
+      const raw = localStorage.getItem(PINNED_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const out = [];
+      const seen = new Set();
+      for (const entry of parsed) {
+        const norm = normalizePinnedItem(entry);
+        if (!norm || seen.has(norm.key)) continue;
+        seen.add(norm.key);
+        out.push(norm);
+        if (out.length >= MAX_PINNED) break;
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  let pinnedItems = loadPinnedItems();
+  const pinSubscribers = new Set();
+
+  function savePinnedItems() {
+    try {
+      if (typeof localStorage === 'undefined' || !localStorage?.setItem) return;
+      localStorage.setItem(PINNED_KEY, JSON.stringify(pinnedItems));
+    } catch { /* ignore storage quota or privacy-mode errors */ }
+  }
+
+  function syncPinButtonState(btn, pinned, label) {
+    if (!btn) return;
+    btn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+    btn.classList.toggle('is-pinned', pinned);
+    const lbl = label || btn.dataset.pinLabel || 'item';
+    btn.title = pinned ? `Unpin ${lbl}` : `Pin ${lbl} to sidebar`;
+    btn.setAttribute('aria-label', pinned ? `Unpin ${lbl}` : `Pin ${lbl}`);
+    const span = btn.querySelector('.zl-pin-label');
+    if (span) span.textContent = pinned ? 'Pinned' : 'Pin';
+  }
+
+  function notifyPinnedChange() {
+    try {
+      document.querySelectorAll?.('.zl-pin-btn[data-pin-key]').forEach((btn) => {
+        const k = btn.dataset.pinKey || btn.getAttribute('data-pin-key') || '';
+        if (k) syncPinButtonState(btn, isPinned(k), btn.dataset.pinLabel || '');
+      });
+    } catch { /* ignore */ }
+    for (const fn of [...pinSubscribers]) {
+      try { fn(getPinnedItems()); } catch { /* ignore */ }
+    }
+  }
+
+  function onPinnedChange(fn) {
+    if (typeof fn !== 'function') return () => {};
+    pinSubscribers.add(fn);
+    return () => { pinSubscribers.delete(fn); };
+  }
+
+  function getPinnedItems() {
+    return pinnedItems.map((it) => ({ ...it }));
+  }
+
+  function isPinned(key) {
+    const k = String(key || '').trim();
+    return Boolean(k && pinnedItems.some((it) => it.key === k));
+  }
+
+  function togglePin(item) {
+    const rawKey = typeof item === 'string' ? item : item?.key;
+    const key = String(rawKey || '').trim();
+    if (!key) return false;
+    const idx = pinnedItems.findIndex((it) => it.key === key);
+    if (idx >= 0) {
+      const removed = pinnedItems[idx];
+      pinnedItems.splice(idx, 1);
+      savePinnedItems();
+      notifyPinnedChange();
+      showToast(`Unpinned ${removed.label || item?.label || key}`);
+      return false;
+    }
+    const norm = normalizePinnedItem(item);
+    if (!norm) return false;
+    pinnedItems.unshift(norm);
+    if (pinnedItems.length > MAX_PINNED) pinnedItems.length = MAX_PINNED;
+    savePinnedItems();
+    notifyPinnedChange();
+    showToast(`Pinned ${norm.label}`);
+    return true;
+  }
+
+  function openPinnedItem(item) {
+    if (!item || typeof item !== 'object') return false;
+    const view = String(item.view || '').trim();
+    const detail = String(item.detail || '').trim();
+    let detailMissing = false;
+    if (view && detail) {
+      if (typeof detailHandlers[view] === 'function') {
+        shell.setView?.(view, { skipRender: true, skipPush: true });
+        const handled = Boolean(detailHandlers[view](detail, { fromHash: false, skipPush: false }));
+        if (handled) return true;
+        detailMissing = true;
+      } else if (view === 'programs' && typeof shell.renderProgramDetail === 'function') {
+        const f = files.find((x) => x.p === detail || x.name === detail);
+        if (f) {
+          shell.setView?.('programs', { skipRender: true, skipPush: true });
+          shell.renderProgramDetail({
+            path: f.p,
+            name: f.name || f.p.split('/').pop(),
+            lang: (f.l || f.kind || '').toUpperCase(),
+            desc: f.d || '',
+            loc: f.loc || 0,
+          }, shell.views.programs);
+          return true;
+        }
+        detailMissing = true;
+      }
+    }
+    const cmdList = shell.getCmdIndex?.() || [];
+    const cmdHit = cmdList.find((x) => x.key === item.key && typeof x.run === 'function');
+    if (cmdHit) {
+      cmdHit.run();
+      return true;
+    }
+    if (detailMissing) {
+      showToast(`${item.label || detail} is no longer in this scan`);
+    }
+    if (view) {
+      shell.setView?.(view);
+      return !detailMissing;
+    }
+    if (item.codePath && !detailMissing) {
+      openCode(item.codePath, { label: item.label });
+      return true;
+    }
+    return false;
+  }
+
+  function renderPinButton(item) {
+    const norm = normalizePinnedItem(item) || {
+      key: String(item?.key || ''),
+      label: String(item?.label || 'Item'),
+      sub: String(item?.sub || ''),
+      kind: String(item?.kind || 'Item'),
+      view: String(item?.view || ''),
+      detail: item?.detail != null ? String(item.detail) : '',
+      codePath: String(item?.codePath || ''),
+    };
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'zl-btn zl-pin-btn';
+    btn.classList?.add('zl-btn', 'zl-pin-btn');
+    btn.dataset.pinKey = norm.key;
+    btn.dataset.pinLabel = norm.label;
+    btn.setAttribute('data-pin-key', norm.key);
+    btn.innerHTML = `${ICONS.pin}<span class="zl-pin-label">Pin</span>`;
+    syncPinButtonState(btn, isPinned(norm.key), norm.label);
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const nextPinned = togglePin(norm);
+      syncPinButtonState(btn, nextPinned, norm.label);
+    });
+    return btn;
+  }
+
+  // ---------- Skeleton Shimmer & Progressive Chunked Rendering ----------
+  const SKELETON_WIDTHS = ['92%', '78%', '86%', '68%', '84%', '60%'];
+  function renderSkeletonLines(count = 6) {
+    const n = Math.max(1, Math.min(40, Math.floor(Number(count) || 6)));
+    const wrap = document.createElement('div');
+    wrap.className = 'zl-skeleton';
+    wrap.classList?.add('zl-skeleton');
+    wrap.setAttribute('role', 'status');
+    wrap.setAttribute('aria-label', 'Loading');
+    wrap.setAttribute('aria-busy', 'true');
+    for (let i = 0; i < n; i++) {
+      const line = document.createElement('div');
+      line.className = 'zl-skeleton-line';
+      line.classList?.add('zl-skeleton-line');
+      line.style.width = SKELETON_WIDTHS[i % SKELETON_WIDTHS.length];
+      wrap.appendChild(line);
+    }
+    return wrap;
+  }
+
+  function appendRenderedChunk(container, items, start, end, renderItem, isFirstAndCleared) {
+    const useFrag = typeof document.createDocumentFragment === 'function';
+    const frag = useFrag ? document.createDocumentFragment() : null;
+    let htmlBuf = '';
+    const flushHtml = () => {
+      if (!htmlBuf) return;
+      if (isFirstAndCleared && !container.children?.length && typeof container.insertAdjacentHTML !== 'function') {
+        container.innerHTML = htmlBuf;
+      } else if (typeof container.insertAdjacentHTML === 'function') {
+        container.insertAdjacentHTML('beforeend', htmlBuf);
+      } else {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = htmlBuf;
+        for (const ch of [...(tmp.children || [])]) container.appendChild(ch);
+      }
+      htmlBuf = '';
+    };
+    const appendNode = (node) => {
+      if (!node) return;
+      if (htmlBuf) flushHtml();
+      if (frag) frag.appendChild(node);
+      else container.appendChild(node);
+    };
+    for (let i = start; i < end; i++) {
+      const out = renderItem(items[i], i);
+      if (out == null) continue;
+      if (typeof out === 'string') {
+        if (frag && frag.childNodes?.length) {
+          container.appendChild(frag);
+        }
+        htmlBuf += out;
+      } else if (Array.isArray(out)) {
+        for (const child of out) appendNode(child);
+      } else {
+        appendNode(out);
+      }
+    }
+    if (frag && frag.childNodes?.length) container.appendChild(frag);
+    if (htmlBuf) flushHtml();
+  }
+
+  function renderChunkedRows(container, items, renderItem, opts = {}) {
+    if (!container || !Array.isArray(items) || typeof renderItem !== 'function') {
+      return { cancel() {} };
+    }
+    const chunkSize = Math.max(1, Math.floor(Number(opts?.chunkSize) || 80));
+    const shouldClear = opts?.clear !== false;
+    if (shouldClear) {
+      container.innerHTML = '';
+    }
+    const total = items.length;
+    if (total === 0) {
+      opts?.onChunk?.(0, 0);
+      opts?.onDone?.();
+      return { cancel() {} };
+    }
+
+    let cancelled = false;
+    let rafId = null;
+    let timerId = null;
+    let cursor = Math.min(chunkSize, total);
+
+    appendRenderedChunk(container, items, 0, cursor, renderItem, shouldClear);
+    opts?.onChunk?.(cursor, total);
+
+    if (cursor >= total) {
+      opts?.onDone?.();
+      return { cancel() {} };
+    }
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const step = () => {
+        rafId = null;
+        timerId = null;
+        if (cancelled || container.isConnected === false) return;
+        const nextEnd = Math.min(cursor + chunkSize, total);
+        appendRenderedChunk(container, items, cursor, nextEnd, renderItem, false);
+        cursor = nextEnd;
+        opts?.onChunk?.(cursor, total);
+        if (cursor < total) scheduleNext();
+        else opts?.onDone?.();
+      };
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(step);
+      } else {
+        timerId = setTimeout(step, 0);
+      }
+    };
+
+    scheduleNext();
+
+    return {
+      cancel() {
+        cancelled = true;
+        if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        if (timerId !== null) {
+          clearTimeout(timerId);
+          timerId = null;
+        }
+      },
+    };
+  }
+
   const views = {};
   function registerView(name, fn) {
     views[name] = fn;
+  }
+
+  const detailHandlers = {};
+  function registerDetailHandler(view, fn) {
+    if (!view || typeof fn !== 'function') return;
+    detailHandlers[view] = fn;
+    shell._onDetailHandlerRegistered?.(view, fn);
   }
 
   const shell = {
@@ -480,12 +1150,39 @@
     openInMap,
     playInMap,
     showScreenBehind,
+    prefersReducedMotion,
+    renderBreadcrumb,
+    bindListKeyNav,
+    unbindListKeyNav,
+    recordRecent,
+    getRecentItems,
+    showToast,
+    copyShareLink,
+    renderCopyLinkButton,
+    getPinnedItems,
+    isPinned,
+    togglePin,
+    openPinnedItem,
+    onPinnedChange,
+    renderPinButton,
+    renderSkeletonLines,
+    renderChunkedRows,
     views,
     registerView,
+    detailHandlers,
+    registerDetailHandler,
     // Populated by sibling 95-shell/* modules during boot:
     main: null,
     sidebar: null,
     setView: null,
+    setDetailRoute: null,
+    clearDetailRoute: null,
+    getActiveDetail: null,
+    announceRoute: null,
+    triggerViewEnter: null,
+    syncSidebarActive: null,
+    updateNavIndicator: null,
+    closeMobileDrawer: null,
     openEngineMenu: null,
     closeEngineMenu: null,
     syncEngineBadges: null,
@@ -494,7 +1191,12 @@
     openCmdPalette: null,
     closeCmdPalette: null,
     getCmdIndex: null,
+    shortcutsModal: null,
+    openShortcutsModal: null,
+    closeShortcutsModal: null,
+    isShortcutsModalOpen: null,
     cancelHomeAsk: null,
+    stopBmsRo: null,
     renderProgramDetail: null,
     renderResourceDetail: null,
     renderResourceTestData: null,

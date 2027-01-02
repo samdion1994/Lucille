@@ -23,17 +23,16 @@
   } = S;
 
   // ---------- View: Screens ----------
-  function renderScreens() {
-    const main = S.main;
-    if (!main) return;
+  const screensState = { activeTag: 'ALL', query: '', page: 1, sortKey: null, sortDir: 'asc' };
 
+  function buildScreenItems() {
     // An MQ message program has a transaction but no screen (no BMS or MFS map)
     const shown = screens.filter((s) => {
       const t = s.tags || [];
       return !t.includes('MQ') || t.includes('BMS') || t.includes('MFS');
     });
     const cleanScreenDesc = (raw) => String(raw || '').replace(/^(?:CICS|IMS)\s+transaction\s+\S+\s+starts\s+program\s+\S+[:.\s—-]+/i, '').trim();
-    const items = shown.map((s) => {
+    return shown.map((s) => {
       const prog = (s.file || '').split('/').pop().replace(/\.[^.]+$/, '');
       const tags = Array.isArray(s.tags) && s.tags.length ? s.tags : (s.fw ? [s.fw] : []);
       const bmsCount = (s.behind || []).filter((b) => b.kind === 'part').length;
@@ -55,13 +54,20 @@
         raw: s,
       };
     });
+  }
+
+  function renderScreens() {
+    const main = S.main;
+    if (!main) return;
+
+    const items = buildScreenItems();
 
     const tagCounts = new Map([['ALL', items.length]]);
     for (const it of items) {
       for (const t of it.tags) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
     }
     const tags = ['ALL', ...[...tagCounts.keys()].filter((k) => k !== 'ALL')];
-    let activeTag = 'ALL', query = '', page = 1, sortKey = null, sortDir = 'asc';
+    if (!tags.includes(screensState.activeTag)) screensState.activeTag = 'ALL';
 
     main.innerHTML = `
       <div class="zl-page">
@@ -70,10 +76,10 @@
             <h1>Screens</h1>
             <p>BMS maps and online screens across ${h(projectName)}</p>
           </div>
-          ${searchBoxHtml('zl-scr-search', 'Search screen, mapset, or program...')}
+          ${searchBoxHtml('zl-scr-search', 'Search screen, mapset, or program...', screensState.query)}
         </header>
         <div class="zl-filter-bar" id="zl-scr-pills">
-          ${tags.map((t) => `<button type="button" class="zl-filter-pill ${t === 'ALL' ? 'active' : ''}" aria-pressed="${t === 'ALL' ? 'true' : 'false'}" data-tag="${hk(t)}">${h(t === 'ALL' ? 'All' : t)} (${tagCounts.get(t)})</button>`).join('')}
+          ${tags.map((t) => `<button type="button" class="zl-filter-pill ${t === screensState.activeTag ? 'active' : ''}" aria-pressed="${t === screensState.activeTag ? 'true' : 'false'}" data-tag="${hk(t)}">${h(t === 'ALL' ? 'All' : t)} (${tagCounts.get(t)})</button>`).join('')}
         </div>
         <div class="zl-table-scroll">
           <div class="zl-table-hdr">
@@ -104,23 +110,34 @@
     const pagerBtns = document.getElementById('zl-scr-pager-btns');
     const prevBtn = document.getElementById('zl-scr-prev');
     const nextBtn = document.getElementById('zl-scr-next');
+    let currentSlice = [];
+    const activateScreenRow = (el) => {
+      const it = currentSlice[+el.dataset.sidx];
+      if (!it) return;
+      if (it.raw?.bms_maps?.length) S.renderScreenDetail?.(it, items, renderScreens);
+      else if (it.journey) S.playInMap(it.journey);
+      else if (it.hasBehind) S.showScreenBehind(it.raw);
+      else S.openInMap('f:' + it.file);
+    };
 
     function draw() {
-      const q = query.trim().toLowerCase();
-      let list = items.filter((r) => (activeTag === 'ALL' || r.tags.includes(activeTag))
+      const q = screensState.query.trim().toLowerCase();
+      let list = items.filter((r) => (screensState.activeTag === 'ALL' || r.tags.includes(screensState.activeTag))
         && (!q || r.name.toLowerCase().includes(q) || r.entry.toLowerCase().includes(q) || r.prog.toLowerCase().includes(q) || r.desc.toLowerCase().includes(q) || r.fullDesc.toLowerCase().includes(q)));
-      if (sortKey) {
+      if (screensState.sortKey) {
+        const k = screensState.sortKey;
         list = list.slice().sort((a, b) => {
-          const cmp = String(a[sortKey]).localeCompare(String(b[sortKey]));
-          return sortDir === 'asc' ? cmp : -cmp;
+          const cmp = String(a[k]).localeCompare(String(b[k]));
+          return screensState.sortDir === 'asc' ? cmp : -cmp;
         });
       }
-      updateSortHeaders(main, sortKey, sortDir);
+      updateSortHeaders(main, screensState.sortKey, screensState.sortDir);
       const total = list.length;
       const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-      if (page > pages) page = pages;
-      const start = (page - 1) * PAGE_SIZE;
+      if (screensState.page > pages) screensState.page = pages;
+      const start = (screensState.page - 1) * PAGE_SIZE;
       const slice = list.slice(start, start + PAGE_SIZE);
+      currentSlice = slice;
 
       empty.hidden = total > 0;
       const cvEnabled = hasCodeViewer();
@@ -160,14 +177,7 @@
         </div>
       `;
       }).join('');
-      bindRowActivation(body, '.zl-row', (el) => {
-        const it = slice[+el.dataset.sidx];
-        if (!it) return;
-        if (it.raw?.bms_maps?.length) S.renderScreenDetail?.(it, items, renderScreens);
-        else if (it.journey) S.playInMap(it.journey);
-        else if (it.hasBehind) S.showScreenBehind(it.raw);
-        else S.openInMap('f:' + it.file);
-      });
+      bindRowActivation(body, '.zl-row', activateScreenRow);
       body.querySelectorAll('[data-scr-map]').forEach((btn) => {
         btn.addEventListener('click', (ev) => {
           ev.stopPropagation();
@@ -199,17 +209,17 @@
         });
       });
       countEl.textContent = total ? `Showing ${start + 1}–${Math.min(start + PAGE_SIZE, total)} of ${total} screens` : '0 screens';
-      pageEl.textContent = `Page ${page} of ${pages}`;
+      pageEl.textContent = `Page ${screensState.page} of ${pages}`;
       pagerBtns.hidden = pages <= 1;
-      prevBtn.disabled = page <= 1;
-      nextBtn.disabled = page >= pages;
+      prevBtn.disabled = screensState.page <= 1;
+      nextBtn.disabled = screensState.page >= pages;
     }
 
-    bindSearchBox('zl-scr-search', (val) => { query = val; page = 1; draw(); });
+    bindSearchBox('zl-scr-search', (val) => { screensState.query = val; screensState.page = 1; draw(); });
     main.querySelectorAll('#zl-scr-pills .zl-filter-pill').forEach((b) => {
       b.addEventListener('click', () => {
-        activeTag = b.dataset.tag;
-        page = 1;
+        screensState.activeTag = b.dataset.tag;
+        screensState.page = 1;
         main.querySelectorAll('#zl-scr-pills .zl-filter-pill').forEach((x) => {
           const on = x === b;
           x.classList.toggle('active', on);
@@ -221,16 +231,23 @@
     main.querySelectorAll('.zl-sort-btn').forEach((b) => {
       b.addEventListener('click', () => {
         const k = b.dataset.sort;
-        sortDir = sortKey === k && sortDir === 'asc' ? 'desc' : 'asc';
-        sortKey = k;
-        page = 1;
+        screensState.sortDir = screensState.sortKey === k && screensState.sortDir === 'asc' ? 'desc' : 'asc';
+        screensState.sortKey = k;
+        screensState.page = 1;
         draw();
       });
     });
-    prevBtn.addEventListener('click', () => { if (page > 1) { page--; draw(); } });
-    nextBtn.addEventListener('click', () => { page++; draw(); });
+    prevBtn.addEventListener('click', () => { if (screensState.page > 1) { screensState.page--; draw(); } });
+    nextBtn.addEventListener('click', () => { if (!nextBtn.disabled) { screensState.page++; draw(); } });
+    S.bindListKeyNav?.(main, {
+      rowSelector: '.zl-row',
+      onActivate: activateScreenRow,
+      onPrevPage: () => { if (screensState.page > 1) { screensState.page--; draw(); } },
+      onNextPage: () => { if (!nextBtn.disabled) { screensState.page++; draw(); } },
+    });
     draw();
   }
 
+  S.getScreenItems = buildScreenItems;
   S.registerView('screens', renderScreens);
 })();

@@ -320,6 +320,8 @@
   }
 
   // ---------- View: Domains ----------
+  const domainState = { query: '' };
+
   function renderDomains() {
     const main = S.main;
     if (!main) return;
@@ -384,7 +386,7 @@
           </div>
           <div class="zl-domain-hdr-right zl-domains-controls">
             ${sliceEnabled ? `<button type="button" class="zl-back-btn zl-slice-toggle-btn${sliceState.open ? ' active' : ''}" id="zl-slice-toggle-btn" aria-expanded="${sliceState.open ? 'true' : 'false'}" aria-controls="zl-slice-panel">${ICONS.layers}<span>Extraction Planner</span></button>` : ''}
-            ${searchBoxHtml('zl-domain-filter', 'Search domains or summaries...')}
+            ${searchBoxHtml('zl-domain-filter', 'Search domains or summaries...', domainState.query)}
           </div>
         </header>
         ${sliceEnabled ? `<section class="zl-slice-panel" id="zl-slice-panel" aria-label="Extraction Planner" ${sliceState.open ? '' : 'hidden'}></section>` : ''}
@@ -413,15 +415,17 @@
         </div>
       </div>
     `;
-
+    const grid = document.getElementById('zl-domain-grid');
     const cards = Array.from(main.querySelectorAll('.zl-domain-card'));
     const empty = document.getElementById('zl-domain-empty');
     const sub = document.getElementById('zl-domain-sub');
     const apply = (q) => {
-      const needle = q.trim().toLowerCase();
+      domainState.query = String(q ?? '');
+      const needle = domainState.query.trim().toLowerCase();
       let shown = 0;
       for (const c of cards) {
         const hit = !needle || (c.dataset.search || '').includes(needle);
+        c.hidden = !hit;
         c.style.display = hit ? '' : 'none';
         if (hit) shown++;
       }
@@ -434,6 +438,13 @@
       if (inp) { inp.value = ''; inp.dispatchEvent(new Event('input')); inp.focus(); }
     });
     cards.forEach((c) => c.addEventListener('click', () => openInMap('n:' + c.dataset.id)));
+    if (grid) {
+      S.bindListKeyNav?.(main, {
+        rowSelector: '.zl-domain-card:not([hidden])',
+        onActivate: (el) => openInMap('n:' + el.dataset.id),
+      });
+    }
+    if (domainState.query) apply(domainState.query);
 
     if (sliceEnabled) {
       const panelEl = document.getElementById('zl-slice-panel');

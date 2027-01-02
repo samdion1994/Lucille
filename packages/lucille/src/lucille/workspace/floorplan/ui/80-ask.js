@@ -135,7 +135,27 @@
   }
   const modeNow = () => (window.ZL_MODE ? window.ZL_MODE() : 'analyst');
   let starters = startersFor(modeNow());
-  const ask = (q) => { hideChips(); SC.ask(q); };
+  const AI_HINT_HIDE_KEY = 'zl-hide-map-ai-hint:v1';
+  const syncOfflineNotice = () => {
+    const warnEl = document.getElementById('ask-warn');
+    if (!warnEl || SC.askEngine?.()) return;
+    let dismissed = warnEl.classList.contains('is-dismissed');
+    try { if (localStorage.getItem(AI_HINT_HIDE_KEY) === '1') dismissed = true; } catch { /* ignore */ }
+    if (dismissed && (warnEl.dataset?.code === 'cli_missing' || warnEl.dataset?.code === 'no_engine' || warnEl.classList.contains('compact'))) {
+      warnEl.classList.add('is-dismissed');
+      warnEl.hidden = true;
+    }
+  };
+  syncOfflineNotice();
+
+  const ask = (q) => {
+    hideChips();
+    if (!SC.askEngine?.()) {
+      SC.toast?.('AI Ask is offline — install Claude Code or GitHub Copilot CLI to ask questions.');
+      return;
+    }
+    SC.ask(q);
+  };
 
   const style = document.createElement('style');
   style.textContent = `
@@ -143,13 +163,17 @@
 #zl-starters[hidden] { display: none; }
 #zl-starters button { border: 0; border-radius: 14px; padding: 7px 12px; font-size: 12.5px; color: var(--text); background: var(--menu-solid); box-shadow: 0 0 0 1px rgba(var(--ink), .1); cursor: pointer; text-align: left; }
 #zl-starters button:hover { background: var(--surface-hover, var(--raise)); }
+#zl-starters button:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: 2px; }
 `;
   document.head.appendChild(style);
   const form = document.getElementById('ask-form');
   const input = document.getElementById('ask-input');
   const fillChips = () => {
     chips.innerHTML = starters.map((q, i) => `<button type="button" data-s="${i}">${h(q)}</button>`).join('');
-    chips.querySelectorAll('[data-s]').forEach((b) => b.addEventListener('mousedown', (ev) => { ev.preventDefault(); ask(starters[+b.dataset.s]); }));
+    chips.querySelectorAll('[data-s]').forEach((b) => {
+      b.addEventListener('mousedown', (ev) => { ev.preventDefault(); });
+      b.addEventListener('click', (ev) => { ev.preventDefault(); ask(starters[+b.dataset.s]); });
+    });
   };
   if (form && input) {
     chips = document.createElement('div');
@@ -158,10 +182,30 @@
     fillChips();
     form.parentNode.insertBefore(chips, form);
     window.addEventListener('zl-mode', (ev) => { starters = startersFor(ev.detail); fillChips(); });
-    const sync = () => { chips.hidden = !starters.length || !(document.activeElement === input && !input.value.trim()); };
-    input.addEventListener('focus', sync);
-    input.addEventListener('input', sync);
-    input.addEventListener('blur', () => setTimeout(sync, 0));
+    const isInStarters = (node) => Boolean(node && chips && (node === chips || chips.contains?.(node)));
+    const sync = (activeOverride) => {
+      const active = activeOverride !== undefined ? activeOverride : document.activeElement;
+      const keep = !input.disabled && (active === input || isInStarters(active)) && !input.value.trim();
+      chips.hidden = !starters.length || !keep;
+    };
+    input.addEventListener('focus', () => sync());
+    input.addEventListener('input', () => sync());
+    input.addEventListener('blur', (ev) => {
+      if (isInStarters(ev?.relatedTarget)) return;
+      setTimeout(() => sync(), 0);
+    });
+    chips.addEventListener('focusout', (ev) => {
+      if (ev?.relatedTarget === input || isInStarters(ev?.relatedTarget)) return;
+      setTimeout(() => sync(), 0);
+    });
+    chips.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        hideChips();
+        input.focus();
+      }
+    });
   }
 
   // ---------- kept answers ----------

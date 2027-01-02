@@ -11,23 +11,112 @@
     searchBoxHtml, bindSearchBox, pageOf, pagerHtml, bindPager,
   } = S;
 
-  // ---------- View Switching & URL Hash Sync ----------
+  // ---------- View Switching, Sub-Route History & Scroll Restoration ----------
   const VALID_VIEWS = new Set([
     'home', 'metrics', 'domains', 'programs', 'resources', 'lineage',
     'crud', 'impact', 'transaction', 'screens', 'batch', 'status', 'mock', 'map',
   ]);
+  const VIEW_TITLES = {
+    home: 'Home',
+    metrics: 'Metrics',
+    domains: 'Domains',
+    programs: 'Programs',
+    resources: 'Resources',
+    lineage: 'Data Lineage',
+    crud: 'CRUD Matrix',
+    impact: 'Impact',
+    transaction: 'Transactions',
+    screens: 'Screens',
+    batch: 'Batch',
+    status: 'Status and Options',
+    mock: 'Mock Tests',
+    map: 'Full Map',
+  };
   let currentView = 'home';
+  let hasBooted = false;
+  let activeDetail = null; // { view, param } | null
+  let skippedListRender = false;
+  let lastRenderedView = null;
+  let pendingInitialDetail = null;
   let mapFitTimer = null;
+  let mapFitRaf = null;
+  let viewEnterTimer = null;
   let userToggledMapPanel = false;
+  let lastMapStageW = 0;
+  let lastMapStageH = 0;
+  const viewScrollTop = new Map();
 
-  function scheduleMapFit() {
-    clearTimeout(mapFitTimer);
-    mapFitTimer = setTimeout(() => {
+  function cancelMapFit() {
+    if (mapFitTimer !== null) {
+      clearTimeout(mapFitTimer);
       mapFitTimer = null;
-      if (currentView !== 'map') return;
-      S.syncMapA11y?.();
+    }
+    if (mapFitRaf !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(mapFitRaf);
+      mapFitRaf = null;
+    }
+  }
+
+  function runMapFit(forceFit = false) {
+    if (currentView !== 'map') return;
+    S.syncMapA11y?.();
+    const stageEl = document.getElementById('stage');
+    const sw = stageEl?.clientWidth || 0;
+    const sh = stageEl?.clientHeight || 0;
+    const sizeChanged = Boolean(sw && sh && (sw !== lastMapStageW || sh !== lastMapStageH));
+    const hasUserVp = Boolean(!forceFit && window.Floorplan?.hasUserViewport?.());
+    if (!hasUserVp || (sizeChanged && !window.Floorplan?.hasUserViewport?.())) {
       try { SC.fit(); } catch { /* ignore */ }
-    }, 220);
+    }
+    if (sw && sh) {
+      lastMapStageW = sw;
+      lastMapStageH = sh;
+    }
+  }
+
+  function scheduleMapFit(delayMs = 0, opts = {}) {
+    cancelMapFit();
+    const forceFit = Boolean(opts && opts.forceFit);
+    if (delayMs > 0) {
+      mapFitTimer = setTimeout(() => {
+        mapFitTimer = null;
+        runMapFit(forceFit);
+      }, delayMs);
+    } else if (typeof requestAnimationFrame === 'function') {
+      mapFitRaf = requestAnimationFrame(() => {
+        mapFitRaf = null;
+        runMapFit(forceFit);
+      });
+    } else {
+      runMapFit(forceFit);
+    }
+  }
+
+  function triggerViewEnter(kind = 'view') {
+    if (!main || S.prefersReducedMotion?.()) return;
+    const target = main.firstElementChild || main;
+    if (!target || !target.classList) return;
+    const cls = kind === 'detail' ? 'zl-detail-enter' : kind === 'back' ? 'zl-back-enter' : 'zl-view-enter';
+    clearTimeout(viewEnterTimer);
+    target.classList.remove('zl-view-enter', 'zl-detail-enter', 'zl-back-enter');
+    void target.offsetWidth;
+    target.classList.add(cls);
+    const cleanup = () => {
+      clearTimeout(viewEnterTimer);
+      target.classList?.remove(cls);
+    };
+    target.addEventListener?.('animationend', cleanup, { once: true });
+    viewEnterTimer = setTimeout(cleanup, 240);
+  }
+
+  function focusMainAfterNav(opts = {}) {
+    if (!main || opts.skipFocus) return;
+    const active = document.activeElement;
+    const keepFocus = active && main.contains(active) && active !== main;
+    if (keepFocus) return;
+    if (typeof main.focus === 'function') {
+      try { main.focus({ preventScroll: true }); } catch { /* ignore */ }
+    }
   }
 
   function parseViewHash(rawHash = location.hash) {
@@ -44,13 +133,45 @@
     }
   }
 
+  function parseDetailHash(rawHash = location.hash) {
+    const raw = String(rawHash || '').replace(/^#/, '');
+    if (!raw) return null;
+    try {
+      const params = new URLSearchParams(raw);
+      const d = params.get('detail');
+      return d && d.trim() ? d : null;
+    } catch {
+      const m = raw.match(/(?:^|&)detail=([^&]+)/i);
+      if (!m) return null;
+      try { return decodeURIComponent(m[1]); } catch { return m[1]; }
+    }
+  }
+
   function encodeHashParamVal(val) {
     return encodeURIComponent(String(val)).replace(/%2F/gi, '/');
   }
 
-  function buildViewHash(view, preserveCode = false) {
+  function hasCodeHashParam(rawHash = location.hash) {
+    if (window.FLOORPLAN_FEATURES && window.FLOORPLAN_FEATURES.codeViewer === false) {
+      return false;
+    }
+    const raw = String(rawHash || '').replace(/^#/, '');
+    if (!raw) return false;
+    try {
+      const code = new URLSearchParams(raw).get('code');
+      return Boolean(code && code.trim());
+    } catch {
+      return /(?:^|&)code=[^&]+/.test(raw);
+    }
+  }
+
+  function buildViewHash(view, preserveCode = false, detailParam = null) {
     const parts = [`view=${encodeURIComponent(view)}`];
-    if (hasCodeViewer() && (preserveCode || window.ZL_CODE_VIEWER?.isOpen?.())) {
+    if (detailParam) {
+      parts.push(`detail=${encodeHashParamVal(detailParam)}`);
+    }
+    const allowCode = !window.FLOORPLAN_FEATURES || window.FLOORPLAN_FEATURES.codeViewer !== false;
+    if (allowCode && (preserveCode || !hasBooted || (hasCodeViewer() && window.ZL_CODE_VIEWER?.isOpen?.()))) {
       try {
         const cur = new URLSearchParams(String(location.hash || '').replace(/^#/, ''));
         const code = cur.get('code');
@@ -60,6 +181,8 @@
           if (line) parts.push(`line=${encodeURIComponent(line)}`);
           const end = cur.get('end');
           if (end) parts.push(`end=${encodeURIComponent(end)}`);
+          const symbol = cur.get('symbol');
+          if (symbol) parts.push(`symbol=${encodeURIComponent(symbol)}`);
         }
       } catch { /* ignore */ }
     }
@@ -81,24 +204,8 @@
     }
   }
 
-  function setView(view, opts = {}) {
-    if (!VALID_VIEWS.has(view)) view = 'home';
-    const prevView = currentView;
-    currentView = view;
-    clearTimeout(mapFitTimer);
-    mapFitTimer = null;
-    if (prevView === 'home' && view !== 'home') S.cancelHomeAsk?.();
-    S.closeEngineMenu?.(false);
-    // a view's full-screen layer sits over the page: the view being left
-    // takes it down (a link, the sidebar, Back or Forward)
-    window.ZL_DROP_FULL_SCREEN?.(view);
+  function syncNavChrome(view) {
     const isMap = view === 'map';
-    document.body.classList.toggle('zl-shell-active', !isMap);
-    if (main) {
-      main.hidden = isMap;
-      if (!isMap) main.scrollTop = 0;
-    }
-
     const homeBtn = document.getElementById('zl-home-btn');
     if (homeBtn) {
       homeBtn.classList.toggle('active', view === 'home');
@@ -117,33 +224,18 @@
       if (isMap) mapBtn.setAttribute('aria-current', 'page');
       else mapBtn.removeAttribute('aria-current');
     }
+    S.syncSidebarActive?.(view);
+  }
 
-    if (!opts.fromHash && !opts.skipPush) {
-      const hasDeepMapHash = /[#&](v|s|c|f)=/.test(location.hash);
-      if (!isMap || !hasDeepMapHash) {
-        const targetHash = buildViewHash(view, Boolean(opts.preserveCode));
-        if (!hashesEquivalent(location.hash, targetHash)) {
-          try {
-            if (opts.replace) history.replaceState(null, '', targetHash);
-            else history.pushState(null, '', targetHash);
-          } catch { location.hash = targetHash; }
-        }
-      }
-    }
-
-    if (isMap) {
-      if (window.matchMedia('(max-width: 960px)').matches && !userToggledMapPanel) {
-        document.body.classList.add('no-panel');
-        document.getElementById('btn-panel')?.setAttribute('aria-expanded', 'false');
-      }
-      S.syncMapA11y?.();
-      if (!opts.skipFit) scheduleMapFit();
-      return;
-    }
-
+  function renderViewContent(view) {
+    skippedListRender = false;
+    S.unbindListKeyNav?.(main);
+    S.stopBmsRo?.();
     if (S.views[view]) {
+      lastRenderedView = view;
       S.views[view]();
     } else if (window.ZL_EXTRA_VIEWS?.[view]) {
+      lastRenderedView = view;
       window.ZL_EXTRA_VIEWS[view](main, {
         setView,
         openInMap,
@@ -154,13 +246,248 @@
         pagerHtml,
         bindPager,
       });
+    } else {
+      lastRenderedView = null;
     }
   }
 
+  function saveListScroll(view) {
+    if (hasBooted && view !== 'map' && main && !activeDetail && !skippedListRender) {
+      viewScrollTop.set(view, main.scrollTop);
+    }
+  }
+
+  function scrollMainToTop() {
+    if (!main) return;
+    if (typeof main.scrollTo === 'function') {
+      try {
+        main.scrollTo({ top: 0, behavior: S.prefersReducedMotion?.() ? 'auto' : 'smooth' });
+        return;
+      } catch { /* fall back */ }
+    }
+    main.scrollTop = 0;
+  }
+
+  function handleSameViewClick(view, opts) {
+    if (!hasBooted || view === 'map' || view !== currentView || activeDetail || opts.force || opts.fromHash || opts.skipRender) {
+      return false;
+    }
+    if (lastRenderedView !== view || Boolean(main?.querySelector?.('.zl-back-btn'))) {
+      return false;
+    }
+    S.closeMobileDrawer?.(false);
+    scrollMainToTop();
+    return true;
+  }
+
+  function setView(view, opts = {}) {
+    if (!VALID_VIEWS.has(view)) view = 'home';
+    if (handleSameViewClick(view, opts)) return;
+    const prevView = currentView;
+    const isMap = view === 'map';
+    saveListScroll(prevView);
+    S.unbindListKeyNav?.(main);
+    S.stopBmsRo?.();
+    currentView = view;
+    activeDetail = null;
+    cancelMapFit();
+    if (prevView === 'home' && view !== 'home') S.cancelHomeAsk?.();
+    window.ZL_DROP_FULL_SCREEN?.(view);
+    S.closeEngineMenu?.(false);
+    S.closeMobileDrawer?.(false);
+    document.body.classList.toggle('zl-shell-active', !isMap);
+    if (main) main.hidden = isMap;
+
+    syncNavChrome(view);
+
+    if (!opts.fromHash && !opts.skipPush) {
+      const hasDeepMapHash = /[#&](v|s|c|f)=/.test(location.hash);
+      if (!isMap || !hasDeepMapHash) {
+        const targetHash = buildViewHash(view, Boolean(opts.preserveCode));
+        if (!hashesEquivalent(location.hash, targetHash)) {
+          const st = { zlView: view, zlDetail: null };
+          try {
+            if (opts.replace) history.replaceState(st, '', targetHash);
+            else history.pushState(st, '', targetHash);
+          } catch { location.hash = targetHash; }
+        }
+      }
+    }
+
+    if (isMap) {
+      skippedListRender = false;
+      lastRenderedView = null;
+      if (window.matchMedia('(max-width: 960px)').matches && !userToggledMapPanel) {
+        document.body.classList.add('no-panel');
+        document.getElementById('btn-panel')?.setAttribute('aria-expanded', 'false');
+      }
+      S.syncMapA11y?.();
+      if (!opts.skipFit) scheduleMapFit(0, { forceFit: Boolean(opts.forceFit) });
+      if (hasBooted) S.announceRoute?.(VIEW_TITLES.map);
+      return;
+    }
+
+    if (opts.skipRender) {
+      skippedListRender = true;
+      lastRenderedView = null;
+      if (main) main.scrollTop = 0;
+      return;
+    }
+
+    renderViewContent(view);
+    if (main) {
+      const savedScroll = opts.resetScroll ? 0 : (viewScrollTop.get(view) || 0);
+      main.scrollTop = savedScroll;
+    }
+    if (hasBooted) {
+      triggerViewEnter(opts.transition || 'view');
+      S.announceRoute?.(VIEW_TITLES[view] || view);
+      focusMainAfterNav(opts);
+    }
+  }
+
+  function setDetailRoute(view, detailParam, opts = {}) {
+    const targetView = VALID_VIEWS.has(view) ? view : currentView;
+    const paramStr = detailParam != null ? String(detailParam) : '';
+    if (currentView === targetView) saveListScroll(targetView);
+    S.unbindListKeyNav?.(main);
+    if (targetView !== 'screens') S.stopBmsRo?.();
+    if (currentView !== targetView) {
+      saveListScroll(currentView);
+      if (currentView === 'home' && targetView !== 'home') S.cancelHomeAsk?.();
+      window.ZL_DROP_FULL_SCREEN?.(targetView);
+      currentView = targetView;
+      document.body.classList.toggle('zl-shell-active', targetView !== 'map');
+      if (main) main.hidden = targetView === 'map';
+      syncNavChrome(targetView);
+    }
+    skippedListRender = false;
+    lastRenderedView = null;
+    S.closeEngineMenu?.(false);
+    S.closeMobileDrawer?.(false);
+    activeDetail = paramStr
+      ? { view: targetView, param: paramStr, onBack: typeof opts.onBack === 'function' ? opts.onBack : null }
+      : null;
+
+    if (!opts.fromHash && !opts.skipPush && paramStr) {
+      const targetHash = buildViewHash(targetView, Boolean(opts.preserveCode), paramStr);
+      if (!hashesEquivalent(location.hash, targetHash)) {
+        const st = { zlView: targetView, zlDetail: paramStr };
+        try {
+          if (opts.replace) history.replaceState(st, '', targetHash);
+          else history.pushState(st, '', targetHash);
+        } catch { location.hash = targetHash; }
+      }
+    }
+
+    if (main) main.scrollTop = 0;
+    if (hasBooted) {
+      const baseTitle = VIEW_TITLES[targetView] || targetView;
+      S.announceRoute?.(opts.label ? `${baseTitle}: ${opts.label}` : `${baseTitle} details`);
+      const snapView = targetView;
+      const snapParam = paramStr;
+      const finishDetailNav = () => {
+        if (snapParam && (!activeDetail || activeDetail.view !== snapView || activeDetail.param !== snapParam)) return;
+        triggerViewEnter('detail');
+        focusMainAfterNav(opts);
+      };
+      if (typeof Promise === 'function') Promise.resolve().then(finishDetailNav);
+      else finishDetailNav();
+    }
+    if (opts.label && typeof opts.run === 'function') {
+      S.recordRecent?.({
+        key: opts.key || `detail:${targetView}:${paramStr}`,
+        kind: opts.kind || (VIEW_TITLES[targetView] || targetView),
+        label: opts.label,
+        sub: opts.sub || '',
+        view: opts.view || targetView,
+        detail: opts.detail != null ? String(opts.detail) : paramStr,
+        codePath: opts.codePath || '',
+        codeLine: opts.codeLine || 1,
+        run: opts.run,
+      });
+    }
+  }
+
+  function clearDetailRoute(view, opts = {}) {
+    const targetView = VALID_VIEWS.has(view) ? view : currentView;
+    if (
+      opts.useHistoryBack
+      && history.state
+      && history.state.zlDetail
+      && history.state.zlView === targetView
+    ) {
+      try {
+        history.back();
+        return true;
+      } catch { /* fall through to direct restore */ }
+    }
+    const prevDetail = activeDetail;
+    const wasDetail = Boolean(prevDetail);
+    activeDetail = null;
+    S.unbindListKeyNav?.(main);
+    S.stopBmsRo?.();
+    if (opts.useHistoryBack && typeof prevDetail?.onBack === 'function') {
+      prevDetail.onBack();
+      return true;
+    }
+    if (!opts.fromHash && !opts.skipPush) {
+      const targetHash = buildViewHash(targetView, Boolean(opts.preserveCode), null);
+      if (!hashesEquivalent(location.hash, targetHash)) {
+        const st = { zlView: targetView, zlDetail: null };
+        try {
+          if (opts.replace) history.replaceState(st, '', targetHash);
+          else history.pushState(st, '', targetHash);
+        } catch { location.hash = targetHash; }
+      }
+    }
+    if (currentView !== targetView) {
+      currentView = targetView;
+      document.body.classList.toggle('zl-shell-active', targetView !== 'map');
+      if (main) main.hidden = targetView === 'map';
+      syncNavChrome(targetView);
+    }
+    if (!opts.skipRender && targetView !== 'map') {
+      renderViewContent(targetView);
+      if (main) {
+        main.scrollTop = opts.resetScroll ? 0 : (viewScrollTop.get(targetView) || 0);
+      }
+      if (hasBooted) {
+        triggerViewEnter(wasDetail ? 'back' : 'view');
+        S.announceRoute?.(VIEW_TITLES[targetView] || targetView);
+        focusMainAfterNav(opts);
+      }
+    }
+    return true;
+  }
+
+  S._onDetailHandlerRegistered = (view, fn) => {
+    if (pendingInitialDetail && pendingInitialDetail.view === view) {
+      const { param } = pendingInitialDetail;
+      pendingInitialDetail = null;
+      if (currentView === view) {
+        const handled = Boolean(fn(param, { fromHash: true, skipPush: true }));
+        if (!handled) {
+          const cleanHash = buildViewHash(view, hasCodeHashParam(location.hash), null);
+          if (!hashesEquivalent(location.hash, cleanHash)) {
+            try {
+              history.replaceState({ zlView: view, zlDetail: null }, '', cleanHash);
+            } catch { /* ignore */ }
+          }
+          renderViewContent(view);
+        }
+      }
+    }
+  };
+
   S.setView = setView;
+  S.setDetailRoute = setDetailRoute;
+  S.clearDetailRoute = clearDetailRoute;
+  S.getActiveDetail = () => (activeDetail ? { view: activeDetail.view, param: activeDetail.param } : null);
+  S.triggerViewEnter = triggerViewEnter;
   S.getCurrentView = () => currentView;
   S.scheduleMapFit = scheduleMapFit;
-  window.ZL_SHOW_VIEW = (view) => setView(view);
+  window.ZL_SHOW_VIEW = (view, opts) => setView(view, opts);
 
   // ---------- Code Viewer -> Ask & Mock Workflow Bridges ----------
   function formatCodeSelectionPrompt(payload, isMultiline) {
@@ -205,7 +532,7 @@
           if (typeof input.setSelectionRange === 'function') {
             input.setSelectionRange(prompt.length, prompt.length);
           }
-          input.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+          input.scrollIntoView?.({ block: 'center', behavior: S.prefersReducedMotion?.() ? 'auto' : 'smooth' });
         } catch { /* ignore */ }
         const canAskNow = !!(SERVER && SERVER.token && !SC.exported);
         SC.toast?.(canAskNow
@@ -257,17 +584,53 @@
     return openMockOnMap(clean, ctx);
   };
 
-  // Every entry the shell writes carries view=<name> (plus optional code/line/end);
+  // Every entry the shell writes carries view=<name> (plus optional detail & code/line/end);
   // map entries carry v/s/c/f or an empty fragment.
   const followHistory = () => {
     const rawHash = String(location.hash || '').replace(/^#/, '');
     const viewFromHash = parseViewHash(location.hash);
+    const detailFromHash = parseDetailHash(location.hash);
     if (viewFromHash) {
-      if (viewFromHash !== currentView) setView(viewFromHash, { fromHash: true });
+      const stripInvalidDetailHash = () => {
+        const cleanHash = buildViewHash(viewFromHash, hasCodeHashParam(location.hash), null);
+        if (!hashesEquivalent(location.hash, cleanHash)) {
+          try {
+            history.replaceState({ zlView: viewFromHash, zlDetail: null }, '', cleanHash);
+          } catch { /* ignore */ }
+        }
+      };
+      if (viewFromHash === currentView) {
+        if (detailFromHash) {
+          if (!activeDetail || activeDetail.view !== viewFromHash || activeDetail.param !== detailFromHash) {
+            const handler = S.detailHandlers?.[viewFromHash];
+            const handled = typeof handler === 'function'
+              ? Boolean(handler(detailFromHash, { fromHash: true, skipPush: true }))
+              : false;
+            if (!handled) {
+              stripInvalidDetailHash();
+              clearDetailRoute(viewFromHash, { fromHash: true, skipPush: true });
+            }
+          }
+        } else if (activeDetail) {
+          clearDetailRoute(viewFromHash, { fromHash: true, skipPush: true });
+        }
+        return;
+      }
+      if (detailFromHash && typeof S.detailHandlers?.[viewFromHash] === 'function') {
+        setView(viewFromHash, { fromHash: true, skipRender: true });
+        const handled = Boolean(S.detailHandlers[viewFromHash](detailFromHash, { fromHash: true, skipPush: true }));
+        if (!handled) {
+          stripInvalidDetailHash();
+          renderViewContent(viewFromHash);
+          if (main) main.scrollTop = viewScrollTop.get(viewFromHash) || 0;
+        }
+      } else {
+        setView(viewFromHash, { fromHash: true });
+      }
       return;
     }
     const hasMapParam = /(?:^|&)(v|s|c|f)=/.test(rawHash);
-    const hasCodeParam = hasCodeViewer() && /(?:^|&)code=/.test(rawHash);
+    const hasCodeParam = hasCodeHashParam(location.hash);
     if (hasCodeParam && !hasMapParam) return;
     if (currentView !== 'map') setView('map', { fromHash: true });
   };
@@ -278,6 +641,7 @@
   document.getElementById('zl-home-btn')?.addEventListener('click', () => setView('home'));
   document.getElementById('zl-map-btn')?.addEventListener('click', () => setView('map'));
   document.getElementById('zl-export-btn')?.addEventListener('click', () => {
+    S.closeMobileDrawer?.(false);
     document.getElementById('btn-export')?.click();
   });
   sidebar?.querySelectorAll('.zl-nav-item').forEach((b) => {
@@ -299,9 +663,44 @@
       e.preventDefault();
       e.stopImmediatePropagation();
       if (S.cmdPal?.hidden) {
+        if (S.isShortcutsModalOpen?.()) S.closeShortcutsModal?.(false);
         if (hasCodeViewer() && window.ZL_CODE_SEARCH?.isOpen?.()) window.ZL_CODE_SEARCH.close?.(false);
         S.openCmdPalette?.();
       } else S.closeCmdPalette?.(true);
+      return;
+    }
+    if (S.isShortcutsModalOpen?.()) {
+      if (e.key === 'Escape' || e.key === '?') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        S.closeShortcutsModal?.(true);
+        return;
+      }
+      if (e.key === 'Tab' && S.shortcutsModal) {
+        const focusables = [...S.shortcutsModal.querySelectorAll('button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])')]
+          .filter((el) => !el.hidden && el.offsetParent !== null);
+        if (focusables.length) {
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (e.shiftKey && (document.activeElement === first || !S.shortcutsModal.contains(document.activeElement))) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            last.focus();
+            return;
+          }
+          if (!e.shiftKey && (document.activeElement === last || !S.shortcutsModal.contains(document.activeElement))) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            first.focus();
+            return;
+          }
+        }
+        return;
+      }
+      if (e.key !== 'Enter' && e.key !== ' ') {
+        e.stopImmediatePropagation();
+        e.stopPropagation();
+      }
       return;
     }
     if (S.cmdPal && !S.cmdPal.hidden) {
@@ -344,16 +743,15 @@
       if (window.ZL_CODE_SEARCH && window.ZL_CODE_SEARCH.handleKeydown && window.ZL_CODE_SEARCH.handleKeydown(e)) {
         return;
       }
-      // Sequence view gets priority over the code viewer so Escape closes
-      // Sequence View before closing the code viewer
-      if (window.ZL_SEQUENCE_VIEW && window.ZL_SEQUENCE_VIEW.handleKeydown && window.ZL_SEQUENCE_VIEW.handleKeydown(e)) {
-        return;
-      }
-      // COBOL Intelligence modals/tooltips get priority over the code viewer so Escape
-      // closes Para Tree / Data Flow cleanly before closing the code viewer
-      if (window.ZL_COBOL_INTEL && window.ZL_COBOL_INTEL.handleKeydown && window.ZL_COBOL_INTEL.handleKeydown(e)) {
-        return;
-      }
+    }
+    // Sequence view and COBOL Intelligence modals handle Escape whenever enabled or open
+    if ((hasCodeViewer() || window.ZL_SEQUENCE_VIEW?.isOpen?.()) && window.ZL_SEQUENCE_VIEW?.handleKeydown?.(e)) {
+      return;
+    }
+    if ((hasCodeViewer() || window.ZL_COBOL_INTEL?.isOpen?.()) && window.ZL_COBOL_INTEL?.handleKeydown?.(e)) {
+      return;
+    }
+    if (hasCodeViewer()) {
       // Integrated code viewer gets priority for Esc, Ctrl/Cmd+F, Ctrl/Cmd+G,
       // viewer history, and input protection before lineage fullscreen or shell/map hotkeys
       if (window.ZL_CODE_VIEWER && window.ZL_CODE_VIEWER.handleKeydown && window.ZL_CODE_VIEWER.handleKeydown(e)) {
@@ -369,12 +767,52 @@
     }
     // Let viewer.html's #modal handle Escape (and avoid stealing focus with '/')
     if (document.getElementById('modal')?.classList.contains('open')) return;
+    if (e.key === 'Escape' && S.closeMobileDrawer?.(true)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    const specModalOpen = document.getElementById('zl-spec-modal')?.hidden === false;
+    const fieldImpactOpen = document.getElementById('zl-field-impact-modal')?.hidden === false;
+    const archOverlayOpen = Boolean(document.documentElement?.classList?.contains('zl-arch-on'));
+    const anyForegroundOverlayOpen = Boolean(
+      archOverlayOpen
+      || specModalOpen
+      || fieldImpactOpen
+      || window.ZL_SEQUENCE_VIEW?.isOpen?.()
+      || window.ZL_COBOL_INTEL?.isOpen?.()
+      || (hasCodeViewer() && (
+        window.ZL_CODE_SEARCH?.isOpen?.()
+        || window.ZL_CODE_VIEWER?.isOpen?.()
+      )),
+    );
+    const activeTag = document.activeElement?.tagName || '';
+    const inEditableField = /INPUT|TEXTAREA|SELECT/.test(activeTag) || Boolean(document.activeElement?.isContentEditable);
+    if (
+      e.key === '?'
+      && !e.ctrlKey
+      && !e.metaKey
+      && !e.altKey
+      && !e.isComposing
+      && e.keyCode !== 229
+      && !inEditableField
+      && (!S.engineMenu || S.engineMenu.hidden)
+      && !S.isMobileDrawerOpen?.()
+      && !document.getElementById('palette')?.classList?.contains('open')
+      && !anyForegroundOverlayOpen
+    ) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      S.openShortcutsModal?.();
+      return;
+    }
     if (!document.body.classList.contains('zl-shell-active')) return;
-    const tag = document.activeElement?.tagName || '';
-    const inField = /INPUT|TEXTAREA|SELECT/.test(tag);
+    if (specModalOpen || fieldImpactOpen) return;
+    const tag = activeTag;
+    const inField = inEditableField;
     const input = main?.querySelector('.zl-search-input, #zl-lin-input, #zl-home-ask-input');
 
-    if (e.key === '/' && !inField) {
+    if (e.key === '/' && !inField && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       e.stopImmediatePropagation();
       if (input) input.focus();
@@ -386,6 +824,19 @@
       input.value = '';
       input.dispatchEvent(new Event('input'));
       input.blur();
+      return;
+    }
+    // Step back from an active detail sub-view via Escape or Alt+ArrowLeft
+    if (
+      !inField
+      && !anyForegroundOverlayOpen
+      && activeDetail
+      && ((e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey)
+        || (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowLeft'))
+    ) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      clearDetailRoute(activeDetail.view, { useHistoryBack: true });
       return;
     }
     if (!inField) {
@@ -407,14 +858,44 @@
 
   // Open deep links or #view=... hash; otherwise start on the Stitch Starting Page
   const initialHashView = parseViewHash();
+  const initialHashDetail = initialHashView ? parseDetailHash() : null;
   const hasMapHash = /[#&](v|s|c|f)=/.test(location.hash);
-  const hasCodeHash = hasCodeViewer() && /[#&]code=/.test(location.hash);
+  const hasCodeHash = hasCodeHashParam(location.hash);
+  const initialView = initialHashView || (hasMapHash ? 'map' : 'home');
+  const initialDetailHandler = initialHashDetail ? S.detailHandlers?.[initialView] : null;
   // the first entry is replaced, not pushed: Back must not reach an entry
   // with no fragment, which reads as the map's root
-  setView(initialHashView || (hasMapHash ? 'map' : 'home'), {
+  setView(initialView, {
     fromHash: !!initialHashView || hasMapHash,
     preserveCode: hasCodeHash,
     replace: true,
     skipFit: hasMapHash,
+    skipRender: Boolean(initialHashDetail && typeof initialDetailHandler === 'function'),
   });
+  if (initialHashDetail) {
+    if (typeof initialDetailHandler === 'function') {
+      const handled = Boolean(initialDetailHandler(initialHashDetail, { fromHash: true, skipPush: true }));
+      if (!handled) {
+        const cleanHash = buildViewHash(initialView, hasCodeHash, null);
+        if (!hashesEquivalent(location.hash, cleanHash)) {
+          try {
+            history.replaceState({ zlView: initialView, zlDetail: null }, '', cleanHash);
+          } catch { /* ignore */ }
+        }
+        renderViewContent(initialView);
+      }
+    } else {
+      pendingInitialDetail = { view: initialView, param: initialHashDetail };
+    }
+  }
+  hasBooted = true;
+  if (hasCodeHash) {
+    const syncInitialCode = () => {
+      if (window.ZL_CODE_VIEWER && !window.ZL_CODE_VIEWER.isOpen?.()) {
+        window.ZL_CODE_VIEWER.syncFromHash?.();
+      }
+    };
+    if (typeof Promise === 'function') Promise.resolve().then(syncInitialCode);
+    else syncInitialCode();
+  }
 })();

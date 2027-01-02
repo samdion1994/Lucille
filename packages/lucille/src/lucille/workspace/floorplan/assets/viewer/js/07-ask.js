@@ -11,16 +11,81 @@ const WARNINGS = {
   not_granted: `Claude access was declined for this map. Reload the page to be asked again.`,
   cli_tip: `Install the <b>Claude Code CLI</b> for a better experience: it can read your source code, not just this map. <a href="${DOCS}" target="_blank" rel="noopener">Install it</a>, then run <code>node floorplan/serve.mjs</code> in the codebase.`,
 };
+const AI_HINT_HIDE_KEY = 'zl-hide-map-ai-hint:v1';
+let aiHintDismissedMem = false;
+function isAiHintDismissed() {
+  try { return localStorage.getItem(AI_HINT_HIDE_KEY) === '1'; } catch { return aiHintDismissedMem; }
+}
+function setAiHintDismissed(on) {
+  aiHintDismissedMem = Boolean(on);
+  try {
+    if (on) localStorage.setItem(AI_HINT_HIDE_KEY, '1');
+    else localStorage.removeItem(AI_HINT_HIDE_KEY);
+  } catch {}
+}
 function setWarning(code) {
-  warn.hidden = !code;
-  warn.classList.toggle('info', code === 'cli_tip');
-  if (!code) return;
-  warn.innerHTML = `<svg class="i" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg><span>${WARNINGS[code] || h(code)}</span>${code === 'no_engine' ? '<button type="button" data-copycmd>Copy command</button>' : code === 'cli_tip' ? '<button type="button" data-dismiss>Got it</button>' : ''}`;
-  warn.querySelector('[data-dismiss]')?.addEventListener('click', () => setWarning(null));
+  warn.dataset.code = code || '';
+  const compactOffline = code === 'cli_missing' || code === 'no_engine';
+  document.body?.classList?.toggle?.('zl-ask-offline', compactOffline);
+  if (!code) {
+    warn.hidden = true;
+    warn.classList.remove('info', 'compact', 'expanded', 'is-dismissed');
+    return;
+  }
+  if (compactOffline) {
+    const dismissed = isAiHintDismissed();
+    warn.classList.add('compact');
+    warn.classList.remove('info', 'expanded');
+    warn.classList.toggle('is-dismissed', dismissed);
+    warn.hidden = dismissed;
+    warn.innerHTML = `<div class="aw-pill"><button type="button" class="aw-toggle" aria-expanded="false" aria-controls="ask-warn-detail"><i class="aw-dot" aria-hidden="true"></i><span>AI Ask offline · Setup</span><svg class="i aw-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><button type="button" class="aw-close" data-dismiss-hint title="Dismiss notice" aria-label="Dismiss AI Ask offline notice"><span aria-hidden="true">×</span></button></div><div class="aw-detail" id="ask-warn-detail" hidden><span>${WARNINGS[code] || h(code)}</span>${code === 'no_engine' ? '<button type="button" data-copycmd>Copy command</button>' : ''}</div>`;
+    const toggle = warn.querySelector('.aw-toggle');
+    const detail = warn.querySelector('.aw-detail');
+    const closeBtn = warn.querySelector('[data-dismiss-hint]');
+    toggle?.addEventListener('click', () => {
+      const open = Boolean(detail?.hidden);
+      if (detail) detail.hidden = !open;
+      warn.classList.toggle('expanded', open);
+      toggle.setAttribute('aria-expanded', String(open));
+    });
+    closeBtn?.addEventListener('click', () => {
+      setAiHintDismissed(true);
+      warn.classList.remove('expanded');
+      warn.classList.add('is-dismissed');
+      warn.hidden = true;
+    });
+  } else {
+    warn.hidden = false;
+    warn.classList.remove('compact', 'expanded', 'is-dismissed');
+    warn.classList.toggle('info', code === 'cli_tip');
+    warn.innerHTML = `<svg class="i" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg><span>${WARNINGS[code] || h(code)}</span>${code === 'no_engine' ? '<button type="button" data-copycmd>Copy command</button>' : code === 'cli_tip' ? '<button type="button" data-dismiss>Got it</button>' : ''}`;
+    warn.querySelector('[data-dismiss]')?.addEventListener('click', () => setWarning(null));
+  }
   warn.querySelector('[data-copycmd]')?.addEventListener('click', (e) => { const b = e.currentTarget; copy('node floorplan/serve.mjs', { select: warn.querySelector('code') }).then((ok) => { if (ok) b.textContent = 'Copied'; }); });
+}
+warn?.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && warn.classList.contains('compact') && warn.classList.contains('expanded')) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const detail = warn.querySelector('.aw-detail');
+    const toggle = warn.querySelector('.aw-toggle');
+    if (detail) detail.hidden = true;
+    warn.classList.remove('expanded');
+    toggle?.setAttribute('aria-expanded', 'false');
+    toggle?.focus?.();
+  }
+});
+if (typeof MutationObserver === 'function' && warn) {
+  new MutationObserver(() => {
+    if (warn.classList.contains('is-dismissed') && !warn.hidden && (warn.dataset.code === 'cli_missing' || warn.dataset.code === 'no_engine')) {
+      warn.hidden = true;
+    }
+  }).observe(warn, { attributes: true, attributeFilter: ['hidden'] });
 }
 function setEngine(engine, label, warning) {
   askState.engine = engine;
+  $('#ask')?.classList.toggle('is-offline', !engine);
+  if (engine) document.body?.classList?.remove?.('zl-ask-offline');
   const tag = $('#ask-engine');
   tag.className = 'engine ' + (engine ? 'ok' : 'warn');
   tag.innerHTML = `<i></i>${h(engine ? label : 'Unavailable')}${engine === 'app' ? `<button type="button" class="einfo" title="Install the Claude Code CLI for a better experience" aria-label="About the Claude Code CLI"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button>` : ''}`;
@@ -70,14 +135,24 @@ function md(src) {
   return out.join('');
 }
 
+let askCloseTimer = 0;
+function closeAskSheet() {
+  clearTimeout(askCloseTimer);
+  if (sheet.hidden) return;
+  if (prefersReducedMotion()) { sheet.classList.remove('closing'); sheet.hidden = true; return; }
+  sheet.classList.add('closing');
+  askCloseTimer = setTimeout(() => { sheet.classList.remove('closing'); sheet.hidden = true; askCloseTimer = 0; }, 170);
+}
 function sheetShell(question, body) {
+  clearTimeout(askCloseTimer); askCloseTimer = 0;
+  sheet.classList.remove('closing');
   sheet.hidden = false;
   sheet.innerHTML = `<div class="sh"><span class="q" title="${h(question)}">${h(question)}</span>
     ${askState.last && state.container !== 'q:answer' ? '<button class="btn soft" data-act="board">Show answer board</button>' : ''}
     ${state.container === 'q:answer' ? '<button class="btn soft" data-act="map">Back to map</button>' : ''}
     <button class="btn icon" data-act="close" title="Close">${iconI('x')}</button></div><div class="sb">${body}</div>`;
-  sheet.querySelector('[data-act="close"]').onclick = () => { if (askState.busy) cancelAsk(); sheet.hidden = true; if (state.container === 'q:answer') go('root'); else fit(true); };
-  sheet.querySelector('[data-act="map"]')?.addEventListener('click', () => go('root'));
+  sheet.querySelector('[data-act="close"]').onclick = () => { if (askState.busy) cancelAsk(); closeAskSheet(); if (state.container === 'q:answer') backToMap(); else if (!state.userViewport) fit(true); };
+  sheet.querySelector('[data-act="map"]')?.addEventListener('click', () => backToMap());
   sheet.querySelector('[data-act="board"]')?.addEventListener('click', () => go('q:answer'));
   sheet.querySelectorAll('[data-ref]').forEach((r) => r.onclick = () => {
     const id = r.dataset.ref;

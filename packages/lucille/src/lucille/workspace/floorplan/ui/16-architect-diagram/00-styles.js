@@ -100,7 +100,8 @@
 #zl-arch.dia > .cards { display: none; }
 #zl-arch .dia-host { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #zl-arch .dia-host[hidden] { display: none; }
-#zl-dia { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--bg); color: var(--text); font-family: ${MONO}; }
+#zl-dia { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--bg); color: var(--text); font-family: ${MONO}; opacity: 0; transform: scale(0.985); transition: opacity 160ms ease, transform 180ms cubic-bezier(.22, 1, .36, 1); }
+#zl-dia.is-open { opacity: 1; transform: scale(1); }
 #zl-dia[data-preset="blueprint"] { border-radius: 4px; }
 #zl-dia .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
 #zl-dia .tools .grow { flex: 1; }
@@ -108,7 +109,8 @@
 #zl-dia button { font: 500 11.5px/1 ${MONO}; color: var(--text); padding: 7px 10px; border-radius: var(--rx); border: 1px solid var(--lane-stroke); background: var(--mask); cursor: pointer; }
 #zl-dia button:hover { border-color: var(--muted); }
 #zl-dia button:focus-visible { outline: 2px solid var(--frontend); outline-offset: 1px; }
-#zl-dia .scroll { flex: 1; min-height: 0; overflow: auto; }
+#zl-dia .scroll { flex: 1; min-height: 0; overflow: auto; cursor: grab; }
+#zl-dia .scroll.panning { cursor: grabbing; }
 #zl-dia .scroll svg { display: block; margin: 0 auto; }
 #zl-dia .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--panel); font: 500 10.5px/1.2 ${MONO}; color: var(--muted); }
 #zl-dia .legend b { font-weight: 700; letter-spacing: .12em; color: var(--text); font-size: 9.5px; }
@@ -133,6 +135,10 @@
 .zl-pass .step-code-btn:hover, .zl-pass .step-code-btn:focus-visible { color: var(--accent); background: rgba(var(--ink), .09); border-color: rgba(var(--ink), .16); }
 .zl-pass .step-code-btn:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: 1px; }
 .zl-pass .step-code-btn svg { width: 13px; height: 13px; }
+@media (prefers-reduced-motion: reduce) {
+  #zl-dia, .zd .node, .zd .edge, .zd .edge .p { transition: none !important; animation: none !important; }
+  #zl-dia, #zl-dia.is-open { transform: none !important; }
+}
 `;
   document.head.appendChild(style);
 

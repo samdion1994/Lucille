@@ -41,6 +41,18 @@
   font-size: 12px;
   line-height: 1.45;
   box-sizing: border-box;
+  opacity: 0;
+  transform: translateY(4px) scale(0.97);
+  transition: opacity 130ms ease, transform 150ms cubic-bezier(.22, 1, .36, 1);
+}
+#zl-intel-tip.is-open {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+#zl-intel-tip.is-closing {
+  opacity: 0;
+  transform: translateY(2px) scale(0.98);
+  pointer-events: none;
 }
 #zl-intel-tip[hidden] {
   display: none !important;
@@ -260,10 +272,24 @@
   display: flex;
   box-sizing: border-box;
   font-family: var(--sans, 'Inter', system-ui, -apple-system, sans-serif);
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+#zl-para-tree-modal.is-open,
+#zl-dataflow-modal.is-open {
+  opacity: 1;
+}
+#zl-para-tree-modal.is-closing,
+#zl-dataflow-modal.is-closing {
+  opacity: 0;
+  pointer-events: none;
 }
 #zl-para-tree-modal[hidden],
 #zl-dataflow-modal[hidden] {
   display: none !important;
+}
+body.zl-intel-scroll-lock {
+  overflow: hidden !important;
 }
 
 #zl-para-tree-modal {
@@ -295,12 +321,28 @@
   max-height: 86vh;
   border-radius: 14px;
   border: 1px solid var(--hair-2, rgba(198, 208, 245, .20));
+  transform: scale(0.96) translateY(8px);
+  transition: transform 190ms cubic-bezier(.22, 1, .36, 1);
+}
+#zl-para-tree-modal.is-open .zl-pt-dialog {
+  transform: scale(1) translateY(0);
+}
+#zl-para-tree-modal.is-closing .zl-pt-dialog {
+  transform: scale(0.97) translateY(4px);
 }
 
 .zl-df-dialog {
   width: min(620px, 96vw);
   height: 100%;
   border-left: 1px solid var(--hair-2, rgba(198, 208, 245, .22));
+  transform: translateX(100%);
+  transition: transform 210ms cubic-bezier(.22, 1, .36, 1);
+}
+#zl-dataflow-modal.is-open .zl-df-dialog {
+  transform: translateX(0);
+}
+#zl-dataflow-modal.is-closing .zl-df-dialog {
+  transform: translateX(100%);
 }
 
 .zl-intel-hdr {
@@ -1117,9 +1159,18 @@
   background: rgba(15, 17, 26, 0.72);
   backdrop-filter: blur(4px);
   box-sizing: border-box;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+#zl-field-impact-modal.is-open {
+  opacity: 1;
+}
+#zl-field-impact-modal.is-closing {
+  opacity: 0;
+  pointer-events: none;
 }
 #zl-field-impact-modal[hidden] {
-  display: none;
+  display: none !important;
 }
 .zl-fi-dialog {
   width: min(860px, 100%);
@@ -1129,6 +1180,14 @@
   overflow: hidden;
   border-radius: 14px;
   border: 1px solid var(--hair-2, rgba(198, 208, 245, .20));
+  transform: scale(0.96) translateY(8px);
+  transition: transform 190ms cubic-bezier(.22, 1, .36, 1);
+}
+#zl-field-impact-modal.is-open .zl-fi-dialog {
+  transform: scale(1) translateY(0);
+}
+#zl-field-impact-modal.is-closing .zl-fi-dialog {
+  transform: scale(0.97) translateY(4px);
 }
 .zl-fi-dialog .zl-intel-sub {
   font-family: inherit;
@@ -1429,5 +1488,36 @@
   }
   .zl-fi-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #zl-intel-tip,
+  #zl-para-tree-modal,
+  #zl-dataflow-modal,
+  #zl-field-impact-modal,
+  .zl-pt-dialog,
+  .zl-df-dialog,
+  .zl-fi-dialog,
+  .zl-itip-btn,
+  .zl-intel-btn,
+  .zl-pt-row,
+  .zl-df-bchip {
+    transition: none !important;
+    animation: none !important;
+  }
+  #zl-intel-tip,
+  #zl-intel-tip.is-open,
+  #zl-intel-tip.is-closing,
+  .zl-pt-dialog,
+  #zl-para-tree-modal.is-open .zl-pt-dialog,
+  #zl-para-tree-modal.is-closing .zl-pt-dialog,
+  .zl-df-dialog,
+  #zl-dataflow-modal.is-open .zl-df-dialog,
+  #zl-dataflow-modal.is-closing .zl-df-dialog,
+  .zl-fi-dialog,
+  #zl-field-impact-modal.is-open .zl-fi-dialog,
+  #zl-field-impact-modal.is-closing .zl-fi-dialog {
+    transform: none !important;
   }
 }

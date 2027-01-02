@@ -19,6 +19,8 @@
   } = S;
 
   // ---------- View: Batch ----------
+  const batchState = { activeKind: 'all', query: '', page: 1, sortKey: null, sortDir: 'asc' };
+
   function renderBatch() {
     const main = S.main;
     if (!main) return;
@@ -67,7 +69,7 @@
         file: jclFile?.p || '',
       };
     });
-    let activeKind = 'all', query = '', page = 1, sortKey = null, sortDir = 'asc';
+    if (!['all', 'job', 'chain'].includes(batchState.activeKind)) batchState.activeKind = 'all';
 
     main.innerHTML = `
       <div class="zl-page">
@@ -76,12 +78,12 @@
             <h1>Batch</h1>
             <p>JCL job flows and scheduled chains</p>
           </div>
-          ${searchBoxHtml('zl-batch-search', 'Search job, tag, or description...')}
+          ${searchBoxHtml('zl-batch-search', 'Search job, tag, or description...', batchState.query)}
         </header>
         <div class="zl-filter-bar" id="zl-batch-pills">
-          <button type="button" class="zl-filter-pill active" aria-pressed="true" data-kind="all">All (${items.length})</button>
-          <button type="button" class="zl-filter-pill" aria-pressed="false" data-kind="job">Jobs (${items.filter((x) => x.kind === 'job').length})</button>
-          <button type="button" class="zl-filter-pill" aria-pressed="false" data-kind="chain">Chains (${items.filter((x) => x.kind === 'chain').length})</button>
+          <button type="button" class="zl-filter-pill ${batchState.activeKind === 'all' ? 'active' : ''}" aria-pressed="${batchState.activeKind === 'all' ? 'true' : 'false'}" data-kind="all">All (${items.length})</button>
+          <button type="button" class="zl-filter-pill ${batchState.activeKind === 'job' ? 'active' : ''}" aria-pressed="${batchState.activeKind === 'job' ? 'true' : 'false'}" data-kind="job">Jobs (${items.filter((x) => x.kind === 'job').length})</button>
+          <button type="button" class="zl-filter-pill ${batchState.activeKind === 'chain' ? 'active' : ''}" aria-pressed="${batchState.activeKind === 'chain' ? 'true' : 'false'}" data-kind="chain">Chains (${items.filter((x) => x.kind === 'chain').length})</button>
         </div>
         <div class="zl-table-scroll">
           <div class="zl-table-hdr">
@@ -111,24 +113,26 @@
     const pagerBtns = document.getElementById('zl-batch-pager-btns');
     const prevBtn = document.getElementById('zl-batch-prev');
     const nextBtn = document.getElementById('zl-batch-next');
+    const activateBatchRow = (el) => S.playInMap(el.dataset.flow);
 
     function draw() {
-      const q = query.trim().toLowerCase();
-      let list = items.filter((r) => (activeKind === 'all' || r.kind === activeKind)
+      const q = batchState.query.trim().toLowerCase();
+      let list = items.filter((r) => (batchState.activeKind === 'all' || r.kind === batchState.activeKind)
         && (!q || r.job.toLowerCase().includes(q) || r.desc.toLowerCase().includes(q) || r.tags.some((t) => t.toLowerCase().includes(q))));
-      if (sortKey) {
+      if (batchState.sortKey) {
+        const k = batchState.sortKey;
         list = list.slice().sort((a, b) => {
-          const cmp = sortKey === 'programs'
+          const cmp = k === 'programs'
             ? (a.programs - b.programs) || (a.steps - b.steps)
-            : String(a[sortKey]).localeCompare(String(b[sortKey]));
-          return sortDir === 'asc' ? cmp : -cmp;
+            : String(a[k]).localeCompare(String(b[k]));
+          return batchState.sortDir === 'asc' ? cmp : -cmp;
         });
       }
-      updateSortHeaders(main, sortKey, sortDir);
+      updateSortHeaders(main, batchState.sortKey, batchState.sortDir);
       const total = list.length;
       const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-      if (page > pages) page = pages;
-      const start = (page - 1) * PAGE_SIZE;
+      if (batchState.page > pages) batchState.page = pages;
+      const start = (batchState.page - 1) * PAGE_SIZE;
       const slice = list.slice(start, start + PAGE_SIZE);
       empty.hidden = total > 0;
       const cvEnabled = hasCodeViewer();
@@ -165,7 +169,7 @@
         </div>
       `;
       }).join('');
-      bindRowActivation(body, '.zl-row', (el) => S.playInMap(el.dataset.flow));
+      bindRowActivation(body, '.zl-row', activateBatchRow);
       body.querySelectorAll('[data-batch-seq]').forEach((btn) => {
         btn.addEventListener('click', (ev) => {
           ev.stopPropagation();
@@ -200,6 +204,7 @@
           const r = slice[+btn.dataset.batchInspect];
           const f = r && r.file ? fileByPath.get(r.file) : null;
           if (!f) return;
+          S.setView?.('programs', { skipRender: true, skipPush: true });
           S.renderProgramDetail?.(
             {
               path: f.p,
@@ -208,22 +213,22 @@
               desc: f.d || '',
               loc: f.loc || 0,
             },
-            renderBatch,
-            'Back to Batch'
+            () => S.setView?.('batch', { replace: true }),
+            'Back to Batch',
           );
         });
       });
       countEl.textContent = total ? `Showing ${start + 1}–${Math.min(start + PAGE_SIZE, total)} of ${total} flows` : '0 flows';
-      pageEl.textContent = `Page ${page} of ${pages}`;
+      pageEl.textContent = `Page ${batchState.page} of ${pages}`;
       pagerBtns.hidden = pages <= 1;
-      prevBtn.disabled = page <= 1;
-      nextBtn.disabled = page >= pages;
+      prevBtn.disabled = batchState.page <= 1;
+      nextBtn.disabled = batchState.page >= pages;
     }
-    bindSearchBox('zl-batch-search', (val) => { query = val; page = 1; draw(); });
+    bindSearchBox('zl-batch-search', (val) => { batchState.query = val; batchState.page = 1; draw(); });
     main.querySelectorAll('#zl-batch-pills .zl-filter-pill').forEach((b) => {
       b.addEventListener('click', () => {
-        activeKind = b.dataset.kind;
-        page = 1;
+        batchState.activeKind = b.dataset.kind;
+        batchState.page = 1;
         main.querySelectorAll('#zl-batch-pills .zl-filter-pill').forEach((x) => {
           const on = x === b;
           x.classList.toggle('active', on);
@@ -235,14 +240,20 @@
     main.querySelectorAll('.zl-sort-btn').forEach((b) => {
       b.addEventListener('click', () => {
         const k = b.dataset.sort;
-        sortDir = sortKey === k && sortDir === 'asc' ? 'desc' : 'asc';
-        sortKey = k;
-        page = 1;
+        batchState.sortDir = batchState.sortKey === k && batchState.sortDir === 'asc' ? 'desc' : 'asc';
+        batchState.sortKey = k;
+        batchState.page = 1;
         draw();
       });
     });
-    prevBtn.addEventListener('click', () => { if (page > 1) { page--; draw(); } });
-    nextBtn.addEventListener('click', () => { page++; draw(); });
+    prevBtn.addEventListener('click', () => { if (batchState.page > 1) { batchState.page--; draw(); } });
+    nextBtn.addEventListener('click', () => { if (!nextBtn.disabled) { batchState.page++; draw(); } });
+    S.bindListKeyNav?.(main, {
+      rowSelector: '.zl-row',
+      onActivate: activateBatchRow,
+      onPrevPage: () => { if (batchState.page > 1) { batchState.page--; draw(); } },
+      onNextPage: () => { if (!nextBtn.disabled) { batchState.page++; draw(); } },
+    });
     draw();
   }
 
