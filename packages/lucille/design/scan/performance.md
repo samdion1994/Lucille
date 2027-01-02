@@ -1345,3 +1345,29 @@ extracting, deferring connections until after the global
   not attempt: their fixed points need the complete graph. The
   remaining candidate stays `results.write_tables` relations
   derivation (~13s).
+
+## Item 10: relations derivation recheck (serial stays)
+
+Re-measured `_write_relations` on `examples` (5,855 files, 1,239
+jobs, 1,001,375 relations, single runs):
+
+| Phase | Time |
+|---|---|
+| `_load_snapshot` | 0.72s |
+| `_Context` + `_collect_job_steps` | 0.27s |
+| `_derive_batch_relations` (1,239 jobs, serial) | 6.16s |
+| program + ddl derivation | 0.09s |
+| `_finish_derivation` (field evidence + dedupe) | 0.72s |
+| `_relation_rows` + insert + deferred indexes | 3.67s |
+| `_write_relations` total | 13.86s |
+
+Parallel per-job derivation via `iter_isolated` (workers warm up
+from a read-only snapshot, parent merges with `_BatchMerge`) was
+re-prototyped: w4 8.94s, w8 9.26s vs serial 6.29s for the batch
+phase — slower, though results are digest-identical. Pickling
+~1M `DataRelation`s costs 1.39s dumps / 1.72s loads, and task
+dispatch + warm-up eat the rest. The Item 6 rejection stands:
+batch derivation stays in-process. Insert and indexes are
+already `bulk_cache`-wrapped and modest (1.31s / 1.46s), so no
+cheap win remains in `write_relations`; <60s still requires
+incremental flows/metrics or a cheaper whole-graph derivation.
