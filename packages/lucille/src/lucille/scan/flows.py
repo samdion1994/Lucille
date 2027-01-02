@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import logging
 from collections import Counter
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +38,8 @@ from lucille.core.db import (
     is_postgres,
 )
 from lucille.core.isolated import iter_isolated
-from lucille.scan import derived
+from lucille.scan import db as scan_db
+from lucille.scan import derived, dirty
 from lucille.scan.call_tree import CallTree, Node, build_tree, category
 from lucille.scan.db import bulk_cache
 from lucille.scan.entry_points import find_entry_points, load_graph
@@ -232,6 +234,157 @@ def carry_flows(con: DbConnection, previous: Path) -> Counter[str] | None:
     finally:
         derived.detach_previous(con)
     return counts
+
+
+def selective_flows(
+    con: DbConnection, previous: Path, jobs: int | None = None
+) -> tuple[Counter[str], str | None, dirty.DirtySet | None]:
+    """Store the flows, carrying the previous scan's clean entry
+    points instead of walking them (see :mod:`lucille.scan.dirty`).
+
+    Returns the counts stored, why none could be, and the dirty set
+    when selective (for the metrics stage to share), else
+    ``(Counter(), error, None)``: the caller recomputes with
+    :func:`write_flows`. SQLite only; a previous database without
+    flows, or a dirty fraction over ``dirty.DIRTY_LIMIT``, falls
+    back the same way. A failure inside the savepoint rolls back
+    and stores no flow. *jobs* is accepted for symmetry with
+    :func:`write_flows`: only the walked entries (few, by the
+    dirty-fraction guard) need walking, and they walk serially."""
+    if is_postgres(con):
+        return Counter(), "selective flows needs SQLite", None
+    if not derived.attach_previous(con, previous):
+        return Counter(), "previous database not attached", None
+    try:
+        dirty_set = dirty.compute_dirty(con, previous)
+        if dirty_set is None or dirty_set.fraction > dirty.DIRTY_LIMIT:
+            return (
+                Counter(),
+                "selective flows: previous database unusable or too dirty",
+                None,
+            )
+        exec_script(con, SCHEMA_FIRST)
+        con.execute("SAVEPOINT flows_selective")
+        try:
+            counts = _selective_store(con, previous, dirty_set)
+            create_deferred_indexes(con)
+        except Exception as exc:  # the files and connections are kept
+            _undo_selective(con)
+            return Counter(), f"{type(exc).__name__}: {exc}"[:500], None
+        con.execute("RELEASE SAVEPOINT flows_selective")
+        return counts, None, dirty_set
+    except Exception as exc:
+        logger.debug("selective flows not attempted from %s", previous, exc_info=True)
+        return Counter(), f"{type(exc).__name__}: {exc}"[:500], None
+    finally:
+        derived.detach_previous(con)
+
+
+def _undo_selective(con: DbConnection) -> None:
+    """Roll the selective flows savepoint back, as :func:`_undo` does
+    for :func:`write_flows`."""
+    if not con.in_transaction:
+        return
+    try:
+        con.execute("ROLLBACK TO SAVEPOINT flows_selective")
+        con.execute("RELEASE SAVEPOINT flows_selective")
+    except DB_ERRORS:
+        con.rollback()
+
+
+def _selective_store(
+    con: DbConnection, previous: Path, dirty_set: dirty.DirtySet
+) -> Counter[str]:
+    """Walk only the entries whose trees may have changed and copy
+    the rest from the attached ``previous`` database: entry points
+    by one ``INSERT … SELECT``, flow nodes by one with a
+    ``ROW_NUMBER()`` id remap over (entry order, old id) and a
+    parent remap through a temp node map. Carried nodes take ids
+    1..C in entry order, walked entries C+1…; only parent-before-
+    child order within an entry is load-bearing for readers, and it
+    is preserved."""
+    graph = load_graph(con)
+    entries = find_entry_points(graph)
+    with closing(scan_db.connect(previous, readonly=True)) as prev:
+        prev_entries = dirty.previous_entries(prev)
+    carried: list[tuple[int, Any, int]] = []
+    walked: list[tuple[int, Any]] = []
+    for index, entry in enumerate(entries):
+        old_id = prev_entries.get(
+            dirty.entry_key(
+                entry.kind, entry.name, entry.path, entry.programs, entry.detail
+            )
+        )
+        if old_id is not None and entry.file_id not in dirty_set.affected:
+            carried.append((index + 1, entry, old_id))
+        else:
+            walked.append((index + 1, entry))
+    con.execute("CREATE TEMP TABLE entry_order (new_id INTEGER, old_id INTEGER)")
+    con.executemany(
+        "INSERT INTO entry_order VALUES (?, ?)",
+        [(new_id, old_id) for new_id, _entry, old_id in carried],
+    )
+    con.execute(
+        "INSERT INTO entry_points (id, kind, name, file_id, programs_json,"
+        " detail_json) SELECT e.new_id, p.kind, p.name, new.id,"
+        " p.programs_json, p.detail_json FROM previous.entry_points p"
+        " JOIN entry_order e ON e.old_id = p.id"
+        " JOIN previous.files old ON old.id = p.file_id"
+        " JOIN files new ON new.path = old.path"
+    )
+    con.executemany(
+        "INSERT INTO entry_points (id, kind, name, file_id, programs_json,"
+        " detail_json) VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            (
+                new_id,
+                entry.kind,
+                entry.name,
+                entry.file_id,
+                json.dumps(entry.programs),
+                json.dumps(entry.detail, sort_keys=True),
+            )
+            for new_id, entry in walked
+        ],
+    )
+    con.execute(
+        "CREATE TEMP TABLE node_map AS"
+        " SELECT n.id AS old_id,"
+        " ROW_NUMBER() OVER (ORDER BY e.new_id, n.id) AS new_id"
+        " FROM previous.flow_nodes n"
+        " JOIN entry_order e ON e.old_id = n.entry_point_id"
+    )
+    con.execute(
+        "INSERT INTO flow_nodes (id, entry_point_id, parent_id, depth,"
+        " name, kind, via, file_id, resolution, seen, category,"
+        " detail_json) SELECT m.new_id, e.new_id, pm.new_id, n.depth,"
+        " n.name, n.kind, n.via, new.id, n.resolution, n.seen,"
+        " n.category, n.detail_json FROM previous.flow_nodes n"
+        " JOIN entry_order e ON e.old_id = n.entry_point_id"
+        " JOIN node_map m ON m.old_id = n.id"
+        " LEFT JOIN node_map pm ON pm.old_id = n.parent_id"
+        " LEFT JOIN previous.files old ON old.id = n.file_id"
+        " LEFT JOIN files new ON new.path = old.path"
+        " WHERE n.file_id IS NULL OR new.id IS NOT NULL"
+    )
+    first = con.execute("SELECT COUNT(*) FROM node_map").fetchone()[0] + 1
+    node_values: list[tuple[object, ...]] = []
+    for new_id, entry in walked:
+        node_values.extend(
+            _offset_rows(_walk_entry(graph, entry), new_id, first + len(node_values))
+        )
+    if node_values:
+        con.executemany(
+            "INSERT INTO flow_nodes (id, entry_point_id, parent_id, depth, name,"
+            " kind, via, file_id, resolution, seen, category, detail_json)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            node_values,
+        )
+    con.execute("DROP TABLE entry_order")
+    con.execute("DROP TABLE node_map")
+    return Counter(entry.kind for _new_id, entry, _old_id in carried) + Counter(
+        entry.kind for _new_id, entry in walked
+    )
 
 
 def _carry_rows(con: DbConnection) -> Counter[str]:

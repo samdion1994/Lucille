@@ -165,6 +165,118 @@ def _derived_dump(db: Path) -> dict[str, list[tuple[Any, ...]]]:
     }
 
 
+CHILD = """\
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. CHILD.
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           STOP RUN.
+"""
+
+JOB2 = """\
+//JOB2     JOB (ACCT),'SECOND'
+//STEP1    EXEC PGM=MAINPGM
+"""
+
+
+def _add_call(root: Path, callee: str) -> None:
+    path = root / "src" / "MAINPGM.cbl"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(
+        text.replace(
+            "           STOP RUN.", f"           CALL '{callee}'.\n           STOP RUN."
+        ),
+        encoding="utf-8",
+    )
+
+
+def _assert_incremental_matches_fresh(
+    repo: Path, tmp_path: Path, name: str, mutate: Any, *, prepare: Any = None
+) -> None:
+    """Scan, mutate the source, then scan incrementally into the same
+    database (selective carry) and compare the derived tables with a
+    fresh scan of the mutated source."""
+    path = tmp_path / f"{name}.db"
+    if prepare is not None:
+        prepare()
+    scan_repository(repo, path)
+    mutate()
+    scan_repository(repo, path, incremental=True)
+    fresh = tmp_path / f"{name}-fresh.db"
+    scan_repository(repo, fresh)
+    assert _derived_dump(path) == _derived_dump(fresh)
+
+
+def test_selective_after_adding_a_called_program(repo: Path, tmp_path: Path) -> None:
+    def mutate() -> None:
+        _write(repo, "src/CHILD.cbl", CHILD)
+        _add_call(repo, "CHILD")
+
+    _assert_incremental_matches_fresh(repo, tmp_path, "added", mutate)
+
+
+def test_selective_after_deleting_a_program(repo: Path, tmp_path: Path) -> None:
+    def prepare() -> None:
+        _write(repo, "src/CHILD.cbl", CHILD)
+        _add_call(repo, "CHILD")
+
+    def mutate() -> None:
+        (repo / "src" / "CHILD.cbl").unlink()
+        path = repo / "src" / "MAINPGM.cbl"
+        path.write_text(
+            path.read_text(encoding="utf-8").replace("           CALL 'CHILD'.\n", ""),
+            encoding="utf-8",
+        )
+
+    _assert_incremental_matches_fresh(
+        repo, tmp_path, "deleted", mutate, prepare=prepare
+    )
+
+
+def test_selective_after_adding_a_job(repo: Path, tmp_path: Path) -> None:
+    _assert_incremental_matches_fresh(
+        repo, tmp_path, "job", lambda: _write(repo, "jcl/JOB2.jcl", JOB2)
+    )
+
+
+def test_selective_flows_used_instead_of_full_recompute(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "flows.db"
+    scan_repository(repo, path)
+    _write(repo, "src/CHILD.cbl", CHILD)
+    _add_call(repo, "CHILD")
+
+    def boom(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("write_flows called: selective flows did not run")
+
+    monkeypatch.setattr("lucille.scan.flows.write_flows", boom)
+    scan_repository(repo, path, incremental=True)
+    monkeypatch.undo()
+    fresh = tmp_path / "flows-fresh.db"
+    scan_repository(repo, fresh)
+    assert _derived_dump(path) == _derived_dump(fresh)
+
+
+def test_selective_metrics_used_instead_of_full_recompute(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "metrics.db"
+    scan_repository(repo, path)
+    _write(repo, "src/CHILD.cbl", CHILD)
+    _add_call(repo, "CHILD")
+
+    def boom(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("write_metrics called: selective metrics did not run")
+
+    monkeypatch.setattr("lucille.scan.metrics.write_metrics", boom)
+    scan_repository(repo, path, incremental=True)
+    monkeypatch.undo()
+    fresh = tmp_path / "metrics-fresh.db"
+    scan_repository(repo, fresh)
+    assert _derived_dump(path) == _derived_dump(fresh)
+
+
 def test_noop_incremental_carries_derived_tables(repo: Path, tmp_path: Path) -> None:
     path = tmp_path / "scan.db"
     scan_repository(repo, path)

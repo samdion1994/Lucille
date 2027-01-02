@@ -65,7 +65,7 @@ from lucille.core.db import (
     set_schema_version,
 )
 from lucille.scan import db as scan_db
-from lucille.scan import derived, flows, metrics, relations, results
+from lucille.scan import derived, dirty, flows, metrics, relations, results
 from lucille.scan.model import INVERSE_TYPES, UNRESOLVED, Connection, ScannedFile
 from lucille.scan.timing import timed
 
@@ -888,7 +888,7 @@ def _fill_derived(
     """The whole-scan derivations on the base :func:`_fill_base` wrote:
     the entry points and flows, then the metrics."""
     with timed(logger, "  entry points and flows"):
-        counts, error = _fill_flows(
+        counts, error, dirty = _fill_flows(
             con,
             jobs,
             previous=previous,
@@ -906,6 +906,7 @@ def _fill_derived(
             previous=previous,
             prev_fp=prev_fp,
             extract_version=extract_version,
+            dirty=dirty,
         )
     return {
         "entry_points": dict(counts),
@@ -957,11 +958,13 @@ def _fill_flows(
     previous: Path | None,
     prev_fp: dict[str, str] | None,
     extract_version: int,
-) -> tuple[Any, str | None]:
+) -> tuple[Any, str | None, dirty.DirtySet | None]:
     """Store the flows, carrying the previous scan's rows when their
-    input fingerprint still matches (SQLite only; PostgreSQL recomputes).
+    input fingerprint still matches (SQLite only; PostgreSQL recomputes),
+    or selectively carrying the clean entry points when it does not.
     The fingerprint is recorded on success either way, so a later scan
-    can carry from this one."""
+    can carry from this one. Returns the dirty set when the selective
+    stage ran, for the metrics stage to share."""
     fingerprint = derived.flows_fingerprint(con, extract_version)
     carried = (
         flows.carry_flows(con, previous)
@@ -971,11 +974,17 @@ def _fill_flows(
     if carried is not None:
         if previous is not None:
             derived.record_fingerprint(con, "flows", fingerprint)
-        return carried, None
+        return carried, None, None
+    if previous is not None:
+        counts, error, dirty_set = flows.selective_flows(con, previous, jobs=jobs)
+        if error is None:
+            derived.record_fingerprint(con, "flows", fingerprint)
+            return counts, None, dirty_set
+        logger.debug("selective flows fell back to a full recompute: %s", error)
     counts, error = flows.write_flows(con, jobs=jobs)
     if error is None and previous is not None:
         derived.record_fingerprint(con, "flows", fingerprint)
-    return counts, error
+    return counts, error, None
 
 
 def _fill_metrics(
@@ -988,10 +997,13 @@ def _fill_metrics(
     previous: Path | None,
     prev_fp: dict[str, str] | None,
     extract_version: int,
+    dirty: dirty.DirtySet | None = None,
 ) -> tuple[dict[str, int], str | None]:
     """Store the metrics, carrying the previous scan's rows when their
-    input fingerprint still matches (SQLite only; PostgreSQL recomputes).
-    The fingerprint is recorded on success either way."""
+    input fingerprint still matches (SQLite only; PostgreSQL recomputes),
+    or selectively carrying the clean rows when the flows stage ran
+    selectively and shared its *dirty* set. The fingerprint is
+    recorded on success either way."""
     fingerprint = derived.metrics_fingerprint(con, root, reached, extract_version)
     carried = (
         metrics.carry_metrics(con, previous)
@@ -1002,6 +1014,20 @@ def _fill_metrics(
         if previous is not None:
             derived.record_fingerprint(con, "metrics", fingerprint)
         return carried, None
+    if previous is not None and dirty is not None:
+        stored, error = metrics.selective_metrics(
+            con,
+            files,
+            root,
+            reached=reached,
+            jobs=jobs,
+            previous=previous,
+            dirty_set=dirty,
+        )
+        if error is None:
+            derived.record_fingerprint(con, "metrics", fingerprint)
+            return stored, None
+        logger.debug("selective metrics fell back to a full recompute: %s", error)
     stored, error = metrics.write_metrics(con, files, root, reached=reached, jobs=jobs)
     if error is None and previous is not None:
         derived.record_fingerprint(con, "metrics", fingerprint)

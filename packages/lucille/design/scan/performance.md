@@ -1428,3 +1428,39 @@ propagation follows `targets` edges, not dependents - found by
 the digest check (a deleted program's includes stayed counted
 in 70 copybooks until the seed set included dirty targets).
 Neither selective stage is ported yet.
+
+## Item 13: selective flows/metrics ported (program 43.78s -> 39.84s)
+
+Both selective stages ported, sharing one dirty set
+(`lucille.scan.dirty`: connection-signature diff by path,
+reverse-reach over incoming `_runs` edges, `DIRTY_LIMIT` 0.5
+on dirty-source fraction). `flows.selective_flows` carries
+clean entry points by one SQL-side `INSERT ... SELECT` with
+`ROW_NUMBER()` node remap and re-walks only affected entries;
+`metrics.selective_metrics` restricts reaching and
+`file_metrics` rebuild to dirty files (targets-closure seed)
+and carries clean `file_metrics` rows by `INSERT ... SELECT`.
+`store._fill_derived` tries selective after the fingerprint
+carry misses and falls back to the full writers on any error or
+PostgreSQL (no ATTACH there). Fingerprints recorded on selective
+success exactly as on full-write success. Digest equivalence
+(incremental vs fresh, derived tables by path) proven by five
+tests in `tests/scan/test_scan_derived_carry.py`, including
+monkeypatch proofs the full writers are not called on a changed
+incremental scan.
+
+Re-benchmark, `scan_bench examples --jobs 8` (port: repeat 2,
+warmup 1; baseline: repeat 1, warmup 0, port stashed):
+
+| Scenario | Baseline | Ported |
+|---|---|---|
+| program | 43.78s | **39.84s** (min 39.63) |
+| copybook | - | 55.16s (min 54.53) |
+
+Program write phase 33.00s -> 28.90s: flows 11.22s and metrics
+4.76s full writes are replaced by selective stages sharing one
+0.72-1.7s dirty diff (prototypes Items 11-12). Only a program
+baseline was taken (copybook re-extracts 14.6s of `scan_all`,
+dominating its wall). Both selective stages fall back to full
+recompute when the dirty fraction exceeds 0.5, so unchanged
+large edits still pay the full cost.

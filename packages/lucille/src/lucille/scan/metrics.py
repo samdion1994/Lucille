@@ -57,6 +57,7 @@ import json
 import logging
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -70,7 +71,8 @@ from lucille.core.db import (
     table_columns,
 )
 from lucille.jcl import api as jcl_api
-from lucille.scan import derived, findings, mock_results, summaries
+from lucille.scan import db as scan_db
+from lucille.scan import derived, dirty, findings, mock_results, summaries
 from lucille.scan.measures import NAMES_KEPT
 from lucille.scan.model import (
     CALLS,
@@ -1061,21 +1063,22 @@ def _insert(con: DbConnection, table: str, rows: list[tuple[Any, ...]]) -> None:
     )
 
 
-def _store(
+def _insert_rest_tables(
     con: DbConnection,
+    graph: Graph,
+    measures: dict[int, dict[str, Any]],
+    touches: list[tuple[Any, ...]],
+    connections: list[_Connection],
     files: list[ScannedFile],
+    ids: dict[str, int],
     repo_root: Path | None,
-    reached: bool = True,
-    jobs: int | None = None,
+    reached: bool,
 ) -> dict[str, int]:
-    connections = _load_connections(con)
-    graph = load_graph(con, connections)
-    ids = {path: file_id for file_id, (path, _, _, _) in graph.files.items()}
+    """Every metrics table but ``file_metrics``, in the order
+    :func:`_store` writes them: ``risk`` and ``summaries`` read the
+    tables just inserted, so ``file_metrics`` must be in already."""
     paths = {file_id: values[0] for file_id, values in graph.files.items()}
-    measures = {ids[f.path]: f.measures for f in files if f.path in ids}
-    touches = _touch_rows(connections, paths)
     tables: dict[str, list[tuple[Any, ...]]] = {
-        "file_metrics": _file_rows(con, graph, measures, touches, jobs),
         "program_code": _code_rows(measures),
         "field_metrics": _field_rows(graph, measures),
         "dataset_touches": touches,
@@ -1095,6 +1098,244 @@ def _store(
     tables["unused_code"] = findings.unused_rows(con, measures, reached)
     _insert(con, "unused_code", tables["unused_code"])
     return {table: len(rows) for table, rows in tables.items()}
+
+
+def _store(
+    con: DbConnection,
+    files: list[ScannedFile],
+    repo_root: Path | None,
+    reached: bool = True,
+    jobs: int | None = None,
+) -> dict[str, int]:
+    connections = _load_connections(con)
+    graph = load_graph(con, connections)
+    ids = {path: file_id for file_id, (path, _, _, _) in graph.files.items()}
+    measures = {ids[f.path]: f.measures for f in files if f.path in ids}
+    touches = _touch_rows(connections, {fid: v[0] for fid, v in graph.files.items()})
+    file_rows = _file_rows(con, graph, measures, touches, jobs)
+    _insert(con, "file_metrics", file_rows)
+    return {
+        "file_metrics": len(file_rows),
+        **_insert_rest_tables(
+            con, graph, measures, touches, connections, files, ids, repo_root, reached
+        ),
+    }
+
+
+def _dirty_entries(
+    con: DbConnection, prev: DbConnection, dirty_set: dirty.DirtySet
+) -> tuple[set[int], set[int]]:
+    """(new, old) entry point ids whose trees may have changed: new
+    entries, vanished old entries, and entries whose root is in
+    ``dirty_set.affected`` and whose flow nodes differ. The rest are
+    clean: reaching reads only their flow rows, which are identical."""
+    prev_entries = dirty.previous_entries(prev)
+    new_paths = dict(con.execute("SELECT id, path FROM files"))
+    prev_paths = dict(prev.execute("SELECT id, path FROM files"))
+    dirty_new: set[int] = set()
+    dirty_old: set[int] = set()
+    seen: set[tuple[str, str, str, str, str]] = set()
+    for new_id, kind, name, file_id, programs, detail in con.execute(
+        "SELECT id, kind, name, file_id, programs_json, detail_json"
+        " FROM entry_points ORDER BY id"
+    ):
+        key = dirty.entry_key(
+            kind, name, new_paths[file_id], json.loads(programs), json.loads(detail)
+        )
+        seen.add(key)
+        old_id = prev_entries.get(key)
+        if old_id is None:
+            dirty_new.add(new_id)
+        elif file_id in dirty_set.affected and dirty.node_signature(
+            con, new_id, new_paths
+        ) != dirty.node_signature(prev, old_id, prev_paths):
+            dirty_new.add(new_id)
+            dirty_old.add(old_id)
+    for key, old_id in prev_entries.items():
+        if key not in seen:
+            dirty_old.add(old_id)
+    return dirty_new, dirty_old
+
+
+def _dirty_files(
+    graph: Graph, dirty_set: dirty.DirtySet, con: DbConnection, prev: DbConnection
+) -> set[int]:
+    """Files whose non-reaching ``file_metrics`` columns can change:
+    changed files (sha256/context), dirty sources and targets, plus
+    the ``targets`` closure of every dirty source and target. A
+    changed edge adds or removes its source from the reach of its
+    target and of everything the target depends on, so propagation
+    follows ``targets`` edges, not dependents."""
+    prev_state = {
+        row[0]: (row[1], row[2])
+        for row in prev.execute("SELECT path, sha256, context FROM files")
+    }
+    changed = {
+        row[0]
+        for row in con.execute("SELECT path, sha256, context FROM files")
+        if prev_state.get(row[0]) != (row[1], row[2])
+    }
+    by_path = {path: fid for fid, (path, _, _, _) in graph.files.items()}
+    stack = [
+        by_path[path]
+        for path in dirty_set.sources | dirty_set.targets | changed
+        if path in by_path
+    ]
+    seen: set[int] = set(stack)
+    while stack:
+        for target in graph.targets.get(stack.pop(), ()):
+            if isinstance(target, int) and target not in seen:
+                seen.add(target)
+                stack.append(target)
+    return seen
+
+
+def _selective_file_rows(
+    graph: Graph,
+    measures: dict[int, dict[str, Any]],
+    datasets: dict[int, int],
+    entry_points: dict[int, int],
+    dirty: set[int],
+) -> list[tuple[Any, ...]]:
+    """``_file_rows`` restricted to *dirty*, using the reaching
+    counts already worked out for every file."""
+    rows = []
+    for file_id in sorted(dirty):
+        size = measures.get(file_id, {})
+        reach = graph.reach[file_id]
+        rows.append(
+            (
+                file_id,
+                size.get("bytes", 0),
+                size.get("lines", 0),
+                size.get("code_lines", 0),
+                size.get("comment_lines", 0),
+                size.get("tokens", 0),
+                len(graph.dependents.get(file_id, ())),
+                len(graph.targets.get(file_id, ())),
+                reach.bit_count(),
+                (reach & graph.programs_mask).bit_count(),
+                (reach & graph.jobs_mask).bit_count(),
+                entry_points.get(file_id, 0),
+                datasets.get(file_id, 0),
+            )
+        )
+    return rows
+
+
+def selective_metrics(
+    con: DbConnection,
+    files: list[ScannedFile],
+    repo_root: Path | None,
+    *,
+    reached: bool,
+    jobs: int | None = None,
+    previous: Path,
+    dirty_set: dirty.DirtySet,
+) -> tuple[dict[str, int], str | None]:
+    """Store the metrics, carrying clean ``file_metrics`` rows from
+    the previous scan and recomputing only what the dirty set can
+    reach (see :mod:`lucille.scan.dirty`). Returns the rows stored
+    per table and why none could be; on any failure the savepoint is
+    rolled back and the caller recomputes with :func:`write_metrics`.
+    SQLite only. *jobs* is accepted for symmetry: the reaching work
+    left is over dirty entries only, and it is serial."""
+    if is_postgres(con):
+        return {}, "selective metrics needs SQLite"
+    if not derived.attach_previous(con, previous):
+        return {}, "previous database not attached"
+    try:
+        exec_script(con, findings.SCHEMA + SCHEMA)
+    except DB_ERRORS as exc:  # everything before is committed
+        derived.detach_previous(con)
+        return {}, f"{type(exc).__name__}: {exc}"[:500]
+    con.execute("SAVEPOINT metrics_selective")
+    try:
+        with closing(scan_db.connect(previous, readonly=True)) as prev:
+            connections = _load_connections(con)
+            graph = load_graph(con, connections)
+            ids = {path: fid for fid, (path, _, _, _) in graph.files.items()}
+            paths = {fid: values[0] for fid, values in graph.files.items()}
+            measures = {ids[f.path]: f.measures for f in files if f.path in ids}
+            touches = _touch_rows(connections, paths)
+            dirty_new, dirty_old = _dirty_entries(con, prev, dirty_set)
+            new_reaching = _reaching_for(con, sorted(dirty_new))
+            prev_reaching = _reaching_for(prev, sorted(dirty_old))
+            prev_paths = dict(prev.execute("SELECT id, path FROM files"))
+            prev_counts = {
+                prev_paths[row[0]]: row[1]
+                for row in prev.execute(
+                    "SELECT file_id, blast_entry_points FROM file_metrics"
+                )
+                if row[0] in prev_paths
+            }
+            new_counts: dict[str, int] = dict(prev_counts)
+            for fid, entries in prev_reaching.items():
+                if fid in prev_paths:
+                    new_counts[prev_paths[fid]] = new_counts.get(
+                        prev_paths[fid], 0
+                    ) - len(entries)
+            for fid, entries in new_reaching.items():
+                if fid in paths:
+                    new_counts[paths[fid]] = new_counts.get(paths[fid], 0) + len(
+                        entries
+                    )
+            entry_points = {fid: new_counts.get(paths[fid], 0) for fid in graph.files}
+            dirty = _dirty_files(graph, dirty_set, con, prev)
+            datasets = _blast_datasets(graph, _job_writes(touches))
+            _insert(
+                con,
+                "file_metrics",
+                _selective_file_rows(graph, measures, datasets, entry_points, dirty),
+            )
+            columns = [col for col in table_columns(con, "file_metrics") if col != "id"]
+            con.execute("CREATE TEMP TABLE dirty_files (file_id INTEGER PRIMARY KEY)")
+            con.executemany(
+                "INSERT INTO dirty_files VALUES (?)", [(fid,) for fid in sorted(dirty)]
+            )
+            con.execute(
+                f"INSERT INTO file_metrics ({', '.join(columns)})"
+                " SELECT new.id, p.bytes, p.lines, p.code_lines,"
+                " p.comment_lines, p.tokens, p.fan_in, p.fan_out,"
+                " p.blast_files, p.blast_programs, p.blast_jobs,"
+                " p.blast_entry_points, p.blast_datasets"
+                " FROM previous.file_metrics p"
+                " JOIN previous.files old ON old.id = p.file_id"
+                " JOIN files new ON new.path = old.path"
+                " WHERE new.id NOT IN (SELECT file_id FROM dirty_files)"
+            )
+            updates = [
+                (entry_points[fid], fid)
+                for fid in graph.files
+                if fid not in dirty
+                and entry_points.get(fid, 0) != prev_counts.get(paths[fid], 0)
+            ]
+            if updates:
+                con.executemany(
+                    "UPDATE file_metrics SET blast_entry_points = ? WHERE file_id = ?",
+                    updates,
+                )
+            con.execute("DROP TABLE dirty_files")
+            rest = _insert_rest_tables(
+                con,
+                graph,
+                measures,
+                touches,
+                connections,
+                files,
+                ids,
+                repo_root,
+                reached,
+            )
+            file_count = con.execute("SELECT COUNT(*) FROM file_metrics").fetchone()[0]
+        con.execute("RELEASE SAVEPOINT metrics_selective")
+        return {"file_metrics": file_count, **rest}, None
+    except Exception as exc:  # the files, connections and flows are kept
+        con.execute("ROLLBACK TO SAVEPOINT metrics_selective")
+        con.execute("RELEASE SAVEPOINT metrics_selective")
+        return {}, f"{type(exc).__name__}: {exc}"[:500]
+    finally:
+        derived.detach_previous(con)
 
 
 def write_metrics(
