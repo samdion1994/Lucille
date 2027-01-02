@@ -4,6 +4,13 @@ All notable changes to lucille are recorded here. From 1.0.0 on, release-please
 writes each entry from the Conventional Commits merged since the previous
 release (see `.github/workflows/release-please.yml`).
 
+## [2.10.0](https://github.com/samdion1994/Lucille/compare/v2.9.0...v2.10.0) (2027-01-02)
+
+
+### Features
+
+* **floorplan:** always-on code search, multi-language hover, and relationship dossiers ([#252](https://github.com/samdion1994/Lucille/issues/252)) ([1f6d346](https://github.com/samdion1994/Lucille/commit/1f6d346572b41ea1de1c77f7b323bc04b6c4ab39))
+
 ## [2.9.0](https://github.com/samdion1994/Lucille/compare/v2.8.0...v2.9.0) (2027-01-01)
 
 
