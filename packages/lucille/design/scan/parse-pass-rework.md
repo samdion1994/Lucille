@@ -29,9 +29,9 @@ source prep ~0.
 `_derive_facts` 2.10s: `_health_facts` 0.88, `_lineage_facts` 0.38,
 `builder.absorb` 0.29, `_scope_facts` 0.16, `_statement_facts` 0.09,
 `_uses_facts` 0.03, `_unit_facts` 0.01, view/build/stamps 0.26.
-Inside `_health_facts`: `RedundancyAnalyzer.analyze` 0.79 (15.3 ms
-per unit) and `TechnicalDebtAnalyzer.analyze` 0.07 — health is
-redundancy, not debt.
+Inside `_health_facts` (P0 re-measured it at 0.36–0.37s;
+`RedundancyAnalyzer` dominates, `TechnicalDebtAnalyzer` 0.07s —
+health is redundancy, not debt; see "P0 results" below).
 
 `cobol_lint` 1.59s: `LintAnalyzer.analyze` 1.09 (21.8 ms per unit),
 post-processing residual 0.47 (source-map remap, line-length,
@@ -67,32 +67,40 @@ per-program text handling, not analyzer construction.
 
 ### P1. Redundancy: one paragraph sweep instead of three
 
-`RedundancyAnalyzer.analyze` (0.79s) runs `_find_clone_groups`
-and `_paragraph_fingerprints` as two independent sweeps, each
-re-collecting paragraphs and re-fingerprinting every paragraph
-with `_Fingerprinter` (type-1 and type-2), and `_paragraph_fingerprints`
-adds a third `traverse_depth_first` pass per paragraph in
-`_body_lines`. The docstring on `_paragraph_fingerprints` declines
-to merge the sweeps to protect the Type-1/Type-2 precedence logic
-pinned by tests — the cost claim ("immaterial next to the parse")
-no longer holds: redundancy (0.79s) exceeds `parse_program` (0.64s).
+`RedundancyAnalyzer.analyze` (0.36–0.37s in P0) runs
+`_find_clone_groups` and `_paragraph_fingerprints` as two
+independent sweeps, each re-collecting paragraphs and
+re-fingerprinting every paragraph with `_Fingerprinter` (type-1
+and type-2), and `_paragraph_fingerprints` adds a third
+`traverse_depth_first` pass per paragraph in `_body_lines`.
+The docstring on `_paragraph_fingerprints` declines to merge
+the sweeps to protect the Type-1/Type-2 precedence logic pinned
+by tests. P0 shows the merge is worth ~0.1–0.15s, not the
+~0.4s first estimated — still the largest single-analyzer win
+left in derive_facts.
 
 Design: one per-paragraph pass producing `(type1 digest, type2
 digest, leaf_count, body span)`; `_find_clone_groups` and the
 fingerprint rows are reductions over that single result, preserving
-the current precedence logic verbatim. Gate: the existing
-clone-group tests must pass unchanged, and `facts.fingerprints`
-must be byte-identical. Target: up to ~0.4s of the 0.79s (two
-fingerprint sweeps and the body-lines walk become one).
+the current precedence logic verbatim. Also route
+`_find_clone_groups`' fresh `ProcedureIndex.build` through
+`ctx.procedures`. Gate: the existing clone-group tests must pass
+unchanged, and `facts.fingerprints` must be byte-identical.
+P0 target (revised): `_find_clone_groups` is 0.31–0.32s and
+`_paragraph_fingerprints` 0.05s; the single sweep removes one
+full double-fingerprint pass and the `ProcedureIndex` rebuild —
+~0.1–0.15s per 50 programs, not the ~0.4s first estimated.
 
-### P2. Memoize complexity on `ProgramContext`
+### P2. Memoize complexity on `ProgramContext` — dead (P0)
 
 `LintAnalyzer._complexity` and `rules.program_rules` each call
 `ComplexityAnalyzer().analyze(ctx)`; `ProgramContext` has no
-`complexity` property, so the analyzer runs twice per program.
-Add a memoized `ProgramContext.complexity` property and route
-both callers through it. Low risk, output-identical. Size unknown
-until P0 splits it out of `program_rules` (0.57s) and lint.
+`complexity` property. P0 split the call sites: the first call
+(`program_rules`, 0.18s / 50 programs, 3.6 ms each) pays the
+memoized `ctx.flow` build; the later calls (lint 0.03s,
+`TechnicalDebtAnalyzer`'s 0.03s) re-run only the cheap
+per-paragraph walk over the shared flow. Memoizing would save
+≤0.06s per 50 programs. Do not do it.
 
 ### P3. Lint post-processing from memory, not disk
 
@@ -106,18 +114,20 @@ caller's `text`; members from `_cached_read_file`), keeping the
 disk-read fallback for callers without one. Output-identical;
 gate on the lint test suites and a digest comparison.
 
-### P4. Lint rule pre-pass (only if P0 says it matters)
+### P4. Lint pattern-rule shared index (P0-narrowed)
 
-`LintAnalyzer._analyze_unit` runs ~10 named collectors plus bug,
-code-pattern and compiler rule sets per unit. The `ast`-taking
-collectors (`MoveTypeChecker`, `IOSequenceAnalyzer`,
-`_linkage_check`, `_dclgen_check`, `_sql_cics`, `_pii_exposure`)
-each walk the AST on their own; the `ctx`-taking ones already
-share memoized facts. P0 instruments each collector. If a few
-dominate, build one per-unit pre-pass index (statements by type,
-data items, CALL/PERFORM sites) that they consume instead of
-re-walking. Do not start P4 before P0 evidence; the pattern
-runner already shares its context across rules.
+P0 split `LintAnalyzer.analyze` (0.98–0.99s): pattern + compiler
+rules total 0.61s, named collectors 0.37s. The pattern rules
+already share one `_Context` (data index, xref, CFG) per unit —
+the cost is per-rule statement walks. Two rules dominate:
+`truncation` 0.22s (4.2 ms/unit) and `uninitialized` 0.15s
+(2.9 ms/unit); `compiler:comparison` is next at 0.07s. Build a
+shared per-unit statement/data-reference index for those two
+rules (MOVE statements with operand categories; data-item
+first-write sites) instead of each walking the AST on its own.
+Everything else is ≤0.09s and not a target. Gate on the lint
+test suites and a digest comparison; expected ~0.2–0.3s per 50
+programs if the walks actually fuse.
 
 ### Rejected
 
@@ -138,21 +148,41 @@ runner already shares its context across rules.
 - Parser/lexer rewrite: out of scope; the Rust question is
   settled in Item 16 of `performance.md`.
 
+## P0 results (2027-01-02)
+
+Wrapper-timed, same 293-file sample, two runs agreeing within
+0.1s on every line (wall 7.33s / 7.41s). Absolute seconds vary
+with box load; within-run ratios are the signal.
+
+- `scan.program_rules` 0.55–0.56s: `BusinessRuleExtractor` 0.35–0.36s,
+  `ComplexityAnalyzer` (first call) 0.18s, residual 0.02s.
+- `LintAnalyzer.analyze` 0.98–0.99s: pattern + compiler rules 0.61s,
+  named collectors 0.37s, unit loop 0.01s. Top rules:
+  `truncation` 0.22s, `uninitialized` 0.15s,
+  `compiler:comparison` 0.07s, `_pii_exposure` / `_io_sequence`
+  0.09s each; everything else ≤0.05s.
+- `RedundancyAnalyzer.analyze` 0.36–0.37s: `_find_clone_groups`
+  0.31–0.32s, `_paragraph_fingerprints` 0.05s, `_body_lines`
+  0.00s, dead/unused residual 0.00s (memoized by earlier passes).
+- `ComplexityAnalyzer` call sites: `in_rules` 0.18s (first call,
+  builds `ctx.flow`), `in_lint` 0.03s, `in_other` 0.03s.
+
+P0 kills P2 (complexity memoization saves ≤0.06s), shrinks P1
+(~0.1–0.15s), and narrows P4 to `truncation` + `uninitialized`.
+
 ## Sequence and expected impact
 
-1. **P0 (measurement, ~1 session)**: split `program_rules` into
-   `BusinessRuleExtractor` vs `ComplexityAnalyzer`; split lint
-   per collector; split `RedundancyAnalyzer` into dead/unused
-   (cached) vs clone sweeps. This sizes P1/P2/P4 honestly.
-2. P1, then P2, then P3 — each independently gated on output
-   identity and benchmarked.
-3. P4 only if P0 shows a dominant, fusable walk.
+1. P1 (redundancy single sweep), then P3 (lint from memory) —
+   each independently gated on output identity and benchmarked.
+2. P4 (pattern-rule shared index) if the two dominant rules'
+   walks fuse as expected.
+3. P2 dropped.
 
-Honest arithmetic: P1+P2+P3 optimistically recover ~1.0–1.3s of
-~8.5s single-process extract (~12–15%), i.e. ~5–6s of wall
-(extract 43.0s → ~37s). Necessary, not sufficient: fresh
-`<60s` still needs the write-side floor work (~5s: flows insert,
-metrics reaching). Incremental scans already beat 60s
+Honest arithmetic, revised: P1+P3+P4 optimistically recover
+~0.5–0.8s of ~8.5s single-process extract (~6–9%), i.e. ~3–4s
+of wall (extract 43.0s → ~39–40s). Necessary, not sufficient:
+fresh `<60s` still needs the write-side floor work (~5s: flows
+insert, metrics reaching). Incremental scans already beat 60s
 (Items 13–14).
 
 ## Validation
