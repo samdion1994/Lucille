@@ -1498,3 +1498,35 @@ before bench variance (+/-8s between batches). Fresh-scan
 computed inside the parse pass, or copybook-expansion caching
 across programs), not a knob turn. Incremental scans already
 beat 60s (Item 13: program 39.84s, copybook 55.16s).
+
+## Item 15: stay on Python; a Rust scanner alone buys nothing
+
+Rewriting the scanner in a faster language was considered and
+rejected. Evidence:
+
+1. Extract is already process-parallel: `iter_isolated` worker
+   processes, `default_jobs()` = one per CPU capped at 16.
+   Jobs 2 -> 194.06s wall (extract 141.94s) vs jobs 8 -> 36.66s
+   extract: near-linear to 8, saturating by 16. The bottleneck
+   is CPU throughput, not threading.
+2. The hot phases are not in the scanner layer: `cobol._parse`
+   (26%), `cobol._derive_facts` (25%) and `findings.cobol_lint`
+   (18%) of extract all run in Python inside `lucille.cobol` /
+   `lucille.scan`, shared with the CLI, MCP server and every
+   fill command. A Rust scanner calling Python parsers through
+   bindings would keep all of the 69% that dominates extract.
+3. The write side floors are mostly SQLite, not language:
+   flows insert + deferred indexes ~7.65s and relations
+   derivation ~13.86s would need the same rewrite to move.
+   Even 3-10x faster parse/facts/lint leaves a ~48s fresh scan
+   (extract ~10s + write ~32s + discover/prepare 6.3s).
+4. Cost: rewriting the COBOL frontend, AST model, facts
+   derivation and findings is the whole product, not the
+   scanner. It breaks the zero-core-runtime-dependency rule
+   (needs a compiled wheel toolchain), the mypy/ruff/OKF
+   ratchet workflow, and the single `uvx` plugin story.
+
+Revisit only if fresh-scan latency becomes the typical-user
+bottleneck (incremental scans already beat 60s, Item 13) and
+the parse pass is being reworked anyway; then rewrite
+parse+facts+lint+relations together, not the scanner shell.
