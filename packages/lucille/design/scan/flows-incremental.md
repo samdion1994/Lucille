@@ -120,17 +120,18 @@ marks its source dirty.
 
 ### 3. Metrics: dirty row emission over one full graph
 
-V1 keeps `load_graph` + `_reach` + `_blast_datasets` whole (they are
-the fixed points; §5 covers making them incremental if measurement
-says they dominate). It restricts *row emission*:
+V1 keeps `load_graph` + `_reach` + `_blast_datasets` whole —
+they are the fixed points and they are cheap (P1/P2: 0.11s; §5).
+It restricts *row emission*:
 
 - `file_metrics`: dirty iff the file's path is new, or its source
   is dirty (fan_in/fan_out local), or it is in the reverse-reach
-  set of §2 (blast_*), or it is reached by a dirty/changed entry
-  (`blast_entry_points` reads `flow_nodes`, which changed for
-  dirty entries). `entry_points_reaching` still runs over all
-  `flow_nodes` — it is already shard-parallel; restricting it is
-  a V2 option.
+  set of §2 (blast_*), or it is in a dirty/changed entry's old ∪
+  new tree (`blast_entry_points` counts entries reaching it, so a
+  re-walked entry can change counts for files in either tree).
+  `entry_points_reaching` is restricted to those old ∪ new tree
+  files (see P1/P2 results: it is 2.47s and does not parallelize);
+  all other files carry their previous `blast_entry_points`.
 - `program_code`: dirty iff the file's `(sha256, context)` changed
   or the file is new (`_code_rows` reads only `measures`, and
   reused files keep their measures in the in-memory `files` list).
@@ -174,39 +175,76 @@ Expected saving <5s of a 12s stage for substantial new machinery
 Revisit only if §2–§3 land and the fresh-scan budget still needs
 it. This section is the record of that decision, not a plan.
 
-### 5. V2 (only if P2 says so): incremental `_reach`
+### 5. Incremental `_reach`: rejected by measurement
 
-`_reach`'s bit numbering is internal to one `write_metrics` call
-(counts only are stored), so dirty nodes' bitsets can be recomputed
-from their new subgraphs without touching clean nodes' counts —
-*if* the dirty nodes' reach depends only on their own subgraphs,
-which it does: `reach[x]` is a function of the rows of `x` and
-everything reachable from `x` via `targets`. A dirty node's reach
-changes only if a dirty source is reachable from it (the
-reverse-reach set). V2 recomputes `closure()` restricted to that
-set, seeding unchanged children from… nothing stored: bitsets are
-not persisted. So V2 either recomputes the restricted closure
-from raw edges (bounded by the dirty set's subgraph, still much
-smaller than the whole graph for a one-file change) or persists
-nothing and accepts the full `load_graph` + restricted closure.
-Decide after P2 splits `_store` into load/closure/rows/inserts.
+`metrics.load_graph` including the `_reach` fixed point measured
+0.11s on `examples` (P1/P2 results) — two orders of magnitude
+below the insert and reaching phases. Bit numbering is internal
+to one call and only counts are stored, so an incremental closure
+was technically possible, but there is nothing to save. V1's
+full graph is final.
 
-## Prototype plan (before any implementation)
+## Prototype results (P1/P2, measured 2027-01-01)
 
-1. **P1 — flows phase split** on `examples`: time `load_graph`,
-   `find_entry_points`, walk+insert serial, walk (parallel cap 4),
-   insert alone. If `find_entry_points` > ~2s, entry detection
-   needs its own incremental treatment before §2 is worth doing.
-2. **P2 — metrics phase split** on `examples`: `_load_connections`,
-   `load_graph`/`_reach`, each row builder, `_entry_points_reaching`,
-   inserts. Identifies whether V1 (dirty emission) or V2
-   (incremental closure) is the right first cut.
-3. **P3 — dirty-set prototype** in the session scratch area (not
+Phase split on the committed `examples` DB (5,855 files, 126,204
+connections, 1,757 entries, 2,694,080 `flow_nodes` rows; scratch
+script, single runs, ±~1s noise between runs):
+
+| Phase | Time |
+|---|---|
+| flows `load_graph` | 0.52s |
+| flows `find_entry_points` | **0.10s** |
+| flows serial walks (`no_gc`) | 6.30s |
+| flows parallel walks (cap 4) | 5.49s |
+| flows insert + deferred indexes | **7.65s** |
+| metrics `_load_connections` | 0.64s |
+| metrics `load_graph` incl. `_reach` closure | **0.11s** |
+| metrics `_touch_rows` / `_dataset_rows` | 0.37s / 0.15s |
+| metrics `_blast_datasets` | 0.03s |
+| metrics `_entry_points_reaching` (serial / jobs=8) | 2.47s / 2.53s |
+| metrics `_load_traits` | 0.06s |
+
+Consequences:
+
+- **Entry detection is not a problem.** §2's "detect globally,
+  walk selectively" stands; no dirty-aware `_program_roots` is
+  needed. The flows cost is walks + insert, both of which
+  selective carry avoids for clean entries.
+- **The insert is the flows bottleneck**, not the walk
+  (7.65s vs 5.49s parallel). Carrying clean entries with the
+  existing one-`executemany`-per-table `_carry_rows` shape saves
+  both; batching entry-point inserts in `_store` (currently one
+  `insert_returning_id` per entry) is a small fresh-scan win on
+  top, but the flow_nodes bulk insert dominates either way.
+- **Metrics closure is trivial (0.11s).** V2 (incremental
+  `_reach`) is rejected by measurement: `load_graph` + closure
+  is not worth optimizing. V1 (full graph, dirty row emission)
+  is the whole metrics design.
+- **`_entry_points_reaching` is the metrics bottleneck (2.47s)
+  and does not parallelize** (jobs=8: 2.53s — warmup eats the
+  win, same lesson as tree workers). For selective metrics,
+  restrict it: a file's `blast_entry_points` changes only if a
+  dirty/changed entry's tree reaches it, so recompute reaching
+  for files in dirty entries' old ∪ new trees and carry the
+  counts of all other files from the previous `file_metrics`.
+  The old tree file set comes from the previous `flow_nodes`;
+  the new one from the §2 walks.
+- Measure-dependent builders (`_file_rows`, `_field_rows`,
+  `_mock_rows`, `_code_rows`, `risk_rows`, `summary_rows`,
+  `findings.*`) were not split: they need the in-memory
+  `ScannedFile.measures` list, which is not reconstructable from
+  the DB. They are per-file or local by construction (§3), so
+  dirty emission applies directly; split them during P4 if a
+  builder resists restriction.
+
+## Prototype plan (remaining, before any implementation)
+
+1. **P3 — dirty-set prototype** in the session scratch area (not
    the repo): diff new vs previous connections by path; measure
    diff cost and dirty-set sizes for scripted changes (one COBOL
    file, one copybook, one deleted file, one new job that reaches
    a traited program, one new file stealing nearest resolution).
-4. **P4 — selective flows prototype**: implement §2 against a
+2. **P4 — selective flows prototype**: implement §2 against a
    throwaway DB pair and prove digest equivalence (all
    `entry_points`/`flow_nodes` rows, ids canonicalized by path,
    `detail_json` decoded) against a full recompute for each P3
@@ -236,13 +274,12 @@ Decide after P2 splits `_store` into load/closure/rows/inserts.
 
 ## Open questions
 
-- `find_entry_points` cost (P1) — if detection dominates, §2's
-  "detect globally, walk selectively" still saves the walks but
-  not detection; a dirty-aware `_program_roots` (only re-evaluate
-  traited programs whose suppressor set changed) would be needed.
-- Whether `entry_points_reaching` should be restricted to dirty
-  entries in V1 (its per-entry shards are independent, so
-  restricting is safe once flow_nodes for clean entries are
-  byte-identical) — decide in P2.
 - `test_status` suite-digest gating (carry when no `.cut`/
   artifact file changed) — cheap to add, only if measured.
+- Whether carried metric rows need a `SELECT`-based copy per
+  table or a shared dirty-aware helper generalizing
+  `derived.carry_table` (which remaps `*_file_id` columns and
+  skips `id`) — decide in P4; `carry_table` drops rows whose
+  file is gone, which is correct for deletions but must not drop
+  clean rows for a changed file's *new* id (path remap handles
+  that).
