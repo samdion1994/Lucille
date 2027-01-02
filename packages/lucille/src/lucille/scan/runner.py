@@ -1058,28 +1058,30 @@ def _stop_shared_caches(
         ctx.copybooks.shared = None
 
 
-def _extract(
+def _extract_iter(
     sources: list[Source],
     ctx: _Context,
     jobs: int,
     tick: Callable[[], None] = lambda: None,
-) -> list[ScannedFile]:
-    """``scan_file`` of each of *sources*, in their order, in up to *jobs*
-    isolated worker processes (``lucille.core.isolated``): a worker that dies
-    costs only the file it was on, which comes back failed with the reason.
-    Each worker reads its files itself and gets only the ``_Inputs``
-    extraction needs (copybook directories, PROC texts, JCL kinds), once, in
-    its warm-up; the largest files go first so no worker is left with one at
-    the end. When no worker process can start, the files not yet extracted
-    are extracted here. *tick* is called once per file extracted, in the
-    order they finish."""
+) -> Iterator[tuple[int, ScannedFile]]:
+    """``(index, record)`` for each of *sources*, as each one finishes, in
+    up to *jobs* isolated worker processes (``lucille.core.isolated``): a
+    worker that dies costs only the file it was on, which comes back failed
+    with the reason. Each worker reads its files itself and gets only the
+    ``_Inputs`` extraction needs (copybook directories, PROC texts, JCL
+    kinds), once, in its warm-up; the largest files go first so no worker
+    is left with one at the end. When no worker process can start, the
+    files not yet extracted are extracted here. *tick* is called once per
+    file extracted, in the order they finish. A consumer that stops early
+    stops the workers, as ``iter_isolated`` does."""
     _list_copybook_manifest(ctx.inputs)
     if not _worth_workers(sources, ctx, jobs):
-        return _extract_here(sources, ctx, tick)
+        yield from enumerate(_extract_here(sources, ctx, tick))
+        return
     timing.flush()
     preprocessors.stop_idle_runners()
     order = sorted(range(len(sources)), key=lambda i: -ctx.size.get(sources[i].rel, 0))
-    results: list[ScannedFile | None] = [None] * len(sources)
+    done: set[int] = set()
     managers, shared_expansions = _shared_caches(ctx)
     try:
         finished = iter_isolated(
@@ -1107,21 +1109,37 @@ def _extract(
                 except (OSError, RuntimeError, pickle.PicklingError):
                     # No usable worker process (none could start, or they kept
                     # dying while starting up): what is left is extracted here.
-                    missing = [i for i, r in enumerate(results) if r is None]
-                    rest = _extract_left(sources, missing, ctx, tick)
-                    for i, done in zip(missing, rest, strict=True):
-                        results[i] = done
+                    missing = [i for i in range(len(sources)) if i not in done]
+                    yield from zip(
+                        missing,
+                        _extract_left(sources, missing, ctx, tick),
+                        strict=True,
+                    )
                     break
                 src = sources[order[index]]
                 timing.end(_extracting(src))
                 _log_worker_done(src, record)
-                results[order[index]] = record
+                done.add(order[index])
                 tick()
+                yield order[index], record
         finally:
             finished.close()
     finally:
         _stop_shared_caches(ctx, managers)
-    return [r for r in results if r is not None]
+
+
+def _extract(
+    sources: list[Source],
+    ctx: _Context,
+    jobs: int,
+    tick: Callable[[], None] = lambda: None,
+) -> list[ScannedFile]:
+    """``scan_file`` of each of *sources*, in their order (see
+    :func:`_extract_iter`)."""
+    found: list[ScannedFile | None] = [None] * len(sources)
+    for index, record in _extract_iter(sources, ctx, jobs, tick):
+        found[index] = record
+    return [r for r in found if r is not None]
 
 
 def _extracting(source: Source) -> str:

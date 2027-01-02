@@ -1268,3 +1268,80 @@ structurally (analyses ran concurrently with flows/metrics in the
 verbose log) but modest on this hardware. Extraction (~50s wall on
 the slower runs) and relations derivation (~15s) remain on the
 critical path; <60s still needs those.
+
+## Item 9: Tier 1 parallelism re-check (measured: no parallel tweak reaches <60s)
+
+Re-measured on `examples` (5,855 files) after the sidecar overlap,
+using `tools/scan_bench.py --scenarios full-results --jobs 8,16
+--repeat 2 --warmup 1` (medians; single-run variance on this machine
+is +/-40%, so single scans are not signal):
+
+| Stage | j8 | j16 |
+|---|---|---|
+| wall | 84.58s | 83.83s |
+| extract (`scan_all` 36.87 / 36.45s) | 36.00s | 35.64s |
+| write | 39.81s | 39.20s |
+| ↳ `write.flows` / `write.metrics` | 11.82 / 5.20s | 12.01 / 5.00s |
+| ↳ `results.write_tables` (incl. relations ~13s) | 17.60s | 17.02s |
+| prepare / discover / resolve | 4.11 / 3.48 / 0.11s | 4.11 / 3.58 / 0.10s |
+
+Findings:
+
+- **Worker count is not the lever.** j8 and j16 are identical within
+  noise, and the earlier single-run 84.3s (j8) vs 100.7s (j16) gap
+  was variance, not oversubscription. `default_jobs()` (one per CPU,
+  max 16) stays.
+- **The flows tree cap is not the lever.** Re-measured on a warm DB
+  copy (`write_flows` alone, dropping the flows tables first):
+  serial 12.23s, cap 4: 11.09s, cap 8: 10.06s, cap 16: 9.86s. The
+  walk parallelizes, but the parent's serial insert loop over
+  2,694,080 `flow_nodes` rows dominates. `_MAX_TREE_WORKERS = 4`
+  stays.
+- **The serial stages are small when warm.** discover 3.6s and
+  `_prepare` 4.1s (JCL decode 3.0s of it) only looked like 12.2s /
+  22.0s on a cold first run; resolve is 0.1s. None is a <60s lever.
+- **Extraction and write are the whole problem.** They total ~75s
+  of the 84s and are strictly sequential today: `write_database`
+  runs only after `_scan_all` returns. The sidecar overlap already
+  hides the fill analyses under flows+metrics; the remaining
+  structural step is streaming the base rows (files, connections,
+  facts) into the temp DB as extraction workers finish, so flows,
+  metrics and the sidecar fill can start on committed batches
+  instead of waiting for all 5,855 files. That is design work
+  (batching, partial-graph reads, incremental fingerprinting for
+  `carry_*`), not a parallelism knob. Second candidate:
+  `results.write_tables` relations derivation (~13s, serial in
+  `finalize_tables`; parallel derivation was already rejected in
+  Item 6 on warm-up + pickle cost).
+
+## Item 9 prototype: base-row streaming works, saves ~2s — not the <60s lever
+
+Prototyped the batch plumbing on a small deterministic corpus
+(210 files, session files, not `examples/`) and on the full
+`examples` corpus (5,855 files, j8, single runs): `_extract` split
+into `_extract_iter` (completion-order `(index, record)` yields) plus
+an order-preserving `_extract` wrapper; a prototype consumer
+post-processes each record as it finishes (`context_of` fallback,
+copybook-member merge, `dump_extract`) and inserts
+files/rules/facts per batch (batch 1 and 16) while workers keep
+extracting, deferring connections until after the global
+`_resolve_all`.
+
+- **Equivalence proven.** All six base tables (`files`,
+  `connections`, `business_rules`, `program_metrics`, `file_facts`,
+  `copy_members`) match the barrier scan on both corpora
+  (examples: 5,855 files, 126,204 connections), with ids
+  canonicalized to paths and `file_facts` blobs compared decoded
+  (blob byte order is hash-seed dependent even barrier-to-barrier).
+- **Timing refutes the premise.** On `examples`, barrier base-only
+  (extract + `_fill_base`) took 58.73s with `_fill_base` insert
+  itself only **1.49s**; the streaming prototype took 56.23s
+  (insert 2.61s across 366 batches, first batch at 16.79s). The
+  write phase's ~39s is flows/metrics/relations, not base rows, so
+  streaming base rows hides at most ~2s. `_extract_iter` is kept
+  as the enabling refactor; no streaming write path was integrated.
+- **<60s now requires incremental flows/metrics** (or a cheaper
+  whole-graph derivation), which the prototype deliberately did
+  not attempt: their fixed points need the complete graph. The
+  remaining candidate stays `results.write_tables` relations
+  derivation (~13s).

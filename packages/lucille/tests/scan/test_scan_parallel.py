@@ -178,3 +178,26 @@ def test_jobs_must_be_positive(
     assert main([str(repo), "--db", str(tmp_path / "s.db"), "--jobs", "0"]) == 2
     assert "positive integer" in capsys.readouterr().err
     assert main([str(repo), "--db", str(tmp_path / "s.db"), "--jobs", "2"]) == 0
+
+
+@pytest.mark.usefixtures("small_pool")
+def test_extract_iter_yields_each_source_once_and_matches_extract(
+    repo: Path,
+) -> None:
+    """The streaming generator yields every source exactly once, keyed by
+    its position in *sources*, with the record ``_extract`` returns there."""
+    from lucille.scan.discover import discover
+
+    sources = discover(repo)
+    ctx = runner._prepare(sources)
+    streamed: dict[int, ScannedFile] = dict(runner._extract_iter(sources, ctx, 2))
+    assert sorted(streamed) == list(range(len(sources)))
+    assert [streamed[i].path for i in range(len(sources))] == [s.rel for s in sources]
+    collected = runner._extract(sources, ctx, 2)
+    assert [r.path for r in collected] == [s.rel for s in sources]
+    assert all(
+        streamed[i].path == r.path
+        and streamed[i].parse_status == r.parse_status
+        and streamed[i].sha256 == r.sha256
+        for i, r in enumerate(collected)
+    )
