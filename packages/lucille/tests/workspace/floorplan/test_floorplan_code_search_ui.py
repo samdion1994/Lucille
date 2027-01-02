@@ -56,6 +56,22 @@ def _extract_scripts(html: str) -> list[str]:
     return parser.scripts
 
 
+def _assert_all_scripts_csp_hashed(html: str) -> None:
+    csp_match = _CSP_RE.search(html)
+    assert csp_match is not None
+    csp = csp_match.group(1)
+    assert "connect-src 'self'" in csp
+
+    script_bodies = _extract_scripts(html)
+    assert any("/* ui/99-code-search.js */" in body for body in script_bodies)
+    for body in script_bodies:
+        norm = body.replace("\r\n", "\n").replace("\r", "\n")
+        digest = base64.b64encode(
+            hashlib.sha256(norm.encode("utf-8")).digest()
+        ).decode()
+        assert f"'sha256-{digest}'" in csp
+
+
 def _node_run(script: str) -> dict[str, object]:
     """Execute *script* under Node.js and return the JSON payload printed to stdout."""
     node = shutil.which("node")
@@ -78,7 +94,7 @@ def _node_run(script: str) -> dict[str, object]:
 
 
 def test_code_search_bundled_and_csp_hashed(db: Path, repo: Path) -> None:
-    """99-code-search.js is auto-bundled when code_viewer=True and CSP-hashed."""
+    """99-code-search.js is bundled when code_viewer=True with valid CSP hashes."""
     graph = build_graph(load_scan(db), repo)
     html = render_page(
         graph,
@@ -95,32 +111,24 @@ def test_code_search_bundled_and_csp_hashed(db: Path, repo: Path) -> None:
     assert "/* ui/99-code-search.js */" in html
     assert "window.ZL_OPEN_CODE_SEARCH" in html
     assert "window.ZL_CODE_SEARCH" in html
-
-    csp_match = _CSP_RE.search(html)
-    assert csp_match is not None
-    csp = csp_match.group(1)
-    assert "connect-src 'self'" in csp
-
-    script_bodies = _extract_scripts(html)
-    assert any("/* ui/99-code-search.js */" in body for body in script_bodies)
-    for body in script_bodies:
-        norm = body.replace("\r\n", "\n").replace("\r", "\n")
-        digest = base64.b64encode(
-            hashlib.sha256(norm.encode("utf-8")).digest()
-        ).decode()
-        assert f"'sha256-{digest}'" in csp
+    _assert_all_scripts_csp_hashed(html)
 
 
-def test_code_search_omitted_by_default(db: Path, repo: Path) -> None:
-    """Default render_page(graph) omits code-search assets and sets codeViewer=false."""
+def test_code_search_always_bundled_by_default_with_csp_hashes(
+    db: Path, repo: Path
+) -> None:
+    """Default render_page(graph) (code_viewer=False) STILL bundles 99-code-search.js with valid CSP hashes."""
     graph = build_graph(load_scan(db), repo)
     html = render_page(graph)
 
     assert 'window.FLOORPLAN_FEATURES={"codeViewer":false};' in html
     assert "/* ui/98-code-viewer.js */" not in html
-    assert "/* ui/99-code-search.js */" not in html
     assert "/* ui/99b-sequence-view.js */" not in html
     assert "/* ui/99b-sequence-view.css */" not in html
+    assert "/* ui/99-code-search.js */" in html
+    assert "window.ZL_OPEN_CODE_SEARCH" in html
+    assert "window.ZL_CODE_SEARCH" in html
+    _assert_all_scripts_csp_hashed(html)
 
 
 def test_code_search_static_csp_and_no_forbidden_patterns() -> None:
@@ -233,6 +241,7 @@ function makeEl(tag) {
     closest(sel) {
       let cur = el;
       while (cur) {
+        if (sel === '[hidden]' && cur.hidden) return cur;
         if (sel.startsWith('.') && cur.classList && cur.classList.contains(sel.slice(1))) return cur;
         if (sel.startsWith('[data-') && sel.endsWith(']')) {
           const key = sel.slice(6, -1).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
@@ -281,10 +290,11 @@ function makeEl(tag) {
         const modalRoot = el.parentNode || el;
         const inp = modalRoot._roles && modalRoot._roles.get('input');
         const caseBtn = modalRoot._acts && modalRoot._acts.get('toggle-case');
+        const wordBtn = modalRoot._acts && modalRoot._acts.get('toggle-word');
         const regexBtn = modalRoot._acts && modalRoot._acts.get('toggle-regex');
         const closeBtn = modalRoot._acts && modalRoot._acts.get('close');
         const domSel = modalRoot._roles && modalRoot._roles.get('domain-select');
-        for (const c of [inp, caseBtn, regexBtn, closeBtn, domSel]) {
+        for (const c of [inp, caseBtn, wordBtn, regexBtn, closeBtn, domSel]) {
           if (c && !c.hidden && !c.disabled) out.push(c);
         }
         return out;
@@ -303,7 +313,7 @@ function makeEl(tag) {
         const rowRe = /class="zl-cs-row([^"]*)"[^>]*id="([^"]+)"[^>]*data-flat-idx="(\d+)"[^>]*data-path="([^"]*)"[^>]*data-line="(\d+)"/g;
         let m;
         while ((m = rowRe.exec(el._innerHTML)) !== null) {
-          const r = makeEl('button');
+          const r = makeEl('div');
           r.id = m[2];
           r.classList.add('zl-cs-row');
           if (m[1].includes('is-active')) r.classList.add('is-active');
@@ -439,8 +449,16 @@ const graph = {
 const escHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const escAttr = (s) => escHtml(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
+const storageMap = new Map();
+const fakeLocalStorage = {
+  getItem(k) { return storageMap.has(k) ? storageMap.get(k) : null; },
+  setItem(k, v) { storageMap.set(k, String(v)); },
+  removeItem(k) { storageMap.delete(k); },
+};
+
 const window = {
   document,
+  localStorage: fakeLocalStorage,
   FLOORPLAN_SERVER: __SERVER_JSON__,
   Floorplan: {
     graph,
@@ -512,8 +530,10 @@ const ctx = {
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(__JS_PATH__, 'utf8'), ctx);
 const modal = document.getElementById('zl-code-search');
+const dialogEl = document.getElementById('zl-code-search-modal');
 const elInput = modal.querySelector('[data-role="input"]');
 const elCaseBtn = modal.querySelector('[data-act="toggle-case"]');
+const elWordBtn = modal.querySelector('[data-act="toggle-word"]');
 const elRegexBtn = modal.querySelector('[data-act="toggle-regex"]');
 const elCloseBtn = modal.querySelector('[data-act="close"]');
 const elClearBtn = modal.querySelector('[data-act="clear"]');
@@ -522,6 +542,7 @@ const elDomainSelect = modal.querySelector('[data-role="domain-select"]');
 const elOfflineBanner = modal.querySelector('[data-role="offline-banner"]');
 const elErrorBanner = modal.querySelector('[data-role="error-banner"]');
 const elSummary = modal.querySelector('[data-role="summary"]');
+const elModePill = modal.querySelector('[data-role="mode-pill"]');
 const elResults = modal.querySelector('[data-role="results"]');
 const elHdr = modal.querySelector('[data-role="hdr"]');
 """
@@ -608,7 +629,7 @@ def test_live_grep_fetch_filters_navigation_and_open_code() -> None:
         const se = window.ZL_CODE_SEARCH.handleKeydown({ key: 'Enter', shiftKey: true, preventDefault() {}, stopImmediatePropagation() {} });
         const stillOpenAfterShiftEnter = window.ZL_CODE_SEARCH.isOpen();
 
-        // Plain Enter closes modal and calls ZL_OPEN_CODE(path, { line, query, context })
+        // Plain Enter closes modal and calls ZL_OPEN_CODE(path, { line, query, highlight, context })
         const en = window.ZL_CODE_SEARCH.handleKeydown({ key: 'Enter', shiftKey: false, preventDefault() {}, stopImmediatePropagation() {} });
         const openAfterEnter = window.ZL_CODE_SEARCH.isOpen();
 
@@ -637,6 +658,7 @@ def test_live_grep_fetch_filters_navigation_and_open_code() -> None:
           langLabels: filters.langPills.map((p) => p.label),
           domainIds: filters.domainOptions.map((d) => d.id),
           offlineHidden: elOfflineBanner.hidden,
+          modePillHidden: elModePill.hidden,
           firstUrl: firstCall.url,
           authHeader: firstCall.opts.headers['X-Floorplan-Token'],
           summaryAfterLoad,
@@ -666,10 +688,12 @@ def test_live_grep_fetch_filters_navigation_and_open_code() -> None:
         "JCL",
         "PL/I",
         "HLASM",
+        "SQL",
         "Definition",
     ]
     assert out["domainIds"] == ["area.billing", "area.orders"]
     assert out["offlineHidden"] is True
+    assert out["modePillHidden"] is True
     assert out["authHeader"] == "tok-live-99"
     assert "/api/source/grep?" in str(out["firstUrl"])
     assert "q=ORDCALC" in str(out["firstUrl"])
@@ -680,6 +704,8 @@ def test_live_grep_fetch_filters_navigation_and_open_code() -> None:
     assert '<mark class="zl-cs-mark">ORDCALC</mark>' in html
     assert "cbl/ORDMAIN.cbl" in html
     assert "jcl/NIGHTORD.jcl" in html
+    assert 'data-cs-act="split"' in html
+    assert 'data-cs-act="map"' in html
     assert out["activeAfterLoad"] == 0
     assert out["ariaDesc0"] == "zl-cs-opt-0"
     assert out["d1"] is True and out["d2"] is True and out["u1"] is True
@@ -693,11 +719,21 @@ def test_live_grep_fetch_filters_navigation_and_open_code() -> None:
     assert isinstance(calls, list) and len(calls) == 2
     assert calls[0] == {
         "path": "cbl/ORDMAIN.cbl",
-        "opts": {"line": 120, "query": "ORDCALC", "context": "Search · ORDCALC"},
+        "opts": {
+            "line": 120,
+            "query": "ORDCALC",
+            "highlight": "ORDCALC",
+            "context": "Search · ORDCALC",
+        },
     }
     assert calls[1] == {
         "path": "cbl/ORDMAIN.cbl",
-        "opts": {"line": 120, "query": "ORDCALC", "context": "Search · ORDCALC"},
+        "opts": {
+            "line": 120,
+            "query": "ORDCALC",
+            "highlight": "ORDCALC",
+            "context": "Search · ORDCALC",
+        },
     }
     assert out["preservedQuery"] == "ORDCALC"
     assert out["preservedFlatCount"] == 3
@@ -794,12 +830,13 @@ def test_debounce_abort_and_invalid_regex_error() -> None:
 
 
 def test_offline_fallback_searches_files_rules_code_and_excerpts() -> None:
-    """Offline fallback shows static banner and searches files, rules, code, datasets, devres."""
+    """Offline fallback shows indexed mode pill & banner and searches files, rules, code, datasets, devres."""
     script = _build_harness(
         r"""
         const api = window.ZL_CODE_SEARCH._internal;
         window.ZL_OPEN_CODE_SEARCH('TOTAL-AMT');
         const bannerHidden = elOfflineBanner.hidden;
+        const modePillHidden = elModePill.hidden;
         const bannerHtml = modal.innerHTML;
         const ruleSearch = api.searchOffline('TOTAL-AMT');
         const symSearch = api.searchOffline('2000-VALIDATE-ORDER');
@@ -807,6 +844,7 @@ def test_offline_fallback_searches_files_rules_code_and_excerpts() -> None:
         const dsExcerpt = api.searchOffline('ORD-CREDIT-LIMIT');
         const ddlExcerpt = api.searchOffline('ORDER_UUID');
         const langFiltered = api.searchOffline('ORD', { lang: 'JCL' });
+        const sqlFiltered = api.searchOffline('ORDER_UUID', { lang: 'SQL' });
         const copybookFiltered = api.searchOffline('ORD-CREDIT-LIMIT', { lang: 'copybook' });
         const domainFiltered = api.searchOffline('BILLCALC', { domain: 'area.billing' });
         const domainMiss = api.searchOffline('BILLCALC', { domain: 'area.orders' });
@@ -817,13 +855,16 @@ def test_offline_fallback_searches_files_rules_code_and_excerpts() -> None:
         console.log(JSON.stringify({
           fetchCount: fetchCalls.length,
           bannerHidden,
-          hasExpectedBannerText: bannerHtml.includes('Static export — searching indexed names, rules &amp; excerpts. Run <code class="zl-cs-cmd">lu floorplan serve</code> for full-text code search.'),
+          modePillHidden,
+          hasExpectedBannerText: bannerHtml.includes('lu floorplan serve --code-viewer'),
+          hasModePillHtml: bannerHtml.includes('Indexed graph search'),
           rulePaths: ruleSearch.results.map((r) => [r.path, r.matches[0].line]),
           symPaths: symSearch.results.map((r) => [r.path, r.matches[0].line]),
           codePaths: codeSearch.results.map((r) => [r.path, r.matches[0].line]),
           dsPaths: dsExcerpt.results.map((r) => [r.path, r.matches[0].line]),
           ddlPaths: ddlExcerpt.results.map((r) => [r.path, r.matches[0].line]),
           langFilteredPaths: langFiltered.results.map((r) => r.path),
+          sqlFilteredPaths: sqlFiltered.results.map((r) => r.path),
           copybookPaths: copybookFiltered.results.map((r) => r.path),
           domainHitPaths: domainFiltered.results.map((r) => r.path),
           domainMissPaths: domainMiss.results.map((r) => r.path),
@@ -838,13 +879,16 @@ def test_offline_fallback_searches_files_rules_code_and_excerpts() -> None:
 
     assert out["fetchCount"] == 0
     assert out["bannerHidden"] is False
+    assert out["modePillHidden"] is False
     assert out["hasExpectedBannerText"] is True
+    assert out["hasModePillHtml"] is True
     assert out["rulePaths"] == [["cbl/ORDMAIN.cbl", 96]]
     assert out["symPaths"] == [["cbl/ORDMAIN.cbl", 45]]
     assert out["codePaths"] == [["cbl/ORDMAIN.cbl", 120]]
     assert out["dsPaths"] == [["cpy/ORDREC.cpy", 11]]
     assert out["ddlPaths"] == [["defs/ORDERS.ddl", 2]]
     assert out["langFilteredPaths"] == ["jcl/NIGHTORD.jcl"]
+    assert out["sqlFilteredPaths"] == ["defs/ORDERS.ddl"]
     assert out["copybookPaths"] == ["cpy/ORDREC.cpy"]
     assert out["domainHitPaths"] == ["pl1/BILLCALC.pli"]
     assert out["domainMissPaths"] == []
@@ -1066,7 +1110,7 @@ def test_open_opts_click_activation_clear_and_network_errors() -> None:
         const cntInHtml = elResults.innerHTML.includes('1 / 40');
 
         // Click a result row via event delegation
-        const rowBtn = makeEl('button');
+        const rowBtn = makeEl('div');
         rowBtn.classList.add('zl-cs-row');
         rowBtn.dataset.flatIdx = '0';
         elResults.dispatch('click', { target: rowBtn });
@@ -1124,6 +1168,7 @@ def test_open_opts_click_activation_clear_and_network_errors() -> None:
             "opts": {
                 "line": 22,
                 "query": "HEXUTIL",
+                "highlight": "HEXUTIL",
                 "context": "Search · HEXUTIL",
                 "caseSensitive": True,
             },
@@ -1133,6 +1178,7 @@ def test_open_opts_click_activation_clear_and_network_errors() -> None:
             "opts": {
                 "line": 22,
                 "query": "HEXUTIL",
+                "highlight": "HEXUTIL",
                 "context": "Search · HEXUTIL",
                 "caseSensitive": True,
             },
@@ -1206,9 +1252,623 @@ def test_truncation_label_and_regex_case_open_flags() -> None:
             "opts": {
                 "line": 88,
                 "query": "PERFORM\\s+2000",
+                "highlight": "PERFORM\\s+2000",
                 "context": "Search · PERFORM\\s+2000",
                 "caseSensitive": True,
                 "regex": True,
             },
         }
+    ]
+
+
+def test_top_z_index_stacking_cmd_palette_handoff_and_selection_seed() -> None:
+    """Modal stacks at z-index 10050 above drawers/modals, closes open cmd-palette cleanly, and seeds from single-line selections."""
+    src = CODE_SEARCH_JS.read_text("utf-8")
+    assert "z-index: 10050" in src
+    assert "#zl-code-search-modal" in src
+
+    script = _build_harness(
+        r"""
+        // Simulate underlying open Code Viewer drawer & Command Palette opened from #cv-btn
+        const codeDrawer = makeEl('aside');
+        codeDrawer.setAttribute('id', 'zl-code-drawer');
+        codeDrawer.hidden = false;
+        const cvBtn = makeEl('button');
+        cvBtn.setAttribute('id', 'cv-btn');
+        codeDrawer.appendChild(cvBtn);
+        document.body.appendChild(codeDrawer);
+
+        const cmdPal = makeEl('div');
+        cmdPal.setAttribute('id', 'zl-cmd-palette');
+        cmdPal.hidden = false;
+        const cmdInp = makeEl('input');
+        cmdInp.setAttribute('id', 'zl-cmd-input');
+        cmdPal.appendChild(cmdInp);
+        document.body.appendChild(cmdPal);
+
+        let cmdCloseCalls = 0;
+        window.ZL_SHELL = {
+          closeCmdPalette(restoreFocus) {
+            cmdCloseCalls += 1;
+            cmdPal.hidden = true;
+            if (restoreFocus) cvBtn.focus();
+          },
+        };
+
+        // Focus is inside open #zl-cmd-palette when ZL_OPEN_CODE_SEARCH is triggered
+        cmdInp.focus();
+        window.ZL_OPEN_CODE_SEARCH('ORDMAIN');
+        const cmdHiddenAfterOpen = cmdPal.hidden;
+        const dialogHiddenWhileOpen = dialogEl.hidden;
+
+        // Pressing Escape closes Code Search and restores focus to #cv-btn without closing #zl-code-drawer
+        window.ZL_CODE_SEARCH.handleKeydown({
+          key: 'Escape',
+          preventDefault() {},
+          stopImmediatePropagation() {},
+        });
+        const focusAfterEscape = document.activeElement.id;
+        const drawerStillOpen = !codeDrawer.hidden;
+        const dialogHiddenAfterClose = dialogEl.hidden;
+
+        // Test Ctrl+Shift+F inside an <input> with selected text (>80 chars trimmed & capped to 80)
+        const otherInp = makeEl('textarea');
+        otherInp.setAttribute('id', 'notes-area');
+        otherInp.value = 'prefix   ' + 'A'.repeat(95) + '   suffix';
+        otherInp.selectionStart = 6;
+        otherInp.selectionEnd = 6 + 3 + 95 + 3;
+        document.body.appendChild(otherInp);
+        otherInp.focus();
+
+        window.ZL_CODE_SEARCH.handleKeydown({
+          key: 'f',
+          metaKey: true,
+          shiftKey: true,
+          preventDefault() {},
+          stopImmediatePropagation() {},
+        });
+        const seededFromTextarea = window.ZL_CODE_SEARCH._internal.getState().query;
+        window.ZL_CODE_SEARCH.close(true);
+
+        // Test Ctrl+Shift+F with window.getSelection() single-line vs multi-line
+        let currentSel = '   ORD-CREDIT-LIMIT   \n';
+        window.getSelection = () => ({ toString: () => currentSel });
+        cvBtn.focus();
+        window.ZL_CODE_SEARCH.handleKeydown({
+          key: 'F',
+          ctrlKey: true,
+          shiftKey: true,
+          preventDefault() {},
+          stopImmediatePropagation() {},
+        });
+        const seededFromSelection = window.ZL_CODE_SEARCH._internal.getState().query;
+        window.ZL_CODE_SEARCH.close(true);
+
+        // Multi-line selection must NOT overwrite previous query
+        currentSel = 'LINE ONE\nLINE TWO';
+        window.ZL_CODE_SEARCH.handleKeydown({
+          key: 'F',
+          ctrlKey: true,
+          shiftKey: true,
+          preventDefault() {},
+          stopImmediatePropagation() {},
+        });
+        const preservedOnMultiline = window.ZL_CODE_SEARCH._internal.getState().query;
+
+        console.log(JSON.stringify({
+          cmdCloseCalls,
+          cmdHiddenAfterOpen,
+          dialogHiddenWhileOpen,
+          focusAfterEscape,
+          drawerStillOpen,
+          dialogHiddenAfterClose,
+          seededTextareaLen: seededFromTextarea.length,
+          seededTextareaVal: seededFromTextarea,
+          seededFromSelection,
+          preservedOnMultiline,
+        }));
+        """,
+        server=None,
+    )
+    out = _node_run(script)
+
+    assert out["cmdCloseCalls"] == 1
+    assert out["cmdHiddenAfterOpen"] is True
+    assert out["dialogHiddenWhileOpen"] is False
+    assert out["focusAfterEscape"] == "cv-btn"
+    assert out["drawerStillOpen"] is True
+    assert out["dialogHiddenAfterClose"] is True
+    assert out["seededTextareaLen"] == 80
+    assert out["seededTextareaVal"] == "A" * 80
+    assert out["seededFromSelection"] == "ORD-CREDIT-LIMIT"
+    assert out["preservedOnMultiline"] == "ORD-CREDIT-LIMIT"
+
+
+def test_case_sensitive_and_whole_word_toggles_live_and_offline() -> None:
+    """Case-match (Aa) and Whole-word (ab) toggles update aria-pressed and filter offline & live grep accurately."""
+    script = _build_harness(
+        r"""
+        const api = window.ZL_CODE_SEARCH._internal;
+
+        // Offline whole-word vs substring matching
+        const subOrd = api.searchOffline('ORD', { wholeWord: false });
+        const wordOrd = api.searchOffline('ORD', { wholeWord: true });
+        const wordOrderInsens = api.searchOffline('order', { wholeWord: true, caseSensitive: false });
+        const wordOrderCase = api.searchOffline('ORDER', { wholeWord: true, caseSensitive: true });
+
+        // Live server mode: toggle Aa and ab buttons
+        window.FLOORPLAN_SERVER = { token: 'tok-w', source: true, sourceGrep: true };
+        window.ZL_OPEN_CODE_SEARCH('ORD');
+        await drain();
+
+        const wordPressedBefore = elWordBtn.getAttribute('aria-pressed');
+        elWordBtn.click();
+        await drain();
+        const wordPressedAfter = elWordBtn.getAttribute('aria-pressed');
+        const casePressedBefore = elCaseBtn.getAttribute('aria-pressed');
+        elCaseBtn.click();
+        await drain();
+        const casePressedAfter = elCaseBtn.getAttribute('aria-pressed');
+
+        const liveWordUrl = fetchCalls[fetchCalls.length - 1].url;
+
+        console.log(JSON.stringify({
+          subOrdTotal: subOrd.totalMatches,
+          wordOrdPaths: wordOrd.results.map((r) => [r.path, r.matches.map((m) => m.text)]),
+          wordOrderInsensPaths: wordOrderInsens.results.map((r) => r.path),
+          wordOrderCasePaths: wordOrderCase.results.map((r) => [r.path, r.matches.map((m) => m.text)]),
+          wordPressedBefore,
+          wordPressedAfter,
+          casePressedBefore,
+          casePressedAfter,
+          liveWordUrl,
+          wholeWordState: api.getState().wholeWord,
+          caseState: api.getState().caseSensitive,
+        }));
+        """,
+        server=None,
+    )
+    out = _node_run(script)
+
+    assert int(out["subOrdTotal"]) >= 5
+    # Whole-word 'ORD' matches 'ORD-REC' / 'ORD-CREDIT-LIMIT' in copybook (hyphen separator),
+    # NOT 'ORDMAIN', 'ORDCALC', 'ORDERS_TBL', or 'NIGHTORD'!
+    word_ord_paths = [row[0] for row in out["wordOrdPaths"]]
+    assert "cbl/ORDMAIN.cbl" not in word_ord_paths
+    assert "jcl/NIGHTORD.jcl" not in word_ord_paths
+    assert "defs/ORDERS.ddl" not in word_ord_paths
+    assert word_ord_paths == ["cpy/ORDREC.cpy"]
+
+    # Case-sensitive whole-word 'ORDER' matches ONLY '2000-VALIDATE-ORDER', NOT 'Order' or 'ORDER_UUID' or 'ORDERS_TBL'
+    assert out["wordOrderCasePaths"] == [
+        [
+            "cbl/ORDMAIN.cbl",
+            [
+                "paragraph 2000-VALIDATE-ORDER",
+                "2000-VALIDATE-ORDER: Reject orders with negative TOTAL-AMT",
+            ],
+        ]
+    ]
+    assert "defs/ORDERS.ddl" not in out["wordOrderInsensPaths"]
+
+    assert out["wordPressedBefore"] == "false"
+    assert out["wordPressedAfter"] == "true"
+    assert out["casePressedBefore"] == "false"
+    assert out["casePressedAfter"] == "true"
+    assert out["wholeWordState"] is True
+    assert out["caseState"] is True
+    live_url = str(out["liveWordUrl"])
+    assert "word=1" in live_url
+    assert "regex=1" in live_url
+    assert "case=1" in live_url
+
+
+def test_zero_state_recent_searches_and_dynamic_graph_suggestions() -> None:
+    """Empty query renders Recent Searches (with Clear) and graph-tailored Suggested Code Searches chips."""
+    script = _build_harness(
+        r"""
+        graph.routes = [
+          { m: 'TRAN', p: 'ORDR', f: 'cbl/ORDMAIN.cbl', name: 'Order Entry', d: 'Online order intake' },
+        ];
+        window.ZL_CODE_SEARCH._internal.rebuildGraphIndex();
+
+        // Initial zero-state: no recents yet, dynamic suggestions present
+        window.ZL_OPEN_CODE_SEARCH();
+        const initialZeroHtml = elResults.innerHTML;
+        const suggestions = window.ZL_CODE_SEARCH._internal.buildSuggestedSearches();
+
+        // Typing 'ORD' -> 'ORDMAIN' coalesces recent search prefix instead of cluttering with 'ORD'
+        elInput.value = 'ORD';
+        elInput.dispatch('input');
+        flushTimers();
+        elInput.value = 'ORDMAIN';
+        elInput.dispatch('input');
+        flushTimers();
+
+        // Clear input -> zero-state now shows Recent Searches with 'ORDMAIN' + Clear button
+        elClearBtn.click();
+        const recentsAfterType = window.ZL_CODE_SEARCH._internal.loadRecentSearches();
+        const zeroWithRecentHtml = elResults.innerHTML;
+
+        // Click a suggestion chip ('PROD.ORDERS') via event delegation -> runs search in 1 click
+        const sugChip = makeEl('button');
+        sugChip.dataset.csQuery = 'PROD.ORDERS';
+        elResults.dispatch('click', { target: sugChip });
+        const stateAfterChip = window.ZL_CODE_SEARCH._internal.getState();
+
+        // Clear input again and click Clear Recent Searches
+        elClearBtn.click();
+        const recentsBeforeClear = window.ZL_CODE_SEARCH._internal.loadRecentSearches();
+        const clearRecentBtn = makeEl('button');
+        clearRecentBtn.dataset.csAct = 'clear-recent';
+        elResults.dispatch('click', { target: clearRecentBtn });
+        const recentsAfterClear = window.ZL_CODE_SEARCH._internal.loadRecentSearches();
+        const zeroAfterClearRecentHtml = elResults.innerHTML;
+
+        // Verify storage Resilience when localStorage throws SecurityError
+        window.localStorage = {
+          getItem() { throw new Error('SecurityError'); },
+          setItem() { throw new Error('SecurityError'); },
+          removeItem() { throw new Error('SecurityError'); },
+        };
+        window.ZL_OPEN_CODE_SEARCH('BILLCALC');
+        const memRecents = window.ZL_CODE_SEARCH._internal.loadRecentSearches();
+
+        console.log(JSON.stringify({
+          initialZeroHtml,
+          suggestionQueries: suggestions.map((s) => s.query),
+          recentsAfterType,
+          zeroWithRecentHtml,
+          stateAfterChip,
+          recentsBeforeClear,
+          recentsAfterClear,
+          zeroAfterClearRecentHtml,
+          memRecents,
+        }));
+        """,
+        server=None,
+    )
+    out = _node_run(script)
+
+    init_html = str(out["initialZeroHtml"])
+    assert "Suggested Code Searches" in init_html
+    assert "Recent Searches" not in init_html
+
+    sug_queries = out["suggestionQueries"]
+    assert "ORDMAIN" in sug_queries
+    assert "ORDR" in sug_queries
+    assert "PROD.ORDERS" in sug_queries
+    assert "ORDERS_TBL" in sug_queries
+    assert "EXEC SQL" in sug_queries
+    assert "EXEC CICS" in sug_queries
+    assert "CALL" in sug_queries
+    assert "DISP=" in sug_queries
+
+    assert out["recentsAfterType"] == ["ORDMAIN"]
+    recent_html = str(out["zeroWithRecentHtml"])
+    assert "Recent Searches" in recent_html
+    assert 'data-cs-act="clear-recent"' in recent_html
+    assert 'data-cs-query="ORDMAIN"' in recent_html
+
+    chip_state = out["stateAfterChip"]
+    assert chip_state["query"] == "PROD.ORDERS"
+    assert int(chip_state["totalMatches"]) >= 1
+
+    assert out["recentsBeforeClear"] == ["PROD.ORDERS", "ORDMAIN"]
+    assert out["recentsAfterClear"] == []
+    assert "Recent Searches" not in str(out["zeroAfterClearRecentHtml"])
+    assert out["memRecents"] == ["BILLCALC"]
+
+
+def test_expanded_offline_corpus_datasets_devres_routes_screens_and_flows() -> None:
+    """Offline corpus indexes structured datasets/CICS files/PICs, DB2/IMS schemas, routes, BMS/MFS screens, and flows."""
+    script = _build_harness(
+        r"""
+        // Enrich graph with structured datasets, DB2/IMS devres, CICS/IMS routes, BMS/MFS screens, REXX, and flows
+        graph.files.push({
+          p: 'rexx/DEPLOY.rexx',
+          name: 'DEPLOY',
+          l: 'REXX',
+          kind: 'exec',
+          n: 'area.orders',
+          d: 'Automated release promotion script',
+        });
+        graph.code['cbl/ORDMAIN.cbl'].paragraphs = [['3000-COMPUTE-TAX', 180]];
+        graph.code['cbl/ORDMAIN.cbl'].entryPoints = [['ORDENTRY', 32]];
+        graph.datasets.push({
+          name: 'ACCT.MASTER.VSAM',
+          kind: 'VSAM KSDS',
+          cics_files: ['ACCTFIL'],
+          readers: ['cbl/ORDMAIN.cbl'],
+          writers: [],
+          layouts: [
+            {
+              program: 'cbl/ORDMAIN.cbl',
+              fd: 'ACCT-FILE',
+              dd: 'ACCTDD',
+              records: [
+                {
+                  name: 'ACCT-REC',
+                  views: [
+                    {
+                      name: 'ACCT-REC',
+                      fields: [
+                        { lv: 5, n: 'ACCT-OVERDRAFT-AMT', pic: 'S9(9)V99', use: 'COMP-3' },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        });
+        graph.devres.push(
+          {
+            name: 'CUST_LEDGER',
+            kind: 'db2_table',
+            schema: {
+              kind: 'db2',
+              columns: [
+                { pos: 4, n: 'LEDGER_BAL_DEC', type: 'DECIMAL(13,2)', nullable: false, pk: true },
+              ],
+            },
+          },
+          {
+            name: 'IMSORD01',
+            kind: 'ims_segment',
+            summary: 'IMS order root segment',
+            schema: {
+              kind: 'ims',
+              database: 'ORDDBD',
+              fields: [
+                { off: 0, len: 12, n: 'IMS_ORD_SEQKEY', type: 'Character', key: true },
+              ],
+              psbs: [
+                { psb: 'ORDPSB01', dbd: 'ORDDBD', procopt: 'GOT' },
+              ],
+            },
+          },
+        );
+        graph.routes = [
+          { m: 'TRAN', p: 'ORDR', f: 'cbl/ORDMAIN.cbl', l: 1, name: 'Order Entry', d: 'Starts online order capture' },
+          { m: 'IMS', p: 'IVTNO', f: '', l: 1, name: 'IMS Phonebook', d: 'IMS operator lookup' },
+        ];
+        graph.screens = [
+          {
+            id: 'screen:tran:ORDR',
+            url: 'TRAN ORDR',
+            name: 'Customer Order Entry Screen',
+            file: 'cbl/ORDMAIN.cbl',
+            bms_maps: [
+              {
+                kind: 'bms',
+                mapset: 'ORDSET1',
+                map: 'ORDMAPA',
+                file: 'bms/ORDSET1.bms',
+                fields: [
+                  { n: 'CUSTNUMF', i: 'ENTER CUSTOMER ID:', r: 6, c: 10 },
+                ],
+              },
+            ],
+          },
+          {
+            id: 'screen:mfs:IVTFMT',
+            url: 'IMS IVTNO',
+            name: 'IMS Directory Screen',
+            tags: ['IMS', 'MFS'],
+            bms_maps: [
+              {
+                kind: 'mfs',
+                mapset: 'IVTFMT1',
+                map: 'IVTPAGE1',
+                file: 'mfs/IVTFMT1.mfs',
+                fields: [
+                  { n: 'LASTNAME', i: 'LAST NAME:', r: 4, c: 2 },
+                ],
+              },
+            ],
+          },
+        ];
+        graph.flows = [
+          {
+            id: 'job.NIGHTORD',
+            title: 'Nightly Order Settlement Flow',
+            description: 'Validates daily orders and posts ledger updates',
+            about: 'jcl/NIGHTORD.jcl',
+            steps: [
+              { ref: 'f:jcl/NIGHTORD.jcl', title: 'STEP010 Intake Sort', note: 'Runs DFSORT on raw intake tape', line: 15 },
+            ],
+          },
+        ];
+
+        const api = window.ZL_CODE_SEARCH._internal;
+        api.rebuildGraphIndex();
+        const langLabels = api.getFilters().langPills.map((p) => p.label);
+
+        console.log(JSON.stringify({
+          langLabels,
+          paraHit: api.searchOffline('3000-COMPUTE-TAX').totalMatches,
+          entryHit: api.searchOffline('ORDENTRY').totalMatches,
+          cicsFileHit: api.searchOffline('ACCTFIL').results.map((r) => [r.path, r.hasSourceFile]),
+          picFieldHit: api.searchOffline('ACCT-OVERDRAFT-AMT PIC S9(9)V99 COMP-3').totalMatches,
+          db2ColHit: api.searchOffline('LEDGER_BAL_DEC DECIMAL(13,2)').results.map((r) => [r.path, r.hasSourceFile]),
+          imsFldHit: api.searchOffline('IMS_ORD_SEQKEY').totalMatches,
+          imsPsbHit: api.searchOffline('ORDPSB01').totalMatches,
+          routeHit: api.searchOffline('ORDR').totalMatches,
+          imsRouteHit: api.searchOffline('IVTNO').totalMatches,
+          bmsMapHit: api.searchOffline('ORDSET1').results.map((r) => r.path),
+          bmsFieldHit: api.searchOffline('ENTER CUSTOMER ID').results.map((r) => r.path),
+          mfsFieldHit: api.searchOffline('LASTNAME').results.map((r) => r.path),
+          flowStepHit: api.searchOffline('DFSORT on raw intake tape').results.map((r) => [r.path, r.matches[0].line]),
+          rexxHit: api.searchOffline('release promotion', { lang: 'REXX' }).results.map((r) => r.path),
+        }));
+        """,
+        server=None,
+    )
+    out = _node_run(script)
+
+    labels = out["langLabels"]
+    for expected_lang in (
+        "All",
+        "COBOL",
+        "Copybook",
+        "JCL",
+        "PL/I",
+        "HLASM",
+        "SQL",
+        "BMS",
+        "MFS",
+        "DBD",
+        "CSD",
+        "REXX",
+        "Definition",
+    ):
+        assert expected_lang in labels
+
+    assert int(out["paraHit"]) == 1
+    assert int(out["entryHit"]) == 1
+    assert out["cicsFileHit"] == [["dataset:ACCT.MASTER.VSAM", False]]
+    assert int(out["picFieldHit"]) == 1
+    assert out["db2ColHit"] == [["resource:db2_table:CUST_LEDGER", False]]
+    assert int(out["imsFldHit"]) == 1
+    assert int(out["imsPsbHit"]) == 1
+    assert int(out["routeHit"]) >= 1
+    assert int(out["imsRouteHit"]) >= 1
+    assert out["bmsMapHit"] == ["bms/ORDSET1.bms"]
+    assert out["bmsFieldHit"] == ["bms/ORDSET1.bms"]
+    assert out["mfsFieldHit"] == ["mfs/IVTFMT1.mfs"]
+    assert out["flowStepHit"] == [["jcl/NIGHTORD.jcl", 15]]
+    assert out["rexxHit"] == ["rexx/DEPLOY.rexx"]
+
+
+def test_graceful_navigation_without_code_viewer_and_split_map_actions() -> None:
+    """When codeViewer is disabled/absent, results navigate via ZL_SHELL (Programs/Resources) or Floorplan.reveal; when enabled, Split and Map actions work."""
+    script = _build_harness(
+        r"""
+        // Add a sourceless dataset so we can test resource detail navigation
+        graph.nodes.push({ id: 'ext.datasets.acct', label: 'ACCT.NOFILE.VSAM', dataset: 'ACCT.NOFILE.VSAM', parent: '' });
+        graph.datasets.push({
+          name: 'ACCT.NOFILE.VSAM',
+          kind: 'VSAM',
+          cics_files: ['NOFIL1'],
+          readers: ['cbl/ORDMAIN.cbl'],
+          writers: [],
+          layouts: [],
+        });
+        window.ZL_CODE_SEARCH._internal.rebuildGraphIndex();
+
+        // 1. Test Split & Map mini-actions when codeViewer=true and ZL_CODE_VIEWER.openSplit exists
+        const splitCalls = [];
+        window.FLOORPLAN_FEATURES = { codeViewer: true };
+        window.ZL_CODE_VIEWER = {
+          isOpen: () => true,
+          openSplit(p, opts) { splitCalls.push({ path: p, opts }); },
+        };
+
+        window.ZL_OPEN_CODE_SEARCH('TOTAL-AMT');
+        // Shift+Enter when ZL_CODE_VIEWER.isOpen() is true -> opens in split pane & keeps search open
+        window.ZL_CODE_SEARCH.handleKeydown({
+          key: 'Enter',
+          shiftKey: true,
+          preventDefault() {},
+          stopImmediatePropagation() {},
+        });
+        const openAfterShiftSplit = window.ZL_CODE_SEARCH.isOpen();
+
+        // Click explicit Split mini-action button
+        const splitBtn = makeEl('button');
+        splitBtn.dataset.csAct = 'split';
+        splitBtn.dataset.flatIdx = '0';
+        elResults.dispatch('click', { target: splitBtn });
+
+        // Reopen and click Map mini-action button
+        window.ZL_OPEN_CODE_SEARCH('TOTAL-AMT');
+        const mapBtn = makeEl('button');
+        mapBtn.dataset.csAct = 'map';
+        mapBtn.dataset.flatIdx = '0';
+        elResults.dispatch('click', { target: mapBtn });
+
+        // 2. Now disable codeViewer (codeViewer: false & delete ZL_OPEN_CODE) and wire ZL_SHELL
+        window.FLOORPLAN_FEATURES = { codeViewer: false };
+        delete window.ZL_OPEN_CODE;
+        delete window.ZL_CODE_VIEWER;
+
+        const shellViews = [];
+        const shellProgs = [];
+        const shellResources = [];
+        window.ZL_SHELL = {
+          views: { programs() {}, resources() {} },
+          setView(v) { shellViews.push(v); },
+          renderProgramDetail(p) { shellProgs.push(p); },
+          renderResourceDetail(r) { shellResources.push(r); },
+        };
+
+        // Activate a repo file match ('TOTAL-AMT' in cbl/ORDMAIN.cbl) -> ZL_SHELL Programs detail
+        window.ZL_OPEN_CODE_SEARCH('TOTAL-AMT');
+        const noSplitBtnWhenCvOff = !elResults.innerHTML.includes('data-cs-act="split"');
+        window.ZL_CODE_SEARCH.handleKeydown({
+          key: 'Enter',
+          shiftKey: false,
+          preventDefault() {},
+          stopImmediatePropagation() {},
+        });
+
+        // Activate a sourceless dataset match ('NOFIL1' -> ACCT.NOFILE.VSAM) -> ZL_SHELL Resources detail
+        window.ZL_OPEN_CODE_SEARCH('NOFIL1');
+        window.ZL_CODE_SEARCH.handleKeydown({
+          key: 'Enter',
+          shiftKey: false,
+          preventDefault() {},
+          stopImmediatePropagation() {},
+        });
+
+        // 3. Remove ZL_SHELL too -> falls back cleanly to Floorplan.reveal without dead-ending
+        delete window.ZL_SHELL;
+        window.ZL_OPEN_CODE_SEARCH('TOTAL-AMT');
+        window.ZL_CODE_SEARCH.handleKeydown({
+          key: 'Enter',
+          shiftKey: false,
+          preventDefault() {},
+          stopImmediatePropagation() {},
+        });
+        window.ZL_OPEN_CODE_SEARCH('NOFIL1');
+        window.ZL_CODE_SEARCH.handleKeydown({
+          key: 'Enter',
+          shiftKey: false,
+          preventDefault() {},
+          stopImmediatePropagation() {},
+        });
+
+        console.log(JSON.stringify({
+          splitCalls,
+          openAfterShiftSplit,
+          noSplitBtnWhenCvOff,
+          shellViews,
+          shellProgs,
+          shellResources: shellResources.map((r) => ({ name: r.name, type: r.type, badge: r.badge })),
+          revealed,
+        }));
+        """,
+        server=None,
+    )
+    out = _node_run(script)
+
+    assert out["openAfterShiftSplit"] is True
+    assert len(out["splitCalls"]) == 2
+    assert out["splitCalls"][0]["path"] == "cbl/ORDMAIN.cbl"
+    assert out["splitCalls"][0]["opts"]["line"] == 96
+    assert out["splitCalls"][1]["path"] == "cbl/ORDMAIN.cbl"
+
+    assert out["noSplitBtnWhenCvOff"] is True
+    assert out["shellViews"] == ["programs", "resources"]
+    assert len(out["shellProgs"]) == 1
+    assert out["shellProgs"][0]["path"] == "cbl/ORDMAIN.cbl"
+    assert out["shellProgs"][0]["name"] == "ORDMAIN"
+    assert out["shellResources"] == [
+        {"name": "ACCT.NOFILE.VSAM", "type": "CICS", "badge": "CICS NOFIL1"}
+    ]
+    assert out["revealed"] == [
+        "f:cbl/ORDMAIN.cbl",
+        "f:cbl/ORDMAIN.cbl",
+        "n:ext.datasets.acct",
     ]

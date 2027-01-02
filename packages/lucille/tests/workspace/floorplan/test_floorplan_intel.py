@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from lucille.workspace.floorplan import page, serve, source, source_extra
+from lucille.workspace.floorplan import page, serve, source, source_extra, source_intel
 from lucille.workspace.floorplan.cli import main
 
 
@@ -1250,6 +1250,7 @@ def test_http_source_symbols_and_dataflow_and_disabled_gating(
 def test_page_gates_cobol_intel_assets_behind_code_viewer_flag() -> None:
     assert "99c-cobol-intel.js" in page.CODE_VIEWER_UI_PATHS
     assert "99c-cobol-intel.css" in page.CODE_VIEWER_UI_PATHS
+    assert "99-code-search.js" not in page.CODE_VIEWER_UI_PATHS
     minimal_graph: dict[str, Any] = {
         "schema": "floorplan/graph@1",
         "project": {"name": "IntelFlagTest", "summary": "Test"},
@@ -1267,3 +1268,534 @@ def test_page_gates_cobol_intel_assets_behind_code_viewer_flag() -> None:
     off_html = page.render_page(minimal_graph, code_viewer=False)
     assert "/* ui/99c-cobol-intel.js */" not in off_html
     assert "/* ui/99c-cobol-intel.css */" not in off_html
+    assert "/* ui/99-code-search.js */" in off_html
+
+
+def _assert_symbol_shape(symbols: dict[str, dict[str, Any]]) -> None:
+    expected_keys = {
+        "name",
+        "kind",
+        "line",
+        "endLine",
+        "source",
+        "signature",
+        "summary",
+        "attributes",
+        "children",
+    }
+    for key, entry in symbols.items():
+        assert set(entry.keys()) == expected_keys
+        assert entry["name"] == key
+        assert isinstance(entry["kind"], str) and entry["kind"]
+        assert isinstance(entry["line"], int) and entry["line"] >= 1
+        assert entry["endLine"] is None or isinstance(entry["endLine"], int)
+        assert isinstance(entry["source"], str)
+        assert isinstance(entry["signature"], str)
+        assert isinstance(entry["summary"], str) and entry["summary"]
+        assert isinstance(entry["attributes"], dict)
+        assert isinstance(entry["children"], list)
+
+
+def test_extract_non_cobol_symbols_jcl_and_proc() -> None:
+    jcl_text = "\n".join(
+        [
+            "//NIGHTLY  JOB (ACCT),'NIGHTLY',CLASS=A,MSGCLASS=X",
+            "//* COMMENTED LINE SHOULD BE IGNORED",
+            "//         SET ENV='PROD',HLQ=BANK",
+            "//ARCHPROC PROC REGION=64M,ENV='DEV'",
+            "//PSTEP    EXEC PGM=IEBGENER",
+            "//SYSUT1   DD  DSN=&HLQ..&ENV..RAW,DISP=SHR",
+            "//         PEND",
+            "//STEP010  EXEC PGM=ORDMAIN,COND=(4,LT),PARM='FULL'",
+            "//ORDMAST  DD  DSN=PROD.ORDERS.MASTER,DISP=SHR",
+            "//RPTOUT   DD  DISP=(NEW,CATLG,DELETE),",
+            "//             UNIT=SYSDA,",
+            "//             DSNAME='PROD.ORDERS.RPT(+1)'",
+            "//SCRATCH  DD  DSN=PROD.WORK.TMP,DISP=(MOD,DELETE)",
+            "//TEMPDD   DD  DSN=&&WORK1,DISP=(NEW,PASS)",
+            "//SYSOUT   DD  SYSOUT=*",
+            "//DUMMYDD  DD  DUMMY",
+            "//SYSIN    DD  *",
+            "INLINE CONTROL CARD",
+            "/*",
+            "//STEP020  EXEC PROC=ARCHPROC",
+            "//PSTEP.CUSTDD DD DSN=PROD.CUST.&UNSET,DISP=OLD",
+            "//STEP030  EXEC PGM=IDCAMS",
+        ]
+    )
+    res = source_intel.extract_non_cobol_symbols(jcl_text, "JCL", "jcl/NIGHTLY.jcl")
+    syms = res["symbols"]
+    _assert_symbol_shape(syms)
+    assert res["truncated"] is False
+
+    assert syms["NIGHTLY"]["kind"] == "jcl_job"
+    assert syms["STEP010"]["kind"] == "jcl_step"
+    assert syms["STEP010"]["attributes"]["pgm"] == "ORDMAIN"
+    assert syms["STEP010"]["attributes"]["cond"] == "(4,LT)"
+    assert syms["STEP010"]["attributes"]["parm"] == "FULL"
+    assert len(syms["STEP010"]["children"]) >= 5
+
+    assert syms["ORDMAIN"]["kind"] == "jcl_pgm"
+    assert syms["IDCAMS"]["kind"] == "jcl_pgm"
+    assert "VSAM" in syms["IDCAMS"]["summary"]
+    assert syms["ARCHPROC"]["kind"] == "jcl_proc"
+
+    # DD dispositions & //STEP.DD override dual keys
+    assert syms["ORDMAST"]["kind"] == "jcl_dd"
+    assert "Shared read access" in syms["ORDMAST"]["summary"]
+    assert syms["RPTOUT"]["endLine"] == 12
+    assert "catalogs on normal end" in syms["RPTOUT"]["summary"]
+    assert "deletes on abend" in syms["RPTOUT"]["summary"]
+    assert "Pre-delete" in syms["SCRATCH"]["summary"]
+    assert "Spool output" in syms["SYSOUT"]["summary"]
+    assert "Dummy" in syms["DUMMYDD"]["summary"]
+    assert "In-stream" in syms["SYSIN"]["summary"]
+    assert syms["PSTEP.CUSTDD"]["kind"] == "jcl_dd"
+    assert syms["CUSTDD"]["kind"] == "jcl_dd"
+    assert syms["CUSTDD"]["attributes"]["overrideStep"] == "PSTEP"
+
+    # Datasets including base GDG sphere
+    assert syms["PROD.ORDERS.MASTER"]["kind"] == "jcl_dsn"
+    assert syms["PROD.ORDERS.RPT(+1)"]["kind"] == "jcl_dsn"
+    assert syms["PROD.ORDERS.RPT"]["kind"] == "jcl_dsn"
+    assert syms["&&WORK1"]["attributes"]["temporary"] is True
+
+    # Symbolic parameters keyed both as SYM and &SYM
+    for key in ("ENV", "&ENV"):
+        assert syms[key]["kind"] == "jcl_symbolic"
+        assert syms[key]["attributes"]["symbol"] == "&ENV"
+    for key in ("HLQ", "&HLQ"):
+        assert syms[key]["kind"] == "jcl_symbolic"
+        assert syms[key]["attributes"]["value"] == "BANK"
+    assert syms["UNSET"]["kind"] == "jcl_symbolic"
+    assert syms["&UNSET"]["kind"] == "jcl_symbolic"
+
+
+def test_extract_non_cobol_symbols_pli_and_depth1_include(tmp_path: Path) -> None:
+    (tmp_path / "pli").mkdir()
+    (tmp_path / "inc").mkdir()
+    (tmp_path / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    (tmp_path / "inc" / "DEEP2.inc").write_text(
+        "DCL TOO_DEEP FIXED BIN(15);\n", encoding="utf-8"
+    )
+    (tmp_path / "inc" / "CUSTINC.inc").write_text(
+        "\n".join(
+            [
+                "/* Shared customer structure */",
+                "%INCLUDE DEEP2;",
+                "DCL 1 CUST_REC BASED(CUST_PTR),",
+                "      2 CUST_ID CHAR(10),",
+                "      2 BALANCE FIXED DEC(11,2) INIT(0);",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    pli_src = "\n".join(
+        [
+            "/* Main PL/I billing module */",
+            "BILLPGM: PROC(P_IN, P_OUT) OPTIONS(MAIN) RETURNS(FIXED BIN(31));",
+            "  %INCLUDE CUSTINC;",
+            "  %INCLUDE SYSLIB(MISSING);",
+            "  DCL CUST_PTR PTR;",
+            "  DCL (ROW_CNT, ERR_CNT) FIXED BIN(31) STATIC EXTERNAL INIT(0);",
+            "  DCL RATES(12) FLOAT DEC(6);",
+            "  DCL INFILE FILE RECORD INPUT SEQUENTIAL ENV(FB RECSIZE(80));",
+            "  DO ROW_CNT = 1 TO 10;",
+            "    /* nested DO/END must not close BILLPGM */",
+            "  END;",
+            "  ALT_ENTRY: ENTRY(P_IN);",
+            "END BILLPGM;",
+        ]
+    )
+    (tmp_path / "pli" / "BILLPGM.pli").write_text(pli_src + "\n", encoding="utf-8")
+    graph = {
+        "files": [
+            {"p": "pli/BILLPGM.pli", "name": "BILLPGM", "l": "PL/I", "kind": "program"},
+            {
+                "p": "inc/CUSTINC.inc",
+                "name": "CUSTINC",
+                "l": "PL/I",
+                "kind": "copybook",
+            },
+            {"p": ".env", "name": "SECRET", "l": "PL/I", "kind": "copybook"},
+        ]
+    }
+
+    payload = source_extra.read_source_symbols(tmp_path, graph, "pli/BILLPGM.pli")
+    assert payload["path"] == "pli/BILLPGM.pli"
+    assert payload["language"] == "PL/I"
+    assert payload["copybooksLoaded"] == ["inc/CUSTINC.inc"]
+    syms = payload["symbols"]
+    _assert_symbol_shape(syms)
+
+    assert syms["BILLPGM"]["kind"] == "pli_proc"
+    assert syms["BILLPGM"]["attributes"]["params"] == ["P_IN", "P_OUT"]
+    assert syms["BILLPGM"]["attributes"]["options"] == "MAIN"
+    assert syms["BILLPGM"]["attributes"]["returns"] == "FIXED BIN(31)"
+    assert syms["BILLPGM"]["endLine"] == 13
+    assert syms["ALT_ENTRY"]["kind"] == "pli_proc"
+    assert syms["ALT_ENTRY"]["attributes"]["procedureKind"] == "ENTRY"
+
+    assert syms["ROW_CNT"]["kind"] == "pli_var"
+    assert syms["ROW_CNT"]["attributes"]["dataType"] == "FIXED BIN(31)"
+    assert syms["ROW_CNT"]["attributes"]["storage"] == "STATIC"
+    assert syms["ROW_CNT"]["attributes"]["scope"] == "EXTERNAL"
+    assert syms["ROW_CNT"]["attributes"]["init"] == "0"
+    assert syms["ERR_CNT"]["kind"] == "pli_var"
+    assert syms["RATES"]["attributes"]["dimensions"] == "(12)"
+    assert syms["INFILE"]["kind"] == "pli_file"
+    assert "RECORD" in syms["INFILE"]["attributes"]["traits"]
+    assert syms["CUSTINC"]["kind"] == "pli_include"
+    assert syms["CUSTINC"]["attributes"]["resolvedPath"] == "inc/CUSTINC.inc"
+
+    # Included depth-1 structure symbols merged with source="inc/CUSTINC.inc", depth-2 excluded
+    assert syms["CUST_REC"]["kind"] == "pli_var"
+    assert syms["CUST_REC"]["source"] == "inc/CUSTINC.inc"
+    assert syms["CUST_REC"]["attributes"]["based"] == "CUST_PTR"
+    assert len(syms["CUST_REC"]["children"]) == 2
+    assert syms["BALANCE"]["attributes"]["parent"] == "CUST_REC"
+    assert syms["BALANCE"]["attributes"]["dataType"] == "FIXED DEC(11,2)"
+    assert "TOO_DEEP" not in syms
+
+
+def test_extract_non_cobol_symbols_hlasm_and_copy(tmp_path: Path) -> None:
+    (tmp_path / "asm").mkdir()
+    (tmp_path / "mac").mkdir()
+    (tmp_path / "mac" / "ORDMAC.mac").write_text(
+        "\n".join(
+            [
+                "ORDDSECT DSECT",
+                "ORDKEY   DS    CL10",
+                "ORDAMT   DS    PL5",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    asm_src = "\n".join(
+        [
+            "* HLASM subprogram",
+            "         MACRO",
+            "&LBL      traceit &MSG,&CODE",
+            "         WTO   &MSG",
+            "         MEND",
+            "ORDASM   CSECT",
+            "R0       EQU   0",
+            "R1       EQU   1",
+            "R12      EQU   12",
+            "R13      EQU   13",
+            "R14      EQU   14",
+            "R15      EQU   15",
+            "VIP_FLAG EQU   X'80'               VIP BIT",
+            "SAVEAREA DS    18F                 CALLER SAVE AREA",
+            "MODNAME  DC    CL8'ORDASM'",
+            "NETPACK  DS    PL4",
+            "ALIGNHALF DS   0H",
+            "GREETING DC    C'HELLO'",
+            "HEXCONST DC    X'FF00AA'",
+            "BITCONST DC    B'11001100'",
+            "PKCONST  DC    P'12345'",
+            "ARR10    DS    10CL8",
+            "INDCB    DCB   DDNAME=ORDMAST,DSORG=PS,MACRF=GM,RECFM=FB,LRECL=80",
+            "         COPY  ORDMAC",
+            "EXITRTN  BR    R14",
+            "         END   ORDASM",
+        ]
+    )
+    (tmp_path / "asm" / "ORDASM.asm").write_text(asm_src + "\n", encoding="utf-8")
+    payload = source_extra.read_source_symbols(tmp_path, None, "asm/ORDASM.asm")
+    assert payload["copybooksLoaded"] == ["mac/ORDMAC.mac"]
+    syms = payload["symbols"]
+    _assert_symbol_shape(syms)
+
+    assert syms["TRACEIT"]["kind"] == "asm_section"
+    assert syms["TRACEIT"]["attributes"]["sectionKind"] == "MACRO"
+    assert syms["TRACEIT"]["endLine"] == 5
+
+    assert syms["ORDASM"]["kind"] == "asm_section"
+    assert syms["ORDASM"]["attributes"]["sectionKind"] == "CSECT"
+    assert syms["ORDASM"]["endLine"] == 26
+
+    # DS / DC byte decoding
+    assert syms["SAVEAREA"]["kind"] == "asm_label"
+    assert syms["SAVEAREA"]["attributes"]["totalBytes"] == 72
+    assert "18 Fullwords (72 bytes)" in syms["SAVEAREA"]["summary"]
+    assert syms["SAVEAREA"]["attributes"]["section"] == "ORDASM"
+    assert "8-byte Character" in syms["MODNAME"]["summary"]
+    assert "4-byte Packed Decimal" in syms["NETPACK"]["summary"]
+    assert syms["ALIGNHALF"]["attributes"]["totalBytes"] == 0
+    assert syms["GREETING"]["attributes"]["totalBytes"] == 5
+    assert syms["HEXCONST"]["attributes"]["totalBytes"] == 3
+    assert syms["BITCONST"]["attributes"]["totalBytes"] == 1
+    assert syms["PKCONST"]["attributes"]["totalBytes"] == 3
+    assert syms["ARR10"]["attributes"]["totalBytes"] == 80
+    assert syms["INDCB"]["attributes"]["ddname"] == "ORDMAST"
+    assert syms["EXITRTN"]["kind"] == "asm_label"
+
+    # Register equates & constants
+    assert syms["R13"]["kind"] == "asm_equ"
+    assert syms["R13"]["attributes"]["register"] == 13
+    assert "save area" in syms["R13"]["summary"].lower()
+    assert "return code" in syms["R15"]["summary"].lower()
+    assert syms["VIP_FLAG"]["kind"] == "asm_equ"
+
+    # COPY target + copied DSECT merged
+    assert syms["ORDMAC"]["kind"] == "asm_copy"
+    assert syms["ORDMAC"]["attributes"]["resolvedPath"] == "mac/ORDMAC.mac"
+    assert syms["ORDDSECT"]["kind"] == "asm_section"
+    assert syms["ORDKEY"]["source"] == "mac/ORDMAC.mac"
+    assert syms["ORDAMT"]["attributes"]["totalBytes"] == 5
+
+
+def test_extract_non_cobol_symbols_sql_bms_mfs_ims_csd_rexx_formfeed_and_cap() -> None:
+    # 1. SQL / DB2 DDL
+    ddl = "\n".join(
+        [
+            "-- Orders schema",
+            "CREATE TABLE PROD.ORDERS (",
+            "  ORDER_ID CHAR(10) NOT NULL,",
+            "  CUST_ID CHAR(8) NOT NULL WITH DEFAULT 'ANON',",
+            "  NET_AMT DECIMAL(11, 2) DEFAULT 0,",
+            "  CONSTRAINT PK_ORD PRIMARY KEY (ORDER_ID)",
+            ") IN ORDDB.ORDTS;",
+            "CREATE VIEW PROD.V_ORDERS (ORDER_ID, NET_AMT) AS",
+            "  SELECT ORDER_ID, NET_AMT FROM PROD.ORDERS;",
+            "CREATE ALIAS PROD.ORD_SYN FOR PROD.ORDERS;",
+            "CREATE UNIQUE INDEX PROD.IX_ORD_CUST ON PROD.ORDERS (CUST_ID ASC);",
+        ]
+    )
+    sql_syms = source_intel.extract_non_cobol_symbols(ddl, "SQL", "ddl/ORDERS.sql")[
+        "symbols"
+    ]
+    _assert_symbol_shape(sql_syms)
+    assert sql_syms["ORDERS"]["kind"] == "sql_table"
+    assert sql_syms["PROD.ORDERS"]["kind"] == "sql_table"
+    assert len(sql_syms["ORDERS"]["children"]) == 3
+    assert sql_syms["ORDER_ID"]["kind"] == "sql_column"
+    assert sql_syms["ORDER_ID"]["line"] == 3
+    assert sql_syms["ORDER_ID"]["attributes"]["primaryKey"] is True
+    assert sql_syms["ORDERS.CUST_ID"]["attributes"]["default"] == "'ANON'"
+    assert sql_syms["NET_AMT"]["attributes"]["dataType"] == "DECIMAL(11, 2)"
+    assert sql_syms["V_ORDERS"]["kind"] == "sql_view"
+    assert sql_syms["ORD_SYN"]["kind"] == "sql_view"
+    assert sql_syms["ORD_SYN"]["attributes"]["objectType"] == "ALIAS"
+    assert sql_syms["IX_ORD_CUST"]["kind"] == "sql_index"
+    assert sql_syms["IX_ORD_CUST"]["attributes"]["unique"] is True
+
+    # 2. CICS BMS
+    bms = "\n".join(
+        [
+            "ORDSET   DFHMSD TYPE=&SYSPARM,MODE=INOUT,LANG=COBOL,TIOAPFX=YES",
+            "ORDMAP1  DFHMDI SIZE=(24,80),LINE=1,COLUMN=1",
+            "         DFHMDF POS=(1,1),LENGTH=12,ATTRB=(ASKIP,BRT),INITIAL='ORDER ENTRY'",
+            "CUSTID   DFHMDF POS=(5,18),LENGTH=10,                                  X",
+            "               ATTRB=(UNPROT,BRT,IC,FSET),INITIAL='          ',        X",
+            "               PICOUT='X(10)'",
+            "         DFHMSD TYPE=FINAL",
+        ]
+    )
+    bms_syms = source_intel.extract_non_cobol_symbols(
+        bms, "definition", "bms/ORDSET.bms", file_kind="bms"
+    )["symbols"]
+    _assert_symbol_shape(bms_syms)
+    assert bms_syms["ORDSET"]["kind"] == "bms_mapset"
+    assert bms_syms["ORDMAP1"]["kind"] == "bms_map"
+    assert bms_syms["ORDMAP1"]["attributes"]["rows"] == 24
+    assert bms_syms["CUSTID"]["kind"] == "bms_field"
+    assert bms_syms["CUSTID"]["attributes"]["row"] == 5
+    assert bms_syms["CUSTID"]["attributes"]["col"] == 18
+    assert bms_syms["CUSTID"]["attributes"]["length"] == 10
+    assert "unprotected user input" in bms_syms["CUSTID"]["summary"]
+    assert "initial cursor position" in bms_syms["CUSTID"]["summary"]
+
+    # 3. IMS MFS
+    mfs = "\n".join(
+        [
+            "ORDFMT   FMT",
+            "         DEV   TYPE=(3270,2)",
+            "         DIV   TYPE=INOUT",
+            "DPAGE1   DPAGE",
+            "ORDNO    DFLD  POS=(4,15),LTH=8,ATTR=(PROT,HI)",
+            "         FMTEND",
+            "ORDMSG   MSG   TYPE=INPUT,SOR=(ORDFMT,IGNORE),NXT=ORDOUT",
+            "LPAGE1   LPAGE",
+            "         MFLD  (ORDNO),LTH=8",
+            "TRANFLD  MFLD  ORDNO,LTH=8",
+            "         MSGEND",
+        ]
+    )
+    mfs_syms = source_intel.extract_non_cobol_symbols(mfs, "MFS", "mfs/ORD.mfs")[
+        "symbols"
+    ]
+    _assert_symbol_shape(mfs_syms)
+    assert mfs_syms["ORDFMT"]["kind"] == "mfs_fmt"
+    assert mfs_syms["ORDFMT"]["endLine"] == 6
+    assert mfs_syms["DPAGE1"]["kind"] == "mfs_fmt"
+    assert mfs_syms["ORDMSG"]["kind"] == "mfs_msg"
+    assert mfs_syms["LPAGE1"]["kind"] == "mfs_msg"
+    assert mfs_syms["ORDNO"]["kind"] == "mfs_field"
+    assert mfs_syms["TRANFLD"]["kind"] == "mfs_field"
+
+    # 4. IMS DBD & PSB
+    ims = "\n".join(
+        [
+            "         DBD   NAME=CUSTDBD,ACCESS=(HIDAM,OSAM)",
+            "         SEGM  NAME=CUSTSEG,PARENT=0,BYTES=120",
+            "         FIELD NAME=(CUSTKEY,SEQ,U),BYTES=10,START=1,TYPE=C",
+            "         FIELD NAME=CUSTBAL,BYTES=6,START=11,TYPE=P",
+            "         DBDGEN",
+            "CUSTPCB  PCB   TYPE=DB,DBDNAME=ORDDBD,PROCOPT=GIR,KEYLEN=10",
+            "         SENSEG NAME=ORDSEG,PARENT=0,PROCOPT=GO",
+            "         PSBGEN LANG=COBOL,PSBNAME=CUSTPSB",
+        ]
+    )
+    ims_syms = source_intel.extract_non_cobol_symbols(ims, "DBD", "ims/CUST.dbd")[
+        "symbols"
+    ]
+    _assert_symbol_shape(ims_syms)
+    assert ims_syms["CUSTDBD"]["kind"] == "ims_dbd"
+    assert ims_syms["CUSTSEG"]["kind"] == "ims_segm"
+    assert len(ims_syms["CUSTSEG"]["children"]) == 2
+    assert ims_syms["CUSTKEY"]["kind"] == "ims_field"
+    assert ims_syms["CUSTKEY"]["attributes"]["seq"] is True
+    assert ims_syms["CUSTBAL"]["attributes"]["typeDecoded"] == "Packed Decimal"
+    assert ims_syms["CUSTPCB"]["kind"] == "ims_pcb"
+    assert "Get (Read)" in ims_syms["CUSTPCB"]["summary"]
+    assert "Insert" in ims_syms["CUSTPCB"]["summary"]
+    assert "Replace (Update)" in ims_syms["CUSTPCB"]["summary"]
+    assert ims_syms["ORDSEG"]["kind"] == "ims_senseg"
+    assert ims_syms["CUSTPSB"]["kind"] == "ims_psb"
+
+    # 5. CICS CSD (including content-sniffed "definition" language)
+    csd = "\n".join(
+        [
+            "* CICS Order definitions",
+            "DEFINE TRANSACTION(ORD1) GROUP(ORDGRP)",
+            "       PROGRAM(ORDMAIN) TWASIZE(64)",
+            "DEFINE PROGRAM(ORDMAIN) GROUP(ORDGRP) LANGUAGE(COBOL) STATUS(ENABLED)",
+            "DEFINE FILE(CUSTFILE) GROUP(ORDGRP) DSNAME(PROD.CUST.KSDS)",
+            "DEFINE MAPSET(ORDSET) GROUP(ORDGRP)",
+            "DEFINE TDQUEUE(ERRQ) GROUP(ORDGRP) DESCRIPTION(Error Queue)",
+            "DEFINE TSMODEL(ORache) GROUP(ORDGRP)",
+        ]
+    )
+    csd_syms = source_intel.extract_non_cobol_symbols(csd, "definition", "")["symbols"]
+    _assert_symbol_shape(csd_syms)
+    assert csd_syms["ORD1"]["kind"] == "csd_define"
+    assert csd_syms["ORD1"]["endLine"] == 3
+    assert csd_syms["ORD1"]["attributes"]["group"] == "ORDGRP"
+    assert csd_syms["ORD1"]["attributes"]["program"] == "ORDMAIN"
+    assert csd_syms["CUSTFILE"]["attributes"]["dsname"] == "PROD.CUST.KSDS"
+
+    # 6. REXX with nested comments, form-feed \f (split_source_lines invariant), and symbol cap
+    rexx = "\n".join(
+        [
+            "/* REXX /* nested = 999 */ header */\f/* same line 1 after form-feed */",
+            "PARSE UPPER ARG env_name max_rows .",
+            "total_cnt = 0 -- inline comment",
+            "DO idx = 1 TO max_rows",
+            '  "EXECIO * DISKR INDD (STEM inrec. FINIS"',
+            "  IF idx > 0 THEN outrec.idx = inrec.idx",
+            "END",
+            "EXIT 0",
+            "INIT_RTN: PROCEDURE EXPOSE env_name total_cnt",
+            "  local_v = 'A = B'",
+            "  RETURN 0",
+            "HELPER_LBL:",
+            "  PROCEDURE",
+            "  RETURN",
+        ]
+    )
+    rexx_syms = source_intel.extract_non_cobol_symbols(rexx, "REXX", "rexx/RUN.rexx")[
+        "symbols"
+    ]
+    _assert_symbol_shape(rexx_syms)
+    assert "NESTED" not in rexx_syms
+    # Because split_source_lines does not split on \f, PARSE UPPER ARG is on line 2 (not 3)
+    assert rexx_syms["ENV_NAME"]["kind"] == "rexx_var"
+    assert rexx_syms["ENV_NAME"]["line"] == 2
+    assert rexx_syms["TOTAL_CNT"]["line"] == 3
+    assert rexx_syms["IDX"]["attributes"]["origin"] == "DO"
+    assert rexx_syms["INREC."]["attributes"]["origin"] == "EXECIO STEM"
+    assert rexx_syms["OUTREC"]["attributes"]["stem"] is True
+    assert rexx_syms["INIT_RTN"]["kind"] == "rexx_proc"
+    assert rexx_syms["INIT_RTN"]["attributes"]["expose"] == ["ENV_NAME", "TOTAL_CNT"]
+    assert rexx_syms["INIT_RTN"]["endLine"] == 11
+    assert rexx_syms["HELPER_LBL"]["attributes"]["procedure"] is True
+
+    capped = source_intel.extract_non_cobol_symbols(
+        rexx, "REXX", "rexx/RUN.rexx", max_symbols=3
+    )
+    assert len(capped["symbols"]) == 3
+    assert capped["truncated"] is True
+
+
+def test_extract_non_cobol_symbols_edge_cases_and_card_formats() -> None:
+    # 80-column JCL with sequence numbers, default DISP, // null terminator, non-JCL break
+    card1 = "//S1       EXEC PGM=MYPGM,".ljust(72) + "00000010"
+    card2 = "//         PARM='IT''S,OK'".ljust(72) + "00000020"
+    card3 = "//NODISP   DD  DSN=PROD.DEF.DATA".ljust(72) + "00000030"
+    jcl_80 = "\n".join([card1, card2, card3, "//", "TRAILING NON-JCL"])
+    j_res = source_intel.extract_non_cobol_symbols(jcl_80, "", "jobs/J80.cntl")
+    assert j_res["symbols"]["S1"]["attributes"]["parm"] == "IT'S,OK"
+    assert "Default NEW,DELETE" in j_res["symbols"]["NODISP"]["summary"]
+
+    # Definition content sniffing across BMS, MFS, IMS, SQL, and unknown
+    assert (
+        "M1"
+        in source_intel.extract_non_cobol_symbols("M1 DFHMSD MODE=INOUT", "definition")[
+            "symbols"
+        ]
+    )
+    assert (
+        "F1"
+        in source_intel.extract_non_cobol_symbols(
+            "F1 FMT\nFL1 DFLD POS=(1,1),LTH=4\n FMTEND", "definition"
+        )["symbols"]
+    )
+    ims_sniff = source_intel.extract_non_cobol_symbols(
+        "P1 PCB TYPE=DB,DBDNAME=D1,PROCOPT=LS\nP2 PCB TYPE=DB,DBDNAME=D2,PROCOPT=GS",
+        "definition",
+    )["symbols"]
+    assert "Load Sequential" in ims_sniff["P1"]["summary"]
+    assert "Get Sequential" in ims_sniff["P2"]["summary"]
+    sql_sniff = source_intel.extract_non_cobol_symbols(
+        '/* block comment */\nCREATE TABLE "T_NO_SEMI" ("C1" INTEGER WITH DEFAULT)',
+        "definition",
+    )["symbols"]
+    assert sql_sniff["T_NO_SEMI"]["kind"] == "sql_table"
+    assert sql_sniff["C1"]["attributes"]["default"] == "SYSTEM DEFAULT"
+    assert source_intel.extract_non_cobol_symbols("plain note", "definition") == {
+        "symbols": {},
+        "included": [],
+        "truncated": False,
+    }
+
+    # HLASM 80-col continuation, comment inside continuation, escaped quotes, exotic operand
+    asm80_1 = "ESCMSG   DC    C'DON''T',".ljust(71) + "X00000010"
+    asm80_2 = "* COMMENT INSIDE CONTINUATION"
+    asm80_3 = "               C'STOP'".ljust(71) + " 00000020"
+    asm80_4 = "RAWLBL   DS    (L'ESCMSG)C"
+    asm80_5 = "R9       EQU   9"
+    asm_syms = source_intel.extract_non_cobol_symbols(
+        "\n".join([asm80_1, asm80_2, asm80_3, asm80_4, asm80_5]),
+        "HLASM",
+        "asm/CARD.hlasm",
+    )["symbols"]
+    assert asm_syms["ESCMSG"]["attributes"]["totalBytes"] == 5
+    assert asm_syms["RAWLBL"]["kind"] == "asm_label"
+    assert asm_syms["R9"]["attributes"]["register"] == 9
+
+    # PL/I 80-col sequence numbers, bare END;, BASED without pointer, INTERNAL scope
+    pli_card = "P80: PROC; DCL X CHAR(4) BASED INTERNAL; END;".ljust(72) + "00000100"
+    pli_syms = source_intel.extract_non_cobol_symbols(pli_card, "PL1")["symbols"]
+    assert pli_syms["P80"]["endLine"] == 1
+    assert pli_syms["X"]["attributes"]["storage"] == "BASED"
+    assert pli_syms["X"]["attributes"]["scope"] == "INTERNAL"
+
+    # REXX shorthand ARG/PULL and double-quoted strings with semicolons
+    rx_syms = source_intel.extract_non_cobol_symbols(
+        'ARG a1 a2; msg = "semi;inside"; PULL p1', "REXX"
+    )["symbols"]
+    assert "A1" in rx_syms and "MSG" in rx_syms and "P1" in rx_syms

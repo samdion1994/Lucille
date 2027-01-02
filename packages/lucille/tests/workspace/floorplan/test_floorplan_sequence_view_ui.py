@@ -130,7 +130,7 @@ def test_sequence_view_omitted_by_default(db: Path, repo: Path) -> None:
     assert 'window.FLOORPLAN_FEATURES={"codeViewer":false};' in html
     scripts, styles = _extract_assets(html)
     assert not any("/* ui/98-code-viewer.js */" in body for body in scripts)
-    assert not any("/* ui/99-code-search.js */" in body for body in scripts)
+    assert any("/* ui/99-code-search.js */" in body for body in scripts)
     assert not any("/* ui/99b-sequence-view.js */" in body for body in scripts)
     assert not any("/* ui/99b-sequence-view.css */" in body for body in styles)
 

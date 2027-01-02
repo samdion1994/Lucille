@@ -119,6 +119,45 @@
       mainRoute ? { label: `Transaction: ${mainRoute.p}`, run: () => { const fid = 'tran.' + mainRoute.p; if (flowById.has(fid)) playInMap(fid); else openInMap('f:' + mainRoute.f); } } : null,
     ].filter(Boolean);
     const engineName = () => (S.currentEngineName ? S.currentEngineName() : '');
+    const quickActionsHtml = `
+      <div class="zl-home-quick-actions" role="group" aria-label="Search and jump actions">
+        <button type="button" class="zl-home-action-pill is-primary" id="zl-home-code-search-btn" title="Search source code across all files (Ctrl+Shift+F)">
+          ${ICONS.code}
+          <span>Search Source Code</span>
+          <span class="zl-home-action-kbd">Ctrl+Shift+F</span>
+        </button>
+        <button type="button" class="zl-home-action-pill" id="zl-home-quick-jump-btn" title="Quick jump to any domain, program, resource, screen, or job (Ctrl+K)">
+          ${ICONS.search}
+          <span>Quick Jump</span>
+          <span class="zl-home-action-kbd">Ctrl+K</span>
+        </button>
+      </div>
+    `;
+    const workflowsHtml = `
+      <section class="zl-home-workflows" id="zl-home-workflows" aria-label="Start Exploring">
+        <div class="zl-home-wf-kicker">Start Exploring</div>
+        <div class="zl-home-wf-grid">
+          <button type="button" class="zl-home-wf-card" data-home-view="programs">
+            <span class="zl-home-wf-ico">${ICONS.terminal}</span>
+            <span class="zl-home-wf-title">Explore Programs &amp; Source</span>
+            <span class="zl-home-wf-desc">Browse COBOL, JCL, PL/I, HLASM &amp; definitions and hover any symbol in source.</span>
+            <span class="zl-home-wf-cta">Open Programs →</span>
+          </button>
+          <button type="button" class="zl-home-wf-card" data-home-view="lineage">
+            <span class="zl-home-wf-ico">${ICONS.lineage}</span>
+            <span class="zl-home-wf-title">Trace Data Lineage &amp; Impact</span>
+            <span class="zl-home-wf-desc">Follow dataset, DB2 &amp; IMS data flows end to end and check change blast radius.</span>
+            <span class="zl-home-wf-cta">Trace Lineage →</span>
+          </button>
+          <button type="button" class="zl-home-wf-card" data-home-view="map">
+            <span class="zl-home-wf-ico">${ICONS.map}</span>
+            <span class="zl-home-wf-title">Walk Interactive Flows &amp; Map</span>
+            <span class="zl-home-wf-desc">Explore business domains, 3270 screens, CICS transactions &amp; batch jobs visually.</span>
+            <span class="zl-home-wf-cta">Open Full Map →</span>
+          </button>
+        </div>
+      </section>
+    `;
     main.innerHTML = `
       <div class="zl-home">
         <div class="zl-home-inner">
@@ -132,6 +171,7 @@
               <button type="button" class="zl-engine-btn" id="zl-home-engine" aria-haspopup="menu" aria-expanded="false" title="Click to choose AI provider / harness"><i></i>${h(engineName())} ▾</button>
               <button type="submit" aria-label="Submit question">${ICONS.arrow_upward}</button>
             </form>
+            ${quickActionsHtml}
             <div class="zl-pills-row">
               ${suggestions.map((s) => `<button type="button" class="zl-sug-pill">${h(s)}</button>`).join('')}
             </div>
@@ -141,6 +181,7 @@
               <input id="zl-home-ask-input" type="text" placeholder="Search ${h(projectName)} domains, programs, datasets, screens, jobs..." aria-label="Search ${hk(projectName)} codebase" spellcheck="false">
               <button type="submit" aria-label="Open first search match">${ICONS.arrow_forward}</button>
             </form>
+            ${quickActionsHtml}
             <div class="zl-home-results" id="zl-home-results" aria-live="polite" hidden></div>
             <div class="zl-pills-row">
               ${offlineQuickPicks.map((p, i) => `<button type="button" class="zl-sug-pill zl-offline-pick" data-opick="${i}">${h(p.label)}</button>`).join('')}
@@ -148,6 +189,7 @@
           `}
           <div class="zl-home-note" id="zl-home-note">${homeNoteHtml}</div>
           <div class="zl-home-answer" id="zl-home-answer" aria-live="polite" hidden></div>
+          ${workflowsHtml}
         </div>
       </div>
     `;
@@ -160,6 +202,18 @@
       btn.addEventListener('click', () => S.setView?.(btn.dataset.homeView));
     });
     document.getElementById('zl-home-cmd')?.addEventListener('click', () => S.openCmdPalette?.());
+    document.getElementById('zl-home-quick-jump-btn')?.addEventListener('click', () => S.openCmdPalette?.());
+    document.getElementById('zl-home-code-search-btn')?.addEventListener('click', (ev) => {
+      const prefill = !canAsk && input && typeof input.value === 'string' ? input.value.trim() : '';
+      const triggerEl = ev.currentTarget;
+      if (typeof S.openCodeSearch === 'function') {
+        S.openCodeSearch(prefill, { triggerEl });
+      } else if (typeof window.ZL_OPEN_CODE_SEARCH === 'function') {
+        window.ZL_OPEN_CODE_SEARCH(prefill, { triggerEl });
+      } else if (typeof window.ZL_CODE_SEARCH?.open === 'function') {
+        window.ZL_CODE_SEARCH.open(prefill, { triggerEl });
+      }
+    });
     if (!canAsk) {
       const resBox = document.getElementById('zl-home-results');
       let localMatches = [];

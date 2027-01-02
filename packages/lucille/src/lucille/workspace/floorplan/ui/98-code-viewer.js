@@ -792,16 +792,24 @@
       if (!clean.trim()) return null;
       match = clean.match(/%\s*INCLUDE\s+(['"]?)([A-Za-z0-9$@#_-]+)\1/i)
         || clean.match(/\bEXEC\s+SQL\s+INCLUDE\s+(['"]?)([A-Za-z0-9$@#_-]+)\1/i);
+    } else if (lang === 'HLASM') {
+      clean = maskCommentsForXref(raw, 'HLASM');
+      if (!clean.trim()) return null;
+      match = clean.match(/(?:^|\s)COPY\s+(['"]?)([A-Za-z0-9$@#_-]+)\1(?=\s|$)/i);
+    } else if (lang === 'JCL') {
+      clean = maskCommentsForXref(raw, 'JCL');
+      if (!clean.trim()) return null;
+      match = clean.match(/^\/\/[A-Za-z0-9$@#.]*\s+INCLUDE\s+MEMBER=()([A-Za-z0-9$@#_-]+)/i);
     } else {
       return null;
     }
     if (!match || !match[2]) return null;
     const member = String(match[2]).trim();
-    const target = resolveXrefTarget(member, 'copybook', currentPath);
+    const target = resolveXrefTarget(member, lang === 'JCL' ? '' : 'copybook', currentPath);
     return {
       member,
       path: target ? target.p : '',
-      kind: 'copybook',
+      kind: (target && target.kind) || 'copybook',
       hasReplacing,
       replacingText,
     };
@@ -1955,6 +1963,43 @@ mark.zl-cv-mark.is-cur {
   gap: 6px;
   max-width: 100%;
   min-width: 0;
+}
+.zl-cv-ftr-hint {
+  display: inline-flex;
+  align-items: center;
+  color: var(--zl-cv-muted);
+  opacity: .86;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.zl-cv-ftr-left > [data-role="ftr-info"]:not(:empty) + .zl-cv-ftr-hint::before {
+  content: '·';
+  margin-right: 6px;
+  opacity: .65;
+}
+.zl-cv-global-search-btn {
+  border-color: rgba(140, 170, 238, .32);
+  background: rgba(140, 170, 238, .10);
+  color: var(--frappe-blue, #8caaee);
+  font-weight: 600;
+}
+.zl-cv-global-search-btn:hover:not(:disabled) {
+  background: rgba(140, 170, 238, .20);
+  border-color: rgba(140, 170, 238, .55);
+  color: var(--zl-cv-text);
+}
+:root[data-theme="light"] .zl-cv-global-search-btn {
+  border-color: rgba(37, 99, 235, .28);
+  background: rgba(37, 99, 235, .08);
+  color: #1d4ed8;
+}
+:root[data-theme="light"] .zl-cv-global-search-btn:hover:not(:disabled) {
+  background: rgba(37, 99, 235, .15);
+  border-color: rgba(37, 99, 235, .45);
+  color: #1e3a8a;
+}
+@container (max-width: 580px) {
+  .zl-cv-ftr-hint { display: none; }
 }
 
 /* Error & Offline summary views */
@@ -3860,9 +3905,9 @@ mark.zl-cv-mark.is-cur {
         <button type="button" class="zl-cv-btn" data-act="data-flow" title="Trace field data flow" aria-label="Trace field data flow" hidden>${ICO.dataFlow}<span class="zl-cv-btn-txt">Data Flow</span></button>
         <button type="button" class="zl-cv-btn" data-act="sequence" title="Execution sequence diagram" aria-label="Execution sequence diagram" hidden>${ICO.sequence}<span class="zl-cv-btn-txt">Flow</span></button>
         <button type="button" class="zl-cv-btn" data-act="neighborhood" title="Toggle neighborhood strip" aria-label="Toggle neighborhood strip" aria-pressed="false">${ICO.ego}</button>
-        <button type="button" class="zl-cv-btn" data-act="search-repo" title="Search workspace code (Ctrl+Shift+F)" aria-label="Search workspace code">${ICO.searchRepo}</button>
         <button type="button" class="zl-cv-btn" data-act="reload" title="Reload file from disk" aria-label="Reload file from disk" hidden>${ICO.reload}</button>
         <button type="button" class="zl-cv-btn" data-act="find" title="Find in file (Ctrl+F)" aria-label="Find in file" aria-pressed="false">${ICO.find}</button>
+        <button type="button" id="zl-cv-global-search-btn" class="zl-cv-btn zl-cv-global-search-btn" data-act="search-repo" title="Search across all code (Ctrl+Shift+F)" aria-label="Search All Code">${ICO.searchRepo}<span class="zl-cv-btn-txt">Search All Code</span></button>
         <button type="button" class="zl-cv-btn" data-act="goto" title="Go to line (Ctrl+G)" aria-label="Go to line" aria-pressed="false">${ICO.gotoLine}</button>
         <button type="button" class="zl-cv-btn" data-act="outline" title="Toggle outline & relations" aria-label="Toggle outline and relations" aria-pressed="false">${ICO.outline}</button>
         <button type="button" class="zl-cv-btn" data-act="split" title="Toggle split view (Alt+S)" aria-label="Toggle split view" aria-pressed="false">${ICO.split}</button>
@@ -3908,6 +3953,7 @@ mark.zl-cv-mark.is-cur {
       <button type="button" class="zl-cv-btn" data-act="find-regex" title="Use regular expression" aria-label="Use regular expression" aria-pressed="false">.*</button>
       <button type="button" class="zl-cv-btn" data-act="find-prev" title="Previous match (Shift+Enter)" aria-label="Previous match">${ICO.up}</button>
       <button type="button" class="zl-cv-btn" data-act="find-next" title="Next match (Enter)" aria-label="Next match">${ICO.down}</button>
+      <button type="button" class="zl-cv-btn" data-act="find-search-all" title="Search across all code (Ctrl+Shift+F)" aria-label="Search across all code">${ICO.searchRepo}<span class="zl-cv-btn-txt">Search All Code</span></button>
       <button type="button" class="zl-cv-btn" data-act="find-close" title="Close find (Esc)" aria-label="Close find">${ICO.close}</button>
     </div>
     <div class="zl-cv-subbar" data-role="goto-bar" hidden>
@@ -3950,7 +3996,10 @@ mark.zl-cv-mark.is-cur {
       <div class="zl-cv-popover" data-role="popover" role="dialog" aria-label="Code references" hidden></div>
     </div>
     <div class="zl-cv-ftr">
-      <div class="zl-cv-ftr-left" data-role="ftr-info"></div>
+      <div class="zl-cv-ftr-left">
+        <span data-role="ftr-info"></span>
+        <span class="zl-cv-ftr-hint" data-role="ftr-hint">Hover any symbol to inspect · Ctrl+Shift+F search all code</span>
+      </div>
       <div class="zl-cv-ftr-right">
         <button type="button" class="zl-cv-btn" data-act="copy-code" title="Copy selected lines or loaded code">${ICO.copy}<span class="zl-cv-lbl-full" data-role="copy-code-lbl">Copy</span><span class="zl-cv-lbl-short">Copy</span></button>
         <button type="button" class="zl-cv-btn" data-act="copy-path" title="Copy file path or line citation">${ICO.copy}<span class="zl-cv-lbl-full" data-role="copy-path-lbl">Copy path</span><span class="zl-cv-lbl-short">Ref</span></button>
@@ -4012,6 +4061,21 @@ mark.zl-cv-mark.is-cur {
   const elAnnCard = $r('ann-card');
   const elPopover = $r('popover');
   const elFtrInfo = $r('ftr-info');
+  const elFtrHint = $r('ftr-hint');
+  if (elFtrHint && !elFtrHint.textContent) {
+    elFtrHint.textContent = 'Hover any symbol to inspect · Ctrl+Shift+F search all code';
+  }
+  const elGlobalSearchBtn = $a('search-repo');
+  if (elGlobalSearchBtn) {
+    elGlobalSearchBtn.setAttribute('id', 'zl-cv-global-search-btn');
+    elGlobalSearchBtn.setAttribute('title', 'Search across all code (Ctrl+Shift+F)');
+    elGlobalSearchBtn.setAttribute('aria-label', 'Search All Code');
+    if (!elGlobalSearchBtn.textContent) elGlobalSearchBtn.textContent = 'Search All Code';
+    elGlobalSearchBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      triggerRepoSearch(elGlobalSearchBtn);
+    });
+  }
   const elCopyCodeLbl = $r('copy-code-lbl');
   const elCopyPathLbl = $r('copy-path-lbl');
   const elAskLbl = $r('ask-lbl');
@@ -5129,7 +5193,7 @@ mark.zl-cv-mark.is-cur {
       const rows = peek.lines.map((lnText, i) => {
         const lnNum = (peek.startLine || 1) + i;
         const hi = highlightLine(lnText, lang, resolved, lang === 'COBOL' ? isFixed : undefined);
-        return `<div class="zl-cv-row"><span class="zl-cv-ln">${lnNum}</span><span class="zl-cv-code">${hi}</span></div>`;
+        return `<div class="zl-cv-row" data-line="${lnNum}"><span class="zl-cv-ln">${lnNum}</span><span class="zl-cv-code">${hi}</span></div>`;
       }).join('');
       const truncNote = peek.truncated
         ? `<div class="zl-cv-peek-msg">${h(peek.offlineLabel || 'Showing first lines of copybook')}</div>`
@@ -5139,7 +5203,7 @@ mark.zl-cv-mark.is-cur {
       bodyHtml = `<div class="zl-cv-peek-msg">${h(peek.offlineLabel || 'Source unavailable offline — run `lu floorplan serve` to expand copybook source.')}</div>`;
     }
 
-    return `<div class="zl-cv-peek" data-peek-for="${lineNo}">`
+    return `<div class="zl-cv-peek" data-peek-for="${lineNo}" data-peek-path="${hk(resolved)}" data-peek-lang="${hk(peek.lang || 'COBOL')}" data-peek-start="${peek.startLine || 1}" data-peek-member="${hk(peek.member || '')}">`
       + `<div class="zl-cv-peek-hdr">`
       + `<span class="zl-cv-peek-title"><span>${h(peek.member)}</span>`
       + (resolved ? `<span class="zl-cv-peek-sub">${h(resolved)}</span>` : '')
@@ -6499,10 +6563,11 @@ mark.zl-cv-mark.is-cur {
     try {
       if (typeof window.getSelection === 'function') {
         const sel = String(window.getSelection()?.toString() || '').trim();
-        if (sel && !sel.includes('\n') && sel.length <= 100) return sel;
+        if (sel && !sel.includes('\n') && sel.length <= 120) return sel;
       }
     } catch {}
-    return state.findQuery || '';
+    const inputVal = elFindInput && typeof elFindInput.value === 'string' ? elFindInput.value.trim() : '';
+    return inputVal || state.findQuery || '';
   }
 
   function triggerRepoSearch(triggerEl) {
@@ -8624,7 +8689,7 @@ mark.zl-cv-mark.is-cur {
       else if (act === 'split-close') closeSplit();
       else if (act === 'ask') triggerAskSelection();
       else if (act === 'mock-prog') triggerMockProgram();
-      else if (act === 'search-repo') triggerRepoSearch(actEl);
+      else if (act === 'search-repo' || act === 'find-search-all') triggerRepoSearch(actEl);
       else if (act === 'toggle-diff') {
         const prevTop = elViewport.scrollTop;
         const prevLeft = elViewport.scrollLeft || 0;
@@ -9308,6 +9373,17 @@ mark.zl-cv-mark.is-cur {
     getDeepLink,
     openSplit: (path, opts) => openSplit(path, opts || {}),
     closeSplit,
+    getPeek: (lineNo) => {
+      const p = state.peeks.get(Number(lineNo));
+      if (!p) return null;
+      return {
+        path: p.resolvedPath || p.path || '',
+        member: p.member || '',
+        language: p.lang || 'COBOL',
+        lines: Array.isArray(p.lines) ? p.lines.slice() : [],
+        startLine: Number(p.startLine) || 1,
+      };
+    },
     _internal: Object.freeze({
       normalizePath,
       detectLang,

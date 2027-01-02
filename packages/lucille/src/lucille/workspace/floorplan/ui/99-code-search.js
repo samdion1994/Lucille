@@ -1,7 +1,9 @@
 // lucille: Workspace-wide Code Search modal (Ctrl/Cmd+Shift+F).
+// Always bundled across live server mode, default codeViewer=false mode, and static HTML exports.
 // Talks to live server via GET /api/source/grep when window.FLOORPLAN_SERVER?.sourceGrep === true,
 // and falls back gracefully to client-side indexed search across G.files, G.rules, G.code,
-// and embedded dataset/DDL/DBD excerpts offline.
+// G.datasets, G.devres, G.routes, G.screens, and G.flows, navigating cleanly via ZL_OPEN_CODE,
+// ZL_CODE_VIEWER.openSplit, ZL_SHELL detail views, or Floorplan.reveal.
 // Exposes window.ZL_OPEN_CODE_SEARCH(initialQuery, opts) and window.ZL_CODE_SEARCH.
 (() => {
   const SC = window.Floorplan;
@@ -17,10 +19,19 @@
 
   const getGraph = () => SC.graph || {};
   const isLiveGrep = () => Boolean(window.FLOORPLAN_SERVER && window.FLOORPLAN_SERVER.sourceGrep === true);
+  const canUseCodeViewer = () => {
+    if (window.FLOORPLAN_FEATURES && window.FLOORPLAN_FEATURES.codeViewer === false) {
+      return false;
+    }
+    return typeof window.ZL_OPEN_CODE === 'function';
+  };
 
   const DEBOUNCE_MS = 180;
   const MAX_LIMIT = 200;
   const MAX_PER_FILE = 25;
+  const MAX_SELECTION_SEED = 80;
+  const MAX_RECENT_SEARCHES = 8;
+  const RECENT_STORAGE_KEY = 'zl_code_search_recent_v1';
 
   // ---------- Pure Helpers (paths, languages, domains, syntax-aware snippets) ----------
   function normalizePath(raw) {
@@ -32,10 +43,21 @@
     return p;
   }
 
+  function escapeRegexLiteral(s) {
+    return String(s ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function buildWholeWordPattern(query, isRegex) {
+    const inner = isRegex ? String(query) : escapeRegexLiteral(query);
+    return `(?<![A-Za-z0-9_])(?:${inner})(?![A-Za-z0-9_])`;
+  }
+
   function detectLang(langHint, kindHint, path) {
     const l = String(langHint || '').trim().toUpperCase();
     const k = String(kindHint || '').trim().toUpperCase();
-    const ext = String(path || '').split('.').pop().toLowerCase();
+    const rawPath = String(path || '');
+    const dotIdx = rawPath.lastIndexOf('.');
+    const ext = dotIdx >= 0 ? rawPath.slice(dotIdx + 1).toLowerCase() : '';
 
     if (l === 'BMS' || k === 'BMS' || ext === 'bms') return 'BMS';
     if (l === 'MFS' || k === 'MFS' || ext === 'mfs') return 'MFS';
@@ -43,7 +65,7 @@
     if (l === 'DBD' || k === 'DBD' || ext === 'dbd') return 'DBD';
     if (l === 'PSB' || l === 'IMSGEN' || k === 'PSB' || k === 'IMSGEN' || ext === 'psb') return 'PSB';
     if (l === 'DDL' || k === 'DDL' || l === 'SQL' || ext === 'sql' || ext === 'ddl') return 'SQL';
-    if (k === 'JOB' || k === 'PROC' || l === 'JCL' || ext === 'jcl' || ext === 'proc' || ext === 'prc' || ext === 'cntl') return 'JCL';
+    if (k === 'JOB' || k === 'PROC' || k === 'MEMBER' || l === 'JCL' || ext === 'jcl' || ext === 'proc' || ext === 'prc' || ext === 'cntl') return 'JCL';
     if (k === 'EXEC' || l === 'REXX' || ext === 'rexx' || ext === 'rex') return 'REXX';
     if (l === 'PL/I' || l === 'PL1' || l === 'PLI' || ext === 'pli' || ext === 'pl1' || ext === 'inc') return 'PL/I';
     if (l === 'ASSEMBLER' || l === 'HLASM' || l === 'ASM' || ext === 'asm' || ext === 'hlasm' || ext === 'mac' || ext === 'mlc') return 'HLASM';
@@ -55,13 +77,29 @@
   const LANG_ACRONYMS = new Set([
     'COBOL', 'JCL', 'BMS', 'ASM', 'HLASM', 'REXX', 'PL/I', 'PLI', 'MFS', 'DDL', 'DBD', 'PSB', 'CSD', 'SQL',
   ]);
-  const LANG_ORDER = ['COBOL', 'Copybook', 'JCL', 'PL/I', 'HLASM', 'REXX', 'Definition'];
+  const LANG_ORDER = [
+    'COBOL',
+    'Copybook',
+    'JCL',
+    'PL/I',
+    'HLASM',
+    'SQL',
+    'BMS',
+    'MFS',
+    'DBD',
+    'PSB',
+    'CSD',
+    'REXX',
+    'Definition',
+  ];
 
   function formatLangLabel(raw) {
     const up = String(raw || '').trim().toUpperCase();
     if (!up || up === 'ALL') return 'All';
     if (up === 'ASSEMBLER' || up === 'ASM' || up === 'HLASM') return 'HLASM';
     if (up === 'PL1' || up === 'PLI' || up === 'PL/I') return 'PL/I';
+    if (up === 'DDL' || up === 'SQL') return 'SQL';
+    if (up === 'IMSGEN' || up === 'PSB') return 'PSB';
     if (up === 'COPYBOOK') return 'Copybook';
     if (up === 'DEFINITION' || up === 'DEFS') return 'Definition';
     if (LANG_ACRONYMS.has(up)) return up;
@@ -72,6 +110,8 @@
     const up = String(raw || '').trim().toUpperCase();
     if (up === 'ASSEMBLER' || up === 'ASM' || up === 'HLASM') return 'HLASM';
     if (up === 'PL1' || up === 'PLI' || up === 'PL/I') return 'PL/I';
+    if (up === 'DDL' || up === 'SQL') return 'SQL';
+    if (up === 'IMSGEN' || up === 'PSB') return 'PSB';
     if (up === 'DEFINITION' || up === 'DEFS') return 'DEFINITION';
     return up;
   }
@@ -173,13 +213,115 @@
     );
   }
 
-  // ---------- Graph Index (files, languages, domains) ----------
+  // ---------- Recent Searches Storage (CSP & sandbox safe) ----------
+  let recentMemory = [];
+  let sessionTypedPrev = '';
+
+  function getStorageBackend() {
+    try {
+      if (window.localStorage && typeof window.localStorage.getItem === 'function') {
+        return window.localStorage;
+      }
+    } catch {}
+    try {
+      if (window.sessionStorage && typeof window.sessionStorage.getItem === 'function') {
+        return window.sessionStorage;
+      }
+    } catch {}
+    return null;
+  }
+
+  function loadRecentSearches() {
+    const store = getStorageBackend();
+    if (store) {
+      try {
+        const raw = store.getItem(RECENT_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            recentMemory = parsed
+              .filter((x) => typeof x === 'string' && x.trim().length > 0)
+              .map((x) => x.trim().slice(0, 120))
+              .slice(0, MAX_RECENT_SEARCHES);
+          }
+        }
+      } catch {}
+    }
+    return [...recentMemory];
+  }
+
+  function saveRecentSearches(list) {
+    recentMemory = list.slice(0, MAX_RECENT_SEARCHES);
+    const store = getStorageBackend();
+    if (store) {
+      try {
+        if (recentMemory.length) {
+          store.setItem(RECENT_STORAGE_KEY, JSON.stringify(recentMemory));
+        } else if (typeof store.removeItem === 'function') {
+          store.removeItem(RECENT_STORAGE_KEY);
+        } else {
+          store.setItem(RECENT_STORAGE_KEY, '[]');
+        }
+      } catch {}
+    }
+  }
+
+  function recordRecentSearch(rawQuery, { coalescePrefix = false } = {}) {
+    const q = String(rawQuery || '').trim().slice(0, 120);
+    if (q.length < 2) return;
+    const current = loadRecentSearches();
+    let filtered = current.filter((item) => item.toLowerCase() !== q.toLowerCase());
+    if (
+      coalescePrefix
+      && sessionTypedPrev
+      && filtered.length
+      && filtered[0].toLowerCase() === sessionTypedPrev.toLowerCase()
+      && (
+        q.toLowerCase().startsWith(sessionTypedPrev.toLowerCase())
+        || sessionTypedPrev.toLowerCase().startsWith(q.toLowerCase())
+      )
+    ) {
+      filtered = filtered.slice(1);
+    }
+    if (coalescePrefix) sessionTypedPrev = q;
+    filtered.unshift(q);
+    saveRecentSearches(filtered);
+  }
+
+  function clearRecentSearches() {
+    sessionTypedPrev = '';
+    saveRecentSearches([]);
+  }
+
+  // ---------- Graph Index (files, languages, domains, dynamic suggestions) ----------
   let cachedGraphRef = null;
   let filesByPath = new Map();
   let filesByMember = new Map();
   let langPills = [];
   let domainOptions = [];
   let fileDomainSets = new Map();
+
+  const KIND_TO_SUBLANG = {
+    ddl: { key: 'SQL', value: 'ddl', label: 'SQL' },
+    sql: { key: 'SQL', value: 'sql', label: 'SQL' },
+    bms: { key: 'BMS', value: 'bms', label: 'BMS' },
+    mfs: { key: 'MFS', value: 'mfs', label: 'MFS' },
+    dbd: { key: 'DBD', value: 'dbd', label: 'DBD' },
+    psb: { key: 'PSB', value: 'psb', label: 'PSB' },
+    imsgen: { key: 'PSB', value: 'imsgen', label: 'PSB' },
+    csd: { key: 'CSD', value: 'csd', label: 'CSD' },
+  };
+
+  function sortLangPillItems(items) {
+    return items.sort((a, b) => {
+      const ia = LANG_ORDER.indexOf(a.label);
+      const ib = LANG_ORDER.indexOf(b.label);
+      if (ia >= 0 && ib >= 0) return ia - ib;
+      if (ia >= 0) return -1;
+      if (ib >= 0) return 1;
+      return a.label.localeCompare(b.label);
+    });
+  }
 
   function rebuildGraphIndex() {
     const G = getGraph();
@@ -210,6 +352,12 @@
 
     const langMap = new Map(); // canonicalKey -> { value, label }
     let hasCopybook = false;
+    const addLangPill = (key, value, label) => {
+      if (!key || !value || !label) return;
+      if (!langMap.has(key)) {
+        langMap.set(key, { value, label });
+      }
+    };
 
     for (const f of files) {
       if (!f || !f.p) continue;
@@ -219,14 +367,20 @@
       if (nameUp && !filesByMember.has(nameUp)) filesByMember.set(nameUp, norm);
 
       const rawLang = String(f.l || '').trim();
+      const rawKind = String(f.kind || '').trim().toLowerCase();
       if (rawLang) {
-        const key = canonicalLangKey(rawLang);
-        if (!langMap.has(key)) {
-          langMap.set(key, { value: rawLang, label: formatLangLabel(rawLang) });
-        }
+        addLangPill(canonicalLangKey(rawLang), rawLang, formatLangLabel(rawLang));
       }
-      if (String(f.kind || '').trim().toLowerCase() === 'copybook') {
+      if (rawKind === 'copybook') {
         hasCopybook = true;
+      } else if (KIND_TO_SUBLANG[rawKind]) {
+        const sub = KIND_TO_SUBLANG[rawKind];
+        addLangPill(sub.key, sub.value, sub.label);
+      } else {
+        const det = detectLang(rawLang, rawKind, norm);
+        if (det && det !== 'TEXT' && det !== 'Definition') {
+          addLangPill(canonicalLangKey(det), rawLang || det, formatLangLabel(det));
+        }
       }
 
       const dset = new Set();
@@ -245,21 +399,33 @@
       fileDomainSets.set(norm, dset);
     }
 
-    const pills = [{ value: '', label: 'All' }];
+    // Also reflect languages present in non-file graph collections (devres, screens, routes)
+    // when operating in indexed mode so offline corpora are discoverable via pills.
+    if (!isLiveGrep()) {
+      for (const dr of G.devres || []) {
+        if (!dr) continue;
+        const k = String(dr.kind || dr.schema?.kind || '').toLowerCase();
+        if (k === 'db2_table' || k === 'ddl' || k === 'db2') addLangPill('SQL', 'ddl', 'SQL');
+        else if (k === 'ims_segment' || k === 'dbd' || k === 'ims') addLangPill('DBD', 'dbd', 'DBD');
+      }
+      for (const sc of G.screens || []) {
+        for (const bm of (sc && (sc.bms_maps || sc.maps)) || []) {
+          if (!bm) continue;
+          if (String(bm.kind || '').toLowerCase() === 'mfs') addLangPill('MFS', 'mfs', 'MFS');
+          else addLangPill('BMS', 'bms', 'BMS');
+        }
+      }
+      if (Array.isArray(G.routes) && G.routes.length) {
+        addLangPill('CSD', 'csd', 'CSD');
+      }
+    }
+
     const collected = [...langMap.values()];
     if (hasCopybook && !collected.some((p) => p.label === 'Copybook')) {
       collected.push({ value: 'copybook', label: 'Copybook' });
     }
-    collected.sort((a, b) => {
-      const ia = LANG_ORDER.indexOf(a.label);
-      const ib = LANG_ORDER.indexOf(b.label);
-      if (ia >= 0 && ib >= 0) return ia - ib;
-      if (ia >= 0) return -1;
-      if (ib >= 0) return 1;
-      return a.label.localeCompare(b.label);
-    });
-    for (const item of collected) pills.push(item);
-    langPills = pills;
+    sortLangPillItems(collected);
+    langPills = [{ value: '', label: 'All' }, ...collected];
 
     const areaNodes = nodes.filter((n) => n && n.id && String(n.id).startsWith('area.'));
     const domNodes = areaNodes.length
@@ -274,6 +440,76 @@
     if (cachedGraphRef !== getGraph()) rebuildGraphIndex();
   }
 
+  function buildSuggestedSearches() {
+    ensureGraphIndex();
+    const G = getGraph();
+    const out = [];
+    const seen = new Set();
+    const push = (query, hint) => {
+      const q = String(query || '').trim();
+      if (!q || q.length > 48) return;
+      const key = q.toUpperCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ query: q, hint: String(hint || '') });
+    };
+
+    const files = Array.isArray(G.files) ? G.files : [];
+    const progFile = files.find((f) => f && String(f.kind || '').toLowerCase() === 'program' && f.name)
+      || files.find((f) => f && f.name);
+    if (progFile && progFile.name) {
+      push(progFile.name, formatLangLabel(progFile.l || progFile.kind || 'Program'));
+    }
+
+    // Real transaction ID from G.routes or G.screens
+    const firstRoute = Array.isArray(G.routes) ? G.routes.find((r) => r && (r.p || r.tran)) : null;
+    if (firstRoute) {
+      push(firstRoute.p || firstRoute.tran, 'Transaction');
+    } else if (Array.isArray(G.screens)) {
+      const scr = G.screens.find((s) => s && (s.url || s.name));
+      if (scr) {
+        const tranCode = String(scr.url || '').replace(/^(?:TRAN|MAPSET|IMS|MQ)\s+/i, '').trim();
+        if (tranCode) push(tranCode, 'Screen');
+      }
+    }
+
+    // Real dataset name from G.datasets
+    const firstDs = Array.isArray(G.datasets) ? G.datasets.find((d) => d && d.name) : null;
+    if (firstDs) {
+      push(firstDs.name, 'Dataset');
+    }
+
+    // Real DB2 table or IMS segment from G.devres
+    const firstDr = Array.isArray(G.devres) ? G.devres.find((d) => d && d.name) : null;
+    if (firstDr) {
+      const isIms = String(firstDr.kind || '').includes('ims') || firstDr.schema?.kind === 'ims';
+      push(firstDr.name, isIms ? 'IMS Segment' : 'DB2 Table');
+    }
+
+    // Real paragraph/symbol or copybook field
+    for (const f of files) {
+      if (Array.isArray(f?.s) && f.s.length && Array.isArray(f.s[0]) && f.s[0][0]) {
+        push(f.s[0][0], f.s[0][1] ? formatLangLabel(f.s[0][1]) : 'Symbol');
+        break;
+      }
+    }
+
+    // Mainframe statement & directive idioms
+    const hasCobolOrPli = files.some((f) => /^(COBOL|PL\/I|PLI|PL1)$/i.test(String(f?.l || '')));
+    const hasSql = Boolean(firstDr) || files.some((f) => /^(ddl|sql)$/i.test(String(f?.kind || f?.l || '')));
+    const hasCics = Boolean(firstRoute)
+      || (Array.isArray(G.screens) && G.screens.length > 0)
+      || files.some((f) => /^(bms|csd)$/i.test(String(f?.kind || '')));
+    const hasJcl = files.some((f) => /^(JCL)$/i.test(String(f?.l || '')) || /^(job|proc)$/i.test(String(f?.kind || '')));
+
+    if (hasCobolOrPli || hasSql || !files.length) push('EXEC SQL', 'DB2 SQL');
+    if (hasCobolOrPli || hasCics || !files.length) push('EXEC CICS', 'CICS API');
+    push('CALL', 'Subprogram call');
+    if (hasJcl || !files.length) push('DISP=', 'JCL DD');
+
+    return out.slice(0, 10);
+  }
+
   function resolveLangOption(rawLang) {
     ensureGraphIndex();
     const trimmed = String(rawLang || '').trim();
@@ -285,7 +521,7 @@
       if (pill.value.toLowerCase() === wantLow || pill.label.toLowerCase() === wantLow) {
         return pill.value;
       }
-      if (canonicalLangKey(pill.value) === wantCanon) {
+      if (canonicalLangKey(pill.value) === wantCanon || canonicalLangKey(pill.label) === wantCanon) {
         return pill.value;
       }
     }
@@ -305,12 +541,18 @@
     return trimmed;
   }
 
-  // ---------- Offline / Static Fallback Search ----------
-  function compileOfflineMatcher(query, caseSensitive, useRegex) {
-    if (useRegex) {
+  // ---------- Offline / Graph-Indexed Fallback Search ----------
+  function compileOfflineMatcher(query, caseSensitive, useRegex, wholeWord = false) {
+    if (useRegex || wholeWord) {
       let re;
       try {
-        re = new RegExp(query, caseSensitive ? '' : 'i');
+        if (useRegex) {
+          // Validate user regex directly first so error messages stay clear
+          // eslint-disable-next-line no-new
+          new RegExp(query, caseSensitive ? '' : 'i');
+        }
+        const pattern = wholeWord ? buildWholeWordPattern(query, useRegex) : query;
+        re = new RegExp(pattern, caseSensitive ? '' : 'i');
       } catch (err) {
         return { error: `Invalid regular expression: ${err && err.message ? err.message : String(err)}` };
       }
@@ -345,12 +587,21 @@
       const wantCanon = canonicalLangKey(langFilter);
       const fl = String((fMeta && fMeta.l) || fallbackLang || '').trim();
       const fk = String((fMeta && fMeta.kind) || fallbackKind || '').trim();
+      const fbL = String(fallbackLang || '').trim();
+      const fbK = String(fallbackKind || '').trim();
       const det = detectLang(fl, fk, path);
       const ok = fl.toLowerCase() === wantLow
         || fk.toLowerCase() === wantLow
+        || fbL.toLowerCase() === wantLow
+        || fbK.toLowerCase() === wantLow
         || det.toLowerCase() === wantLow
-        || canonicalLangKey(fl) === wantCanon
-        || canonicalLangKey(det) === wantCanon;
+        || (wantCanon !== '' && (
+          canonicalLangKey(fl) === wantCanon
+          || canonicalLangKey(fk) === wantCanon
+          || canonicalLangKey(fbL) === wantCanon
+          || canonicalLangKey(fbK) === wantCanon
+          || canonicalLangKey(det) === wantCanon
+        ));
       if (!ok) return false;
     }
     if (domainFilter) {
@@ -367,6 +618,7 @@
     const q = String(query || '').trim();
     const caseSensitive = Boolean(opts.caseSensitive);
     const useRegex = Boolean(opts.regex);
+    const wholeWord = Boolean(opts.wholeWord);
     const langFilter = String(opts.lang || '').trim();
     const domainFilter = String(opts.domain || '').trim();
     const limit = Math.max(1, Math.min(MAX_LIMIT, Number(opts.limit) || MAX_LIMIT));
@@ -375,6 +627,7 @@
       return {
         query: '',
         caseSensitive,
+        wholeWord,
         regex: useRegex,
         lang: langFilter,
         domain: domainFilter,
@@ -386,43 +639,61 @@
       };
     }
 
-    const matcher = compileOfflineMatcher(q, caseSensitive, useRegex);
+    const matcher = compileOfflineMatcher(q, caseSensitive, useRegex, wholeWord);
     if (matcher.error) {
       return { error: matcher.error, code: 'bad_request' };
     }
 
     const groups = new Map();
     const seenKeys = new Set();
+    const seenSymbolLines = new Set();
     let totalMatches = 0;
     let truncated = false;
 
-    const addHit = (rawPath, line, text, span, fallbackName, fallbackLang, fallbackKind) => {
+    const addHit = (rawPath, line, text, span, fallbackName, fallbackLang, fallbackKind, extra = null) => {
       const path = normalizePath(rawPath);
-      if (!path) return;
-      const fMeta = filesByPath.get(path) || null;
-      if (!matchesOfflineFilters(fMeta, path, langFilter, domainFilter, fallbackLang, fallbackKind)) return;
+      if (!path) return false;
+      const isSynthetic = Boolean(extra && extra.hasSourceFile === false);
+      const fMeta = isSynthetic ? null : (filesByPath.get(path) || null);
+      if (!matchesOfflineFilters(fMeta, path, langFilter, domainFilter, fallbackLang, fallbackKind)) return false;
       const ln = Math.max(1, Math.floor(Number(line) || 1));
       const trimmedText = String(text ?? '').slice(0, 240);
       const dedup = `${path}|${ln}|${trimmedText}`;
-      if (seenKeys.has(dedup)) return;
+      if (seenKeys.has(dedup)) return false;
       seenKeys.add(dedup);
 
       let grp = groups.get(path);
       if (!grp) {
         const name = (fMeta && fMeta.name) || fallbackName || path.split('/').pop() || path;
-        const language = (fMeta && fMeta.l) || fallbackLang || detectLang('', fMeta && fMeta.kind, path);
+        const language = (fMeta && fMeta.l) || fallbackLang || detectLang('', (fMeta && fMeta.kind) || fallbackKind, path);
         const kind = (fMeta && fMeta.kind) || fallbackKind || '';
-        grp = { path, name, language, kind, matches: [], totalInFile: 0 };
+        grp = {
+          path,
+          name,
+          language,
+          kind,
+          hasSourceFile: isSynthetic ? false : Boolean(fMeta || !path.includes(':')),
+          resource: (extra && extra.resource) || null,
+          flowId: (extra && extra.flowId) || '',
+          mapNodeId: (extra && extra.mapNodeId) || '',
+          matches: [],
+          totalInFile: 0,
+        };
         groups.set(path, grp);
+      } else if (extra) {
+        if (extra.resource && !grp.resource) grp.resource = extra.resource;
+        if (extra.flowId && !grp.flowId) grp.flowId = extra.flowId;
+        if (extra.mapNodeId && !grp.mapNodeId) grp.mapNodeId = extra.mapNodeId;
       }
+
       grp.totalInFile += 1;
       if (totalMatches >= limit) {
         truncated = true;
-        return;
+        return false;
       }
       if (grp.matches.length >= MAX_PER_FILE) {
         truncated = true;
-        return;
+        return false;
       }
       grp.matches.push({
         line: ln,
@@ -431,9 +702,10 @@
         text: trimmedText,
       });
       totalMatches += 1;
+      return true;
     };
 
-    // 1. G.files (name, path, description, symbols)
+    // 1. G.files (name, path, language, summary/description, symbols)
     let filesScanned = 0;
     for (const f of G.files || []) {
       if (!f || !f.p) continue;
@@ -449,22 +721,33 @@
       } else if (pathHit) {
         addHit(path, 1, path, pathHit);
       }
-      if (f.d) {
-        const descHit = matcher.find(String(f.d));
-        if (descHit) addHit(path, 1, String(f.d), descHit);
+      const descText = String(f.d || f.summary || '');
+      if (descText) {
+        const descHit = matcher.find(descText);
+        if (descHit) addHit(path, 1, descText, descHit);
+      }
+      if (!nameHit && !pathHit) {
+        const langSummary = `${nameStr} [${formatLangLabel(f.l || f.kind || '')}${f.kind ? ' · ' + f.kind : ''}]`;
+        const langHit = matcher.find(langSummary);
+        if (langHit) addHit(path, 1, langSummary, langHit);
       }
       if (Array.isArray(f.s)) {
         for (const sym of f.s) {
           if (!Array.isArray(sym) || !sym[0]) continue;
+          const symName = String(sym[0]);
           const symKind = sym[1] ? `${sym[1]} ` : '';
-          const text = `${symKind}${sym[0]}`;
+          const symLine = Number(sym[2]) || 1;
+          const text = `${symKind}${symName}`;
           const span = matcher.find(text);
-          if (span) addHit(path, Number(sym[2]) || 1, text, span);
+          if (span) {
+            seenSymbolLines.add(`${path}|${symLine}|${symName.toUpperCase()}`);
+            addHit(path, symLine, text, span);
+          }
         }
       }
     }
 
-    // 2. G.rules (rule text, paragraph)
+    // 2. G.rules (business rules, conditions, paragraph/line refs)
     const rulesMap = G.rules || {};
     for (const [ownerRaw, rawEntry] of Object.entries(rulesMap)) {
       const ownerPath = normalizePath(ownerRaw);
@@ -473,6 +756,7 @@
         : (rawEntry && Array.isArray(rawEntry.rules) ? rawEntry.rules : []);
       for (const r of list) {
         let text = '';
+        let cond = '';
         let line = 1;
         let para = '';
         let member = '';
@@ -481,25 +765,44 @@
           line = Math.max(1, Number(r[2]) || 1);
           para = r[4] ? String(r[4]) : '';
           member = r[5] ? String(r[5]) : '';
+          cond = r[6] ? String(r[6]) : '';
         } else if (r && typeof r === 'object') {
           text = String(r.summary || r.rule || r.text || '');
+          cond = String(r.condition || r.when || '');
           line = Math.max(1, Number(r.line) || 1);
           para = r.paragraph || r.para ? String(r.paragraph || r.para) : '';
           member = r.member || r.copybook ? String(r.member || r.copybook) : '';
         }
-        if (!text && !para) continue;
+        if (!text && !para && !cond) continue;
         const memberKey = member.replace(/\.[^.]+$/, '').toUpperCase();
         const targetPath = (memberKey && filesByMember.get(memberKey)) || ownerPath;
-        const snippet = para ? `${para}: ${text}` : text;
+        const body = cond && !text.includes(cond) ? `${text}${text ? ' — ' : ''}WHEN ${cond}` : text;
+        const snippet = para ? `${para}: ${body}` : body;
         const span = matcher.find(snippet);
         if (span) addHit(targetPath, line, snippet, span);
       }
     }
 
-    // 3. G.code (calls, copybooks, data)
+    // 3. G.code (paragraphs, sections, entry points, calls, copybooks, data)
     for (const [srcRaw, entry] of Object.entries(G.code || {})) {
       if (!entry || typeof entry !== 'object') continue;
       const srcPath = normalizePath(srcRaw);
+
+      const scanCodeDefs = (items, prefix) => {
+        for (const it of Array.isArray(items) ? items : []) {
+          const name = String(Array.isArray(it) ? (it[0] || '') : (it?.name || it?.label || ''));
+          const ln = Number(Array.isArray(it) ? (Array.isArray(it[1]) ? it[1][0] : it[1]) : (it?.line || it?.lines?.[0])) || 1;
+          if (!name) continue;
+          if (seenSymbolLines.has(`${srcPath}|${ln}|${name.toUpperCase()}`)) continue;
+          const snippet = `${prefix} ${name}`;
+          const span = matcher.find(snippet);
+          if (span) addHit(srcPath, ln, snippet, span);
+        }
+      };
+      scanCodeDefs(entry.paragraphs, 'PARAGRAPH');
+      scanCodeDefs(entry.sections, 'SECTION');
+      scanCodeDefs(entry.entryPoints || entry.entry_points || entry.entries, 'ENTRY');
+
       for (const c of Array.isArray(entry.calls) ? entry.calls : []) {
         const name = String(Array.isArray(c) ? (c[0] || '') : (c.name || c.target || ''));
         const lines = Array.isArray(c) && Array.isArray(c[1]) ? c[1] : (Array.isArray(c?.lines) ? c.lines : []);
@@ -529,35 +832,302 @@
       }
     }
 
-    // 4. Embedded dataset layout excerpts (G.datasets[*].layouts[*].source.text)
+    // 4. G.datasets (embedded source excerpts, copybook record fields & PIC clauses, dataset names & CICS file IDs)
     for (const ds of G.datasets || []) {
-      for (const lay of (ds && ds.layouts) || []) {
-        const src = lay && lay.source;
-        if (!src || typeof src.text !== 'string' || !src.text) continue;
-        const path = normalizePath(src.path || (ds && ds.name) || '');
-        if (!path) continue;
-        const baseLine = Math.max(1, Number(src.line) || 1);
-        const lines = src.text.split(/\r\n|\n|\r/);
+      if (!ds) continue;
+      const dsName = String(ds.name || '').trim();
+      const cicsFiles = Array.isArray(ds.cics_files) ? ds.cics_files.filter(Boolean) : [];
+      const dsNode = (G.nodes || []).find((n) => n && (n.dataset === dsName || n.label === dsName));
+      const dsNodeId = dsNode && dsNode.id ? `n:${dsNode.id}` : '';
+      const dsResourceMeta = {
+        name: dsName,
+        type: cicsFiles.length ? 'CICS' : 'VSAM',
+        badge: cicsFiles.length ? `CICS ${cicsFiles.join(', ')}` : String(ds.kind || 'DATASET'),
+      };
+
+      let primaryLayoutPath = '';
+      for (const lay of ds.layouts || []) {
+        if (!lay) continue;
+        const src = lay.source || null;
+        const explicitSrcPath = normalizePath((src && src.path) || '');
+        if (explicitSrcPath && !primaryLayoutPath) primaryLayoutPath = explicitSrcPath;
+        const rawLayPath = explicitSrcPath || normalizePath(lay.program || '');
+        const hasRepoSource = Boolean(rawLayPath && (filesByPath.has(rawLayPath) || !rawLayPath.includes(':')));
+        const targetPath = hasRepoSource ? rawLayPath : `dataset:${dsName || 'record'}`;
+        const baseLine = Math.max(1, Number(src && src.line) || 1);
+        const matchedSourceLines = [];
+
+        if (src && typeof src.text === 'string' && src.text) {
+          const lines = src.text.split(/\r\n|\n|\r/);
+          for (let i = 0; i < lines.length; i += 1) {
+            const span = matcher.find(lines[i]);
+            if (span) {
+              matchedSourceLines.push(lines[i].toUpperCase());
+              addHit(
+                targetPath,
+                baseLine + i,
+                lines[i],
+                span,
+                (src.member || dsName || ''),
+                'COBOL',
+                'copybook',
+                hasRepoSource ? null : { hasSourceFile: false, resource: dsResourceMeta, mapNodeId: dsNodeId }
+              );
+            }
+          }
+        }
+
+        // Structured copybook record fields & PIC clauses
+        for (const rec of lay.records || []) {
+          if (!rec) continue;
+          for (const vw of rec.views || []) {
+            for (const fld of (vw && vw.fields) || []) {
+              if (!fld) continue;
+              const fName = String(fld.n || fld.name || '').trim();
+              if (!fName) continue;
+              const fNameUp = fName.toUpperCase();
+              if (matchedSourceLines.some((lnTxt) => lnTxt.includes(fNameUp))) continue;
+              const lv = fld.lv ? `${String(fld.lv).padStart(2, '0')} ` : '';
+              const pic = fld.pic ? ` PIC ${fld.pic}` : '';
+              const use = fld.use && String(fld.use).toUpperCase() !== 'DISPLAY' ? ` ${fld.use}` : '';
+              const fldText = `${lv}${fName}${pic}${use}`;
+              const span = matcher.find(fldText);
+              if (span) {
+                addHit(
+                  targetPath,
+                  Number(fld.line) || baseLine,
+                  fldText,
+                  span,
+                  (src && src.member) || rec.name || dsName,
+                  'COBOL',
+                  'copybook',
+                  hasRepoSource ? null : { hasSourceFile: false, resource: dsResourceMeta, mapNodeId: dsNodeId }
+                );
+              }
+            }
+          }
+        }
+      }
+
+      if (dsName) {
+        const cicsPart = cicsFiles.length ? ` · CICS FILE ${cicsFiles.join(', ')}` : '';
+        const kindPart = ds.kind ? ` [${ds.kind}]` : '';
+        const dsHeader = `DATASET ${dsName}${cicsPart}${kindPart}`;
+        const span = matcher.find(dsHeader);
+        if (span) {
+          const hasLayoutSource = Boolean(primaryLayoutPath && filesByPath.has(primaryLayoutPath));
+          const targetPath = hasLayoutSource ? primaryLayoutPath : `dataset:${dsName}`;
+          addHit(
+            targetPath,
+            1,
+            dsHeader,
+            span,
+            dsName,
+            hasLayoutSource ? 'COBOL' : 'Definition',
+            hasLayoutSource ? 'copybook' : 'dataset',
+            {
+              hasSourceFile: hasLayoutSource,
+              resource: dsResourceMeta,
+              mapNodeId: dsNodeId,
+            }
+          );
+        }
+      }
+    }
+
+    // 5. G.devres (DB2 tables/columns/SQL types & IMS segments/fields/PSBs + DDL/DBD excerpts)
+    for (const dr of G.devres || []) {
+      if (!dr) continue;
+      const sch = dr.schema || null;
+      const rawKind = String(dr.kind || (sch && sch.kind) || 'ddl').toLowerCase();
+      const isIms = rawKind === 'ims_segment' || rawKind === 'dbd' || rawKind === 'ims';
+      const fallbackLang = isIms ? 'DBD' : 'SQL';
+      const fallbackKind = isIms ? 'dbd' : 'ddl';
+      const srcFile = normalizePath((sch && sch.source) || dr.file || '');
+      const hasRepoSource = Boolean(srcFile && (filesByPath.has(srcFile) || !srcFile.includes(':')));
+      const targetPath = hasRepoSource ? srcFile : `resource:${rawKind}:${dr.name || 'schema'}`;
+      const drResourceMeta = {
+        name: String(dr.name || ''),
+        type: isIms ? 'IMS' : 'DB2',
+        badge: isIms ? 'IMS SEGMENT' : 'DB2 TABLE',
+      };
+      const drNodeId = dr.name ? `n:dr.${dr.kind || rawKind}.${dr.name}` : '';
+      const extraMeta = hasRepoSource ? null : { hasSourceFile: false, resource: drResourceMeta, mapNodeId: drNodeId };
+
+      const matchedSchemaLines = [];
+      let schemaHitCount = 0;
+      if (sch && typeof sch.text === 'string' && sch.text) {
+        const lines = sch.text.split(/\r\n|\n|\r/);
         for (let i = 0; i < lines.length; i += 1) {
           const span = matcher.find(lines[i]);
           if (span) {
-            addHit(path, baseLine + i, lines[i], span, (ds && ds.name) || '', 'COBOL', 'copybook');
+            matchedSchemaLines.push(lines[i].toUpperCase());
+            schemaHitCount += 1;
+            addHit(targetPath, 1 + i, lines[i], span, dr.name || '', 'definition', dr.kind || fallbackKind, extraMeta);
+          }
+        }
+      }
+
+      // Structured DB2 columns & SQL types
+      for (const col of (sch && sch.columns) || []) {
+        if (!col || !col.n) continue;
+        const colUp = String(col.n).toUpperCase();
+        if (matchedSchemaLines.some((lnTxt) => lnTxt.includes(colUp))) continue;
+        const colText = `${dr.name ? dr.name + '.' : ''}${col.n} ${col.type || ''}${col.nullable === false ? ' NOT NULL' : ''}${col.pk ? ' PRIMARY KEY' : ''}`.trim();
+        const span = matcher.find(colText);
+        if (span) {
+          schemaHitCount += 1;
+          addHit(targetPath, Number(col.pos) || 1, colText, span, dr.name || '', fallbackLang, fallbackKind, extraMeta);
+        }
+      }
+
+      // Structured IMS segment fields & PSB views
+      for (const fld of (sch && sch.fields) || []) {
+        if (!fld || !fld.n) continue;
+        const fldUp = String(fld.n).toUpperCase();
+        if (matchedSchemaLines.some((lnTxt) => lnTxt.includes(fldUp))) continue;
+        const fldText = `FIELD NAME=${fld.n},BYTES=${fld.len || 0},START=${Number(fld.off || 0) + 1},TYPE=${fld.type || 'C'}${fld.key ? ',SEQ' : ''}`;
+        const span = matcher.find(fldText);
+        if (span) {
+          schemaHitCount += 1;
+          addHit(targetPath, 1, fldText, span, dr.name || '', fallbackLang, fallbackKind, extraMeta);
+        }
+      }
+      for (const pv of (sch && sch.psbs) || []) {
+        if (!pv || !pv.psb) continue;
+        const pvText = `PSB ${pv.psb}${pv.dbd ? ' DBD=' + pv.dbd : ''}${pv.procopt ? ' PROCOPT=' + pv.procopt : ''} → ${dr.name || ''}`;
+        const span = matcher.find(pvText);
+        if (span) {
+          schemaHitCount += 1;
+          addHit(targetPath, 1, pvText, span, dr.name || '', 'PSB', 'psb', extraMeta);
+        }
+      }
+
+      if (dr.name && schemaHitCount === 0) {
+        const prefix = isIms ? `IMS SEGMENT ${dr.name}${sch?.database ? ' (DBD ' + sch.database + ')' : ''}` : `DB2 TABLE ${dr.name}`;
+        const hdr = dr.summary ? `${prefix} — ${dr.summary}` : prefix;
+        const span = matcher.find(hdr);
+        if (span) {
+          addHit(targetPath, 1, hdr, span, dr.name, fallbackLang, fallbackKind, extraMeta);
+        }
+      }
+    }
+
+    // 6. G.routes (CICS/IMS/MQ transactions, target programs, descriptions)
+    for (const r of G.routes || []) {
+      if (!r) continue;
+      const code = String(r.p || r.tran || r.id || '').trim();
+      const prog = normalizePath(r.f || r.program || r.file || '');
+      const kind = String(r.m || r.kind || 'TRAN').trim().toUpperCase();
+      const descParts = [r.name, r.d || r.summary].filter((x) => x && String(x).trim() && String(x).trim() !== code);
+      const text = `${kind} ${code}${prog ? ' → ' + prog : ''}${descParts.length ? ' — ' + descParts.join(' · ') : ''}`.trim();
+      if (!text) continue;
+      const span = matcher.find(text);
+      if (!span) continue;
+      const hasProg = Boolean(prog && (filesByPath.has(prog) || !prog.includes(':')));
+      const targetPath = hasProg ? prog : `route:${code || 'tran'}`;
+      addHit(
+        targetPath,
+        Number(r.l || r.line) || 1,
+        text,
+        span,
+        code || prog,
+        hasProg ? '' : 'CSD',
+        hasProg ? '' : 'csd',
+        hasProg ? null : { hasSourceFile: false, flowId: code ? `tran.${code}` : '' }
+      );
+    }
+
+    // 7. G.screens (BMS/MFS screen names, mapsets, fields & titles)
+    for (const s of G.screens || []) {
+      if (!s) continue;
+      const progFile = normalizePath(s.file || '');
+      const maps = Array.isArray(s.bms_maps) ? s.bms_maps : (Array.isArray(s.maps) ? s.maps : []);
+      const firstMapFile = normalizePath((maps[0] && maps[0].file) || '');
+      const scrTarget = firstMapFile || progFile || `screen:${s.id || s.name || 'view'}`;
+      const scrHasSource = Boolean((firstMapFile || progFile) && !scrTarget.includes(':'));
+      const scrKind = maps[0]?.kind === 'mfs' || (Array.isArray(s.tags) && s.tags.includes('MFS')) ? 'mfs' : 'bms';
+      const scrLang = scrKind === 'mfs' ? 'MFS' : 'BMS';
+
+      const scrSummary = [s.url, s.name, s.summary || s.d].filter(Boolean).join(' — ');
+      if (scrSummary) {
+        const span = matcher.find(scrSummary);
+        if (span) {
+          addHit(
+            scrTarget,
+            1,
+            scrSummary,
+            span,
+            s.name || s.url || '',
+            scrLang,
+            scrKind,
+            scrHasSource ? null : { hasSourceFile: false, flowId: s.journey || '' }
+          );
+        }
+      }
+
+      for (const bm of maps) {
+        if (!bm) continue;
+        const mKind = String(bm.kind || 'bms').toLowerCase() === 'mfs' ? 'mfs' : 'bms';
+        const mLang = mKind === 'mfs' ? 'MFS' : 'BMS';
+        const bmPath = normalizePath(bm.file || progFile || `screen:${bm.mapset || bm.map || 'map'}`);
+        const bmHasSource = Boolean(!bmPath.includes(':'));
+        const bmExtra = bmHasSource ? null : { hasSourceFile: false, flowId: s.journey || '' };
+        const mapHdr = `${mLang} MAPSET ${bm.mapset || ''}${bm.map ? ' MAP ' + bm.map : ''}`.trim();
+        const hdrSpan = matcher.find(mapHdr);
+        if (hdrSpan) {
+          addHit(bmPath, 1, mapHdr, hdrSpan, bm.map || bm.mapset || '', mLang, mKind, bmExtra);
+        }
+        for (const fld of bm.fields || []) {
+          if (!fld || (!fld.n && !fld.i)) continue;
+          const fldText = `${mLang} FIELD ${fld.n || ''}${fld.i ? ` "${fld.i}"` : ''}${fld.r ? ` POS=(${fld.r},${fld.c || 1})` : ''}`.trim();
+          const fldSpan = matcher.find(fldText);
+          if (fldSpan) {
+            addHit(bmPath, Number(fld.r) || 1, fldText, fldSpan, bm.map || bm.mapset || '', mLang, mKind, bmExtra);
           }
         }
       }
     }
 
-    // 5. Embedded DDL / DBD / schema excerpts (G.devres[*].schema.text)
-    for (const dr of G.devres || []) {
-      const sch = dr && dr.schema;
-      if (!sch || typeof sch.text !== 'string' || !sch.text) continue;
-      const path = normalizePath(sch.source || dr.file || dr.name || '');
-      if (!path) continue;
-      const lines = sch.text.split(/\r\n|\n|\r/);
-      for (let i = 0; i < lines.length; i += 1) {
-        const span = matcher.find(lines[i]);
-        if (span) {
-          addHit(path, 1 + i, lines[i], span, dr.name || '', 'definition', dr.kind || 'ddl');
+    // 8. G.flows & G.more_flows (batch jobs, steps, online journeys)
+    const seenFlowIds = new Set();
+    for (const fl of [...(G.flows || []), ...(G.more_flows || [])]) {
+      if (!fl || !fl.id || seenFlowIds.has(fl.id)) continue;
+      seenFlowIds.add(fl.id);
+      const firstFileStep = (fl.steps || []).find((st) => st && typeof st.ref === 'string' && st.ref.startsWith('f:'));
+      const flowFile = normalizePath(fl.about || (firstFileStep ? firstFileStep.ref.slice(2) : ''));
+      const hasFlowSource = Boolean(flowFile && !flowFile.includes(':'));
+      const flowTarget = hasFlowSource ? flowFile : `flow:${fl.id}`;
+      const isBatch = /^(?:all\.)?(?:job|chain|sched)\./.test(String(fl.id));
+      const flowLang = isBatch ? 'JCL' : 'COBOL';
+      const flowKind = isBatch ? 'job' : 'program';
+      const flowExtra = hasFlowSource ? { flowId: fl.id } : { hasSourceFile: false, flowId: fl.id };
+
+      const flowHdr = `${fl.title || fl.id}${fl.description ? ' — ' + fl.description : ''}`;
+      const hdrSpan = matcher.find(flowHdr);
+      if (hdrSpan) {
+        addHit(flowTarget, 1, flowHdr, hdrSpan, fl.title || fl.id, flowLang, flowKind, flowExtra);
+      }
+
+      for (const st of fl.steps || []) {
+        if (!st) continue;
+        const stFile = typeof st.ref === 'string' && st.ref.startsWith('f:') ? normalizePath(st.ref.slice(2)) : flowFile;
+        const stHasSource = Boolean(stFile && !stFile.includes(':'));
+        const stTarget = stHasSource ? stFile : flowTarget;
+        const stText = [st.title || st.label || '', st.note || ''].filter(Boolean).join(' — ');
+        if (!stText) continue;
+        const stSpan = matcher.find(stText);
+        if (stSpan) {
+          addHit(
+            stTarget,
+            Number(st.line) || 1,
+            stText,
+            stSpan,
+            st.title || fl.title || fl.id,
+            flowLang,
+            flowKind,
+            stHasSource ? { flowId: fl.id } : { hasSourceFile: false, flowId: fl.id }
+          );
         }
       }
     }
@@ -566,6 +1136,7 @@
     return {
       query: q,
       caseSensitive,
+      wholeWord,
       regex: useRegex,
       lang: langFilter,
       domain: domainFilter,
@@ -583,16 +1154,18 @@
     close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
     file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
     info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>',
+    clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>',
+    spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.9 5.8L20 10.7l-5.8 1.9L12 18.5l-2.2-5.9L4 10.7l6.1-1.9z"/></svg>',
   };
 
-  // ---------- Styles (Catppuccin Frappé + Light Theme, WCAG AA) ----------
+  // ---------- Styles (Catppuccin Frappé + Light Theme, WCAG AA, Top z-index 10050) ----------
   const style = document.createElement('style');
   style.textContent = `
 #zl-code-search {
   position: fixed;
   inset: 0;
-  z-index: 1022;
-  background: var(--scrim, rgba(35, 38, 52, .62));
+  z-index: 10050;
+  background: var(--scrim, rgba(35, 38, 52, .66));
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -602,18 +1175,22 @@
 }
 #zl-code-search[hidden] { display: none; }
 
+#zl-code-search-modal,
 .zl-cs-dialog {
-  width: min(820px, calc(100vw - 32px));
-  max-height: min(82vh, 740px);
+  position: relative;
+  z-index: 10050;
+  width: min(840px, calc(100vw - 32px));
+  max-height: min(82vh, 750px);
   display: flex;
   flex-direction: column;
   background: var(--frappe-mantle, var(--surface, #292c3c));
   border: 1px solid var(--hair-2, rgba(198, 208, 245, .18));
   border-radius: 12px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, .55);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, .58);
   overflow: hidden;
   min-width: 0;
 }
+#zl-code-search-modal[hidden] { display: none; }
 
 .zl-cs-hdr {
   display: flex;
@@ -802,23 +1379,121 @@
   background: var(--frappe-mantle, var(--surface, #292c3c));
   flex: none;
 }
+.zl-cs-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: rgba(239, 159, 118, .15);
+  border: 1px solid rgba(239, 159, 118, .35);
+  color: var(--frappe-peach, #ef9f76);
+  white-space: nowrap;
+  cursor: help;
+}
+.zl-cs-mode-pill[hidden] { display: none; }
 
 .zl-cs-results {
   flex: 1 1 auto;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 6px 8px 10px;
-  min-height: 140px;
+  min-height: 150px;
 }
 
 .zl-cs-empty {
-  padding: 36px 20px;
+  padding: 32px 20px;
   text-align: center;
   color: var(--frappe-subtext0, var(--text-3, #a5adce));
   font-size: 13px;
   line-height: 1.5;
 }
 .zl-cs-empty strong {
+  color: var(--frappe-text, var(--text, #c6d0f5));
+}
+
+/* Zero-state guidance (Recent Searches + Suggested Searches) */
+.zl-cs-zero {
+  padding: 12px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.zl-cs-zero-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.zl-cs-zero-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--frappe-subtext0, var(--text-3, #a5adce));
+}
+.zl-cs-zero-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.zl-cs-zero-title svg { width: 12.5px; height: 12.5px; }
+.zl-cs-clear-recent {
+  border: 0;
+  background: transparent;
+  color: var(--frappe-subtext0, var(--text-3, #a5adce));
+  font: inherit;
+  font-size: 11px;
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.zl-cs-clear-recent:hover {
+  color: var(--frappe-text, var(--text, #c6d0f5));
+  background: var(--frappe-surface0, var(--raise, #414559));
+}
+.zl-cs-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.zl-cs-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--hair-2, rgba(198, 208, 245, .16));
+  background: var(--frappe-base, var(--bg, #303446));
+  color: var(--frappe-text, var(--text, #c6d0f5));
+  font-family: var(--mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 12px;
+  cursor: pointer;
+  max-width: 100%;
+}
+.zl-cs-chip:hover {
+  border-color: var(--frappe-lavender, #babbf1);
+  background: var(--frappe-surface0, var(--raise, #414559));
+}
+.zl-cs-chip-hint {
+  font-family: var(--sans, 'Inter', system-ui, sans-serif);
+  font-size: 10.5px;
+  color: var(--frappe-subtext0, var(--text-3, #a5adce));
+}
+.zl-cs-zero-tip {
+  font-size: 12px;
+  color: var(--frappe-subtext0, var(--text-3, #a5adce));
+  line-height: 1.45;
+  padding-top: 2px;
+}
+.zl-cs-zero-tip strong {
   color: var(--frappe-text, var(--text, #c6d0f5));
 }
 
@@ -903,8 +1578,9 @@
 
 .zl-cs-row {
   width: 100%;
+  box-sizing: border-box;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
   padding: 5px 10px;
   border: 0;
@@ -941,6 +1617,35 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: pre;
+}
+.zl-cs-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  opacity: 0;
+  transition: opacity .12s ease;
+}
+.zl-cs-row:hover .zl-cs-row-actions,
+.zl-cs-row.is-active .zl-cs-row-actions,
+.zl-cs-row:focus-within .zl-cs-row-actions {
+  opacity: 1;
+}
+.zl-cs-mini-btn {
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--hair-2, rgba(198, 208, 245, .20));
+  background: var(--frappe-mantle, var(--surface, #292c3c));
+  color: var(--frappe-subtext1, var(--text-2, #b5bfe2));
+  font-family: var(--sans, 'Inter', system-ui, sans-serif);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.zl-cs-mini-btn:hover {
+  border-color: var(--frappe-lavender, #babbf1);
+  color: var(--frappe-text, var(--text, #c6d0f5));
 }
 .zl-cs-ellipsis {
   color: var(--frappe-subtext0, var(--text-3, #a5adce));
@@ -987,9 +1692,11 @@
   border-color: #585a8a;
   color: #3f4170;
 }
-:root[data-theme="light"] .zl-cs-banner.is-offline {
+:root[data-theme="light"] .zl-cs-banner.is-offline,
+:root[data-theme="light"] .zl-cs-mode-pill {
   background: rgba(180, 83, 9, .10);
   color: #92400e;
+  border-color: rgba(180, 83, 9, .28);
 }
 :root[data-theme="light"] .zl-cs-banner.is-error {
   background: rgba(185, 28, 28, .10);
@@ -1015,6 +1722,7 @@
     padding: 0;
     align-items: stretch;
   }
+  #zl-code-search-modal,
   .zl-cs-dialog {
     width: 100%;
     max-width: 100%;
@@ -1042,6 +1750,7 @@
     max-width: 100%;
   }
   .zl-cs-file-path { display: none; }
+  .zl-cs-row-actions { opacity: 1; }
   .zl-cs-foot {
     flex-wrap: wrap;
     font-size: 10.5px;
@@ -1056,13 +1765,14 @@
   modal.id = 'zl-code-search';
   modal.hidden = true;
   modal.innerHTML = `
-    <div class="zl-cs-dialog" data-role="dialog" role="dialog" aria-modal="true" aria-label="Search workspace code">
+    <div id="zl-code-search-modal" class="zl-cs-dialog" data-role="dialog" role="dialog" aria-modal="true" aria-label="Search workspace code">
       <div class="zl-cs-hdr" data-role="hdr">
         <span class="zl-cs-ico" aria-hidden="true">${ICO.search}</span>
-        <input class="zl-cs-input" data-role="input" type="text" role="combobox" aria-label="Search workspace code" aria-autocomplete="list" aria-expanded="true" aria-controls="zl-cs-results-list" placeholder="Search code across workspace…" autocomplete="off" spellcheck="false">
+        <input class="zl-cs-input" data-role="input" type="text" role="combobox" aria-label="Search workspace code" aria-autocomplete="list" aria-expanded="true" aria-controls="zl-cs-results-list" placeholder="Search code, symbols, datasets, SQL, screens &amp; flows…" autocomplete="off" spellcheck="false">
         <button type="button" class="zl-cs-icon-btn" data-act="clear" aria-label="Clear search" title="Clear search" hidden>${ICO.close}</button>
         <div class="zl-cs-toggles">
           <button type="button" class="zl-cs-toggle" data-act="toggle-case" aria-pressed="false" aria-label="Match case" title="Match case (Aa)">Aa</button>
+          <button type="button" class="zl-cs-toggle" data-act="toggle-word" aria-pressed="false" aria-label="Match whole word" title="Match whole word (ab)">ab</button>
           <button type="button" class="zl-cs-toggle" data-act="toggle-regex" aria-pressed="false" aria-label="Use regular expression" title="Use regular expression (.*)">.*</button>
         </div>
         <button type="button" class="zl-cs-icon-btn" data-act="close" aria-label="Close code search" title="Close (Esc)">${ICO.close}</button>
@@ -1075,15 +1785,16 @@
       </div>
       <div class="zl-cs-banner is-offline" data-role="offline-banner" hidden>
         ${ICO.info}
-        <span>Static export — searching indexed names, rules &amp; excerpts. Run <code class="zl-cs-cmd">lu floorplan serve</code> for full-text code search.</span>
+        <span>Indexed graph mode — searching programs, rules, copybook layouts, DB2/IMS schemas, screens &amp; flows. Run <code class="zl-cs-cmd">lu floorplan serve --code-viewer</code> for full line-by-line source grep.</span>
       </div>
       <div class="zl-cs-banner is-error" data-role="error-banner" role="alert" hidden></div>
       <div class="zl-cs-meta">
         <span data-role="summary" aria-live="polite">Type to search workspace code…</span>
+        <span class="zl-cs-mode-pill" data-role="mode-pill" title="Searching indexed workspace graph (programs, rules, datasets, DB2/IMS schemas, transactions, screens, flows). Run 'lu floorplan serve --code-viewer' to enable full line-by-line live source grep." hidden>Indexed graph search</span>
       </div>
       <div class="zl-cs-results" id="zl-cs-results-list" data-role="results" role="listbox" aria-label="Code search results"></div>
       <div class="zl-cs-foot">
-        <span>↑↓ navigate · ↵ open · ⇧↵ open &amp; keep search · esc close</span>
+        <span data-role="foot-hint">↑↓ navigate · ↵ open · ⇧↵ split / keep open · esc close</span>
         <span>Ctrl+Shift+F</span>
       </div>
     </div>
@@ -1094,10 +1805,15 @@
   const $a = (act) => modal.querySelector(`[data-act="${act}"]`);
 
   const elDialog = $r('dialog');
+  if (elDialog) {
+    elDialog.setAttribute('id', 'zl-code-search-modal');
+    elDialog.hidden = true;
+  }
   const elHdr = $r('hdr');
   const elInput = $r('input');
   const elClear = $a('clear');
   const elCaseBtn = $a('toggle-case');
+  const elWordBtn = $a('toggle-word');
   const elRegexBtn = $a('toggle-regex');
   const elCloseBtn = $a('close');
   const elLangPills = $r('lang-pills');
@@ -1105,13 +1821,16 @@
   const elOfflineBanner = $r('offline-banner');
   const elErrorBanner = $r('error-banner');
   const elSummary = $r('summary');
+  const elModePill = $r('mode-pill');
   const elResults = $r('results');
+  const elFootHint = $r('foot-hint');
 
   // ---------- State ----------
   const state = {
     open: false,
     query: '',
     caseSensitive: false,
+    wholeWord: false,
     regex: false,
     lang: '',
     domain: '',
@@ -1133,27 +1852,79 @@
   };
 
   function currentSearchKey() {
-    return JSON.stringify([state.query.trim(), state.caseSensitive, state.regex, state.lang, state.domain, isLiveGrep()]);
+    return JSON.stringify([
+      state.query.trim(),
+      state.caseSensitive,
+      state.wholeWord,
+      state.regex,
+      state.lang,
+      state.domain,
+      isLiveGrep(),
+    ]);
+  }
+
+  function effectiveLangPills() {
+    ensureGraphIndex();
+    const byCanon = new Map();
+    for (const pill of langPills) {
+      const key = pill.value ? canonicalLangKey(pill.label) : 'ALL';
+      byCanon.set(key, pill);
+    }
+    for (const grp of state.results || []) {
+      if (!grp) continue;
+      const raw = String(grp.language || grp.kind || '').trim();
+      if (!raw) continue;
+      const label = formatLangLabel(raw);
+      const canon = canonicalLangKey(label);
+      if (canon && !byCanon.has(canon)) {
+        byCanon.set(canon, { value: raw, label });
+      }
+    }
+    if (state.lang) {
+      const label = formatLangLabel(state.lang);
+      const canon = canonicalLangKey(label);
+      if (canon && !byCanon.has(canon)) {
+        byCanon.set(canon, { value: state.lang, label });
+      }
+    }
+    const allPill = byCanon.get('ALL') || { value: '', label: 'All' };
+    const rest = [...byCanon.entries()]
+      .filter(([k]) => k !== 'ALL')
+      .map(([, v]) => v);
+    sortLangPillItems(rest);
+    return [allPill, ...rest];
   }
 
   // ---------- Rendering ----------
   function syncFilterControls() {
     ensureGraphIndex();
+    const live = isLiveGrep();
     elCaseBtn.setAttribute('aria-pressed', state.caseSensitive ? 'true' : 'false');
+    if (elWordBtn) elWordBtn.setAttribute('aria-pressed', state.wholeWord ? 'true' : 'false');
     elRegexBtn.setAttribute('aria-pressed', state.regex ? 'true' : 'false');
     elClear.hidden = !state.query.length;
-    elOfflineBanner.hidden = isLiveGrep();
+    elOfflineBanner.hidden = live;
+    if (elModePill) elModePill.hidden = live;
+    if (elFootHint) {
+      elFootHint.textContent = canUseCodeViewer()
+        ? '↑↓ navigate · ↵ open · ⇧↵ split / keep open · esc close'
+        : '↑↓ navigate · ↵ inspect detail · esc close';
+    }
 
     // Language pills
+    const pills = effectiveLangPills();
     const activeLow = state.lang.toLowerCase();
     const activeCanon = canonicalLangKey(state.lang);
-    elLangPills.innerHTML = langPills.map((pill) => {
+    elLangPills.innerHTML = pills.map((pill) => {
       const pressed = pill.value === ''
         ? activeLow === ''
         : (
           pill.value.toLowerCase() === activeLow
           || pill.label.toLowerCase() === activeLow
-          || (activeCanon !== '' && canonicalLangKey(pill.value) === activeCanon)
+          || (activeCanon !== '' && (
+            canonicalLangKey(pill.value) === activeCanon
+            || canonicalLangKey(pill.label) === activeCanon
+          ))
         );
       return `<button type="button" class="zl-cs-pill" data-lang="${hk(pill.value)}" aria-pressed="${pressed ? 'true' : 'false'}">${h(pill.label)}</button>`;
     }).join('');
@@ -1169,6 +1940,7 @@
   }
 
   function renderStatus() {
+    if (elModePill) elModePill.hidden = isLiveGrep();
     if (state.error) {
       elErrorBanner.hidden = false;
       elErrorBanner.innerHTML = `${ICO.info}<span>${h(state.error)}</span>`;
@@ -1206,18 +1978,69 @@
     elSummary.textContent = `${state.totalMatches.toLocaleString()} ${mWord}${truncPart} in ${state.filesMatched.toLocaleString()} ${fWord}${scanPart}`;
   }
 
+  function renderZeroStateHtml() {
+    const recents = loadRecentSearches();
+    const suggestions = buildSuggestedSearches();
+    const sections = [];
+
+    if (recents.length) {
+      const recentChips = recents.map((q) => (
+        `<button type="button" class="zl-cs-chip" data-cs-query="${hk(q)}" title="Search for ${hk(q)}">${h(q)}</button>`
+      )).join('');
+      sections.push(
+        `<div class="zl-cs-zero-sec" data-role="recent-section">`
+        + `<div class="zl-cs-zero-hdr"><span class="zl-cs-zero-title">${ICO.clock}<span>Recent Searches</span></span>`
+        + `<button type="button" class="zl-cs-clear-recent" data-cs-act="clear-recent" aria-label="Clear recent searches">Clear</button></div>`
+        + `<div class="zl-cs-chips">${recentChips}</div>`
+        + `</div>`
+      );
+    }
+
+    if (suggestions.length) {
+      const sugChips = suggestions.map((item) => (
+        `<button type="button" class="zl-cs-chip" data-cs-query="${hk(item.query)}" title="Try searching ${hk(item.query)}">`
+        + `<span>${h(item.query)}</span>`
+        + (item.hint ? `<span class="zl-cs-chip-hint">${h(item.hint)}</span>` : '')
+        + `</button>`
+      )).join('');
+      sections.push(
+        `<div class="zl-cs-zero-sec" data-role="suggested-section">`
+        + `<div class="zl-cs-zero-hdr"><span class="zl-cs-zero-title">${ICO.spark}<span>Suggested Code Searches</span></span></div>`
+        + `<div class="zl-cs-chips">${sugChips}</div>`
+        + `</div>`
+      );
+    }
+
+    sections.push(
+      `<div class="zl-cs-zero-tip">`
+      + `Search across COBOL, copybooks, JCL, PL/I, HLASM, SQL/DDL, BMS/MFS screens, IMS DBD/PSB, CSD, REXX, and datasets. `
+      + `Toggle <strong>Aa</strong> for case match, <strong>ab</strong> for whole word, or <strong>.*</strong> for regular expressions.`
+      + `</div>`
+    );
+
+    return `<div class="zl-cs-zero">${sections.join('')}</div>`;
+  }
+
   function rebuildFlatMatches() {
     const flat = [];
     for (let gi = 0; gi < state.results.length; gi += 1) {
       const grp = state.results[gi];
       if (!grp || !Array.isArray(grp.matches)) continue;
+      const normPath = normalizePath(grp.path);
+      const hasSourceFile = grp.hasSourceFile !== undefined
+        ? Boolean(grp.hasSourceFile)
+        : Boolean(filesByPath.has(normPath) || !normPath.includes(':'));
       for (let mi = 0; mi < grp.matches.length; mi += 1) {
         const m = grp.matches[mi];
         flat.push({
-          path: normalizePath(grp.path),
-          name: grp.name || normalizePath(grp.path).split('/').pop() || grp.path,
+          path: normPath,
+          name: grp.name || normPath.split('/').pop() || grp.path,
           language: grp.language || '',
           kind: grp.kind || '',
+          hasSourceFile,
+          resource: grp.resource || null,
+          flowId: grp.flowId || '',
+          mapNodeId: grp.mapNodeId || '',
           line: Math.max(1, Number(m.line) || 1),
           start: typeof m.start === 'number' ? m.start : -1,
           end: typeof m.end === 'number' ? m.end : -1,
@@ -1241,7 +2064,7 @@
       return;
     }
     if (!q) {
-      elResults.innerHTML = `<div class="zl-cs-empty">Search across COBOL, JCL, copybooks, PL/I, HLASM, and definitions.<br>Use <strong>Aa</strong> for case sensitivity or <strong>.*</strong> for regular expressions.</div>`;
+      elResults.innerHTML = renderZeroStateHtml();
       elInput.removeAttribute('aria-activedescendant');
       return;
     }
@@ -1256,11 +2079,20 @@
       return;
     }
 
+    const cvReady = canUseCodeViewer();
+    const canRevealMap = Boolean(
+      typeof SC.reveal === 'function'
+      || (window.ZL_SHELL && typeof window.ZL_SHELL.openInMap === 'function')
+    );
+
     let flatIdx = 0;
     const htmlParts = [];
     for (const grp of state.results) {
       if (!grp || !Array.isArray(grp.matches) || !grp.matches.length) continue;
       const path = normalizePath(grp.path);
+      const hasSourceFile = grp.hasSourceFile !== undefined
+        ? Boolean(grp.hasSourceFile)
+        : Boolean(filesByPath.has(path) || !path.includes(':'));
       const name = grp.name || path.split('/').pop() || path;
       const langLabel = formatLangLabel(grp.language || detectLang(grp.language, grp.kind, path));
       const firstLine = Math.max(1, Number(grp.matches[0].line) || 1);
@@ -1268,6 +2100,7 @@
       const cntText = totalInFile > grp.matches.length
         ? `${grp.matches.length} / ${totalInFile}`
         : `${totalInFile}`;
+      const displayPath = hasSourceFile ? path : (grp.resource?.badge || grp.kind || 'Indexed entity');
 
       const rowsHtml = [];
       for (const m of grp.matches) {
@@ -1276,18 +2109,36 @@
         const ln = Math.max(1, Number(m.line) || 1);
         const isActive = idx === state.activeIdx;
         const snipHtml = renderHighlightedSnippet(m.text, m.start, m.end, grp.language || langLabel);
+        const miniBtns = [];
+        if (cvReady && hasSourceFile) {
+          miniBtns.push(
+            `<button type="button" class="zl-cs-mini-btn" data-cs-act="split" data-flat-idx="${idx}" title="Open in split pane (Shift+Enter)" aria-label="Open line ${ln} in split pane">Split</button>`
+          );
+        }
+        if (canRevealMap && (hasSourceFile || grp.mapNodeId)) {
+          miniBtns.push(
+            `<button type="button" class="zl-cs-mini-btn" data-cs-act="map" data-flat-idx="${idx}" title="Reveal on architecture map" aria-label="Reveal ${hk(name)} on map">Map</button>`
+          );
+        }
+        const actionsHtml = miniBtns.length
+          ? `<span class="zl-cs-row-actions">${miniBtns.join('')}</span>`
+          : '';
         rowsHtml.push(
-          `<button type="button" class="zl-cs-row${isActive ? ' is-active' : ''}" role="option" id="zl-cs-opt-${idx}" aria-selected="${isActive ? 'true' : 'false'}" data-flat-idx="${idx}" data-path="${hk(path)}" data-line="${ln}">`
+          `<div class="zl-cs-row${isActive ? ' is-active' : ''}" role="option" id="zl-cs-opt-${idx}" aria-selected="${isActive ? 'true' : 'false'}" data-flat-idx="${idx}" data-path="${hk(path)}" data-line="${ln}">`
           + `<span class="zl-cs-ln">L${ln}</span>`
           + `<span class="zl-cs-snip">${snipHtml}</span>`
-          + `</button>`
+          + actionsHtml
+          + `</div>`
         );
       }
 
+      const hdrTitle = hasSourceFile
+        ? `Open ${path} at L${firstLine}`
+        : `Inspect ${name}`;
       htmlParts.push(
         `<section class="zl-cs-group">`
-        + `<button type="button" class="zl-cs-file-hdr" data-open-path="${hk(path)}" data-open-line="${firstLine}" title="Open ${hk(path)} at L${firstLine}">`
-        + `<span class="zl-cs-file-left">${ICO.file}<span class="zl-cs-file-name">${h(name)}</span><span class="zl-cs-file-path">${h(path)}</span></span>`
+        + `<button type="button" class="zl-cs-file-hdr" data-open-path="${hk(path)}" data-open-line="${firstLine}" title="${hk(hdrTitle)}">`
+        + `<span class="zl-cs-file-left">${ICO.file}<span class="zl-cs-file-name">${h(name)}</span><span class="zl-cs-file-path">${h(displayPath)}</span></span>`
         + `<span class="zl-cs-file-right"><span class="zl-cs-lang-badge">${h(langLabel)}</span><span class="zl-cs-cnt-badge">${h(cntText)}</span></span>`
         + `</button>`
         + rowsHtml.join('')
@@ -1332,16 +2183,17 @@
       state.debounceTimer = 0;
     }
     if (immediate) {
-      executeSearch();
+      executeSearch({ fromTyping: false });
       return;
     }
     state.debounceTimer = setTimeout(() => {
       state.debounceTimer = 0;
-      executeSearch();
+      executeSearch({ fromTyping: true });
     }, DEBOUNCE_MS);
   }
 
-  async function executeSearch() {
+  async function executeSearch(execOpts = {}) {
+    const fromTyping = Boolean(execOpts && execOpts.fromTyping);
     if (state.debounceTimer) {
       clearTimeout(state.debounceTimer);
       state.debounceTimer = 0;
@@ -1372,6 +2224,7 @@
       state.loading = false;
       const payload = searchOffline(q, {
         caseSensitive: state.caseSensitive,
+        wholeWord: state.wholeWord,
         regex: state.regex,
         lang: state.lang,
         domain: state.domain,
@@ -1394,9 +2247,31 @@
         state.truncated = Boolean(payload.truncated);
         state.activeIdx = 0;
         rebuildFlatMatches();
+        recordRecentSearch(q, { coalescePrefix: fromTyping });
       }
+      syncFilterControls();
       renderResults();
       return;
+    }
+
+    // Validate client regex syntax eagerly when wholeWord wraps a regex query
+    if (state.wholeWord && state.regex) {
+      try {
+        // eslint-disable-next-line no-new
+        new RegExp(q, state.caseSensitive ? '' : 'i');
+      } catch (err) {
+        state.reqSeq += 1;
+        state.loading = false;
+        state.error = `Invalid regular expression: ${err && err.message ? err.message : String(err)}`;
+        state.results = [];
+        state.flatMatches = [];
+        state.totalMatches = 0;
+        state.filesMatched = 0;
+        state.truncated = false;
+        state.activeIdx = -1;
+        renderResults();
+        return;
+      }
     }
 
     // Live server search via GET /api/source/grep
@@ -1407,10 +2282,14 @@
     state.error = '';
     renderStatus();
 
+    const effectiveQuery = state.wholeWord ? buildWholeWordPattern(q, state.regex) : q;
+    const effectiveRegex = state.regex || state.wholeWord;
+
     const params = new URLSearchParams();
-    params.set('q', q);
+    params.set('q', effectiveQuery);
     params.set('case', state.caseSensitive ? '1' : '0');
-    params.set('regex', state.regex ? '1' : '0');
+    params.set('regex', effectiveRegex ? '1' : '0');
+    if (state.wholeWord) params.set('word', '1');
     params.set('lang', state.lang || '');
     params.set('domain', state.domain || '');
     params.set('limit', String(MAX_LIMIT));
@@ -1455,6 +2334,8 @@
       state.truncated = Boolean(data && data.truncated);
       state.activeIdx = 0;
       rebuildFlatMatches();
+      recordRecentSearch(q, { coalescePrefix: fromTyping });
+      syncFilterControls();
       renderResults();
     } catch (err) {
       if (seq !== state.reqSeq) return;
@@ -1472,32 +2353,238 @@
     }
   }
 
-  // ---------- Result Activation & Navigation ----------
+  // ---------- Result Activation & Graceful Navigation ----------
+  function buildCodeOpenOpts(line, extraOpts = {}) {
+    const q = state.query.trim();
+    const ctx = q ? `Search · ${q}` : 'Code search';
+    const openOpts = {
+      line: Math.max(1, Number(line) || 1),
+      query: q,
+      highlight: q,
+      context: ctx,
+    };
+    if (state.caseSensitive) openOpts.caseSensitive = true;
+    if (state.regex || state.wholeWord) {
+      if (state.wholeWord) openOpts.query = buildWholeWordPattern(q, state.regex);
+      openOpts.regex = true;
+    }
+    return Object.assign(openOpts, extraOpts);
+  }
+
+  function resolveShellResourceItem(resourceInfo) {
+    const S = window.ZL_SHELL;
+    const nameUp = String((resourceInfo && resourceInfo.name) || '').toUpperCase();
+    if (S && typeof S.resourceItems === 'function') {
+      try {
+        const list = S.resourceItems() || [];
+        const found = list.find((it) => it && String(it.name || '').toUpperCase() === nameUp);
+        if (found) return found;
+      } catch {}
+    }
+    const G = getGraph();
+    const ds = (G.datasets || []).find((d) => d && String(d.name || '').toUpperCase() === nameUp) || null;
+    if (ds) {
+      const rCount = (ds.readers || []).length;
+      const wCount = (ds.writers || []).length;
+      const kind = String(ds.kind || 'DATASET');
+      const node = (G.nodes || []).find((n) => n && n.dataset === ds.name);
+      return {
+        id: 'n:' + ((node && node.id) || ''),
+        name: ds.name,
+        type: kind.toUpperCase().includes('DB2') ? 'DB2' : kind.toUpperCase().includes('IMS') ? 'IMS' : (ds.cics_files?.length || kind.toUpperCase().includes('CICS')) ? 'CICS' : 'VSAM',
+        badge: ds.cics_files?.length ? `CICS ${ds.cics_files.join(', ')}` : kind,
+        layout: '—',
+        usage: `${rCount} ${rCount === 1 ? 'reader' : 'readers'} · ${wCount} ${wCount === 1 ? 'writer' : 'writers'}`,
+        score: rCount + wCount,
+        dataset: ds,
+      };
+    }
+    const dr = (G.devres || []).find((d) => d && String(d.name || '').toUpperCase() === nameUp) || null;
+    if (dr) {
+      const isDb2 = dr.kind === 'db2_table' || dr.kind === 'ddl' || dr.schema?.kind === 'db2';
+      const colCount = dr.schema?.columns?.length || dr.schema?.fields?.length || 0;
+      return {
+        id: `n:dr.${dr.kind || 'devres'}.${dr.name}`,
+        name: dr.name,
+        type: isDb2 ? 'DB2' : 'IMS',
+        badge: isDb2 ? 'DB2 TABLE' : 'IMS SEGMENT',
+        layout: (dr.file || '').split('/').pop() || '—',
+        usage: colCount ? `${colCount} fields` : (dr.summary || 'Schema'),
+        score: colCount || 1,
+        devres: dr,
+      };
+    }
+    return {
+      id: '',
+      name: (resourceInfo && resourceInfo.name) || '',
+      type: (resourceInfo && resourceInfo.type) || 'VSAM',
+      badge: (resourceInfo && resourceInfo.badge) || 'RESOURCE',
+      layout: '—',
+      usage: 'Indexed resource',
+      score: 1,
+    };
+  }
+
+  function navigateWithoutCodeViewer(normPath, item = null) {
+    ensureGraphIndex();
+    const S = window.ZL_SHELL;
+    const fMeta = normPath ? (filesByPath.get(normPath) || null) : null;
+    const hasRepoFile = Boolean(
+      (item ? item.hasSourceFile !== false : true)
+      && normPath
+      && (fMeta || !normPath.includes(':'))
+    );
+
+    // 1. Dataset / DB2 / IMS match without a repo source file -> Resources detail
+    if (!hasRepoFile && item && item.resource) {
+      if (S && typeof S.setView === 'function' && typeof S.renderResourceDetail === 'function') {
+        const resItem = resolveShellResourceItem(item.resource);
+        S.setView('resources');
+        S.renderResourceDetail(resItem, S.views && S.views.resources);
+        return true;
+      }
+      if (item.mapNodeId && typeof SC.reveal === 'function') {
+        SC.reveal(item.mapNodeId);
+        return true;
+      }
+    }
+
+    // 2. Repo file -> Programs detail via ZL_SHELL
+    if (hasRepoFile && S && typeof S.setView === 'function' && typeof S.renderProgramDetail === 'function') {
+      S.setView('programs');
+      S.renderProgramDetail({
+        path: normPath,
+        name: (fMeta && fMeta.name) || (item && item.name) || normPath.split('/').pop() || normPath,
+        lang: String((fMeta && (fMeta.l || fMeta.kind)) || (item && (item.language || item.kind)) || detectLang('', '', normPath)).toUpperCase(),
+        desc: (fMeta && (fMeta.d || fMeta.summary)) || '',
+        loc: Number(fMeta && fMeta.loc) || 0,
+      }, S.views && S.views.programs);
+      return true;
+    }
+
+    // 3. Flow / screen / transaction without repo file -> play flow on map if available
+    if (!hasRepoFile && item && item.flowId && S && typeof S.playInMap === 'function') {
+      S.playInMap(item.flowId);
+      return true;
+    }
+
+    // 4. Map reveal fallback
+    const mapId = hasRepoFile
+      ? `f:${normPath}`
+      : ((item && item.mapNodeId) || (normPath ? `f:${normPath}` : ''));
+    if (mapId) {
+      if (S && typeof S.openInMap === 'function' && (!SC.exists || SC.exists(mapId))) {
+        S.openInMap(mapId);
+        return true;
+      }
+      if (typeof SC.reveal === 'function') {
+        SC.reveal(mapId);
+        return true;
+      }
+    }
+    return false;
+  }
+
   function activateMatch(idx, keepOpen = false) {
     const item = state.flatMatches[idx];
     if (!item || !item.path) return false;
-    openCodeTarget(item.path, item.line, keepOpen);
+    const q = state.query.trim();
+    if (q) recordRecentSearch(q);
+
+    // Sourceless resource/flow entities navigate through ZL_SHELL / map even when codeViewer is on
+    if (item.hasSourceFile === false) {
+      if (!keepOpen) close(false);
+      return navigateWithoutCodeViewer(item.path, item);
+    }
+
+    openCodeTarget(item.path, item.line, keepOpen, { preferSplit: keepOpen, item });
     return true;
   }
 
-  function openCodeTarget(path, line, keepOpen = false) {
+  function openSplitForMatch(idx, keepOpen = false) {
+    const item = state.flatMatches[idx];
+    if (!item || !item.path || item.hasSourceFile === false) return false;
+    const q = state.query.trim();
+    if (q) recordRecentSearch(q);
+    const norm = normalizePath(item.path);
+    if (!norm) return false;
+    if (!keepOpen) close(false);
+
+    if (canUseCodeViewer()) {
+      const openOpts = buildCodeOpenOpts(item.line);
+      const cv = window.ZL_CODE_VIEWER;
+      if (cv && typeof cv.openSplit === 'function') {
+        if (typeof cv.isOpen === 'function' && !cv.isOpen()) {
+          window.ZL_OPEN_CODE(norm, openOpts);
+        }
+        cv.openSplit(norm, openOpts);
+        return true;
+      }
+      window.ZL_OPEN_CODE(norm, Object.assign({}, openOpts, { split: true }));
+      return true;
+    }
+    return navigateWithoutCodeViewer(norm, item);
+  }
+
+  function revealMatchOnMap(idx, keepOpen = false) {
+    const item = state.flatMatches[idx];
+    if (!item || !item.path) return false;
+    const q = state.query.trim();
+    if (q) recordRecentSearch(q);
+    if (!keepOpen) close(false);
+    const targetId = item.hasSourceFile !== false
+      ? `f:${normalizePath(item.path)}`
+      : (item.mapNodeId || `f:${normalizePath(item.path)}`);
+    const S = window.ZL_SHELL;
+    if (S && typeof S.openInMap === 'function' && (!SC.exists || SC.exists(targetId))) {
+      S.openInMap(targetId);
+      return true;
+    }
+    if (typeof SC.reveal === 'function') {
+      SC.reveal(targetId);
+      return true;
+    }
+    return false;
+  }
+
+  function openCodeTarget(path, line, keepOpen = false, extra = {}) {
     const norm = normalizePath(path);
     if (!norm) return;
     const q = state.query.trim();
-    const ctx = q ? `Search · ${q}` : 'Code search';
+    if (q) recordRecentSearch(q);
+
+    const matchedGroup = !extra.item
+      ? (state.results || []).find((g) => g && normalizePath(g.path) === norm)
+      : null;
+    const itemMeta = extra.item || matchedGroup || null;
+    const hasSource = itemMeta && itemMeta.hasSourceFile !== undefined
+      ? Boolean(itemMeta.hasSourceFile)
+      : Boolean(filesByPath.has(norm) || !norm.includes(':'));
+
     if (!keepOpen) close(false);
-    if (typeof window.ZL_OPEN_CODE === 'function') {
-      const openOpts = {
-        line: Math.max(1, Number(line) || 1),
-        query: q,
-        context: ctx,
-      };
-      if (state.caseSensitive) openOpts.caseSensitive = true;
-      if (state.regex) openOpts.regex = true;
-      window.ZL_OPEN_CODE(norm, openOpts);
-    } else if (typeof SC.reveal === 'function') {
-      SC.reveal('f:' + norm);
+
+    if (!hasSource) {
+      navigateWithoutCodeViewer(norm, itemMeta);
+      return;
     }
+
+    if (canUseCodeViewer()) {
+      const openOpts = buildCodeOpenOpts(line);
+      const cv = window.ZL_CODE_VIEWER;
+      if (
+        extra.preferSplit
+        && cv
+        && typeof cv.openSplit === 'function'
+        && (typeof cv.isOpen !== 'function' || cv.isOpen())
+      ) {
+        cv.openSplit(norm, openOpts);
+        return;
+      }
+      window.ZL_OPEN_CODE(norm, openOpts);
+      return;
+    }
+
+    navigateWithoutCodeViewer(norm, itemMeta);
   }
 
   function moveActive(delta) {
@@ -1508,14 +2595,68 @@
     syncActiveRowDom();
   }
 
+  // ---------- Selection Seed Extraction (Ctrl/Cmd+Shift+F) ----------
+  function readSelectedSearchSeed() {
+    let raw = '';
+    const active = document.activeElement;
+    if (
+      active
+      && (!modal.contains || !modal.contains(active))
+      && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')
+    ) {
+      try {
+        const s = active.selectionStart;
+        const e = active.selectionEnd;
+        if (typeof s === 'number' && typeof e === 'number' && e > s && typeof active.value === 'string') {
+          raw = active.value.slice(s, e);
+        }
+      } catch {}
+    }
+    if (!raw && typeof window.getSelection === 'function') {
+      try {
+        const sel = window.getSelection();
+        if (sel) {
+          const anchorInModal = sel.anchorNode && modal.contains && modal.contains(sel.anchorNode);
+          if (!anchorInModal && typeof sel.toString === 'function') {
+            raw = String(sel.toString() || '');
+          }
+        }
+      } catch {}
+    }
+    const trimmed = String(raw || '').trim();
+    if (!trimmed || /[\r\n]/.test(trimmed)) return '';
+    return trimmed.slice(0, MAX_SELECTION_SEED);
+  }
+
   // ---------- Open / Close / Public Lifecycle ----------
   function open(initialQuery, opts = {}) {
     ensureGraphIndex();
     const wasOpen = state.open;
+    sessionTypedPrev = '';
+
+    // If #zl-cmd-palette is open, close it cleanly while preserving the underlying focus target
+    const cmdPal = document.getElementById('zl-cmd-palette');
+    const wasCmdPalOpen = Boolean(cmdPal && !cmdPal.hidden);
+    const activeBefore = document.activeElement;
+    const focusWasInCmdPal = Boolean(
+      wasCmdPalOpen && activeBefore && cmdPal.contains && cmdPal.contains(activeBefore)
+    );
+    if (wasCmdPalOpen) {
+      if (window.ZL_SHELL && typeof window.ZL_SHELL.closeCmdPalette === 'function') {
+        const restoreUnderlying = !(opts && opts.triggerEl) && !wasOpen && focusWasInCmdPal;
+        try { window.ZL_SHELL.closeCmdPalette(restoreUnderlying); } catch {}
+      } else {
+        cmdPal.hidden = true;
+      }
+    }
+
     if (opts && opts.triggerEl && typeof opts.triggerEl.focus === 'function') {
       state.prevFocus = opts.triggerEl;
     } else if (!wasOpen && document.activeElement && !modal.contains(document.activeElement)) {
-      state.prevFocus = document.activeElement;
+      const cand = document.activeElement;
+      if (!cand.hidden && (!cand.closest || !cand.closest('[hidden]'))) {
+        state.prevFocus = cand;
+      }
     }
 
     let filtersChanged = false;
@@ -1537,19 +2678,30 @@
       state.regex = opts.regex;
       filtersChanged = true;
     }
+    if (opts && typeof opts.wholeWord === 'boolean' && opts.wholeWord !== state.wholeWord) {
+      state.wholeWord = opts.wholeWord;
+      filtersChanged = true;
+    }
     if (opts && typeof opts.caseSensitive === 'boolean' && opts.caseSensitive !== state.caseSensitive) {
       state.caseSensitive = opts.caseSensitive;
       filtersChanged = true;
     }
 
+    let effectiveInitial = initialQuery;
+    if (effectiveInitial === undefined) {
+      const selSeed = readSelectedSearchSeed();
+      if (selSeed) effectiveInitial = selSeed;
+    }
+
     let queryProvided = false;
-    if (typeof initialQuery === 'string' && initialQuery.trim().length > 0) {
-      state.query = initialQuery;
+    if (typeof effectiveInitial === 'string' && effectiveInitial.trim().length > 0) {
+      state.query = effectiveInitial;
       queryProvided = true;
     }
 
     state.open = true;
     modal.hidden = false;
+    if (elDialog) elDialog.hidden = false;
     elInput.value = state.query;
     syncFilterControls();
 
@@ -1585,9 +2737,17 @@
     abortPendingFetch();
     state.open = false;
     modal.hidden = true;
+    if (elDialog) elDialog.hidden = true;
     const prev = state.prevFocus;
     state.prevFocus = null;
-    if (restoreFocus && prev && prev.isConnected && typeof prev.focus === 'function') {
+    if (
+      restoreFocus
+      && prev
+      && prev.isConnected
+      && !prev.hidden
+      && (!prev.closest || !prev.closest('[hidden]'))
+      && typeof prev.focus === 'function'
+    ) {
       try { prev.focus(); } catch {}
     }
   }
@@ -1615,18 +2775,20 @@
     const lower = key.toLowerCase();
     const mod = Boolean(e.ctrlKey || e.metaKey);
 
-    // Global shortcut: Ctrl/Cmd+Shift+F opens or focuses workspace code search
+    // Global shortcut: Ctrl/Cmd+Shift+F ALWAYS opens or focuses workspace code search
+    // (even from inside <input>/<textarea> or over open drawers/modals)
     if (mod && e.shiftKey && !e.altKey && lower === 'f') {
       e.preventDefault?.();
       e.stopImmediatePropagation?.();
       handledEvents.add(e);
-      if (state.open) {
+      const selSeed = readSelectedSearchSeed();
+      if (state.open && !selSeed) {
         try { elInput.focus(); } catch {}
         if (state.query && typeof elInput.select === 'function') {
           try { elInput.select(); } catch {}
         }
       } else {
-        open();
+        open(selSeed || undefined);
       }
       return true;
     }
@@ -1686,11 +2848,12 @@
       handledEvents.add(e);
 
       if (state.debounceTimer) {
-        executeSearch();
+        executeSearch({ fromTyping: false });
         return true;
       }
       if (active && active.classList?.contains('zl-cs-file-hdr') && active.dataset?.openPath) {
-        openCodeTarget(active.dataset.openPath, Number(active.dataset.openLine) || 1, Boolean(e.shiftKey));
+        const keep = Boolean(e.shiftKey);
+        openCodeTarget(active.dataset.openPath, Number(active.dataset.openLine) || 1, keep, { preferSplit: keep });
         return true;
       }
       if (state.activeIdx >= 0 && state.flatMatches[state.activeIdx]) {
@@ -1718,6 +2881,7 @@
     state.query = '';
     elInput.value = '';
     elClear.hidden = true;
+    sessionTypedPrev = '';
     scheduleSearch(true);
     try { elInput.focus(); } catch {}
   });
@@ -1728,6 +2892,15 @@
     scheduleSearch(true);
     try { elInput.focus(); } catch {}
   });
+
+  if (elWordBtn) {
+    elWordBtn.addEventListener('click', () => {
+      state.wholeWord = !state.wholeWord;
+      elWordBtn.setAttribute('aria-pressed', state.wholeWord ? 'true' : 'false');
+      scheduleSearch(true);
+      try { elInput.focus(); } catch {}
+    });
+  }
 
   elRegexBtn.addEventListener('click', () => {
     state.regex = !state.regex;
@@ -1753,6 +2926,40 @@
   });
 
   elResults.addEventListener('click', (e) => {
+    const actBtn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-cs-act]') : null;
+    if (actBtn && actBtn.dataset) {
+      const act = actBtn.dataset.csAct;
+      if (act === 'clear-recent') {
+        clearRecentSearches();
+        renderResults();
+        try { elInput.focus(); } catch {}
+        return;
+      }
+      const idx = Number(actBtn.dataset.flatIdx);
+      if (Number.isFinite(idx) && idx >= 0) {
+        state.activeIdx = idx;
+        if (act === 'split') {
+          openSplitForMatch(idx, Boolean(e.shiftKey));
+          return;
+        }
+        if (act === 'map') {
+          revealMatchOnMap(idx, Boolean(e.shiftKey));
+          return;
+        }
+      }
+      return;
+    }
+
+    const chipBtn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-cs-query]') : null;
+    if (chipBtn && chipBtn.dataset && chipBtn.dataset.csQuery) {
+      state.query = chipBtn.dataset.csQuery;
+      elInput.value = state.query;
+      elClear.hidden = !state.query.length;
+      scheduleSearch(true);
+      try { elInput.focus(); } catch {}
+      return;
+    }
+
     const row = e.target && typeof e.target.closest === 'function' ? e.target.closest('.zl-cs-row') : null;
     if (row && row.dataset && row.dataset.flatIdx !== undefined) {
       const idx = Number(row.dataset.flatIdx);
@@ -1762,9 +2969,11 @@
       }
       return;
     }
+
     const hdr = e.target && typeof e.target.closest === 'function' ? e.target.closest('.zl-cs-file-hdr') : null;
     if (hdr && hdr.dataset && hdr.dataset.openPath) {
-      openCodeTarget(hdr.dataset.openPath, Number(hdr.dataset.openLine) || 1, Boolean(e.shiftKey));
+      const keep = Boolean(e.shiftKey);
+      openCodeTarget(hdr.dataset.openPath, Number(hdr.dataset.openLine) || 1, keep, { preferSplit: keep });
     }
   });
 
@@ -1777,7 +2986,7 @@
     if (state.open) e.stopPropagation?.();
   });
 
-  // Capture-phase fallback so Ctrl/Cmd+Shift+F works even in Map-only mode
+  // Capture-phase fallback so Ctrl/Cmd+Shift+F works everywhere (including Map-only and codeViewer=false)
   window.addEventListener('keydown', (e) => {
     handleKeydown(e);
   }, true);
@@ -1796,11 +3005,16 @@
       renderHighlightedSnippet,
       searchOffline,
       rebuildGraphIndex,
+      buildSuggestedSearches,
+      loadRecentSearches,
+      clearRecentSearches,
+      readSelectedSearchSeed,
       executeSearch,
       getState: () => ({
         open: state.open,
         query: state.query,
         caseSensitive: state.caseSensitive,
+        wholeWord: state.wholeWord,
         regex: state.regex,
         lang: state.lang,
         domain: state.domain,
@@ -1816,7 +3030,7 @@
       }),
       getFilters: () => {
         ensureGraphIndex();
-        return { langPills: [...langPills], domainOptions: [...domainOptions] };
+        return { langPills: effectiveLangPills(), domainOptions: [...domainOptions] };
       },
     }),
   });

@@ -58,6 +58,60 @@
   }
   mobileMq.addEventListener('change', syncAskPlaceholder);
 
+  // Inject always-visible "Search code" button into Full Map #topbar next to #search / #search-btn
+  function injectMapCodeSearchButton() {
+    const mapTopbar = document.getElementById('topbar')
+      || document.querySelector?.('body > header:not(#zl-global-topbar)')
+      || document.querySelector?.('header:not(#zl-global-topbar)');
+    if (!mapTopbar) return null;
+    if (!mapTopbar.id) mapTopbar.id = 'topbar';
+    const existing = document.getElementById('zl-map-code-search-btn');
+    if (existing) return existing;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute('type', 'button');
+    btn.id = 'zl-map-code-search-btn';
+    btn.className = 'btn zl-map-code-search-btn';
+    const tip = 'Search source code across all files (Ctrl+Shift+F)';
+    btn.title = tip;
+    btn.setAttribute('title', tip);
+    btn.setAttribute('aria-label', tip);
+    btn.innerHTML = `${S.ICONS?.code || ''}<span class="zl-map-cs-txt">Search code</span><span class="kbd zl-map-cs-kbd">Ctrl+Shift+F</span>`;
+    btn.addEventListener('click', (ev) => {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      const searchEl = document.getElementById('search');
+      const prefill = searchEl && typeof searchEl.value === 'string'
+        ? searchEl.value.trim()
+        : '';
+      document.getElementById('palette')?.classList?.remove?.('open');
+      if (typeof S.openCodeSearch === 'function') {
+        S.openCodeSearch(prefill, { triggerEl: btn });
+      } else if (typeof window.ZL_OPEN_CODE_SEARCH === 'function') {
+        window.ZL_OPEN_CODE_SEARCH(prefill, { triggerEl: btn });
+      } else if (typeof window.ZL_CODE_SEARCH?.open === 'function') {
+        window.ZL_CODE_SEARCH.open(prefill, { triggerEl: btn });
+      }
+    });
+
+    const searchInBar = mapTopbar.querySelector?.('#search');
+    const searchBtnInBar = mapTopbar.querySelector?.('#search-btn');
+    const anchor = searchInBar || searchBtnInBar;
+    if (anchor && anchor.parentNode) {
+      const parent = anchor.parentNode;
+      if (typeof parent.insertBefore === 'function') {
+        parent.insertBefore(btn, anchor.nextSibling || null);
+      } else {
+        parent.appendChild?.(btn);
+      }
+    } else {
+      const hc = mapTopbar.querySelector?.('.hc');
+      (hc || mapTopbar).appendChild?.(btn);
+    }
+    return btn;
+  }
+
   // Ensure Full Map icon-only controls and inputs have accessible names
   function syncMapA11y() {
     const labels = [
@@ -72,6 +126,7 @@
       const el = document.querySelector(sel);
       if (el && !el.getAttribute('aria-label')) el.setAttribute('aria-label', label);
     }
+    injectMapCodeSearchButton();
     syncAskPlaceholder();
   }
   syncMapA11y();
@@ -854,4 +909,5 @@
   S.syncEngineBadges = syncEngineBadges;
   S.currentEngineName = currentEngineName;
   S.syncMapA11y = syncMapA11y;
+  S.injectMapCodeSearchButton = injectMapCodeSearchButton;
 })();

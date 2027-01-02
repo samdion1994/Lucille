@@ -110,13 +110,13 @@ def test_code_viewer_bundled_and_csp_hashed(db: Path, repo: Path) -> None:
 
 
 def test_code_viewer_omitted_by_default(db: Path, repo: Path) -> None:
-    """Default render_page(graph) omits code-viewer assets and sets codeViewer=false."""
+    """Default render_page(graph) omits code-viewer assets (while keeping code search bundled) and sets codeViewer=false."""
     graph = build_graph(load_scan(db), repo)
     html = render_page(graph)
 
     assert 'window.FLOORPLAN_FEATURES={"codeViewer":false};' in html
     assert "/* ui/98-code-viewer.js */" not in html
-    assert "/* ui/99-code-search.js */" not in html
+    assert "/* ui/99-code-search.js */" in html
     assert "/* ui/99b-sequence-view.js */" not in html
     assert "/* ui/99b-sequence-view.css */" not in html
     assert not re.search(r"window\.ZL_OPEN_CODE\s*=\s*[^=]", html)
@@ -4994,3 +4994,98 @@ console.log(JSON.stringify({
     assert out["metaOpen"]["startLine"] == 10
     assert out["intelCloseCalls"] == [False]
     assert out["metaClosedOpen"] is False
+
+
+def test_code_viewer_global_search_button_footer_hint_and_peek_metadata() -> None:
+    """#zl-cv-global-search-btn, footer hover/search hint, and multi-language peek metadata work."""
+    script = (
+        f"const CODE_PATH = {json.dumps(str(CODE_VIEWER_JS))};\n"
+        + _HARNESS_PRELUDE
+        + r"""
+const searchCalls = [];
+let mockSelection = '';
+window.getSelection = () => ({ toString: () => mockSelection });
+window.ZL_OPEN_CODE_SEARCH = (q, opts) => {
+  searchCalls.push({ q, triggerId: opts?.triggerEl?.id || opts?.triggerEl?.dataset?.act || '' });
+};
+
+window.ZL_OPEN_CODE('cbl/ORDMAIN.cbl', {
+  embeddedText: '       WORKING-STORAGE SECTION.\n       COPY ORDREC.\n       PROCEDURE DIVISION.',
+  embeddedLine: 1,
+});
+
+const drawer = document.getElementById('zl-code-drawer');
+const globalBtn = document.getElementById('zl-cv-global-search-btn');
+const ftrHint = drawer.querySelector('[data-role="ftr-hint"]');
+const findInput = drawer.querySelector('[data-role="find-input"]');
+const findSearchAllBtn = drawer.querySelector('[data-act="find-search-all"]');
+
+// 1. Click with empty selection & empty find query -> ''
+globalBtn.click();
+
+// 2. Set in-file find input -> clicking #zl-cv-global-search-btn forwards find query
+findInput.value = 'ORD-ID';
+globalBtn.click();
+
+// 3. Selected text takes priority over in-file find query
+mockSelection = 'PROD.ORDERS';
+globalBtn.click();
+
+// 4. Find-bar "Search All Code" escalate button also triggers repo search
+mockSelection = '';
+(drawer._listeners.get('click') || []).forEach((fn) => fn({
+  target: { closest: (s) => (s === '[data-act]' ? findSearchAllBtn : null) },
+}));
+
+// 5. Inline peek exposes getPeek(lineNo) + data-peek-* attributes + HLASM/JCL include detection
+const inn = window.ZL_CODE_VIEWER._internal;
+inn.togglePeek(2, 'ORDREC', 'cpy/ORDREC.cpy', false, '');
+const peekData = window.ZL_CODE_VIEWER.getPeek(2);
+const vpHtml = drawer.querySelector('[data-role="viewport"]').innerHTML;
+const detHlasm = inn.detectIncludeOnLine('         COPY  ORDREC', 'HLASM', 'asm/A.asm', false);
+const detJcl = inn.detectIncludeOnLine('//INC1   INCLUDE MEMBER=ORDPROC', 'JCL', 'jcl/ORDJOB.jcl', false);
+
+console.log(JSON.stringify({
+  hasGlobalBtn: Boolean(globalBtn),
+  globalBtnId: globalBtn?.id || '',
+  globalBtnTitle: globalBtn?.getAttribute('title') || '',
+  globalBtnHidden: Boolean(globalBtn?.hidden),
+  drawerTemplateHasBtn: drawer.innerHTML.includes('id="zl-cv-global-search-btn"')
+    && drawer.innerHTML.includes('title="Search across all code (Ctrl+Shift+F)"')
+    && drawer.innerHTML.includes('Search All Code'),
+  footerHintText: ftrHint?.textContent || '',
+  drawerTemplateHasHint: drawer.innerHTML.includes('Hover any symbol to inspect · Ctrl+Shift+F search all code'),
+  searchCalls,
+  peekData,
+  hasPeekAttrs: vpHtml.includes('data-peek-path="cpy/ORDREC.cpy"') && vpHtml.includes('data-peek-lang="COBOL"'),
+  detHlasm,
+  detJcl,
+}));
+"""
+    )
+    out = _node_run(script)
+
+    assert out["hasGlobalBtn"] is True
+    assert out["globalBtnId"] == "zl-cv-global-search-btn"
+    assert out["globalBtnTitle"] == "Search across all code (Ctrl+Shift+F)"
+    assert out["globalBtnHidden"] is False
+    assert out["drawerTemplateHasBtn"] is True
+    assert (
+        out["footerHintText"]
+        == "Hover any symbol to inspect · Ctrl+Shift+F search all code"
+    )
+    assert out["drawerTemplateHasHint"] is True
+    assert [c["q"] for c in out["searchCalls"]] == [
+        "",
+        "ORD-ID",
+        "PROD.ORDERS",
+        "ORD-ID",
+    ]
+    assert out["peekData"]["path"] == "cpy/ORDREC.cpy"
+    assert out["peekData"]["language"] == "COBOL"
+    assert len(out["peekData"]["lines"]) == 2
+    assert out["hasPeekAttrs"] is True
+    assert out["detHlasm"]["member"] == "ORDREC"
+    assert out["detHlasm"]["path"] == "cpy/ORDREC.cpy"
+    assert out["detJcl"]["member"] == "ORDPROC"
+    assert out["detJcl"]["path"] == "jcl/ORDPROC.proc"

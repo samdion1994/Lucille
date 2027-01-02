@@ -429,6 +429,285 @@
     }
   }
 
+  // ---------- Relationship Helpers (delegate to S.rel with isolated fallbacks) ----------
+  function getRel() {
+    return S.rel || (typeof window !== 'undefined' && window.ZL_REL) || null;
+  }
+
+  function normStem(raw) {
+    return String(raw || '').replace(/^f:/, '').split('/').pop().replace(/\.[^.]+$/, '').toUpperCase();
+  }
+
+  function progFromFile(f) {
+    return {
+      path: f.p,
+      name: f.name || (f.p || '').split('/').pop(),
+      lang: (f.l || f.k || f.kind || '').toUpperCase(),
+      desc: f.d || '',
+      loc: f.loc || 0,
+    };
+  }
+
+  function resolveDomainOf(progPath, progFile) {
+    const rel = getRel();
+    if (typeof rel?.domainOf === 'function') {
+      return rel.domainOf(progPath) || null;
+    }
+    const nodeList = S.nodes || G.nodes || [];
+    if (!nodeList.length) return null;
+    const nodeById = new Map();
+    for (const n of nodeList) if (n && n.id) nodeById.set(n.id, n);
+    let curId = progFile?.n || progFile?.parent || '';
+    if (!curId) {
+      const fileNode = nodeById.get('f:' + progPath) || nodeById.get(progPath);
+      curId = fileNode?.parent || '';
+    }
+    const seen = new Set();
+    let topNode = null;
+    while (curId && !seen.has(curId)) {
+      seen.add(curId);
+      const node = nodeById.get(curId) || nodeById.get(String(curId).replace(/^n:/, ''));
+      if (!node) break;
+      topNode = node;
+      if (String(node.id || '').startsWith('area.')) {
+        return { id: node.id, label: node.label || node.id, summary: node.summary || node.d || '' };
+      }
+      curId = node.parent && node.parent !== 'root' ? node.parent : '';
+    }
+    if (topNode && topNode.id) {
+      return { id: topNode.id, label: topNode.label || topNode.id, summary: topNode.summary || topNode.d || '' };
+    }
+    return null;
+  }
+
+  function resolveCallersOf(progPath, progName, fileByPath) {
+    const rel = getRel();
+    if (typeof rel?.callersOf === 'function') {
+      return rel.callersOf(progPath) || [];
+    }
+    const byPath = new Map();
+    const targetStem = normStem(progName || progPath);
+    const callKinds = new Set(['call', 'exec', 'run', 'link', 'xctl', 'step']);
+    const addCaller = (callerPath, via, rawLines) => {
+      if (!callerPath || callerPath === progPath) return;
+      const cf = fileByPath.get(callerPath);
+      const existing = byPath.get(callerPath);
+      const lineNums = (Array.isArray(rawLines) ? rawLines : [])
+        .map((n) => parseInt(n, 10))
+        .filter((n) => Number.isFinite(n) && n > 0);
+      if (existing) {
+        if ((!existing.via || existing.via === 'CALL') && via) existing.via = via;
+        const set = new Set(existing.lines);
+        for (const ln of lineNums) set.add(ln);
+        existing.lines = [...set].sort((a, b) => a - b);
+        return;
+      }
+      byPath.set(callerPath, {
+        path: callerPath,
+        name: cf?.name || callerPath.split('/').pop(),
+        lang: (cf?.l || cf?.kind || '').toUpperCase(),
+        via: via || 'CALL',
+        lines: [...new Set(lineNums)].sort((a, b) => a - b),
+        ref: 'f:' + callerPath,
+      });
+    };
+    for (const l of links) {
+      if (!l || l.b !== 'f:' + progPath || !l.a || !l.a.startsWith('f:')) continue;
+      const lk = String(l.k || '').toLowerCase();
+      if (!callKinds.has(lk)) continue;
+      const cp = l.a.slice(2);
+      const cf = fileByPath.get(cp);
+      const isJcl = cf
+        ? (cf.kind === 'job' || String(cf.l || '').toUpperCase() === 'JCL' || /\.(jcl|proc)$/i.test(cp))
+        : /\.(jcl|proc)$/i.test(cp);
+      const via = l.via || (isJcl ? 'JCL EXEC' : (lk === 'call' ? 'CALL' : lk.toUpperCase()));
+      addCaller(cp, via, l.lines || []);
+    }
+    for (const [callerPath, cd] of Object.entries(codeMap || {})) {
+      if (!cd || !Array.isArray(cd.calls)) continue;
+      for (const c of cd.calls) {
+        const cName = Array.isArray(c) ? c[0] : (c?.name || c?.target || '');
+        const cLines = Array.isArray(c) ? c[1] : (c?.lines || []);
+        const cTarget = Array.isArray(c) ? (c[2] || '') : (c?.target || '');
+        const cVia = Array.isArray(c) ? (c[3] || '') : (c?.via || '');
+        if (cTarget === progPath || (targetStem && normStem(cName) === targetStem)) {
+          addCaller(callerPath, cVia || 'CALL', cLines);
+        }
+      }
+    }
+    return [...byPath.values()];
+  }
+
+  function resolveIncludersOf(progPath, progName, fileByPath) {
+    const rel = getRel();
+    if (typeof rel?.includersOf === 'function') {
+      return rel.includersOf(progPath) || [];
+    }
+    const byPath = new Map();
+    const targetStem = normStem(progName || progPath);
+    const incKinds = new Set(['include', 'copy', 'uses']);
+    const addIncluder = (srcPath, via, rawLines) => {
+      if (!srcPath || srcPath === progPath) return;
+      const sf = fileByPath.get(srcPath);
+      const existing = byPath.get(srcPath);
+      const lineNums = (Array.isArray(rawLines) ? rawLines : [])
+        .map((n) => parseInt(n, 10))
+        .filter((n) => Number.isFinite(n) && n > 0);
+      if (existing) {
+        const set = new Set(existing.lines);
+        for (const ln of lineNums) set.add(ln);
+        existing.lines = [...set].sort((a, b) => a - b);
+        return;
+      }
+      byPath.set(srcPath, {
+        path: srcPath,
+        name: sf?.name || srcPath.split('/').pop(),
+        lang: (sf?.l || sf?.kind || '').toUpperCase(),
+        via: via || 'COPY',
+        lines: [...new Set(lineNums)].sort((a, b) => a - b),
+        ref: 'f:' + srcPath,
+      });
+    };
+    for (const l of links) {
+      if (!l || l.b !== 'f:' + progPath || !l.a || !l.a.startsWith('f:')) continue;
+      const lk = String(l.k || '').toLowerCase();
+      if (!incKinds.has(lk)) continue;
+      addIncluder(l.a.slice(2), l.via || (lk === 'include' ? 'INCLUDE' : 'COPY'), l.lines || []);
+    }
+    for (const [srcPath, cd] of Object.entries(codeMap || {})) {
+      if (!cd || !Array.isArray(cd.copies)) continue;
+      for (const c of cd.copies) {
+        const cName = Array.isArray(c) ? c[0] : (c?.name || '');
+        const cLines = Array.isArray(c) ? c[1] : (c?.lines || []);
+        const cTarget = Array.isArray(c) ? (c[2] || '') : (c?.target || '');
+        if (cTarget === progPath || (targetStem && normStem(cName) === targetStem)) {
+          addIncluder(srcPath, (c && !Array.isArray(c) && c.via) || 'COPY', cLines);
+        }
+      }
+    }
+    return [...byPath.values()];
+  }
+
+  function resolveEntryPointsFor(progPath, progName, fileByPath) {
+    const rel = getRel();
+    if (typeof rel?.entryPointsFor === 'function') {
+      return rel.entryPointsFor(progPath) || [];
+    }
+    // Lightweight fallback BFS across callers + includers when S.rel is not loaded
+    const dist = new Map([[progPath, 0]]);
+    const queue = [progPath];
+    while (queue.length) {
+      const cur = queue.shift();
+      const d = dist.get(cur) || 0;
+      if (d >= 4) continue;
+      const cf = fileByPath.get(cur);
+      const cname = cf?.name || (cur === progPath ? progName : cur.split('/').pop());
+      const parents = [
+        ...resolveCallersOf(cur, cname, fileByPath),
+        ...resolveIncludersOf(cur, cname, fileByPath),
+      ];
+      for (const p of parents) {
+        if (p.path && !dist.has(p.path)) {
+          dist.set(p.path, d + 1);
+          queue.push(p.path);
+        }
+      }
+    }
+    const out = [];
+    const seen = new Set();
+    for (const r of (S.routes || G.routes || [])) {
+      if (!r || !r.f || !dist.has(r.f)) continue;
+      const label = r.p || r.f.split('/').pop();
+      const key = 'transaction:' + label;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ kind: 'transaction', id: label, label, desc: r.d || '', file: r.f, hops: dist.get(r.f), route: r });
+    }
+    for (const s of (S.screens || G.screens || [])) {
+      if (!s) continue;
+      let hops = null;
+      if (s.file && dist.has(s.file)) hops = dist.get(s.file);
+      else {
+        for (const b of (s.behind || [])) {
+          if (b?.id?.startsWith('f:') && dist.has(b.id.slice(2))) {
+            const hDist = dist.get(b.id.slice(2));
+            if (hops === null || hDist < hops) hops = hDist;
+          }
+        }
+      }
+      if (hops === null) continue;
+      const label = s.name || s.url || 'Screen';
+      const key = 'screen:' + (s.id || s.url || label);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ kind: 'screen', id: s.id || s.url || label, label, desc: s.description || '', file: s.file || '', hops, screen: s });
+    }
+    const batchFlows = typeof S.getDeduplicatedBatchFlows === 'function' ? S.getDeduplicatedBatchFlows() : [];
+    for (const bf of batchFlows) {
+      if (!bf || !bf.id) continue;
+      let hops = null;
+      if (bf.about && dist.has(bf.about)) hops = dist.get(bf.about);
+      for (const st of (bf.steps || [])) {
+        if (st?.ref?.startsWith('f:') && dist.has(st.ref.slice(2))) {
+          const hDist = dist.get(st.ref.slice(2));
+          if (hops === null || hDist < hops) hops = hDist;
+        }
+      }
+      if (hops === null) continue;
+      const label = bf.id.replace(/^(all\.)?(job|chain)\./, '');
+      const key = 'batch:' + bf.id;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ kind: 'batch', id: bf.id, label, desc: bf.title || bf.description || '', file: bf.about || '', hops, flow: bf });
+    }
+    return out.sort((a, b) => (a.hops - b.hops) || String(a.label).localeCompare(String(b.label)));
+  }
+
+  function resolveResourceItem(name, kindHint, resCatalog) {
+    const rel = getRel();
+    if (typeof rel?.findResourceItem === 'function') {
+      return rel.findResourceItem(name, kindHint) || null;
+    }
+    const raw = String(name || '').trim();
+    if (!raw) return null;
+    const up = raw.toUpperCase();
+    const stripped = up.replace(/^N:EXT\.[A-Z0-9_]+\./, '').replace(/^N:DR\.[A-Z0-9_]+\./, '').replace(/^RES:/, '');
+    const hint = String(kindHint || '').toUpperCase();
+    const items = Array.isArray(resCatalog) ? resCatalog : [];
+    const kindScore = (it) => {
+      if (!hint) return 0;
+      const t = String(it.type || '').toUpperCase();
+      if (hint.includes('DB2') || hint.includes('SQL') || hint.includes('TABLE')) return t === 'DB2' ? 2 : 0;
+      if (hint.includes('IMS') || hint.includes('SEG') || hint.includes('DBD')) return t === 'IMS' ? 2 : 0;
+      if (hint.includes('CICS')) return t === 'CICS' ? 2 : 0;
+      if (hint.includes('VSAM') || hint.includes('DATASET') || hint.includes('FILE')) return (t === 'VSAM' || t === 'CICS') ? 2 : 0;
+      return 0;
+    };
+    let best = null;
+    let bestScore = -1;
+    for (const it of items) {
+      if (!it) continue;
+      const itName = String(it.name || '').toUpperCase();
+      const itId = String(it.id || '').toUpperCase();
+      const itIdStrip = itId.replace(/^N:EXT\.[A-Z0-9_]+\./, '').replace(/^N:DR\.[A-Z0-9_]+\./, '');
+      const cicsMatch = Array.isArray(it.dataset?.cics_files)
+        && it.dataset.cics_files.some((cf) => String(cf || '').toUpperCase() === up || String(cf || '').toUpperCase() === stripped);
+      let matchScore = 0;
+      if (itName === up || itName === stripped) matchScore = 10;
+      else if (itId && (itId === up || itIdStrip === stripped)) matchScore = 9;
+      else if (cicsMatch) matchScore = 8;
+      else if (itName && (itName.endsWith('.' + stripped) || stripped.endsWith('.' + itName))) matchScore = 6;
+      if (matchScore > 0) {
+        const total = matchScore + kindScore(it);
+        if (total > bestScore) {
+          bestScore = total;
+          best = it;
+        }
+      }
+    }
+    return best;
+  }
+
   function renderProgramDetail(prog, returnFn, backLabel = 'Back to Programs') {
     const main = S.main;
     if (!main) return;
@@ -447,6 +726,28 @@
     const fileByName = new Map();
     for (const f of files) if (f && f.name) fileByName.set(String(f.name).toUpperCase(), f.p);
     const inCrud = (G.crud?.members || []).some((m) => m.ref === 'f:' + prog.path || m.name === prog.name);
+    const dom = resolveDomainOf(prog.path, progFile);
+    const callers = resolveCallersOf(prog.path, prog.name, fileByPath);
+    const includers = resolveIncludersOf(prog.path, prog.name, fileByPath);
+    const entryPoints = resolveEntryPointsFor(prog.path, prog.name, fileByPath);
+    const rel = getRel();
+    const miniNb = typeof rel?.neighborhoodOf === 'function' ? rel.neighborhoodOf('f:' + prog.path, 1) : null;
+    const miniNbHasNeighbors = Boolean(
+      miniNb && ((miniNb.upstream && miniNb.upstream.length) || (miniNb.downstream && miniNb.downstream.length))
+    );
+    const miniNbSvg = miniNbHasNeighbors && typeof rel?.renderNeighborhoodSvg === 'function'
+      ? rel.renderNeighborhoodSvg(miniNb, { compact: true, maxHops: 1 })
+      : '';
+    const resCatalog = typeof S.resourceItems === 'function' ? S.resourceItems() : [];
+    const dataRows = dataRefs.map((d) => {
+      const name = Array.isArray(d) ? d[0] : (d.name || '');
+      const kind = Array.isArray(d) ? d[1] : (d.kind || '');
+      const access = Array.isArray(d) ? d[2] : (d.access || '');
+      const rawLines = Array.isArray(d) ? d[3] : (d.lines || []);
+      const hasLines = Array.isArray(rawLines) && rawLines.length > 0;
+      const resItem = resolveResourceItem(name, kind, resCatalog);
+      return { name, kind, access, rawLines, hasLines, resItem };
+    });
     const fmtLines = (arr) => (Array.isArray(arr) && arr.length ? `${arr.length === 1 ? 'Line' : 'Lines'} ${arr.join(', ')}` : '');
     const lineChipsHtml = (arr, targetPath, ctxPrefix) => {
       if (!cvEnabled) {
@@ -530,6 +831,17 @@
         ].filter(Boolean).join(' · ')
       : '';
 
+    const hasAnyDetails = Boolean(
+      calls.length
+      || copies.length
+      || dataRows.length
+      || rules.length
+      || callers.length
+      || includers.length
+      || entryPoints.length
+      || miniNbSvg
+    );
+
     main.innerHTML = `
       <div class="zl-page">
         <div class="zl-detail-actions">
@@ -537,6 +849,8 @@
           <div class="zl-detail-actions-right">
             ${cvEnabled ? `<button type="button" class="zl-back-btn zl-code-btn-primary" id="zl-prog-source" aria-label="View source of ${hk(prog.name)}">${ICONS.code}<span>View source</span></button>` : ''}
             ${cvEnabled && isLiveServer ? `<button type="button" class="zl-back-btn" id="zl-prog-export-spec" aria-label="Export living specification for ${hk(prog.name)}">${ICONS.export_ico}<span>Export Spec</span></button>` : ''}
+            <button type="button" class="zl-back-btn" id="zl-prog-neighborhood">Neighborhood</button>
+            <button type="button" class="zl-back-btn" id="zl-prog-path">Find Path</button>
             <button type="button" class="zl-back-btn" id="zl-prog-impact">Impact →</button>
             ${inCrud ? '<button type="button" class="zl-back-btn" id="zl-prog-crud">CRUD →</button>' : ''}
             ${SC.exists('f:' + prog.path) ? `<button type="button" class="zl-back-btn" id="zl-prog-map">Open in map →</button>` : ''}
@@ -547,6 +861,7 @@
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px;">
               <h1 class="zl-mono">${h(prog.name)}</h1>
               <span class="zl-badge ${prog.lang === 'COBOL' ? '' : 'blue'}">${h(formatLangLabel(prog.lang))}</span>
+              ${dom ? `<button type="button" class="zl-badge zl-rel-domain-badge" id="zl-prog-domain-badge" data-domain-id="${hk(dom.id)}" title="Inspect domain ${hk(dom.label || dom.id)}">${ICONS.domain ? `<span class="zl-rel-badge-ico" aria-hidden="true">${ICONS.domain}</span>` : ''}<span>${h(dom.label || dom.id)}</span></button>` : ''}
               ${hot?.cc ? `<span class="zl-badge peach">CC ${h(hot.cc)}</span>` : ''}
               ${progRt ? runtimeBadgeHtml(progRt) : ''}
             </div>
@@ -554,6 +869,88 @@
             <p class="zl-mono" style="font-size:12px;color:var(--frappe-subtext0);margin-top:4px;">${cvEnabled ? `<button type="button" class="zl-path-btn" id="zl-prog-path-btn" title="View source of ${hk(prog.path)}">${h(prog.path)}</button>` : h(prog.path)} · ${prog.loc.toLocaleString()} LOC${rtDetailMeta ? ` · ${h(rtDetailMeta)}` : ''}</p>
           </div>
         </header>
+
+        ${entryPoints.length ? `
+          <div class="zl-detail-sec zl-rel-section" id="zl-prog-entries">
+            <h2>Entry Points Reaching This Member (${entryPoints.length})</h2>
+            <div class="zl-rel-chip-strip">
+              ${entryPoints.map((ep, idx) => {
+                const epKind = String(ep.kind || 'transaction').toLowerCase();
+                const kindTag = epKind === 'batch' ? 'BATCH' : epKind === 'screen' ? 'SCREEN' : 'TRAN';
+                const badgeCls = epKind === 'batch' ? 'peach' : epKind === 'screen' ? 'green' : 'blue';
+                const hops = Number(ep.hops || 0);
+                const hopTxt = hops > 0 ? ` · ${hops} ${hops === 1 ? 'hop' : 'hops'}` : '';
+                const epLabel = ep.label || ep.id || '';
+                const tip = ep.desc ? `${kindTag} ${epLabel} — ${ep.desc}` : `${kindTag} ${epLabel}${hopTxt}`;
+                return `<button type="button" class="zl-rel-chip zl-prog-entry-chip" data-prog-entry="${idx}" data-entry-kind="${hk(epKind)}" title="${hk(tip)}"><span class="zl-badge ${badgeCls}">${h(kindTag)}</span><span class="zl-mono">${h(epLabel)}${h(hopTxt)}</span></button>`;
+              }).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        ${miniNbSvg ? `
+          <div class="zl-detail-sec zl-rel-section" id="zl-prog-mini-nb">
+            <div class="zl-rel-sec-hdr">
+              <h2>Relationships at a Glance (1 hop)</h2>
+              <button type="button" class="zl-back-btn zl-rel-mini-btn" id="zl-prog-mini-nb-expand">Explore 2 hops →</button>
+            </div>
+            <div class="zl-nb-wrap zl-nb-compact">${miniNbSvg}</div>
+          </div>
+        ` : ''}
+
+        ${callers.length ? `
+          <div class="zl-detail-sec" id="zl-prog-callers">
+            <h2>Called By (${callers.length})</h2>
+            <div class="zl-table-scroll zl-table-compact">
+              <div class="zl-table-body">
+                ${callers.map((c) => {
+                  const cPath = c.path || (c.ref ? String(c.ref).replace(/^f:/, '') : '');
+                  const cFile = fileByPath.get(cPath);
+                  const cName = c.name || cFile?.name || cPath.split('/').pop() || '';
+                  const via = c.via || 'CALL';
+                  const rawLines = Array.isArray(c.lines) ? c.lines : [];
+                  const exists = Boolean(cPath && cFile);
+                  const codeBtn = cvEnabled && exists
+                    ? `<button type="button" class="zl-inline-code-btn" data-prog-target-code="${hk(cPath)}" data-prog-target-label="${hk(cName)}" title="View source of ${hk(cPath)}" aria-label="View source of ${hk(cName)}">${ICONS.code}</button>`
+                    : '';
+                  return `<div class="zl-row ${exists ? 'zl-prog-caller' : 'zl-row-static'}" ${exists ? `tabindex="0" role="button" data-target="${hk(cPath)}"` : ''}>
+                    <div class="zl-col-4 zl-mono zl-cell-title zl-trunc" title="${hk(cPath)}">${h(cName)}</div>
+                    <div class="zl-col-3"><span class="zl-badge blue">${h(via)}</span></div>
+                    <div class="zl-col-3 zl-mono zl-cell-muted">${lineChipsHtml(rawLines, cPath || prog.path, `${via} ${prog.name}`)}</div>
+                    <div class="zl-col-2 zl-right zl-mono zl-cell-muted"${codeBtn ? ' style="display:flex;align-items:center;justify-content:flex-end;gap:6px;"' : ''}>${codeBtn}<span>${exists ? 'Inspect →' : 'External'}</span></div>
+                  </div>`;
+                }).join('')}
+              </div>
+            </div>
+          </div>
+        ` : ''}
+
+        ${includers.length ? `
+          <div class="zl-detail-sec" id="zl-prog-includers">
+            <h2>Included By (${includers.length})</h2>
+            <div class="zl-table-scroll zl-table-compact">
+              <div class="zl-table-body">
+                ${includers.map((inc) => {
+                  const iPath = inc.path || (inc.ref ? String(inc.ref).replace(/^f:/, '') : '');
+                  const iFile = fileByPath.get(iPath);
+                  const iName = inc.name || iFile?.name || iPath.split('/').pop() || '';
+                  const via = inc.via || 'COPY';
+                  const rawLines = Array.isArray(inc.lines) ? inc.lines : [];
+                  const exists = Boolean(iPath && iFile);
+                  const codeBtn = cvEnabled && exists
+                    ? `<button type="button" class="zl-inline-code-btn" data-prog-target-code="${hk(iPath)}" data-prog-target-label="${hk(iName)}" title="View source of ${hk(iPath)}" aria-label="View source of ${hk(iName)}">${ICONS.code}</button>`
+                    : '';
+                  return `<div class="zl-row ${exists ? 'zl-prog-includer' : 'zl-row-static'}" ${exists ? `tabindex="0" role="button" data-target="${hk(iPath)}"` : ''}>
+                    <div class="zl-col-4 zl-mono zl-cell-title zl-trunc" title="${hk(iPath)}">${h(iName)}</div>
+                    <div class="zl-col-3"><span class="zl-badge blue">${h(via)}</span></div>
+                    <div class="zl-col-3 zl-mono zl-cell-muted">${lineChipsHtml(rawLines, iPath || prog.path, `${via} ${prog.name}`)}</div>
+                    <div class="zl-col-2 zl-right zl-mono zl-cell-muted"${codeBtn ? ' style="display:flex;align-items:center;justify-content:flex-end;gap:6px;"' : ''}>${codeBtn}<span>${exists ? 'Inspect →' : 'External'}</span></div>
+                  </div>`;
+                }).join('')}
+              </div>
+            </div>
+          </div>
+        ` : ''}
 
         ${calls.length ? `
           <div class="zl-detail-sec">
@@ -606,24 +1003,26 @@
           </div>
         ` : ''}
 
-        ${dataRefs.length ? `
+        ${dataRows.length ? `
           <div class="zl-detail-sec">
-            <h2>Data Accessed (${dataRefs.length})</h2>
+            <h2>Data Accessed (${dataRows.length})</h2>
             <div class="zl-table-scroll zl-table-compact">
               <div class="zl-table-body">
-                ${dataRefs.map((d) => {
-                  const name = Array.isArray(d) ? d[0] : (d.name || '');
-                  const kind = Array.isArray(d) ? d[1] : '';
-                  const access = Array.isArray(d) ? d[2] : '';
-                  const rawLines = Array.isArray(d) ? d[3] : [];
-                  const hasLines = Array.isArray(rawLines) && rawLines.length > 0;
+                ${dataRows.map((d, idx) => {
+                  const { name, kind, access, rawLines, hasLines, resItem } = d;
                   const findBtn = cvEnabled && !hasLines && name
                     ? `<button type="button" class="zl-inline-code-btn" data-prog-query="${hk(name)}" data-prog-query-ctx="${hk(`${name} · ${access || kind}`)}" title="Find ${hk(name)} in ${hk(prog.path)}" aria-label="Find ${hk(name)} in source">${ICONS.code}</button>`
                     : '';
-                  return `<div class="zl-row zl-row-static">
-                    <div class="zl-col-4 zl-mono zl-cell-title zl-trunc">${h(name)}</div>
-                    <div class="zl-col-3"><span class="zl-badge ${access.includes('write') ? 'peach' : 'green'}">${h(access || kind)}</span></div>
-                    <div class="zl-col-5 zl-right zl-mono zl-cell-muted"${cvEnabled ? ' style="display:flex;align-items:center;justify-content:flex-end;gap:6px;"' : ''}>${hasLines ? lineChipsHtml(rawLines, prog.path, `${name} · ${access || kind}`) : (cvEnabled ? `<span>${h(kind)}</span>${findBtn}` : h(kind))}</div>
+                  const lineageBtn = name
+                    ? `<button type="button" class="zl-back-btn zl-rel-mini-btn" data-prog-data-lineage="${hk(name)}" title="Open data lineage for ${hk(name)}">Lineage</button>`
+                    : '';
+                  const rightMeta = hasLines
+                    ? lineChipsHtml(rawLines, prog.path, `${name} · ${access || kind}`)
+                    : (kind ? `<span>${h(kind)}</span>${findBtn}` : findBtn);
+                  return `<div class="zl-row ${resItem ? 'zl-prog-data-link' : 'zl-row-static'}" ${resItem ? `tabindex="0" role="button" data-prog-data-idx="${idx}" title="Inspect resource ${hk(resItem.name)}"` : ''}>
+                    <div class="zl-col-4 zl-mono zl-cell-title zl-trunc" title="${hk(name)}">${h(name)}</div>
+                    <div class="zl-col-3"><span class="zl-badge ${String(access || '').includes('write') ? 'peach' : 'green'}">${h(access || kind)}</span></div>
+                    <div class="zl-col-5 zl-right zl-mono zl-cell-muted" style="display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;">${rightMeta}${lineageBtn}${resItem ? '<span>Inspect →</span>' : ''}</div>
                   </div>`;
                 }).join('')}
               </div>
@@ -658,24 +1057,143 @@
           </div>
         ` : ''}
 
-        ${(!calls.length && !copies.length && !dataRefs.length && !rules.length) ? '<div class="zl-empty">No call, copybook, data, or business rule details recorded for this member.</div>' : ''}
+        ${!hasAnyDetails ? '<div class="zl-empty">No call, copybook, data, relationship, or business rule details recorded for this member.</div>' : ''}
       </div>
     `;
+
+    const backToProg = () => renderProgramDetail(prog, returnFn, backLabel);
+    const backToProgLabel = `Back to ${prog.name}`;
 
     document.getElementById('zl-prog-back').addEventListener('click', () => (returnFn || renderPrograms)());
     document.getElementById('zl-prog-source')?.addEventListener('click', (ev) => openCode(prog.path, { label: prog.name, triggerEl: ev.currentTarget }));
     document.getElementById('zl-prog-export-spec')?.addEventListener('click', (ev) => openSpecModal(prog, ev.currentTarget));
+    document.getElementById('zl-prog-neighborhood')?.addEventListener('click', () => window.ZL_OPEN_NEIGHBORHOOD?.('f:' + prog.path));
+    document.getElementById('zl-prog-path')?.addEventListener('click', () => window.ZL_OPEN_CONNECTIONS?.('f:' + prog.path));
     document.getElementById('zl-prog-path-btn')?.addEventListener('click', (ev) => openCode(prog.path, { label: prog.name, triggerEl: ev.currentTarget }));
     document.getElementById('zl-prog-impact')?.addEventListener('click', () => window.ZL_OPEN_IMPACT?.('f:' + prog.path));
     document.getElementById('zl-prog-crud')?.addEventListener('click', () => window.ZL_OPEN_CRUD?.(prog.name));
     document.getElementById('zl-prog-map')?.addEventListener('click', () => openInMap('f:' + prog.path));
+    document.getElementById('zl-prog-mini-nb-expand')?.addEventListener('click', () => window.ZL_OPEN_NEIGHBORHOOD?.('f:' + prog.path));
+    if (dom) {
+      document.getElementById('zl-prog-domain-badge')?.addEventListener('click', () => {
+        if (typeof S.renderDomainDetail === 'function') {
+          S.renderDomainDetail(dom.id, backToProg, backToProgLabel);
+        } else {
+          openInMap('n:' + dom.id);
+        }
+      });
+    }
+    main.querySelectorAll('[data-prog-entry]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const ep = entryPoints[+btn.dataset.progEntry];
+        if (!ep) return;
+        const epKind = String(ep.kind || '').toLowerCase();
+        if (epKind === 'batch') {
+          if (typeof S.renderBatchDetail === 'function') {
+            S.renderBatchDetail(ep.flow?.id || String(ep.id || '').replace(/^flow:/, '') || ep.label, backToProg, backToProgLabel);
+            return;
+          }
+          if (ep.flow?.id && typeof S.playInMap === 'function') {
+            S.playInMap(ep.flow.id);
+            return;
+          }
+          if (ep.file) openInMap('f:' + ep.file);
+          return;
+        }
+        if (epKind === 'screen') {
+          const scr = ep.screen;
+          if (scr?.bms_maps?.length && typeof S.renderScreenDetail === 'function') {
+            const scrItem = {
+              id: scr.id || scr.file || ep.id,
+              name: scr.name || scr.url || ep.label,
+              entry: scr.url || '—',
+              prog: (scr.file || '').split('/').pop().replace(/\.[^.]+$/, ''),
+              file: scr.file || '',
+              desc: scr.description || '',
+              tags: scr.tags || [],
+              raw: scr,
+            };
+            S.renderScreenDetail(scrItem, [scrItem], backToProg);
+            return;
+          }
+          if (scr && typeof S.showScreenBehind === 'function') {
+            S.showScreenBehind(scr);
+            return;
+          }
+          if (ep.file) openInMap('f:' + ep.file);
+          return;
+        }
+        if (typeof S.renderTransactionDetail === 'function') {
+          S.renderTransactionDetail(ep.label || ep.route?.p || String(ep.id || '').replace(/^tran:/, ''), backToProg, backToProgLabel);
+          return;
+        }
+        if (ep.file) openInMap('f:' + ep.file);
+        else if (ep.id) openInMap(ep.id);
+      });
+    });
+    if (miniNbSvg && miniNb) {
+      const nbEntityById = new Map();
+      for (const item of [...(miniNb.upstream || []), ...(miniNb.downstream || [])]) {
+        if (item?.entity?.id) nbEntityById.set(item.entity.id, item.entity);
+      }
+      const miniNbWrap = document.getElementById('zl-prog-mini-nb');
+      if (miniNbWrap) {
+        bindRowActivation(miniNbWrap, '[data-nb-id]', (el) => {
+          const nbId = el.getAttribute('data-nb-id') || el.dataset?.nbId || '';
+          if (!nbId || nbId === 'f:' + prog.path) return;
+          const entity = nbEntityById.get(nbId) || null;
+          if (nbId.startsWith('f:') || entity?.path) {
+            const targetPath = entity?.path || nbId.slice(2);
+            const f = fileByPath.get(targetPath);
+            if (f) {
+              renderProgramDetail(progFromFile(f), backToProg, backToProgLabel);
+              return;
+            }
+          }
+          const resItem = entity?.resourceItem
+            || resolveResourceItem(nbId, entity?.kind || '', resCatalog)
+            || (entity?.label ? resolveResourceItem(entity.label, entity.kind || '', resCatalog) : null);
+          if (resItem && typeof S.renderResourceDetail === 'function') {
+            S.renderResourceDetail(resItem, backToProg, backToProgLabel);
+            return;
+          }
+          if (nbId.startsWith('n:area.') || entity?.domainId) {
+            const domId = entity?.domainId || nbId.replace(/^n:/, '');
+            if (typeof S.renderDomainDetail === 'function') {
+              S.renderDomainDetail(domId, backToProg, backToProgLabel);
+            } else {
+              openInMap('n:' + domId);
+            }
+            return;
+          }
+          if (nbId.startsWith('flow:') || entity?.flowId) {
+            const fid = entity?.flowId || nbId.slice(5);
+            if (typeof S.renderBatchDetail === 'function') {
+              S.renderBatchDetail(fid, backToProg, backToProgLabel);
+              return;
+            }
+          }
+          if (nbId.startsWith('tran:')) {
+            const code = entity?.label || nbId.slice(5);
+            if (typeof S.renderTransactionDetail === 'function') {
+              S.renderTransactionDetail(code, backToProg, backToProgLabel);
+              return;
+            }
+          }
+          if (SC.exists?.(nbId)) openInMap(nbId);
+          else window.ZL_OPEN_NEIGHBORHOOD?.(nbId);
+        });
+      }
+    }
     main.querySelectorAll('[data-prog-line]').forEach((btn) => {
       btn.addEventListener('click', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
-        openCode(btn.dataset.progLinePath || prog.path, {
+        const targetPath = btn.dataset.progLinePath || prog.path;
+        const targetFile = fileByPath.get(targetPath);
+        openCode(targetPath, {
           line: +btn.dataset.progLine || 1,
-          label: prog.name,
+          label: targetFile?.name || prog.name,
           context: btn.dataset.progLineCtx || '',
           triggerEl: btn,
         });
@@ -693,6 +1211,14 @@
         });
       });
     });
+    main.querySelectorAll('[data-prog-data-lineage]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const storeName = btn.dataset.progDataLineage || '';
+        if (storeName) window.ZL_OPEN_LINEAGE?.(storeName);
+      });
+    });
     main.querySelectorAll('[data-prog-target-code]').forEach((btn) => {
       btn.addEventListener('click', (ev) => {
         ev.preventDefault();
@@ -707,11 +1233,21 @@
         triggerEl: el,
       });
     });
-    bindRowActivation(main, '.zl-prog-call[data-target]', (el) => {
+    bindRowActivation(main, '.zl-prog-data-link', (el) => {
+      const idx = +el.dataset.progDataIdx;
+      const row = dataRows[idx];
+      if (!row?.resItem) return;
+      if (typeof S.renderResourceDetail === 'function') {
+        S.renderResourceDetail(row.resItem, backToProg, backToProgLabel);
+      } else if (row.resItem.id && SC.exists(row.resItem.id)) {
+        openInMap(row.resItem.id);
+      }
+    });
+    bindRowActivation(main, '.zl-prog-caller[data-target], .zl-prog-includer[data-target], .zl-prog-call[data-target]', (el) => {
       const t = el.dataset.target;
       const f = fileByPath.get(t);
       if (!f) return;
-      renderProgramDetail({ path: f.p, name: f.name || f.p.split('/').pop(), lang: (f.l || f.kind || '').toUpperCase(), desc: f.d || '', loc: f.loc || 0 }, returnFn || renderPrograms, backLabel);
+      renderProgramDetail(progFromFile(f), backToProg, backToProgLabel);
     });
   }
 

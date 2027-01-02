@@ -247,7 +247,6 @@ def _ui_source(path: Path) -> str:
 CODE_VIEWER_UI_PATHS: frozenset[str] = frozenset(
     {
         "98-code-viewer.js",
-        "99-code-search.js",
         "99b-sequence-view.js",
         "99b-sequence-view.css",
         "99c-cobol-intel.js",
@@ -315,9 +314,10 @@ def render_page(
     """The self-contained map page for *graph*; *server* (the settings
     ``lu floorplan serve`` hands the page as ``window.FLOORPLAN_SERVER``)
     turns on the Ask bar, saved flows and dismissals, Export and reload.
-    *code_viewer* toggles bundling of the opt-in code viewer, workspace search,
-    and sequence diagram UI modules (defaults to ``False``, or ``server``'s
-    ``codeViewer`` / ``source`` setting when omitted)."""
+    *code_viewer* toggles bundling of the opt-in code viewer, sequence diagram,
+    and source intelligence UI modules (defaults to ``False``, or ``server``'s
+    ``codeViewer`` / ``source`` setting when omitted); workspace search
+    (``99-code-search.js``) is always bundled."""
     enabled = _code_viewer_enabled(server, code_viewer)
     template = viewer_template()
     elk = (ASSETS / "vendor" / "elk.bundled.js").read_text("utf-8")

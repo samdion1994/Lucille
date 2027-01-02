@@ -1588,3 +1588,88 @@ def test_source_contract_http_live_and_security(
         and isinstance(data_bin, dict)
         and data_bin["code"] == "binary_file"
     )
+
+
+def test_source_symbols_http_multi_language_and_ebcdic(
+    repo: Path, live_server: serve.MapServer
+) -> None:
+    (repo / "pli").mkdir(exist_ok=True)
+    (repo / "asm").mkdir(exist_ok=True)
+    (repo / "ddl").mkdir(exist_ok=True)
+    (repo / "bms").mkdir(exist_ok=True)
+    (repo / "ims").mkdir(exist_ok=True)
+    (repo / "csd").mkdir(exist_ok=True)
+    (repo / "rexx").mkdir(exist_ok=True)
+
+    (repo / "jcl" / "SYMTEST.jcl").write_text(
+        "//SYMTEST  JOB (1),'SYM'\n"
+        "//         SET ENV='PROD'\n"
+        "//STEP1    EXEC PGM=ORDMAIN,COND=(0,NE)\n"
+        "//ORDMAST  DD  DSN=PROD.ORDERS.MASTER,DISP=SHR\n",
+        encoding="utf-8",
+    )
+    (repo / "pli" / "CALCPLI.pli").write_text(
+        "CALCPLI: PROC(X) OPTIONS(MAIN);\n"
+        "  DCL X FIXED DEC(9,2) INIT(0);\n"
+        "END CALCPLI;\n",
+        encoding="utf-8",
+    )
+    # EBCDIC HLASM source file to verify source_io decoding + symbol extraction
+    asm_text = "EBCDMOD  CSECT\nR13      EQU   13\nSAVE18   DS    18F\n         END\n"
+    (repo / "asm" / "EBCDMOD.asm").write_bytes(
+        asm_text.replace("\n", "\x85").encode("cp037")
+    )
+    (repo / "ddl" / "CUST.sql").write_text(
+        "CREATE TABLE PROD.CUSTOMERS (\n"
+        "  CUST_ID CHAR(10) NOT NULL PRIMARY KEY,\n"
+        "  CREDIT_LMT DECIMAL(11,2) DEFAULT 0\n"
+        ");\n",
+        encoding="utf-8",
+    )
+    (repo / "bms" / "CUSTMAP.bms").write_text(
+        "CUSTSET  DFHMSD MODE=INOUT,LANG=COBOL\n"
+        "CUSTM1   DFHMDI SIZE=(24,80),LINE=1,COLUMN=1\n"
+        "CUSTFLD  DFHMDF POS=(3,10),LENGTH=10,ATTRB=(UNPROT,IC)\n"
+        "         DFHMSD TYPE=FINAL\n",
+        encoding="utf-8",
+    )
+    (repo / "ims" / "CUSTPSB.psb").write_text(
+        "CUSTPCB  PCB   TYPE=DB,DBDNAME=CUSTDBD,PROCOPT=A\n"
+        "         SENSEG NAME=CUSTSEG,PARENT=0\n"
+        "         PSBGEN LANG=COBOL,PSBNAME=CUSTPSB\n",
+        encoding="utf-8",
+    )
+    (repo / "csd" / "CUST.csd").write_text(
+        "DEFINE TRANSACTION(CST1) GROUP(CSTGRP) PROGRAM(CUSTPGM)\n",
+        encoding="utf-8",
+    )
+    (repo / "rexx" / "DRIVER.rexx").write_text(
+        "/* REXX */\nrc_code = 0\nRUN_STEP: PROCEDURE EXPOSE rc_code\n  RETURN rc_code\n",
+        encoding="utf-8",
+    )
+
+    cases = [
+        ("jcl/SYMTEST.jcl", "STEP1", "jcl_step"),
+        ("jcl/SYMTEST.jcl", "&ENV", "jcl_symbolic"),
+        ("pli/CALCPLI.pli", "CALCPLI", "pli_proc"),
+        ("pli/CALCPLI.pli", "X", "pli_var"),
+        ("asm/EBCDMOD.asm", "SAVE18", "asm_label"),
+        ("asm/EBCDMOD.asm", "R13", "asm_equ"),
+        ("ddl/CUST.sql", "CUSTOMERS", "sql_table"),
+        ("ddl/CUST.sql", "CUST_ID", "sql_column"),
+        ("bms/CUSTMAP.bms", "CUSTFLD", "bms_field"),
+        ("ims/CUSTPSB.psb", "CUSTPCB", "ims_pcb"),
+        ("csd/CUST.csd", "CST1", "csd_define"),
+        ("rexx/DRIVER.rexx", "RUN_STEP", "rexx_proc"),
+    ]
+    for rel_path, expected_sym, expected_kind in cases:
+        qs = urllib.parse.urlencode({"path": rel_path})
+        st, payload, hdrs = _get(live_server, f"/api/source/symbols?{qs}")
+        assert st == 200 and isinstance(payload, dict), f"failed on {rel_path}"
+        assert hdrs.get("cache-control") == "no-store"
+        assert payload["path"] == rel_path
+        assert payload["count"] == len(payload["symbols"])
+        assert expected_sym in payload["symbols"]
+        sym = payload["symbols"][expected_sym]
+        assert sym["kind"] == expected_kind
+        assert sym["source"] == rel_path

@@ -14,7 +14,7 @@
   // ---------- View Switching & URL Hash Sync ----------
   const VALID_VIEWS = new Set([
     'home', 'metrics', 'domains', 'programs', 'resources', 'lineage',
-    'crud', 'impact', 'transaction', 'screens', 'batch', 'status', 'mock', 'map',
+    'crud', 'impact', 'connections', 'transaction', 'screens', 'batch', 'status', 'mock', 'map',
   ]);
   let currentView = 'home';
   let mapFitTimer = null;
@@ -89,11 +89,14 @@
     mapFitTimer = null;
     if (prevView === 'home' && view !== 'home') S.cancelHomeAsk?.();
     S.closeEngineMenu?.(false);
+    S.closeHelpPopover?.(false);
     // a view's full-screen layer sits over the page: the view being left
     // takes it down (a link, the sidebar, Back or Forward)
     window.ZL_DROP_FULL_SCREEN?.(view);
     const isMap = view === 'map';
     document.body.classList.toggle('zl-shell-active', !isMap);
+    if (S.topbar) S.topbar.hidden = isMap;
+    S.syncTopbarView?.(view);
     if (main) {
       main.hidden = isMap;
       if (!isMap) main.scrollTop = 0;
@@ -294,14 +297,34 @@
       S.closeEngineMenu?.(true);
       return;
     }
+    if (e.key === 'Escape' && S.helpPopover && !S.helpPopover.hidden) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      S.closeHelpPopover?.(true);
+      return;
+    }
     // Ctrl/Cmd+K opens/closes the shell's palette from every view, the map included
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && String(e.key || '').toLowerCase() === 'k') {
       e.preventDefault();
       e.stopImmediatePropagation();
       if (S.cmdPal?.hidden) {
-        if (hasCodeViewer() && window.ZL_CODE_SEARCH?.isOpen?.()) window.ZL_CODE_SEARCH.close?.(false);
+        if (window.ZL_CODE_SEARCH?.isOpen?.()) window.ZL_CODE_SEARCH.close?.(false);
         S.openCmdPalette?.();
       } else S.closeCmdPalette?.(true);
+      return;
+    }
+    // Global code search modal gets priority over #zl-cmd-palette and the code viewer
+    // (Esc/arrows/Tab work inside #zl-code-search-modal even when codeViewer=false, and
+    // Ctrl/Cmd+Shift+F works globally from any view or open palette)
+    const isCodeSearchKey = (e.ctrlKey || e.metaKey)
+      && e.shiftKey
+      && !e.altKey
+      && String(e.key || '').toLowerCase() === 'f';
+    if (
+      window.ZL_CODE_SEARCH && window.ZL_CODE_SEARCH.handleKeydown
+      && (hasCodeViewer() || isCodeSearchKey || Boolean(window.ZL_CODE_SEARCH.isOpen?.()))
+      && window.ZL_CODE_SEARCH.handleKeydown(e)
+    ) {
       return;
     }
     if (S.cmdPal && !S.cmdPal.hidden) {
@@ -339,11 +362,6 @@
       return;
     }
     if (hasCodeViewer()) {
-      // Global code search modal gets priority over the code viewer (Esc closes search
-      // before viewer, and Ctrl/Cmd+Shift+F works globally from any view including Map)
-      if (window.ZL_CODE_SEARCH && window.ZL_CODE_SEARCH.handleKeydown && window.ZL_CODE_SEARCH.handleKeydown(e)) {
-        return;
-      }
       // Sequence view gets priority over the code viewer so Escape closes
       // Sequence View before closing the code viewer
       if (window.ZL_SEQUENCE_VIEW && window.ZL_SEQUENCE_VIEW.handleKeydown && window.ZL_SEQUENCE_VIEW.handleKeydown(e)) {
@@ -374,6 +392,12 @@
     const inField = /INPUT|TEXTAREA|SELECT/.test(tag);
     const input = main?.querySelector('.zl-search-input, #zl-lin-input, #zl-home-ask-input');
 
+    if (e.key === '?' && !inField && !e.ctrlKey && !e.metaKey && !e.altKey && S.toggleHelpPopover) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      S.toggleHelpPopover();
+      return;
+    }
     if (e.key === '/' && !inField) {
       e.preventDefault();
       e.stopImmediatePropagation();
