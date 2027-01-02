@@ -10,18 +10,6 @@
     padding: 28px 24px;
   }
 }
-@media (max-width: 1024px) {
-  .zl-page { padding: 24px 20px; }
-  .zl-page-hdr { padding-bottom: 18px; gap: 14px; }
-}
-@media (max-width: 640px) {
-  .zl-page { padding: 18px 14px; }
-  .zl-page-hdr h1 { font-size: 22px; }
-  .zl-detail-topbar { flex-wrap: wrap; gap: 8px; }
-  .zl-detail-actions { flex-wrap: wrap; }
-  .zl-detail-actions-right { flex-wrap: wrap; }
-  .zl-pager { padding: 0 4px; }
-}
 .zl-page-hdr {
   position: static;
   inset: auto;
@@ -202,17 +190,21 @@
   vertical-align: middle;
   box-sizing: border-box;
 }
-/* Headerless compact detail rows use intrinsic tracks for badges & actions so split-pane never clips short badges like Copybook */
-.zl-detail-list:not(:has(.zl-table-hdr)) .zl-row:has(> :nth-child(4):last-child) {
+/* Headerless compact detail rows use intrinsic tracks for badges & actions so split-pane never clips short badges like Copybook; ignore position:absolute .zl-row-arrow when counting tracks */
+.zl-detail-list:not(:has(.zl-table-hdr)) .zl-row:not(:has(> .zl-row-arrow)):has(> :nth-child(4):last-child),
+.zl-detail-list:not(:has(.zl-table-hdr)) .zl-row:has(> .zl-row-arrow):has(> :nth-child(5):last-child) {
   grid-template-columns: minmax(0, 1.35fr) auto minmax(0, 1fr) auto;
 }
-.zl-detail-list:not(:has(.zl-table-hdr)) .zl-row:has(> :nth-child(4):last-child) > * {
+.zl-detail-list:not(:has(.zl-table-hdr)) .zl-row:not(:has(> .zl-row-arrow)):has(> :nth-child(4):last-child) > *,
+.zl-detail-list:not(:has(.zl-table-hdr)) .zl-row:has(> .zl-row-arrow):has(> :nth-child(5):last-child) > * {
   grid-column: auto;
 }
-.zl-detail-list:not(:has(.zl-table-hdr)) .zl-row:has(> :nth-child(3):last-child) {
+.zl-detail-list:not(:has(.zl-table-hdr)) .zl-row:not(:has(> .zl-row-arrow)):has(> :nth-child(3):last-child),
+.zl-detail-list:not(:has(.zl-table-hdr)) .zl-row:has(> .zl-row-arrow):has(> :nth-child(4):last-child) {
   grid-template-columns: minmax(0, 1.35fr) auto minmax(0, 1fr);
 }
-.zl-detail-list:not(:has(.zl-table-hdr)) .zl-row:has(> :nth-child(3):last-child) > * {
+.zl-detail-list:not(:has(.zl-table-hdr)) .zl-row:not(:has(> .zl-row-arrow)):has(> :nth-child(3):last-child) > *,
+.zl-detail-list:not(:has(.zl-table-hdr)) .zl-row:has(> .zl-row-arrow):has(> :nth-child(4):last-child) > * {
   grid-column: auto;
 }
 @media (min-width: 769px) {
@@ -981,6 +973,20 @@
 .zl-icon-btn:not(:disabled):active,
 .zl-pager-btns button:not(:disabled):active {
   transform: scale(0.97);
+}
+
+@media (max-width: 1024px) {
+  .zl-page { padding: 24px 20px; }
+  .zl-page-hdr { padding-bottom: 18px; gap: 14px; }
+}
+@media (max-width: 640px) {
+  .zl-page { padding: 18px 14px; }
+  .zl-page-hdr h1 { font-size: 22px; }
+  .zl-detail-topbar { flex-wrap: wrap; gap: 8px; }
+  .zl-detail-actions { flex-wrap: wrap; }
+  .zl-detail-actions-right,
+  .zl-detail-topbar .zl-detail-actions-right { flex-wrap: wrap; }
+  .zl-pager { padding: 0 4px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

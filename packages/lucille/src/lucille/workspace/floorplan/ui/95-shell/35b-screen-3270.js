@@ -146,12 +146,16 @@
     const maps = s.bms_maps || [];
     let mapIdx = 0;
 
-    S.setDetailRoute?.('screens', screenDetailKey(it), {
+    const scrKey = screenDetailKey(it);
+    S.setDetailRoute?.('screens', scrKey, {
+      key: `scr:${scrKey}`,
       skipPush: Boolean(detailOpts.skipPush),
       fromHash: Boolean(detailOpts.fromHash),
       label: it.name,
       kind: 'Screen',
       sub: it.entry || it.prog || '',
+      view: 'screens',
+      detail: scrKey,
       codePath: it.file || '',
       run: () => {
         S.setView?.('screens', { skipRender: true, skipPush: true });
@@ -362,9 +366,9 @@
       document.getElementById('zl-scr-view-prog')?.addEventListener('click', (ev) => {
         if (it.file) openCode(it.file, { label: it.prog || it.name, context: `Screen program · ${it.name}`, triggerEl: ev.currentTarget });
       });
-      document.getElementById('zl-scr-journey')?.addEventListener('click', () => S.playInMap(it.journey));
-      document.getElementById('zl-scr-behind')?.addEventListener('click', () => S.showScreenBehind(s));
-      document.getElementById('zl-scr-map')?.addEventListener('click', () => S.openInMap('f:' + it.file));
+      document.getElementById('zl-scr-journey')?.addEventListener('click', () => { stopBmsRo(); S.playInMap(it.journey); });
+      document.getElementById('zl-scr-behind')?.addEventListener('click', () => { stopBmsRo(); S.showScreenBehind(s); });
+      document.getElementById('zl-scr-map')?.addEventListener('click', () => { stopBmsRo(); S.openInMap('f:' + it.file); });
       main.querySelectorAll('[data-scr-ref-code]').forEach((btn) => {
         btn.addEventListener('click', (ev) => {
           ev.preventDefault();
@@ -412,16 +416,20 @@
         };
         fitBtn.addEventListener('click', () => { fitted = !fitted; applyBmsFit(); });
       }
-      bindRowActivation(main, '.zl-scr-behind-row', (el) => S.openInMap(el.dataset.ref));
+      bindRowActivation(main, '.zl-scr-behind-row', (el) => { stopBmsRo(); S.openInMap(el.dataset.ref); });
       bindRowActivation(main, '.zl-scr-next-row', (el) => {
         const nx = nextList[+el.dataset.nidx];
         if (!nx) return;
         const matchItem = screenItems.find((x) => x.file && nx.file && x.file === nx.file && (x.raw?.bms_maps || []).length);
         if (matchItem) {
           const nextKey = screenDetailKey(matchItem);
+          if (nextKey === screenDetailKey(it)) return;
           const nextTrail = [...trail.filter((x) => screenDetailKey(x) !== nextKey), it];
           renderScreenDetail(matchItem, screenItems, onBack, { trail: nextTrail });
-        } else if (nx.file) S.openInMap('f:' + nx.file);
+        } else if (nx.file) {
+          stopBmsRo();
+          S.openInMap('f:' + nx.file);
+        }
       });
 
       main.querySelectorAll('#zl-bms-map-pills .zl-filter-pill').forEach((b) => {
@@ -471,6 +479,7 @@
     paint();
   }
 
+  S.stopBmsRo = stopBmsRo;
   S.renderScreenDetail = renderScreenDetail;
   S.registerDetailHandler?.('screens', (detailParam, opts = {}) => {
     const raw = String(detailParam || '').trim();

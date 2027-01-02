@@ -570,6 +570,8 @@
         kind: item.rawKind || item.kind,
         label: item.label,
         sub: item.sub,
+        view: item.view || '',
+        detail: item.detail != null ? String(item.detail) : '',
         codePath: item.codePath,
         codeLine: item.codeLine,
         run: item.run,

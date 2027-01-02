@@ -228,6 +228,7 @@
           const r = slice[+btn.dataset.txInspect];
           const f = r && files.find((x) => x.p === r.file);
           if (!f) return;
+          S.setView?.('programs', { skipRender: true, skipPush: true });
           S.renderProgramDetail?.(
             {
               path: f.p,
@@ -236,8 +237,8 @@
               desc: f.d || '',
               loc: f.loc || 0,
             },
-            renderTransaction,
-            'Back to Transactions'
+            () => S.setView?.('transaction', { replace: true }),
+            'Back to Transactions',
           );
         });
       });
@@ -271,7 +272,7 @@
     });
     prevBtn.addEventListener('click', () => { if (txState.page > 1) { txState.page--; draw(); } });
     nextBtn.addEventListener('click', () => { if (!nextBtn.disabled) { txState.page++; draw(); } });
-    S.bindListKeyNav?.(body, {
+    S.bindListKeyNav?.(main, {
       rowSelector: '.zl-row',
       onActivate: activateTxRow,
       onPrevPage: () => { if (txState.page > 1) { txState.page--; draw(); } },

@@ -603,12 +603,13 @@
     ];
     const canAsk = !!(SERVER && SERVER.token && !SC.exported);
     const engineOk = !!(SERVER && SERVER.cli && SERVER.engine);
-    const showAiOfflinePill = canAsk && !engineOk && !isAiHintDismissed();
+    const renderAiOfflinePill = canAsk && !isAiHintDismissed();
+    const showAiOfflinePill = renderAiOfflinePill && !engineOk;
     const homeNoteHtml = canAsk
       ? ''
       : 'Static map export — instant local search enabled (run <code>lu floorplan serve</code> for live AI Q&amp;A).';
-    const aiOfflineHtml = showAiOfflinePill ? `
-      <div class="zl-ai-offline-wrap" id="zl-ai-offline-wrap">
+    const aiOfflineHtml = renderAiOfflinePill ? `
+      <div class="zl-ai-offline-wrap" id="zl-ai-offline-wrap"${showAiOfflinePill ? '' : ' hidden'}>
         <div class="zl-ai-pill">
           <button type="button" class="zl-ai-pill-btn" id="zl-ai-hint-toggle" aria-expanded="false" aria-controls="zl-ai-hint-pop">
             <span class="zl-ai-pill-dot" aria-hidden="true"></span>
@@ -730,10 +731,14 @@
       const syncPrompts = () => {
         const offline = homeEng.classList.contains('off') || !(SERVER && SERVER.cli && SERVER.engine);
         homePrompts.hidden = offline;
-        if (aiWrap && !offline) {
-          aiWrap.hidden = true;
-          if (aiPop) aiPop.hidden = true;
-          if (aiToggle) aiToggle.setAttribute('aria-expanded', 'false');
+        if (aiWrap) {
+          if (offline) {
+            aiWrap.hidden = isAiHintDismissed();
+          } else {
+            aiWrap.hidden = true;
+            if (aiPop) aiPop.hidden = true;
+            if (aiToggle) aiToggle.setAttribute('aria-expanded', 'false');
+          }
         }
       };
       homeEngObs = new MutationObserver(syncPrompts);

@@ -70,7 +70,7 @@ function renderPanel() {
   panel.querySelectorAll('[data-open]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); open(a.dataset.open); }));
   panel.querySelectorAll('[data-flow]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); startFlow(a.dataset.flow); }));
   panel.querySelectorAll('[data-sel]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); select(a.dataset.sel); centerOn(a.dataset.sel); }));
-  panel.querySelector('[data-goroot]')?.addEventListener('click', () => go('root'));
+  panel.querySelector('[data-goroot]')?.addEventListener('click', () => backToMap());
   panel.querySelectorAll('[data-copy]').forEach((a) => a.addEventListener('click', () => { copy(a.dataset.copy, { select: a.previousElementSibling }).then((ok) => { if (ok) a.textContent = '✓'; }); }));
   panel.querySelectorAll('a.row:not([href]):not([tabindex])').forEach((a) => {
     a.setAttribute('tabindex', '0');

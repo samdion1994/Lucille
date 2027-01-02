@@ -1636,7 +1636,8 @@
   }
 
   modal.addEventListener('transitionend', (ev) => {
-    if (ev && ev.target && ev.target !== modal && ev.target !== elDialog) return;
+    if (ev && ev.target && ev.target !== elDialog) return;
+    if (ev && ev.propertyName && ev.propertyName !== 'transform') return;
     if (!state.open) finishModalHide();
   });
 

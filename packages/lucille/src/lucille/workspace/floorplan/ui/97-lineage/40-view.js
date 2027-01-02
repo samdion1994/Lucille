@@ -102,6 +102,7 @@
       // Drop id immediately so getElementById('zl-lin-overlay') is synchronously null
       // while the visual fade+scale exit finishes.
       ov.removeAttribute('id');
+      window.ZL_CODE_VIEWER?.syncOverlayLayer?.();
       ov.classList?.remove?.('is-open');
       ov.classList?.add?.('is-closing');
       let finished = false;
@@ -120,6 +121,7 @@
       return;
     }
     ov.remove?.();
+    window.ZL_CODE_VIEWER?.syncOverlayLayer?.();
   }
 
   // ---------- Main Renderer ----------

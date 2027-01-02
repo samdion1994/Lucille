@@ -1139,8 +1139,8 @@ def test_map_viewer_camera_viewport_memory_hotkeys_and_composited_styles() -> No
         in boot_js
     )
     assert (
-        "else if (!sheet.hidden) { sheet.querySelector('[data-act=\"close\"]')?.click(); }"
-        in boot_js
+        "else if (!sheet.hidden && !sheet.classList.contains('closing')) "
+        "{ sheet.querySelector('[data-act=\"close\"]')?.click(); }" in boot_js
     )
     assert "function closeAskSheet()" in ask_js
     assert "sheet.classList.add('closing')" in ask_js
@@ -2879,6 +2879,7 @@ def test_light_theme_css_tokens_no_hardcoded_dark_rgba() -> None:
         page.LUCILLE_UI / "95-shell" / "styles" / "10-theme-map.css",
         page.LUCILLE_UI / "95-shell" / "styles" / "20-shell-chrome.css",
         page.LUCILLE_UI / "95-shell" / "styles" / "30-views-shared.css",
+        page.LUCILLE_UI / "95-shell" / "styles" / "40-views-specific.css",
         page.LUCILLE_UI / "97-lineage" / "00-styles.css",
     ]
     violations: list[str] = []
@@ -3167,7 +3168,7 @@ assert.strictEqual(firstObs.target, null, 'Re-rendering Home must disconnect pre
     assert "clamp(t.k, 0.08, 2.5)" in inter_js
 
     # 99c-cobol-intel.js, 16-architect-diagram/30-controller.js, 08-boot-api.js
-    assert "const animRafs = { tip: 0, para: 0, df: 0 };" in intel_js
+    assert "const animRafs = { tip: 0, para: 0, df: 0, fi: 0 };" in intel_js
     assert "function cancelIntelAnim(key)" in intel_js
     assert "document.body?.classList?.contains('zl-shell-active')" in arch_ctrl
     assert "#zl-shortcuts-modal:not([hidden])" in arch_ctrl
@@ -3178,3 +3179,692 @@ assert.strictEqual(firstObs.target, null, 'Re-rendering Home must disconnect pre
     assert "S.renderCopyLinkButton?.(" in testdata_js
     assert "function stopBmsRo()" in screen_js
     assert "stopBmsRo();" in screen_js
+
+
+def test_pr250_views_keynav_pagination_pins_cross_view_and_cleanup_in_node() -> None:
+    """Behavioral Node tests across views 31-38 with 90-router.js:
+    - bindListKeyNav on #zl-shell-main + pagination focus restore (#3)
+    - Ctrl+K Recents -> Pin -> Open with canonical keys & view/detail (#4)
+    - Transactions & Batch -> Program Detail setDetailRoute + Escape/Back (#7)
+    - Cold-boot invalid #view=...&detail=BAD hash stripping (#12.2)
+    - copyShareLink execCommand fallback focus restore (#12.3)
+    - Home AI offline pill re-show on online -> offline (#12.4)
+    - Self-referential Program/Screen breadcrumb guard (#12.6)
+    - bmsRo ResizeObserver disconnect on view leave/map jump (#12.8)
+    """
+    full_shell_bundle = load_ui_files(
+        "95-shell",
+        [
+            "00-context.js",
+            "20-chrome.js",
+            "30-view-home.js",
+            "31-view-domains.js",
+            "32-view-programs.js",
+            "33-view-resources.js",
+            "33b-view-resource-testdata.js",
+            "34-view-transactions.js",
+            "35-view-screens.js",
+            "35b-screen-3270.js",
+            "36-view-batch.js",
+            "38-view-mock.js",
+            "90-router.js",
+        ],
+        include_shared=True,
+    )
+
+    script = (
+        _SHELL_DOM_HARNESS
+        + r"""
+const manyFiles = [];
+for (let i = 1; i <= 15; i += 1) {
+  const nm = `PROG${String(i).padStart(2, '0')}`;
+  manyFiles.push({
+    p: `cbl/${nm}.cbl`,
+    name: nm,
+    l: 'cobol',
+    d: `Program ${nm}`,
+    loc: 100 + i,
+  });
+}
+const env = createShellEnv({
+  codeViewer: true,
+  server: { token: 'tok-pr250', cli: true, engine: 'claude' },
+  graph: {
+    project: { name: 'BankDemo' },
+    files: manyFiles,
+    nodes: [
+      { id: 'area.billing', label: 'Billing', summary: 'Billing workflows' },
+      { id: 'area.accounts', label: 'Accounts', summary: 'Account workflows' },
+      { id: 'ext.datasets.CUSTFILE', label: 'CUSTFILE', kind: 'external', dataset: 'CUSTFILE' },
+    ],
+    links: [
+      { a: 'f:cbl/PROG01.cbl', b: 'f:cbl/PROG01.cbl', k: 'call', names: ['PROG01'] },
+      { a: 'f:cbl/PROG01.cbl', b: 'f:cbl/PROG02.cbl', k: 'call', names: ['PROG02'] },
+    ],
+    code: {
+      'cbl/PROG01.cbl': {
+        calls: [
+          ['PROG01', [10], 'cbl/PROG01.cbl', 'CALL'],
+          ['PROG02', [20], 'cbl/PROG02.cbl', 'CALL'],
+        ],
+        copies: [],
+        data: [],
+      },
+    },
+    routes: [
+      { p: 'TRN1', f: 'cbl/PROG01.cbl', d: 'Billing inquiry', kind: 'cics' },
+      { p: 'TRN2', f: 'cbl/PROG02.cbl', d: 'Account update', kind: 'cics' },
+    ],
+    flows: [
+      { id: 'job.NIGHT01', title: 'Nightly Billing', description: 'Runs PROG01', about: 'cbl/PROG01.cbl', steps: [{ ref: 'f:cbl/PROG01.cbl', note: 'Step 1' }] },
+      { id: 'job.NIGHT02', title: 'Nightly Posting', description: 'Runs PROG02', about: 'cbl/PROG02.cbl', steps: [{ ref: 'f:cbl/PROG02.cbl', note: 'Step 1' }] },
+    ],
+    datasets: [
+      {
+        name: 'CUSTFILE',
+        kind: 'vsam',
+        readers: ['f:cbl/PROG01.cbl'],
+        writers: ['f:cbl/PROG02.cbl'],
+        layouts: [
+          {
+            source: { path: 'cpy/CUST.cpy' },
+            records: [{ name: 'CUST-REC', length: 80, views: [{ fields: [{ n: 'CUST-ID', pic: 'X(10)' }] }] }],
+          },
+        ],
+      },
+    ],
+    screens: [
+      {
+        id: 'scr.MENU',
+        name: 'Main Menu',
+        entry: 'TRN1',
+        prog: 'PROG01',
+        file: 'cbl/PROG01.cbl',
+        url: 'TRN1',
+        tags: ['BMS'],
+        bms_maps: [{ mapset: 'MENUMAP', map: 'MENU01', file: 'bms/MENU.bms', rows: 24, cols: 80, fields: [] }],
+        next: [{ name: 'Main Menu', how: 'XCTL', file: 'cbl/PROG01.cbl' }],
+      },
+    ],
+  },
+});
+globalThis.getComputedStyle = () => ({ paddingLeft: '8px', paddingRight: '8px' });
+globalThis.fetch = async (url) => {
+  if (String(url).includes('/api/mock/suites')) {
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        toolchainReady: true,
+        suites: [{ cutFile: 'tests/PROG01.cut', suiteName: 'PROG01', program: 'cbl/PROG01.cbl', testCases: 2, boundaries: ['CALL'] }],
+      }),
+    };
+  }
+  return { ok: true, status: 200, text: async () => '{}' };
+};
+"""
+        + full_shell_bundle
+        + r"""
+const S = window.ZL_SHELL;
+
+// --- Finding #3: bindListKeyNav on #zl-shell-main + pagination focus restore ---
+S.setView('programs');
+assert.strictEqual(document.activeElement, S.main, 'setView must focus #zl-shell-main');
+const page1Rows = S.main.querySelectorAll('.zl-row');
+assert.strictEqual(page1Rows.length, 10, 'Page 1 must render 10 rows');
+
+// Pressing ArrowDown while #zl-shell-main has focus must focus row 0 directly!
+S.main.dispatchEvent({ type: 'keydown', key: 'ArrowDown', target: S.main });
+assert.strictEqual(document.activeElement, page1Rows[0], 'ArrowDown on main must focus first row');
+
+// Pressing ] advances to page 2 AND restores focus to the first row of page 2
+S.main.dispatchEvent({ type: 'keydown', key: ']', target: document.activeElement });
+const page2Rows = S.main.querySelectorAll('.zl-row');
+assert.strictEqual(page2Rows.length, 5, 'Page 2 must render remaining 5 rows');
+assert.strictEqual(document.activeElement, page2Rows[0], '] pagination must restore focus to page 2 first row');
+assert.strictEqual(document.getElementById('zl-prog-page').textContent, 'Page 2 of 2');
+
+// Subsequent ArrowDown & [ must keep working without focus loss
+S.main.dispatchEvent({ type: 'keydown', key: 'ArrowDown', target: document.activeElement });
+assert.strictEqual(document.activeElement, page2Rows[1], 'ArrowDown after ] must focus page 2 row 1');
+S.main.dispatchEvent({ type: 'keydown', key: '[', target: document.activeElement });
+assert.strictEqual(document.getElementById('zl-prog-page').textContent, 'Page 1 of 2');
+assert.strictEqual(document.activeElement, S.main.querySelectorAll('.zl-row')[0], '[ must restore focus to page 1 row 0');
+
+// Verify ArrowDown on #zl-shell-main works on Domains, Resources, Transactions, Screens, Batch
+for (const [viewName, rowSel] of [
+  ['domains', '.zl-domain-card'],
+  ['resources', '.zl-row'],
+  ['transaction', '.zl-row'],
+  ['screens', '.zl-row'],
+  ['batch', '.zl-row'],
+]) {
+  S.setView(viewName);
+  assert.strictEqual(document.activeElement, S.main, `${viewName} setView must focus main`);
+  S.main.dispatchEvent({ type: 'keydown', key: 'ArrowDown', target: S.main });
+  const firstRow = S.main.querySelector(rowSel);
+  assert.strictEqual(document.activeElement, firstRow, `${viewName}: ArrowDown on main must focus first ${rowSel}`);
+}
+
+// --- Finding #7: Transactions & Batch -> Program Detail register detail route & Escape back ---
+S.setView('transaction');
+const txInspect = S.main.querySelector('[data-tx-inspect]');
+assert(txInspect, 'Transactions row must have [data-tx-inspect]');
+txInspect.click();
+assert.deepStrictEqual(S.getActiveDetail(), { view: 'programs', param: 'cbl/PROG01.cbl' }, 'Transactions inspect must set activeDetail');
+assert.strictEqual(S.getCurrentView(), 'programs');
+// Escape returns cleanly to Transactions
+const escTx = env.dispatchWin('keydown', { key: 'Escape' });
+assert.strictEqual(escTx.defaultPrevented, true, 'Escape must leave Program Detail opened from Transactions');
+assert.strictEqual(S.getCurrentView(), 'transaction', 'Escape from tx->prog detail must return to transaction view');
+
+S.setView('batch');
+const batchInspect = S.main.querySelector('[data-batch-inspect]');
+assert(batchInspect, 'Batch row must have [data-batch-inspect]');
+batchInspect.click();
+assert.deepStrictEqual(S.getActiveDetail(), { view: 'programs', param: 'cbl/PROG01.cbl' }, 'Batch inspect must set activeDetail');
+const backBatchBtn = document.getElementById('zl-prog-back');
+assert(backBatchBtn, 'Program detail must have back button');
+backBatchBtn.click();
+assert.strictEqual(S.getCurrentView(), 'batch', 'Back button from batch->prog detail must return to batch view');
+
+// --- Finding #12.6: Self-referential Program drill-down must NOT duplicate breadcrumb ---
+S.setView('programs');
+S.detailHandlers.programs('cbl/PROG01.cbl');
+const selfCallRow = [...S.main.querySelectorAll('.zl-prog-call')].find((el) => el.dataset.target === 'cbl/PROG01.cbl');
+assert(selfCallRow, 'Self-call row must exist');
+selfCallRow.click();
+const progCrumbs = [...S.main.querySelectorAll('.zl-breadcrumb .zl-crumb-btn, .zl-breadcrumb .zl-crumb-cur')].map((el) => el.textContent);
+assert.deepStrictEqual(progCrumbs, ['Programs', 'PROG01'], 'Self-call must not produce duplicate PROG01 / PROG01 breadcrumb');
+
+// --- Finding #4: Ctrl+K Recents -> Pin -> Open uses canonical keys + retains view/detail ---
+S.setView('resources');
+S.detailHandlers.resources('n:ext.datasets.CUSTFILE');
+S.detailHandlers.resources('testdata:n:ext.datasets.CUSTFILE');
+S.setView('screens');
+S.detailHandlers.screens('scr.MENU');
+
+const recents = S.getRecentItems();
+const progRec = recents.find((r) => r.key === 'file:cbl/PROG01.cbl');
+const resRec = recents.find((r) => r.key === 'res:n:ext.datasets.CUSTFILE');
+const tdRec = recents.find((r) => r.key === 'testdata:n:ext.datasets.CUSTFILE');
+const scrRec = recents.find((r) => r.key === 'scr:scr.MENU');
+assert(progRec && progRec.view === 'programs' && progRec.detail === 'cbl/PROG01.cbl', 'Program recent must use file: key + view/detail');
+assert(resRec && resRec.view === 'resources' && resRec.detail === 'n:ext.datasets.CUSTFILE', 'Resource recent must use res: key + view/detail');
+assert(tdRec && tdRec.view === 'resources' && tdRec.detail === 'testdata:n:ext.datasets.CUSTFILE', 'Testdata recent must use testdata: key + view/detail');
+assert(scrRec && scrRec.view === 'screens' && scrRec.detail === 'scr.MENU', 'Screen recent must use scr: key + view/detail');
+
+// Pin the Resource recent directly from Ctrl+K and verify no duplication + working openPinnedItem()
+S.openCmdPalette();
+const cmdPinBtns = [...document.getElementById('zl-cmd-results').querySelectorAll('[data-cmd-pin]')];
+assert(cmdPinBtns.length > 0, 'Ctrl+K must render pin buttons for Recents');
+const resPinBtn = cmdPinBtns.find((b) => b.getAttribute('aria-label') === 'Pin CUSTFILE');
+assert(resPinBtn, 'CUSTFILE recent pin button must appear in Ctrl+K');
+resPinBtn.click();
+const pinnedAfter = S.getPinnedItems();
+const pinnedRes = pinnedAfter.find((p) => p.key === 'res:n:ext.datasets.CUSTFILE');
+assert(pinnedRes && pinnedRes.view === 'resources' && pinnedRes.detail === 'n:ext.datasets.CUSTFILE', 'Pinning Ctrl+K recent must preserve canonical key, view, and detail');
+const custPinBtnsAfter = [...document.getElementById('zl-cmd-results').querySelectorAll('[data-cmd-pin]')].filter((b) => {
+  const lbl = b.getAttribute('aria-label') || '';
+  return lbl === 'Pin CUSTFILE' || lbl === 'Unpin CUSTFILE';
+});
+assert.strictEqual(custPinBtnsAfter.length, 1, 'Pinned item must not appear twice across Pinned and Recents');
+S.closeCmdPalette(false);
+
+S.setView('domains');
+assert.strictEqual(S.openPinnedItem(pinnedRes), true, 'openPinnedItem must open pinned resource detail');
+assert.deepStrictEqual(S.getActiveDetail(), { view: 'resources', param: 'n:ext.datasets.CUSTFILE' });
+
+// --- Finding #12.6 & #12.8: Self-looping 3270 screen + bmsRo ResizeObserver disconnect ---
+S.setView('screens');
+S.detailHandlers.screens('scr.MENU');
+const selfNextRow = S.main.querySelector('.zl-scr-next-row');
+assert(selfNextRow, 'Next screen row must exist');
+selfNextRow.click();
+const scrCrumbs = [...S.main.querySelectorAll('.zl-breadcrumb .zl-crumb-btn, .zl-breadcrumb .zl-crumb-cur')].map((el) => el.textContent);
+assert.deepStrictEqual(scrCrumbs, ['Screens', 'Main Menu'], 'Self-looping screen must not duplicate breadcrumb');
+
+// Turn on Fit width so ResizeObserver is attached, then leave via sidebar setView -> must disconnect
+const roCountBefore = env.resizeObservers.length;
+const fitBtn = document.getElementById('zl-bms-fit-btn');
+const bmsGrid = document.getElementById('zl-bms-grid');
+if (bmsGrid) { bmsGrid.offsetWidth = 1200; bmsGrid.offsetHeight = 400; }
+fitBtn.click();
+assert(env.resizeObservers.length > roCountBefore, 'Fit width must attach ResizeObserver');
+const activeRo = env.resizeObservers[env.resizeObservers.length - 1];
+assert.strictEqual(activeRo.targets.length, 1, 'ResizeObserver must be observing viewport');
+S.setView('domains');
+assert.strictEqual(activeRo.targets.length, 0, 'Leaving Screen Detail via sidebar must disconnect bmsRo');
+
+// --- Finding #1b & #3: Live Mock Runner keyboard nav on #zl-shell-main ---
+(async () => {
+  S.setView('mock');
+  await new Promise((ok) => setTimeout(ok, 15));
+  const suiteCard = S.main.querySelector('.zl-mock-suite-card');
+  assert(suiteCard, 'Live Mock Runner must render suite card');
+  S.main.focus();
+  S.main.dispatchEvent({ type: 'keydown', key: 'ArrowDown', target: S.main });
+  assert.strictEqual(document.activeElement, suiteCard, 'ArrowDown on main in Live Mock Runner must focus first suite card');
+
+  // --- Finding #12.3: copyShareLink fallback restores activeElement ---
+  const focusBtn = document.createElement('button');
+  focusBtn.id = 'zl-focus-sentinel';
+  document.body.appendChild(focusBtn);
+  focusBtn.focus();
+  assert.strictEqual(document.activeElement, focusBtn);
+  globalThis.navigator = {};
+  env.setExecCommandReturn(true);
+  await S.copyShareLink({ url: 'http://127.0.0.1:4378/#view=domains' });
+  assert.strictEqual(document.activeElement, focusBtn, 'copyShareLink fallback must restore prior activeElement');
+
+  // --- Finding #12.4: Home AI offline pill re-shows when switching online -> offline ---
+  S.setView('home', { force: true });
+  const homeEng = document.getElementById('zl-home-engine');
+  const aiWrap = document.getElementById('zl-ai-offline-wrap');
+  assert(homeEng && aiWrap, 'Home must render #zl-ai-offline-wrap (hidden) when online');
+  assert.strictEqual(aiWrap.hidden, true, 'AI offline pill must start hidden while online');
+  const obs = env.mutationObservers.find((o) => o.target === homeEng);
+  assert(obs, 'MutationObserver must watch #zl-home-engine');
+  window.FLOORPLAN_SERVER.cli = false;
+  window.FLOORPLAN_SERVER.engine = null;
+  homeEng.classList.add('off');
+  obs.cb([{ type: 'attributes', attributeName: 'class', target: homeEng }]);
+  assert.strictEqual(aiWrap.hidden, false, 'Switching online -> offline must re-show #zl-ai-offline-wrap');
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+    )
+    run_node(script)
+
+    # --- Finding #12.2: Cold-boot invalid #view=programs&detail=BAD strips detail= via replaceState ---
+    cold_boot_bundle = load_ui_files(
+        "95-shell",
+        ["00-context.js", "20-chrome.js", "32-view-programs.js", "90-router.js"],
+        include_shared=True,
+    )
+    cold_boot_script = (
+        _SHELL_DOM_HARNESS
+        + r"""
+const env = createShellEnv({
+  initialHash: '#view=programs&detail=DOES_NOT_EXIST',
+  graph: {
+    project: { name: 'BankDemo' },
+    files: [{ p: 'cbl/PROG01.cbl', name: 'PROG01', l: 'cobol', d: 'Prog 1', loc: 50 }],
+    nodes: [], links: [], routes: [], flows: [], datasets: [], screens: [],
+  },
+});
+"""
+        + cold_boot_bundle
+        + r"""
+assert.strictEqual(location.hash, '#view=programs', `Cold-boot invalid detail must strip detail= from hash, got: ${location.hash}`);
+assert.strictEqual(window.ZL_SHELL.getActiveDetail(), null);
+"""
+    )
+    run_node(cold_boot_script)
+
+
+def test_pr250_viewer_go_race_arrow_guards_and_double_escape_in_node() -> None:
+    """Behavioral Node tests for viewer JS fixes (#2, #5, #9, #12.1)."""
+    inter_js = (VIEWER_JS_DIR / "04-interactions.js").read_text("utf-8")
+    boot_js = (VIEWER_JS_DIR / "08-boot-api.js").read_text("utf-8")
+    ask_js = (VIEWER_JS_DIR / "07-ask.js").read_text("utf-8")
+    insp_js = (VIEWER_JS_DIR / "05-inspector.js").read_text("utf-8")
+
+    # Finding #9: Back to map buttons in Ask sheet & Inspector call backToMap()
+    assert (
+        "sheet.querySelector('[data-act=\"map\"]')?.addEventListener('click', () => backToMap());"
+        in ask_js
+    )
+    assert (
+        "panel.querySelector('[data-goroot]')?.addEventListener('click', () => backToMap());"
+        in insp_js
+    )
+
+    # Extract go() from 04-interactions.js and verify concurrent same-container call never leaves vp opacity at 0 (#2)
+    go_start = inter_js.index("let goSeq = 0;")
+    go_end = inter_js.index("function open(item)")
+    go_fn_src = inter_js[go_start:go_end]
+
+    go_race_script = (
+        r"""
+const assert = require('assert');
+const vp = {
+  style: { opacity: '1' },
+  classList: {
+    _s: new Set(),
+    add(c) { this._s.add(c); },
+    remove(c) { this._s.delete(c); },
+    contains(c) { return this._s.has(c); },
+  },
+};
+let fadeTimer = 0;
+let renderCalls = 0;
+const state = {
+  container: 'root',
+  selected: null,
+  layout: { children: [{ id: 'n:area.orders', x: 0, y: 0, width: 200, height: 100 }] },
+  view: { container: 'root', visible: ['n:area.orders'] },
+  t: { x: 0, y: 0, k: 1 },
+  viewports: new Map(),
+  userViewport: false,
+  prevMap: null,
+};
+const custom = { panel: null };
+const parentOf = new Map([['n:area.orders', 'root']]);
+const hideTip = () => {};
+const saveViewport = () => {};
+const setHash = () => {};
+const applySelection = () => {};
+const renderPanel = () => {};
+const prefersReducedMotion = () => false;
+const stageRect = () => ({ width: 1000, height: 700 });
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const setT = () => {};
+const cancelCamera = () => {};
+const syncZoomHud = () => {};
+globalThis.requestAnimationFrame = (cb) => { cb(); return 1; };
+async function render(opts = {}) {
+  renderCalls += 1;
+  await new Promise((ok) => setTimeout(ok, 15));
+  state.view = { container: state.container, visible: [] };
+  state.layout = { children: [] };
+  if (opts.after) opts.after();
+}
+"""
+        + go_fn_src
+        + r"""
+(async () => {
+  // Call #1 starts animated zoom-in fade (sets state.container = 'n:area.orders' & vp.style.opacity = '0')
+  const p1 = go('n:area.orders', { zoomFrom: 'n:area.orders' });
+  await new Promise((ok) => setTimeout(ok, 30));
+  assert.strictEqual(vp.style.opacity, '0', 'First go() should be mid-fade at opacity 0');
+
+  // Call #2 targets the same container mid-fade: must NOT take early return with opacity stuck at 0!
+  const p2 = go('n:area.orders');
+  await Promise.all([p1, p2]);
+  assert.strictEqual(renderCalls, 1, 'Second go() must render destination container instead of returning early');
+  assert.strictEqual(state.view.container, 'n:area.orders');
+  assert.strictEqual(vp.style.opacity, '1', 'vp.style.opacity must be restored to 1 after concurrent go() race');
+
+  // Fast-path call when state.view.container === container also restores opacity if still fading
+  vp.style.opacity = '0';
+  await go('n:area.orders', { select: 'f:a.cbl' });
+  assert.strictEqual(vp.style.opacity, '1', 'Fast-path go() must restore vp.style.opacity to 1');
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+    )
+    run_node(go_race_script)
+
+    # Extract canNavigateMapCards + keydown listener from 08-boot-api.js and test #5 & #12.1
+    nav_start = boot_js.index("function canNavigateMapCards(ev)")
+    nav_end = boot_js.index("// ======================= extension API")
+    keydown_src = boot_js[nav_start:nav_end]
+
+    arrow_guard_script = (
+        r"""
+const assert = require('assert');
+function mkEl(id, tag = 'DIV') {
+  const s = new Set();
+  const el = {
+    id, tagName: tag, hidden: true, parentNode: null, isContentEditable: false,
+    classList: {
+      add(...cs) { cs.forEach((c) => s.add(c)); },
+      remove(...cs) { cs.forEach((c) => s.delete(c)); },
+      contains(c) { return s.has(c); },
+    },
+    closest(sel) {
+      let cur = this;
+      const parts = sel.split(',').map((x) => x.trim());
+      while (cur) {
+        for (const p of parts) {
+          if (p.startsWith('#') && cur.id === p.slice(1)) return cur;
+          if (p.startsWith('.') && cur.classList.contains(p.slice(1))) return cur;
+          if (/^[a-z]+$/i.test(p) && cur.tagName === p.toUpperCase()) return cur;
+        }
+        cur = cur.parentNode;
+      }
+      return null;
+    },
+    querySelector(sel) {
+      if (sel === '[data-act="close"]') return { click() { closeClicks += 1; } };
+      return null;
+    },
+  };
+  return el;
+}
+let closeClicks = 0;
+let navDirs = [];
+const pal = mkEl('palette');
+const ctxEl = mkEl('ctxmenu');
+const fm = mkEl('flowmenu');
+const legendEl = mkEl('legend');
+const sheet = mkEl('ask-sheet');
+const panelEl = mkEl('panel');
+const panelChild = mkEl('panel-row', 'DIV');
+panelChild.parentNode = panelEl;
+const drawerEl = mkEl('zl-code-drawer');
+const modalEl = mkEl('modal');
+const body = mkEl('body', 'BODY');
+const docEl = mkEl('html', 'HTML');
+const stage = mkEl('stage');
+const byId = {
+  palette: pal, ctxmenu: ctxEl, flowmenu: fm, legend: legendEl, 'ask-sheet': sheet,
+  panel: panelEl, 'zl-code-drawer': drawerEl, modal: modalEl, stage,
+};
+globalThis.document = {
+  body,
+  documentElement: docEl,
+  activeElement: body,
+  getElementById: (id) => byId[id] || null,
+  querySelector: (sel) => {
+    if (sel.includes('#zl-code-drawer:not([hidden])') && !drawerEl.hidden) return drawerEl;
+    return null;
+  },
+};
+const $ = (sel) => (sel.startsWith('#') ? byId[sel.slice(1)] || null : null);
+const state = { flow: null, selected: null };
+const winListeners = [];
+globalThis.window = { addEventListener: (t, fn) => { if (t === 'keydown') winListeners.push(fn); } };
+const navigateCards = (d) => navDirs.push(d);
+const openPalette = () => {};
+const up = () => {};
+const closeMenu = () => {};
+const isPhone = () => false;
+const closeSheet = () => {};
+const stopFlow = () => {};
+const select = () => {};
+const fit = () => {};
+const open = () => {};
+const zoomBy = () => {};
+"""
+        + keydown_src
+        + r"""
+const fireKey = (key, target = body) => {
+  const ev = {
+    key, target, altKey: false, ctrlKey: false, metaKey: false, defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+  };
+  for (const fn of winListeners) fn(ev);
+  return ev;
+};
+
+// 1. Clean map stage -> ArrowDown navigates cards
+fireKey('ArrowDown', body);
+assert.deepStrictEqual(navDirs, ['Down']);
+
+// 2. Open #zl-code-drawer -> ArrowDown must NOT hijack card navigation
+navDirs = [];
+drawerEl.hidden = false;
+const evDrawer = fireKey('ArrowDown', body);
+assert.deepStrictEqual(navDirs, [], 'Open #zl-code-drawer must block map ArrowDown');
+assert.strictEqual(evDrawer.defaultPrevented, false);
+drawerEl.hidden = true;
+
+// 3. Focus inside #panel -> ArrowDown must NOT hijack panel scrolling
+document.activeElement = panelChild;
+const evPanel = fireKey('ArrowDown', panelChild);
+assert.deepStrictEqual(navDirs, [], 'Focus inside #panel must block map ArrowDown');
+assert.strictEqual(evPanel.defaultPrevented, false);
+document.activeElement = body;
+
+// 4. Open #flowmenu -> ArrowDown blocked
+fm.classList.add('open');
+fireKey('ArrowDown', body);
+assert.deepStrictEqual(navDirs, [], 'Open #flowmenu must block map ArrowDown');
+fm.classList.remove('open');
+
+// 5. Double-Escape during #ask-sheet.closing does NOT re-trigger close (#12.1)
+sheet.hidden = false;
+fireKey('Escape', body);
+assert.strictEqual(closeClicks, 1);
+sheet.classList.add('closing');
+fireKey('Escape', body);
+assert.strictEqual(closeClicks, 1, 'Second Escape while #ask-sheet.closing must not re-click close');
+"""
+    )
+    run_node(arrow_guard_script)
+
+
+def test_pr250_non_cv_sequence_field_impact_architect_and_css_regressions() -> None:
+    """Verify #1a (Field Impact scroll-lock/anim), #6 (non-CV Sequence View Escape/?), #8 (Architect Escape guards), #10 (CSS cascade), #12.5, #12.7, #12.9."""
+    # #6: Sequence View Escape & ? guards work even when codeViewer === false, and zl-arch-on blocks detail Escape
+    router_bundle = load_ui_files(
+        "95-shell",
+        ["00-context.js", "20-chrome.js", "32-view-programs.js", "90-router.js"],
+        include_shared=True,
+    )
+    seq_guard_script = (
+        _SHELL_DOM_HARNESS
+        + r"""
+const env = createShellEnv({
+  codeViewer: false,
+  graph: {
+    project: { name: 'BankDemo' },
+    files: [{ p: 'cbl/PROG01.cbl', name: 'PROG01', l: 'cobol', d: 'Prog 1', loc: 50 }],
+    nodes: [], links: [], routes: [], flows: [], datasets: [], screens: [],
+  },
+});
+let seqOpen = true;
+let seqEscHandled = 0;
+window.ZL_SEQUENCE_VIEW = {
+  isOpen: () => seqOpen,
+  handleKeydown: (e) => {
+    if (seqOpen && e.key === 'Escape') {
+      seqEscHandled += 1;
+      seqOpen = false;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return true;
+    }
+    return false;
+  },
+};
+"""
+        + router_bundle
+        + r"""
+const S = window.ZL_SHELL;
+S.setView('programs');
+S.detailHandlers.programs('cbl/PROG01.cbl');
+assert.deepStrictEqual(S.getActiveDetail(), { view: 'programs', param: 'cbl/PROG01.cbl' });
+
+// With codeViewer:false and ZL_SEQUENCE_VIEW open, ? must NOT open shortcuts modal
+env.dispatchWin('keydown', { key: '?' });
+assert.strictEqual(S.isShortcutsModalOpen(), false, '? must be blocked by open ZL_SEQUENCE_VIEW even when codeViewer is false');
+
+// Escape must close Sequence View instead of leaving Program Detail
+env.dispatchWin('keydown', { key: 'Escape' });
+assert.strictEqual(seqEscHandled, 1, 'Escape must delegate to ZL_SEQUENCE_VIEW even when codeViewer is false');
+assert.deepStrictEqual(S.getActiveDetail(), { view: 'programs', param: 'cbl/PROG01.cbl' }, 'Program Detail must stay open when Escape closes Sequence View');
+
+// With zl-arch-on active, Escape must NOT leave Program Detail
+document.documentElement.classList.add('zl-arch-on');
+env.dispatchWin('keydown', { key: 'Escape' });
+assert.deepStrictEqual(S.getActiveDetail(), { view: 'programs', param: 'cbl/PROG01.cbl' }, 'zl-arch-on must guard activeDetail Escape');
+document.documentElement.classList.remove('zl-arch-on');
+"""
+    )
+    run_node(seq_guard_script)
+
+    # #1a: Opening Field Impact from Data Flow keeps zl-intel-scroll-lock set; closing clears it
+    intel_src = load_ui_text("99c-cobol-intel.js")
+    intel_lock_script = (
+        _SHELL_DOM_HARNESS
+        + r"""
+const env = createShellEnv({
+  codeViewer: true,
+  server: { token: 'tok-fi', source: true },
+  graph: { project: { name: 'BankDemo' }, files: [], nodes: [], links: [], routes: [], flows: [], datasets: [], screens: [] },
+});
+globalThis.fetch = async () => ({
+  ok: true,
+  status: 200,
+  text: async () => JSON.stringify({
+    field: 'CUST-ID', oldBytes: 10, newBytes: 20, deltaBytes: 10,
+    offsetShifts: [], redefinesRisks: [], truncationRisks: [],
+    jclRisks: [], ddlRisks: [], bmsRisks: [], programs: [],
+    summary: { programsAffected: 0, copybooksAffected: 0, totalRisks: 0, severity: 'none' },
+  }),
+});
+"""
+        + intel_src
+        + r"""
+(async () => {
+  await window.ZL_COBOL_INTEL.openDataFlow('CUST-ID', { path: 'cbl/A.cbl' });
+  assert.strictEqual(document.body.classList.contains('zl-intel-scroll-lock'), true, 'DataFlow must lock scroll');
+  await window.ZL_COBOL_INTEL.openFieldImpact('CUST-ID', { newPic: 'X(20)' });
+  assert.strictEqual(document.body.classList.contains('zl-intel-scroll-lock'), true, 'Opening Field Impact from DataFlow must keep zl-intel-scroll-lock active');
+  window.ZL_COBOL_INTEL.close(false);
+  assert.strictEqual(document.body.classList.contains('zl-intel-scroll-lock'), false, 'Closing Field Impact must remove zl-intel-scroll-lock');
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+    )
+    run_node(intel_lock_script)
+
+    # #8: Architect & Architect Diagram Escape guards include Field Impact modal, Spec modal, and map dropdowns/popovers
+    for rel in ("15-architect.js", "16-architect-diagram/30-controller.js"):
+        src = load_ui_text(rel)
+        for sel in (
+            "#ctxmenu:not([hidden])",
+            "#flowmenu.open",
+            "#legend.open",
+            "#ask-sheet:not([hidden])",
+            "#ask-warn.compact.expanded",
+            "#zl-field-impact-modal:not([hidden])",
+            "#zl-spec-modal:not([hidden])",
+        ):
+            assert sel in src, f"{rel} Escape guard missing {sel}"
+
+    # #10 & #12.7: CSS cascade order for @media (max-width: 640px) and .zl-row-arrow grid exclusion
+    shared_css = (
+        page.LUCILLE_UI / "95-shell" / "styles" / "30-views-shared.css"
+    ).read_text("utf-8")
+    media640_idx = shared_css.rfind("@media (max-width: 640px)")
+    assert media640_idx > shared_css.index(
+        ".zl-detail-topbar .zl-detail-actions-right {"
+    ), "@media (max-width: 640px) must appear after .zl-detail-topbar base rules"
+    assert media640_idx > shared_css.index(".zl-detail-actions {"), (
+        "@media (max-width: 640px) must appear after .zl-detail-actions base rules"
+    )
+    assert (
+        ".zl-detail-topbar .zl-detail-actions-right { flex-wrap: wrap; }"
+        in shared_css[media640_idx:]
+    )
+    assert ":not(:has(> .zl-row-arrow))" in shared_css
+
+    # #12.5: removeLinOverlay syncs code-viewer overlay layer
+    lin_view = load_ui_text("97-lineage/40-view.js")
+    remove_fn = lin_view.split("function removeLinOverlay", 1)[1].split(
+        "function renderLineage", 1
+    )[0]
+    assert remove_fn.count("window.ZL_CODE_VIEWER?.syncOverlayLayer?.()") >= 2
+
+    # #12.9: transitionend waits for transform before setting hidden = true
+    cv_src = load_ui_text("98-code-viewer.js")
+    cs_src = load_ui_text("99-code-search.js")
+    assert (
+        "if (ev && ev.propertyName && ev.propertyName !== 'transform') return;"
+        in cv_src
+    )
+    assert (
+        "if (ev && ev.propertyName && ev.propertyName !== 'transform') return;"
+        in cs_src
+    )

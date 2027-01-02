@@ -99,12 +99,20 @@
     const main = S.main;
     if (!main) return;
     const detailOpts = (opts && typeof opts === 'object') ? opts : {};
-    S.setDetailRoute?.('resources', resourceDetailKey(item), {
+    const resKey = resourceDetailKey(item);
+    const resSrc = resourceSourceInfo(item);
+    S.setDetailRoute?.('resources', resKey, {
+      key: `res:${resKey}`,
       skipPush: Boolean(detailOpts.skipPush),
+      replace: Boolean(detailOpts.replace),
       fromHash: Boolean(detailOpts.fromHash),
       label: item.name,
       kind: item.badge || 'Resource',
       sub: item.layout || '',
+      view: 'resources',
+      detail: resKey,
+      codePath: resSrc?.path || '',
+      codeLine: resSrc?.line || 1,
       run: () => {
         S.setView?.('resources', { skipRender: true, skipPush: true });
         renderResourceDetail(item);
@@ -479,7 +487,7 @@
               },
               () => {
                 S.setView?.('resources', { skipRender: true, skipPush: true });
-                renderResourceDetail(item);
+                renderResourceDetail(item, { replace: true });
               },
               'Back to Resource',
             );
@@ -698,7 +706,7 @@
     });
     prevBtn.addEventListener('click', () => { if (resourcesState.page > 1) { resourcesState.page--; draw(); } });
     nextBtn.addEventListener('click', () => { if (!nextBtn.disabled) { resourcesState.page++; draw(); } });
-    S.bindListKeyNav?.(body, {
+    S.bindListKeyNav?.(main, {
       rowSelector: '.zl-row',
       onActivate: activateResRow,
       onPrevPage: () => { if (resourcesState.page > 1) { resourcesState.page--; draw(); } },

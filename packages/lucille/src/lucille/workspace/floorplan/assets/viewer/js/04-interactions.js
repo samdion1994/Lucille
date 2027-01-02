@@ -505,7 +505,15 @@ async function go(container, opts = {}) {
   const changed = container !== fromContainer;
   state.container = container; state.selected = sel;
   if (push) setHash(container, sel);
-  if (!changed && state.layout && !force) { applySelection(); renderPanel(); if (after) after(); return; }
+  if (!changed && state.layout && state.view?.container === container && !force) {
+    clearTimeout(fadeTimer);
+    vp.classList.remove('fade');
+    vp.style.opacity = '1';
+    applySelection();
+    renderPanel();
+    if (after) after();
+    return;
+  }
   const reduced = prefersReducedMotion();
   const c = zoomFrom && state.layout?.children.find((x) => x.id === zoomFrom);
   clearTimeout(fadeTimer);
@@ -581,7 +589,7 @@ function up() {
 function reveal(item) {
   if (item === 'root') return go('root', { forceRoot: true });
   const container = parentOf.get(item) || 'root';
-  const same = container === state.container && !!state.layout;
+  const same = container === state.container && !!state.layout && state.view?.container === container;
   const focusItem = () => {
     const g = state.chipEls.get(item);
     if (g) { g.classList.remove('flash'); void g.getBBox(); g.classList.add('flash'); }

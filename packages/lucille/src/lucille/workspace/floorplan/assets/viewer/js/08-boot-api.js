@@ -146,6 +146,17 @@ function navigateCards(dir) {
   bringIntoView(target.id);
   state.chipEls?.get(target.id)?.focus?.({ preventScroll: true });
 }
+function canNavigateMapCards(ev) {
+  if (!ctxEl.hidden || fm.classList.contains('open') || legendEl.classList.contains('open')) return false;
+  if (!sheet.hidden && !sheet.classList.contains('closing')) return false;
+  if (document.querySelector('#zl-code-drawer:not([hidden]), #zl-code-search:not([hidden]), #zl-sequence-modal:not([hidden]), #zl-para-tree-modal:not([hidden]), #zl-dataflow-modal:not([hidden]), #zl-field-impact-modal:not([hidden]), #zl-spec-modal:not([hidden]), #zl-shortcuts-modal:not([hidden]), #zl-lin-overlay')) return false;
+  const blocked = '#panel, #ask-sheet, #ask, #ctxmenu, #flowmenu, #legend, #zl-code-drawer';
+  const t = ev.target;
+  const a = document.activeElement;
+  if (t?.closest?.(blocked)) return false;
+  if (a && a !== document.body && a !== document.documentElement && !a.closest?.('#stage, #canvas, .node') && a.closest?.(blocked)) return false;
+  return true;
+}
 window.addEventListener('keydown', (ev) => {
   if (pal.classList.contains('open') || ev.target.tagName === 'INPUT') return;
   if (ev.defaultPrevented || document.body.classList.contains('zl-shell-active') || document.documentElement.classList.contains('zl-arch-on') || $('#modal')?.classList.contains('open') || document.getElementById('zl-cmd-palette')?.hidden === false) return;
@@ -154,7 +165,7 @@ window.addEventListener('keydown', (ev) => {
   else if (ev.key === 'Backspace') { ev.preventDefault(); up(); }
   else if (ev.key === 'Escape') {
     if (!ctxEl.hidden || fm.classList.contains('open') || legendEl.classList.contains('open')) { closeMenu(); fm.classList.remove('open'); legendEl.classList.remove('open'); }
-    else if (!sheet.hidden) { sheet.querySelector('[data-act="close"]')?.click(); }
+    else if (!sheet.hidden && !sheet.classList.contains('closing')) { sheet.querySelector('[data-act="close"]')?.click(); }
     else if (isPhone() && !document.body.classList.contains('no-panel')) closeSheet(); // on a phone the first Escape puts the details sheet away
     else if (state.flow) stopFlow(); else if (state.selected) select(null); else up();
   }
@@ -163,7 +174,7 @@ window.addEventListener('keydown', (ev) => {
   else if (ev.key === 'Enter' && typeof state.selected === 'string' && !ev.target?.closest?.('button, a, [role="button"]')) open(state.selected);
   else if (state.flow && ev.key === 'ArrowRight') $('#fl-next')?.click();
   else if (state.flow && ev.key === 'ArrowLeft') $('#fl-prev')?.click();
-  else if (!state.flow && !ev.altKey && !ev.ctrlKey && !ev.metaKey && /^Arrow(Up|Down|Left|Right)$/.test(ev.key)) { ev.preventDefault(); navigateCards(ev.key.slice(5)); }
+  else if (!state.flow && !ev.altKey && !ev.ctrlKey && !ev.metaKey && /^Arrow(Up|Down|Left|Right)$/.test(ev.key) && canNavigateMapCards(ev)) { ev.preventDefault(); navigateCards(ev.key.slice(5)); }
   else if (ev.key === '=' || ev.key === '+') zoomBy(1.2, undefined, undefined, true);
   else if (ev.key === '-') zoomBy(0.83, undefined, undefined, true);
 });

@@ -480,12 +480,17 @@
   }
 
   const listKeyNavHandlers = new WeakMap();
-  function bindListKeyNav(container, opts = {}) {
-    if (!container || typeof container.addEventListener !== 'function') return () => {};
+  function unbindListKeyNav(container) {
+    if (!container) return;
     const prev = listKeyNavHandlers.get(container);
     if (prev && typeof container.removeEventListener === 'function') {
       container.removeEventListener('keydown', prev);
     }
+    listKeyNavHandlers.delete(container);
+  }
+  function bindListKeyNav(container, opts = {}) {
+    if (!container || typeof container.addEventListener !== 'function') return () => {};
+    unbindListKeyNav(container);
     const rowSelector = opts.rowSelector || '.zl-row';
     const isInteractiveTag = (el) => {
       if (!el) return false;
@@ -496,7 +501,27 @@
       !el.hidden
       && el.style?.display !== 'none'
       && el.offsetParent !== null
+      && !el.closest?.('[hidden]')
     ));
+    const runPageTurn = (ev, fn) => {
+      const active = document.activeElement;
+      const prevRow = active && typeof active.closest === 'function' ? active.closest(rowSelector) : null;
+      const wasInRow = Boolean(prevRow && container.contains(prevRow));
+      const firstBefore = visibleRows()[0] || null;
+      ev.preventDefault();
+      fn(ev);
+      const rowsAfter = visibleRows();
+      const detached = wasInRow && (prevRow.isConnected === false || !container.contains(prevRow));
+      const activeAfter = document.activeElement;
+      const droppedFocus = !activeAfter || activeAfter === document.body || activeAfter.isConnected === false;
+      if (rowsAfter[0] !== firstBefore || detached || droppedFocus) {
+        const target = rowsAfter[0] || container;
+        if (target && typeof target.focus === 'function') {
+          try { target.focus({ preventScroll: true }); } catch { /* ignore */ }
+        }
+        if (rowsAfter[0]) rowsAfter[0].scrollIntoView?.({ block: 'nearest' });
+      }
+    };
     const handler = (ev) => {
       if (!ev || ev.defaultPrevented || ev.isComposing || ev.keyCode === 229) return;
       const active = document.activeElement;
@@ -504,13 +529,11 @@
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
 
       if (ev.key === '[' && typeof opts.onPrevPage === 'function') {
-        ev.preventDefault();
-        opts.onPrevPage(ev);
+        runPageTurn(ev, opts.onPrevPage);
         return;
       }
       if (ev.key === ']' && typeof opts.onNextPage === 'function') {
-        ev.preventDefault();
-        opts.onNextPage(ev);
+        runPageTurn(ev, opts.onNextPage);
         return;
       }
 
@@ -576,6 +599,8 @@
       kind: String(entry.kind || 'Recent'),
       label: String(entry.label),
       sub: String(entry.sub || ''),
+      view: String(entry.view || ''),
+      detail: entry.detail != null ? String(entry.detail) : '',
       codePath: entry.codePath || '',
       codeLine: entry.codeLine || 1,
       run: typeof entry.run === 'function' ? entry.run : null,
@@ -668,6 +693,7 @@
       }
     } catch { /* fall back to execCommand */ }
     if (!ok && typeof document !== 'undefined' && document.body && typeof document.createElement === 'function') {
+      const prevFocus = document.activeElement;
       let ta = null;
       try {
         ta = document.createElement('textarea');
@@ -691,6 +717,9 @@
           try { ta.parentNode.removeChild(ta); } catch { /* ignore */ }
         } else if (ta && typeof ta.remove === 'function') {
           try { ta.remove(); } catch { /* ignore */ }
+        }
+        if (prevFocus && prevFocus !== ta && prevFocus.isConnected !== false && typeof prevFocus.focus === 'function') {
+          try { prevFocus.focus({ preventScroll: true }); } catch { /* ignore */ }
         }
       }
     }
@@ -1124,6 +1153,7 @@
     prefersReducedMotion,
     renderBreadcrumb,
     bindListKeyNav,
+    unbindListKeyNav,
     recordRecent,
     getRecentItems,
     showToast,
@@ -1166,6 +1196,7 @@
     closeShortcutsModal: null,
     isShortcutsModalOpen: null,
     cancelHomeAsk: null,
+    stopBmsRo: null,
     renderProgramDetail: null,
     renderResourceDetail: null,
     renderResourceTestData: null,

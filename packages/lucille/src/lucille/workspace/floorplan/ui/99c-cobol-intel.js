@@ -790,12 +790,12 @@
     }
   }
 
-  const animTimers = { tip: null, para: null, df: null };
-  const animRafs = { tip: 0, para: 0, df: 0 };
+  const animTimers = { tip: null, para: null, df: null, fi: null };
+  const animRafs = { tip: 0, para: 0, df: 0, fi: 0 };
 
   function syncIntelScrollLock() {
     if (typeof document !== 'undefined') {
-      document.body?.classList?.toggle?.('zl-intel-scroll-lock', Boolean(state.paraOpen || state.dfOpen));
+      document.body?.classList?.toggle?.('zl-intel-scroll-lock', Boolean(state.paraOpen || state.dfOpen || state.fiOpen));
     }
   }
 
@@ -2713,7 +2713,8 @@
     capturePrevFocus(o.triggerEl);
 
     state.fiOpen = true;
-    elFiModal.hidden = false;
+    syncIntelScrollLock();
+    animateShowEl(elFiModal, 'fi', () => state.fiOpen);
     try {
       if (elFiNewPicInput && field) elFiNewPicInput.focus();
       else if (elFiFieldInput) elFiFieldInput.focus();
@@ -2730,7 +2731,8 @@
     if (!state.fiOpen) return;
     state.fiOpen = false;
     state.fiFetchSeq += 1;
-    if (elFiModal) elFiModal.hidden = true;
+    syncIntelScrollLock();
+    if (elFiModal) animateHideEl(elFiModal, 'fi', () => state.fiOpen, 190);
     restorePrevFocus(restoreFocus);
   }
 

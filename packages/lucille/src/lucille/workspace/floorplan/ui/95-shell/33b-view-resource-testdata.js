@@ -57,10 +57,13 @@
       ? S.resourceDetailKey(item)
       : (item.id && item.id !== 'n:' ? item.id : `${item.type || 'RES'}:${item.name || d?.name || ''}`);
     S.setDetailRoute?.('resources', `testdata:${resKey}`, {
+      key: `testdata:${resKey}`,
       skipPush: Boolean(detailOpts.skipPush),
       fromHash: Boolean(detailOpts.fromHash),
       label: `${item.name || d?.name || 'Resource'} · Test Data`,
       kind: 'Test Data',
+      view: 'resources',
+      detail: `testdata:${resKey}`,
       run: () => {
         S.setView?.('resources', { skipRender: true, skipPush: true });
         renderResourceTestData(item);

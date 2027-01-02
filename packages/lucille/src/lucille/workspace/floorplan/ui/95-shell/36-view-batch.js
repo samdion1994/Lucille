@@ -204,6 +204,7 @@
           const r = slice[+btn.dataset.batchInspect];
           const f = r && r.file ? fileByPath.get(r.file) : null;
           if (!f) return;
+          S.setView?.('programs', { skipRender: true, skipPush: true });
           S.renderProgramDetail?.(
             {
               path: f.p,
@@ -212,8 +213,8 @@
               desc: f.d || '',
               loc: f.loc || 0,
             },
-            renderBatch,
-            'Back to Batch'
+            () => S.setView?.('batch', { replace: true }),
+            'Back to Batch',
           );
         });
       });
@@ -247,7 +248,7 @@
     });
     prevBtn.addEventListener('click', () => { if (batchState.page > 1) { batchState.page--; draw(); } });
     nextBtn.addEventListener('click', () => { if (!nextBtn.disabled) { batchState.page++; draw(); } });
-    S.bindListKeyNav?.(body, {
+    S.bindListKeyNav?.(main, {
       rowSelector: '.zl-row',
       onActivate: activateBatchRow,
       onPrevPage: () => { if (batchState.page > 1) { batchState.page--; draw(); } },

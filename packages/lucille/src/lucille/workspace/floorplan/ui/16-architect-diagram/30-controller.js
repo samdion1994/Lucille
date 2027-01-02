@@ -596,7 +596,7 @@
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape' || !host || host.hidden || !focused) return;
     if (document.body?.classList?.contains('zl-shell-active')) return;
-    if (document.querySelector('#modal.open, #palette.open, #zl-cmd-palette:not([hidden]), #zl-shortcuts-modal:not([hidden]), #zl-sequence-modal:not([hidden]), #zl-code-drawer:not([hidden]), #zl-code-search:not([hidden]), #zl-para-tree-modal:not([hidden]), #zl-dataflow-modal:not([hidden])')) return;
+    if (document.querySelector('#modal.open, #palette.open, #ctxmenu:not([hidden]), #flowmenu.open, #legend.open, #ask-sheet:not([hidden]), #ask-warn.compact.expanded, #zl-cmd-palette:not([hidden]), #zl-shortcuts-modal:not([hidden]), #zl-sequence-modal:not([hidden]), #zl-code-drawer:not([hidden]), #zl-code-search:not([hidden]), #zl-para-tree-modal:not([hidden]), #zl-dataflow-modal:not([hidden]), #zl-field-impact-modal:not([hidden]), #zl-spec-modal:not([hidden])')) return;
     ev.preventDefault();
     ev.stopPropagation();
     ev.stopImmediatePropagation?.();

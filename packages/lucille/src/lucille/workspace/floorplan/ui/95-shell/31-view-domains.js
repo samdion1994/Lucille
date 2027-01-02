@@ -439,7 +439,7 @@
     });
     cards.forEach((c) => c.addEventListener('click', () => openInMap('n:' + c.dataset.id)));
     if (grid) {
-      S.bindListKeyNav?.(grid, {
+      S.bindListKeyNav?.(main, {
         rowSelector: '.zl-domain-card:not([hidden])',
         onActivate: (el) => openInMap('n:' + el.dataset.id),
       });

@@ -91,7 +91,7 @@
 }
 .zl-home-ask:focus-within {
   border-color: var(--frappe-lavender);
-  box-shadow: 0 0 0 3px rgba(186, 187, 241, 0.10);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--frappe-lavender) 10%, transparent);
 }
 .zl-home-ask input {
   flex: 1;
@@ -649,7 +649,7 @@
   gap: 10px;
   padding: 8px 12px;
   border-radius: 8px;
-  background: rgba(35, 38, 52, 0.55);
+  background: var(--well);
   border: 1px solid var(--hair);
 }
 .zl-mock-cli-row code {
@@ -707,7 +707,7 @@
   .zl-metrics-grid { grid-template-columns: 1fr; }
 }
 .zl-metric-card {
-  background: rgba(41, 44, 60, 0.72);
+  background: var(--dir-bg);
   border: 1px solid var(--hair);
   border-radius: 10px;
   padding: 24px;
@@ -958,7 +958,7 @@
   padding: 12px 14px;
   border-radius: 8px;
   border: 1px solid var(--hair);
-  background: rgba(35, 38, 52, 0.55);
+  background: var(--well);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1008,7 +1008,7 @@
   padding: 7px 11px;
   border-radius: 7px;
   border: 1px solid var(--hair);
-  background: rgba(35, 38, 52, 0.38);
+  background: var(--well);
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -1142,7 +1142,7 @@
 .zl-mock-case-item {
   border-radius: 8px;
   border: 1px solid var(--hair);
-  background: rgba(35, 38, 52, 0.48);
+  background: var(--well);
   overflow: hidden;
 }
 .zl-mock-case-item.is-failed,
@@ -1368,7 +1368,7 @@
   padding: 12px 14px;
   border-radius: 8px;
   border: 1px solid var(--hair);
-  background: rgba(35, 38, 52, 0.55);
+  background: var(--well);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1419,7 +1419,7 @@
 .zl-slice-toggle-btn.active {
   border-color: var(--frappe-lavender);
   color: var(--frappe-lavender);
-  background: rgba(186, 187, 241, 0.14);
+  background: color-mix(in srgb, var(--frappe-lavender) 14%, transparent);
 }
 @media (max-width: 720px) {
   .zl-domain-hdr-right,
@@ -1496,7 +1496,7 @@
   padding: 16px;
   border-radius: 10px;
   border: 1px solid var(--hair);
-  background: rgba(35, 38, 52, 0.55);
+  background: var(--well);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1643,7 +1643,7 @@
   padding: 7px 10px;
   border-radius: 6px;
   border: 1px solid var(--hair);
-  background: rgba(41, 44, 60, 0.55);
+  background: var(--dir-bg);
   font-size: 12px;
 }
 .zl-slice-method {
@@ -1931,13 +1931,13 @@
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--frappe-subtext0);
-  background: rgba(35, 38, 52, 0.55);
+  background: var(--well);
 }
 .zl-spec-table tbody tr:last-child td {
   border-bottom: 0;
 }
 .zl-spec-table tbody tr:hover td {
-  background: rgba(186, 187, 241, 0.05);
+  background: color-mix(in srgb, var(--frappe-lavender) 6%, transparent);
 }
 
 /* Subtle tactile motion on cards, chips, and accordions */

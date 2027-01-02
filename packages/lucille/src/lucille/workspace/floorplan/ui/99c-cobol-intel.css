@@ -1159,9 +1159,18 @@ body.zl-intel-scroll-lock {
   background: rgba(15, 17, 26, 0.72);
   backdrop-filter: blur(4px);
   box-sizing: border-box;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+#zl-field-impact-modal.is-open {
+  opacity: 1;
+}
+#zl-field-impact-modal.is-closing {
+  opacity: 0;
+  pointer-events: none;
 }
 #zl-field-impact-modal[hidden] {
-  display: none;
+  display: none !important;
 }
 .zl-fi-dialog {
   width: min(860px, 100%);
@@ -1171,6 +1180,14 @@ body.zl-intel-scroll-lock {
   overflow: hidden;
   border-radius: 14px;
   border: 1px solid var(--hair-2, rgba(198, 208, 245, .20));
+  transform: scale(0.96) translateY(8px);
+  transition: transform 190ms cubic-bezier(.22, 1, .36, 1);
+}
+#zl-field-impact-modal.is-open .zl-fi-dialog {
+  transform: scale(1) translateY(0);
+}
+#zl-field-impact-modal.is-closing .zl-fi-dialog {
+  transform: scale(0.97) translateY(4px);
 }
 .zl-fi-dialog .zl-intel-sub {
   font-family: inherit;
@@ -1478,8 +1495,10 @@ body.zl-intel-scroll-lock {
   #zl-intel-tip,
   #zl-para-tree-modal,
   #zl-dataflow-modal,
+  #zl-field-impact-modal,
   .zl-pt-dialog,
   .zl-df-dialog,
+  .zl-fi-dialog,
   .zl-itip-btn,
   .zl-intel-btn,
   .zl-pt-row,
@@ -1495,7 +1514,10 @@ body.zl-intel-scroll-lock {
   #zl-para-tree-modal.is-closing .zl-pt-dialog,
   .zl-df-dialog,
   #zl-dataflow-modal.is-open .zl-df-dialog,
-  #zl-dataflow-modal.is-closing .zl-df-dialog {
+  #zl-dataflow-modal.is-closing .zl-df-dialog,
+  .zl-fi-dialog,
+  #zl-field-impact-modal.is-open .zl-fi-dialog,
+  #zl-field-impact-modal.is-closing .zl-fi-dialog {
     transform: none !important;
   }
 }

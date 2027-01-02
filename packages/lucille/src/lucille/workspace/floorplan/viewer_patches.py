@@ -821,7 +821,7 @@ VIEWER_TEXT += [
         "a.addEventListener('click', (ev) => { ev.preventDefault(); "
         "select(a.dataset.sel); centerOn(a.dataset.sel); }));\n"
         "  panel.querySelector('[data-goroot]')?.addEventListener('click', "
-        "() => go('root'));",
+        "() => backToMap());",
         "  const wirePanelRow = (a, fn) => {\n"
         "    a.addEventListener('click', (ev) => { ev.preventDefault(); fn(); });\n"
         "    if (a.tagName === 'A' && !a.hasAttribute('href')) {\n"
@@ -844,13 +844,7 @@ VIEWER_TEXT += [
         "wirePanelRow(a, () => { select(a.dataset.sel); "
         "centerOn(a.dataset.sel); }));\n"
         "  panel.querySelector('[data-goroot]')?.addEventListener('click', "
-        "() => { if (state.flow) stopFlow(); go('root'); });",
-    ),
-    (
-        "  sheet.querySelector('[data-act=\"map\"]')?.addEventListener("
-        "'click', () => go('root'));",
-        "  sheet.querySelector('[data-act=\"map\"]')?.addEventListener("
-        "'click', () => { if (state.flow) stopFlow(); go('root'); });",
+        "() => backToMap());",
     ),
     (
         # Missing ARIA labels on pathBox copy button and #ask-sheet close button

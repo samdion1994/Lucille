@@ -239,7 +239,7 @@
     });
     prevBtn.addEventListener('click', () => { if (screensState.page > 1) { screensState.page--; draw(); } });
     nextBtn.addEventListener('click', () => { if (!nextBtn.disabled) { screensState.page++; draw(); } });
-    S.bindListKeyNav?.(body, {
+    S.bindListKeyNav?.(main, {
       rowSelector: '.zl-row',
       onActivate: activateScreenRow,
       onPrevPage: () => { if (screensState.page > 1) { screensState.page--; draw(); } },

@@ -229,6 +229,8 @@
 
   function renderViewContent(view) {
     skippedListRender = false;
+    S.unbindListKeyNav?.(main);
+    S.stopBmsRo?.();
     if (S.views[view]) {
       lastRenderedView = view;
       S.views[view]();
@@ -284,6 +286,8 @@
     const prevView = currentView;
     const isMap = view === 'map';
     saveListScroll(prevView);
+    S.unbindListKeyNav?.(main);
+    S.stopBmsRo?.();
     currentView = view;
     activeDetail = null;
     cancelMapFit();
@@ -346,6 +350,8 @@
     const targetView = VALID_VIEWS.has(view) ? view : currentView;
     const paramStr = detailParam != null ? String(detailParam) : '';
     if (currentView === targetView) saveListScroll(targetView);
+    S.unbindListKeyNav?.(main);
+    if (targetView !== 'screens') S.stopBmsRo?.();
     if (currentView !== targetView) {
       saveListScroll(currentView);
       if (currentView === 'home' && targetView !== 'home') S.cancelHomeAsk?.();
@@ -359,7 +365,9 @@
     lastRenderedView = null;
     S.closeEngineMenu?.(false);
     S.closeMobileDrawer?.(false);
-    activeDetail = paramStr ? { view: targetView, param: paramStr } : null;
+    activeDetail = paramStr
+      ? { view: targetView, param: paramStr, onBack: typeof opts.onBack === 'function' ? opts.onBack : null }
+      : null;
 
     if (!opts.fromHash && !opts.skipPush && paramStr) {
       const targetHash = buildViewHash(targetView, Boolean(opts.preserveCode), paramStr);
@@ -392,6 +400,8 @@
         kind: opts.kind || (VIEW_TITLES[targetView] || targetView),
         label: opts.label,
         sub: opts.sub || '',
+        view: opts.view || targetView,
+        detail: opts.detail != null ? String(opts.detail) : paramStr,
         codePath: opts.codePath || '',
         codeLine: opts.codeLine || 1,
         run: opts.run,
@@ -412,8 +422,15 @@
         return true;
       } catch { /* fall through to direct restore */ }
     }
-    const wasDetail = Boolean(activeDetail);
+    const prevDetail = activeDetail;
+    const wasDetail = Boolean(prevDetail);
     activeDetail = null;
+    S.unbindListKeyNav?.(main);
+    S.stopBmsRo?.();
+    if (opts.useHistoryBack && typeof prevDetail?.onBack === 'function') {
+      prevDetail.onBack();
+      return true;
+    }
     if (!opts.fromHash && !opts.skipPush) {
       const targetHash = buildViewHash(targetView, Boolean(opts.preserveCode), null);
       if (!hashesEquivalent(location.hash, targetHash)) {
@@ -449,7 +466,16 @@
       const { param } = pendingInitialDetail;
       pendingInitialDetail = null;
       if (currentView === view) {
-        fn(param, { fromHash: true, skipPush: true });
+        const handled = Boolean(fn(param, { fromHash: true, skipPush: true }));
+        if (!handled) {
+          const cleanHash = buildViewHash(view, hasCodeHashParam(location.hash), null);
+          if (!hashesEquivalent(location.hash, cleanHash)) {
+            try {
+              history.replaceState({ zlView: view, zlDetail: null }, '', cleanHash);
+            } catch { /* ignore */ }
+          }
+          renderViewContent(view);
+        }
       }
     }
   };
@@ -457,7 +483,7 @@
   S.setView = setView;
   S.setDetailRoute = setDetailRoute;
   S.clearDetailRoute = clearDetailRoute;
-  S.getActiveDetail = () => (activeDetail ? { ...activeDetail } : null);
+  S.getActiveDetail = () => (activeDetail ? { view: activeDetail.view, param: activeDetail.param } : null);
   S.triggerViewEnter = triggerViewEnter;
   S.getCurrentView = () => currentView;
   S.scheduleMapFit = scheduleMapFit;
@@ -717,16 +743,15 @@
       if (window.ZL_CODE_SEARCH && window.ZL_CODE_SEARCH.handleKeydown && window.ZL_CODE_SEARCH.handleKeydown(e)) {
         return;
       }
-      // Sequence view gets priority over the code viewer so Escape closes
-      // Sequence View before closing the code viewer
-      if (window.ZL_SEQUENCE_VIEW && window.ZL_SEQUENCE_VIEW.handleKeydown && window.ZL_SEQUENCE_VIEW.handleKeydown(e)) {
-        return;
-      }
-      // COBOL Intelligence modals/tooltips get priority over the code viewer so Escape
-      // closes Para Tree / Data Flow cleanly before closing the code viewer
-      if (window.ZL_COBOL_INTEL && window.ZL_COBOL_INTEL.handleKeydown && window.ZL_COBOL_INTEL.handleKeydown(e)) {
-        return;
-      }
+    }
+    // Sequence view and COBOL Intelligence modals handle Escape whenever enabled or open
+    if ((hasCodeViewer() || window.ZL_SEQUENCE_VIEW?.isOpen?.()) && window.ZL_SEQUENCE_VIEW?.handleKeydown?.(e)) {
+      return;
+    }
+    if ((hasCodeViewer() || window.ZL_COBOL_INTEL?.isOpen?.()) && window.ZL_COBOL_INTEL?.handleKeydown?.(e)) {
+      return;
+    }
+    if (hasCodeViewer()) {
       // Integrated code viewer gets priority for Esc, Ctrl/Cmd+F, Ctrl/Cmd+G,
       // viewer history, and input protection before lineage fullscreen or shell/map hotkeys
       if (window.ZL_CODE_VIEWER && window.ZL_CODE_VIEWER.handleKeydown && window.ZL_CODE_VIEWER.handleKeydown(e)) {
@@ -747,6 +772,20 @@
       e.stopImmediatePropagation();
       return;
     }
+    const specModalOpen = document.getElementById('zl-spec-modal')?.hidden === false;
+    const fieldImpactOpen = document.getElementById('zl-field-impact-modal')?.hidden === false;
+    const archOverlayOpen = Boolean(document.documentElement?.classList?.contains('zl-arch-on'));
+    const anyForegroundOverlayOpen = Boolean(
+      archOverlayOpen
+      || specModalOpen
+      || fieldImpactOpen
+      || window.ZL_SEQUENCE_VIEW?.isOpen?.()
+      || window.ZL_COBOL_INTEL?.isOpen?.()
+      || (hasCodeViewer() && (
+        window.ZL_CODE_SEARCH?.isOpen?.()
+        || window.ZL_CODE_VIEWER?.isOpen?.()
+      )),
+    );
     const activeTag = document.activeElement?.tagName || '';
     const inEditableField = /INPUT|TEXTAREA|SELECT/.test(activeTag) || Boolean(document.activeElement?.isContentEditable);
     if (
@@ -760,13 +799,7 @@
       && (!S.engineMenu || S.engineMenu.hidden)
       && !S.isMobileDrawerOpen?.()
       && !document.getElementById('palette')?.classList?.contains('open')
-      && !document.documentElement?.classList?.contains('zl-arch-on')
-      && !(hasCodeViewer() && (
-        window.ZL_CODE_SEARCH?.isOpen?.()
-        || window.ZL_SEQUENCE_VIEW?.isOpen?.()
-        || window.ZL_COBOL_INTEL?.isOpen?.()
-        || window.ZL_CODE_VIEWER?.isOpen?.()
-      ))
+      && !anyForegroundOverlayOpen
     ) {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -774,6 +807,7 @@
       return;
     }
     if (!document.body.classList.contains('zl-shell-active')) return;
+    if (specModalOpen || fieldImpactOpen) return;
     const tag = activeTag;
     const inField = inEditableField;
     const input = main?.querySelector('.zl-search-input, #zl-lin-input, #zl-home-ask-input');
@@ -795,6 +829,7 @@
     // Step back from an active detail sub-view via Escape or Alt+ArrowLeft
     if (
       !inField
+      && !anyForegroundOverlayOpen
       && activeDetail
       && ((e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey)
         || (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowLeft'))
@@ -840,7 +875,15 @@
   if (initialHashDetail) {
     if (typeof initialDetailHandler === 'function') {
       const handled = Boolean(initialDetailHandler(initialHashDetail, { fromHash: true, skipPush: true }));
-      if (!handled) renderViewContent(initialView);
+      if (!handled) {
+        const cleanHash = buildViewHash(initialView, hasCodeHash, null);
+        if (!hashesEquivalent(location.hash, cleanHash)) {
+          try {
+            history.replaceState({ zlView: initialView, zlDetail: null }, '', cleanHash);
+          } catch { /* ignore */ }
+        }
+        renderViewContent(initialView);
+      }
     } else {
       pendingInitialDetail = { view: initialView, param: initialHashDetail };
     }

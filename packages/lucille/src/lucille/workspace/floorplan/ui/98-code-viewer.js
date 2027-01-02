@@ -8103,6 +8103,7 @@ mark.zl-cv-mark.is-cur {
 
   drawer.addEventListener('transitionend', (ev) => {
     if (ev && ev.target && ev.target !== drawer) return;
+    if (ev && ev.propertyName && ev.propertyName !== 'transform') return;
     if (!state.open) finishDrawerHide();
   });
 

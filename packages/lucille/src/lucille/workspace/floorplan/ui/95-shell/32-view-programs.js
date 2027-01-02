@@ -454,12 +454,13 @@
         sep.textContent = '/';
         nav.appendChild(sep);
       }
-      if (typeof it.onClick === 'function' && idx < items.length - 1) {
+      const clickHandler = it && it.onClick;
+      if (typeof clickHandler === 'function' && idx < items.length - 1) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'zl-crumb-btn';
         btn.textContent = it.label;
-        btn.addEventListener('click', it.onClick);
+        btn.addEventListener('click', clickHandler);
         nav.appendChild(btn);
       } else {
         const span = document.createElement('span');
@@ -504,11 +505,16 @@
     };
     if (isProgramsList || S.getCurrentView?.() === 'programs') {
       S.setDetailRoute?.('programs', prog.path, {
+        key: `file:${prog.path}`,
         skipPush: Boolean(detailOpts.skipPush),
+        replace: Boolean(detailOpts.replace),
         fromHash: Boolean(detailOpts.fromHash),
+        onBack: isProgramsList ? null : goBack,
         label: prog.name,
         kind: 'Program',
         sub: prog.path,
+        view: 'programs',
+        detail: prog.path,
         codePath: prog.path,
         run: () => {
           S.setView?.('programs', { skipRender: true, skipPush: true });
@@ -763,7 +769,10 @@
         });
       });
       crumbs.push({ label: prog.name });
-      crumbSlot.replaceWith(buildBreadcrumb(crumbs));
+      const navEl = buildBreadcrumb(crumbs);
+      if (typeof crumbSlot.replaceWith === 'function') crumbSlot.replaceWith(navEl);
+      else if (crumbSlot.parentNode?.replaceChild) crumbSlot.parentNode.replaceChild(navEl, crumbSlot);
+      else crumbSlot.appendChild?.(navEl);
     }
 
     document.getElementById('zl-prog-back').addEventListener('click', goBack);
@@ -836,7 +845,7 @@
     bindRowActivation(main, '.zl-prog-call[data-target]', (el) => {
       const t = el.dataset.target;
       const f = fileByPath.get(t);
-      if (!f) return;
+      if (!f || f.p === prog.path) return;
       const nextProg = {
         path: f.p,
         name: f.name || f.p.split('/').pop(),
@@ -1111,7 +1120,7 @@
     });
     prevBtn.addEventListener('click', () => { if (page > 1) { page--; syncProgState(); draw(); } });
     nextBtn.addEventListener('click', () => { if (!nextBtn.disabled) { page++; syncProgState(); draw(); } });
-    S.bindListKeyNav?.(body, {
+    S.bindListKeyNav?.(main, {
       rowSelector: '.zl-row',
       onActivate: activateProgRow,
       onPrevPage: () => { if (page > 1) { page--; syncProgState(); draw(); } },
