@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from ._facts_cache import reusing_connections as reusing_cache_connections
     from ._facts_cache import stamp as facts_stamp
     from ._facts_cache import stamp_holds as facts_stamp_holds
+    from ._source_directive import free_format_flags
     from ._source_text.columns import (
         code_area,
         has_plain_sequence_area,
@@ -110,6 +111,7 @@ if TYPE_CHECKING:
         apply_severity_overrides,
         apply_suppressions,
         filter_by_severity,
+        fixed_format_column_offset,
         source_column_offsets,
         stamp_report_origins,
     )
@@ -117,6 +119,7 @@ if TYPE_CHECKING:
     from .analysis.program_flow import LEADING_SENTENCES_NODE, ProgramFlowAnalyzer
     from .analysis.program_signature import ProgramSignatureExtractor
     from .analysis.redundancy import RedundancyAnalyzer
+    from .analysis.rename import RenameEdit, RenamePlan, apply_rename, plan_rename
     from .analysis.sql_cics_lint import SqlCicsAnalyzer
     from .analysis.technical_debt import TechnicalDebtAnalyzer
     from .analysis.unused_variables import (
@@ -182,6 +185,7 @@ if TYPE_CHECKING:
         set_mask_key,
     )
     from .generators.data.views import PlacedField, build_record_views
+    from .generators.formatter import FormatOptions, format_program
     from .generators.program_fixtures import ProgramFixtureGenerator
     from .jcl import JclParseResult, parse_jcl, resolve_dd_bindings
     from .jcl.models import DDStatement, JclJob, JobStep
@@ -418,6 +422,14 @@ _LAZY: dict[str, str] = {
     "widening_text": ".analysis.field_widening",
     "mask_rows": ".generators.data.masking",
     "classify_fields": ".generators.data.masking",
+    "FormatOptions": ".generators.formatter",
+    "format_program": ".generators.formatter",
+    "RenameEdit": ".analysis.rename",
+    "RenamePlan": ".analysis.rename",
+    "apply_rename": ".analysis.rename",
+    "plan_rename": ".analysis.rename",
+    "fixed_format_column_offset": ".analysis.lint",
+    "free_format_flags": "._source_directive",
     "classify_view_fields": ".generators.data.masking",
     "mask_record_dicts": ".generators.data.masking",
     "set_mask_key": ".generators.data.masking",
@@ -644,4 +656,12 @@ __all__ = [
     "set_mask_key",
     "decode_field",
     "PlacedField",
+    "FormatOptions",
+    "format_program",
+    "RenameEdit",
+    "RenamePlan",
+    "apply_rename",
+    "plan_rename",
+    "fixed_format_column_offset",
+    "free_format_flags",
 ]

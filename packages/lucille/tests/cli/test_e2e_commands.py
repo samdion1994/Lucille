@@ -495,7 +495,7 @@ CASES: dict[str, Case] = {
 }
 
 #: Command paths with their own test below.
-SPECIAL = {"mcp", "mock dashboard", "mock runner"}
+SPECIAL = {"mcp", "lsp", "mock dashboard", "mock runner"}
 
 
 @pytest.fixture
@@ -671,6 +671,63 @@ def test_mcp_answers_over_stdio(ws: Path) -> None:
     assert answers[1]["result"]["serverInfo"]["name"] == "lucille"
     names = {tool["name"] for tool in answers[2]["result"]["tools"]}
     assert {"program_brief", "callers_of"} <= names
+
+
+def test_lsp_answers_over_stdio(ws: Path) -> None:
+    def _frame(msg: dict[str, object]) -> bytes:
+        body = json.dumps(msg).encode("utf-8")
+        return f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body
+
+    writer = ws / "lin" / "WRITER.cbl"
+    payload = b"".join(
+        [
+            _frame(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {"rootUri": (ws / "lin").as_uri(), "capabilities": {}},
+                }
+            ),
+            _frame({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
+            _frame(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didOpen",
+                    "params": {
+                        "textDocument": {
+                            "uri": writer.as_uri(),
+                            "languageId": "cobol",
+                            "version": 1,
+                            "text": writer.read_text(encoding="utf-8"),
+                        }
+                    },
+                }
+            ),
+            _frame(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "textDocument/documentSymbol",
+                    "params": {"textDocument": {"uri": writer.as_uri()}},
+                }
+            ),
+            _frame({"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": None}),
+            _frame({"jsonrpc": "2.0", "method": "exit", "params": None}),
+        ]
+    )
+    proc = subprocess.run(
+        _lucille("lsp", "--root", str(ws / "lin")),
+        input=payload,
+        capture_output=True,
+        timeout=60,
+        env=_child_env(),
+        cwd=ws,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+    raw = proc.stdout
+    assert b'"lucille-lsp"' in raw
+    assert b"IDENTIFICATION DIVISION" in raw
 
 
 def test_mock_dashboard_serves_its_page(ws: Path) -> None:

@@ -136,3 +136,4 @@ field-impact	0	usage: lu field-impact
 pr-impact	0	usage: lu pr-impact
 slice	0	usage: lu slice
 spec	0	usage: lu spec
+lsp	0	usage: lu lsp

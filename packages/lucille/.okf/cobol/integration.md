@@ -25,7 +25,10 @@ the shapes they get back, breaks them:
    pinned by `tests/cobol/contracts/test_public_api_snapshot.py`). Section
    "Generators Surface (lucille.mock)".
 3. **`lucille.workspace`** — imports only `lucille.cobol.api` (including `mask_rows`
-   for `lu testdata --mask`, pinned by `tests/cobol/contracts/test_public_api_snapshot.py`).
+   for `lu testdata --mask`, plus `FormatOptions`, `format_program`, `plan_rename`,
+   `apply_rename`, `RenameEdit`, `RenamePlan`, `fixed_format_column_offset`, and
+   `free_format_flags` for `lu lsp`, pinned by
+   `tests/cobol/contracts/test_public_api_snapshot.py`).
 
 > Canonical, authoritative text: [`design/cobol/interface-contract.md`](../../design/cobol/interface-contract.md)
 > (repo root, the `resource` field above). This file is a summary; when they

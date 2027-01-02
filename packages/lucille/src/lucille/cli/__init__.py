@@ -36,6 +36,7 @@ GROUPS: dict[str, str] = {
 #: run by cobol's command line (:func:`_cobol_main`).
 TOP: dict[str, str] = {
     "mcp": "MCP server: the COBOL questions and the mock runners",
+    "lsp": "LSP server: editor intelligence for COBOL, JCL, PL/I and HLASM",
     "config": "Show the project configuration (lucille.toml)",
     "config migrate": "Move old config files into lucille.toml",
     "ask": "Ask a question about the code",
@@ -279,6 +280,7 @@ _WORKSPACE_TOP = frozenset(
         "slice",
         "spec",
         "bench",
+        "lsp",
     }
 )
 
@@ -295,6 +297,7 @@ def _run_workspace(head: str, rest: list[str]) -> int:
         "slice": workspace_api.slice_main,
         "spec": workspace_api.spec_main,
         "bench": workspace_api.bench_main,
+        "lsp": workspace_api.lsp_main,
     }
     return dispatch[head](rest, f"lu {head}")
 

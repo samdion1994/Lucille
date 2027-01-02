@@ -34,6 +34,7 @@ timestamp: 2026-12-31T00:00:00Z
 | `pr_impact/` | `lu pr-impact` (pull-request risk, blast radius, COBOL business-rule diffs, `.cut` mock coverage, and CI gates `--fail-on-risk` / `--fail-on-uncovered`) via `lucille.workspace.api.pr_impact_main` |
 | `slice/` | `lu slice` (Strangler-Fig extraction readiness scoring by `domain`/`transaction`/`batch`, OpenAPI 3.1 contract synthesis, and characterization mock test plans) via `lucille.workspace.api.slice_main` |
 | `spec/` | `lu spec` (living functional specifications and automated `EVALUATE`/`IF` decision tables for COBOL programs, CICS transactions, and JCL jobs) via `lucille.workspace.api.spec_main` |
+| `lsp/` | `lu lsp` (zero-dependency stdio Language Server Protocol server for COBOL, JCL, PL/I, and HLASM: diagnostics, document/workspace symbols, hover with PIC/byte offsets, go-to-definition, references, CodeLens, completion, formatting, and safe AST/XREF rename) via `lucille.workspace.api.lsp_main` |
 | `bench/` | `lu bench` (plus `lu bench eval generate\|score` offline COBOL reading eval benchmark) via `lucille.workspace.api.bench_main` |
 
 ## Database URLs and cross-cutting invariants
