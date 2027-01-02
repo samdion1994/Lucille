@@ -1530,3 +1530,46 @@ Revisit only if fresh-scan latency becomes the typical-user
 bottleneck (incremental scans already beat 60s, Item 13) and
 the parse pass is being reworked anyway; then rewrite
 parse+facts+lint+relations together, not the scanner shell.
+
+## Item 16: corrected scope - "scanner" = everything under `lu scan`
+
+Item 15 answered for a scanner shell only. With the corrected
+scope - discover, prepare, extract, resolve, and the whole
+write (`_fill_base`, flows, metrics, relations, deferred
+indexes, sidecar merge) - a Rust rewrite *would* address the
+full 88s: parse/facts/lint (69% of extract), flows walks and
+insert (~7.65s), metrics reaching (2.47s), relations
+derivation (~13.86s). Python's optimistic floor is ~64s
+(Item 14); a Rust implementation of all of it plausibly lands
+15-25s fresh. The verdict flips from "buys nothing" to
+"would work" - and the cost flips with it:
+
+1. It is the whole product's core, not a layer: COBOL
+   frontend (parser, copybook expansion, AST, error
+   recovery), `derive_facts`, lint, rules, flows, metrics,
+   relations, and the incremental machinery (dirty set,
+   selective flows/metrics, sidecar overlap, ATTACH carry).
+2. Facts payloads feed everything else: `facts_blob`,
+   lineage/core/heavy/scope payloads are read by fill
+   commands, `ask`, floorplan, docs and MCP. A Rust scan must
+   emit byte-compatible payloads or migrate every consumer.
+3. Distribution breaks: zero core runtime dependencies and
+   the single `uvx` wheel plugin story give way to maturin
+   wheels per platform/arch, or a separate binary channel
+   (binaries.yml already builds a standalone `lu` - the
+   least-bad path, but a doubled release surface).
+4. Parallelism is already maxed: 16 worker processes,
+   near-linear to 8. Rust's edge is per-file CPU, and the
+   write side is serial by design (global fixed points),
+   which is exactly where the recent selective work lives.
+
+Still no, not now: the gap is 88s -> <60s (32%), and a
+parse-pass rework (facts/lint during the parse, shared
+traversal) plus write-side insert work is a fraction of a
+rewrite and likely closes most of it. Revisit Rust only if
+fresh-scan latency is the measured dominant pain *and* the
+parse pass is being reworked anyway: then scope Rust to
+parse+facts+lint first (69% of extract), keep Python
+orchestration and write, prove payload parity with the
+existing digest tests, measure, and decide on
+flows/metrics/relations from evidence.
