@@ -472,7 +472,9 @@ def _class_test_names(expr: CobolExpression | None) -> set[str]:
     return names
 
 
-def _partition_operand(text: str) -> tuple[set[str], set[str], bool]:
+def _partition_operand(
+    text: str,
+) -> tuple[frozenset[str], frozenset[str], bool]:
     """Split one operand's raw text into (base names, subscript names, exact).
 
     Statement parsers hand a whole reference through as one joined string

@@ -918,9 +918,9 @@ def apply(path: str | Path, text: str) -> str:
         return text
     shown = os.path.abspath(path)
     chain = _chain_for(Path(shown).parent)
-    modules = chain.modules if chain is not None else ()
-    if not modules:
+    if chain is None or not chain.modules:
         return text
+    modules = chain.modules
     cache_scope = _cache_scope.get()
     scope, cache_key, hook_fingerprint, layout, cached = _prepare_cache(
         cache_scope, shown, text, chain

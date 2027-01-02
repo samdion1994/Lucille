@@ -7,6 +7,7 @@ and initial VALUE clauses in data definitions.
 """
 
 import re
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -699,7 +700,7 @@ class DynamicCallAnalyzer:
             for child in node.children:
                 self._track_move_statements(child)
 
-    def _track_move_nodes(self, nodes: list[ASTNode]) -> None:
+    def _track_move_nodes(self, nodes: Sequence[ASTNode]) -> None:
         """Track the MOVE/SET statements of one already-walked unit."""
         for node in nodes:
             if isinstance(node, MoveStatement):

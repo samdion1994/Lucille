@@ -189,11 +189,10 @@ def test_unused_variables_is_built_once_per_provenance(ast):
         assert ctx.unused_variables(copybook_item_names={"WS-A"}) is provenanced
         # excluding copybook variables makes None and an empty set differ
         # (the caveat), so they are separate builds
-        assert (
-            ctx.unused_variables(include_copybook_variables=False)
-            is not ctx.unused_variables(
-                include_copybook_variables=False, copybook_item_names=set()
-            )
+        assert ctx.unused_variables(
+            include_copybook_variables=False
+        ) is not ctx.unused_variables(
+            include_copybook_variables=False, copybook_item_names=set()
         )
     assert unused.call_count == 4
 

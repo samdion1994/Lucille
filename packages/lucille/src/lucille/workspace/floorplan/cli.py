@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 from lucille.core import preprocessors, workdir
-from lucille.core import workdir
 from lucille.core.ai import AIError, add_ai_flags, resolve_ai_config
 from lucille.core.config import ConfigError
 from lucille.scan import api as scan_api
@@ -665,7 +664,11 @@ def _format_fill_report(report: FillReport, out: Path, rebuilt: bool) -> list[st
 
 
 def _rebuild_after_fill(
-    repo: Path, out: Path, scan: ScanData, now: dict[str, str]
+    repo: Path,
+    out: Path,
+    scan: ScanData,
+    now: dict[str, str],
+    notify: Callable[[str], None] | None = None,
 ) -> str:
     warnings: list[str] = []
     found = load_descriptions(out)

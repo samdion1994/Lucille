@@ -39,7 +39,9 @@ SINGLE = """\
 """
 
 #: A second, stacked program: two units in one file.
-TWO_UNITS = SINGLE + """\
+TWO_UNITS = (
+    SINGLE
+    + """\
        IDENTIFICATION DIVISION.
        PROGRAM-ID. DEDUP2.
        DATA DIVISION.
@@ -50,6 +52,7 @@ TWO_UNITS = SINGLE + """\
            DISPLAY WS-INNER.
            GOBACK.
 """
+)
 
 _ANALYZERS = (
     ("flow", ProgramFlowAnalyzer),

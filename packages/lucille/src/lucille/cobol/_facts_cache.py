@@ -277,17 +277,15 @@ def _postgres_connection(target: str, *, write: bool) -> Iterator[DbConnection]:
             con.close()
         return
     _held()
-    pg: dict[tuple[str, bool], DbConnection] = getattr(
-        _HELD, "pg_connections", {}
-    )
+    pg: dict[tuple[str, bool], DbConnection] = getattr(_HELD, "pg_connections", {})
     if not pg:
         _HELD.pg_connections = pg = {}
     key = (target, write)
-    con = pg.get(key)
-    if con is None:
-        con = _connect_db(target, readonly=not write)
-        pg[key] = con
-    yield con
+    held: DbConnection | None = pg.get(key)
+    if held is None:
+        held = _connect_db(target, readonly=not write)
+        pg[key] = held
+    yield held
 
 
 def is_database(directory: str | Path) -> bool:
