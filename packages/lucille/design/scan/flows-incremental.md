@@ -1,0 +1,248 @@
+# Incremental flows and metrics (dirty-set carry)
+
+Status: design only. No implementation. Supersedes the "incremental
+flows/metrics" candidate left open by Item 9 / Item 9 prototype /
+Item 10 in [performance.md](performance.md). PostgreSQL unchanged:
+full recompute, as today.
+
+## Problem
+
+`store._fill_derived` runs `flows.write_flows` then
+`metrics.write_metrics` over the whole scan, every scan. The only
+avoidance is the whole-scan fingerprint gate in `derived.py`:
+`base_fingerprint` hashes every `files` column (but `id`, `mtime`,
+`extract_json`) and every `connections` column (but `id`) in `id`
+order. One changed file — one changed connection — invalidates the
+flows, metrics, and relations fingerprints at once, and all three
+stages re-derive from scratch.
+
+Measured cost (Item 9, `examples`, 5,855 files, j8/j16 medians):
+`write.flows` 11.8–12.0s, `write.metrics` 5.0–5.2s, on a fresh scan.
+On a noop incremental scan the fingerprint gate already carries
+everything (write ~10s of ~58s is mostly `data relations`); on a
+*changed* incremental scan — the common dev loop, one file edited —
+the gate misses and the full ~17s re-derivation is paid again. A
+fresh scan has no previous database, so this design does not move the
+fresh-scan wall; it removes the re-derivation penalty from changed
+incremental scans. Fresh-scan streaming flows are assessed and
+rejected in §4.
+
+## What the derivations actually depend on
+
+Grounded in the current code (`flows.py`, `entry_points.py`,
+`call_tree.py`, `metrics.py`):
+
+- `flows._store` = `load_graph` (all `files` + `connections` into
+  `ScanGraph.by_source`) → `find_entry_points` (global) → per entry
+  `build_tree` (pure function of the graph and the entry; `_Walk`
+  state — `visited`, `truncated`, `ancestors` — is per tree) →
+  serial insert.
+- Entry *detection* is global in two ways: `_program_roots` walks a
+  `_Reach` closure from every job/CSD/IMS file to suppress traited
+  programs a higher entry already reaches, and mutual-start groups
+  (`MENU`/`SUB1` XCTL to each other) collapse to one entry. A new job
+  can therefore *remove* an entry point, and a deleted job can
+  *restore* one, without touching the program's own file.
+- `build_tree`'s output for an entry depends only on the connection
+  rows reachable from the entry's root (plus the root file's row).
+  `visited`/`truncated` depth behaviour is a function of that
+  reachable subgraph alone.
+- `metrics._store` snapshots all connections once (`_load_connections`)
+  and builds one `Graph` (`dependents`/`targets`/`writes` + `_reach`,
+  a bit-set fixed point over all files). Row builders then split:
+  per-file and local (`_code_rows` from `measures` alone, `_mock_rows`,
+  `_touch_rows`, `_dataset_rows`); global (`_file_rows` blast via
+  `graph.reach` + `entry_points_reaching` over stored `flow_nodes`,
+  `_field_rows` via `graph.reach` and per-field user bits);
+  DB-reading (`risk_rows`, `summary_rows` read whole tables;
+  `findings.unused_rows` reads `con` + `field_metrics`).
+- Changed-file identity is already defined by the reuse path:
+  `(path, sha256, context)` — `runner._reuse` reuses an extraction
+  iff those three match (plus language/kind checks). The `files`
+  table stores all three.
+
+## Design: dirty sources, not dirty files
+
+### 1. Diff by connection set, keyed by path
+
+Attach the previous database (`derived.attach_previous`, SQLite
+only). Compute the **dirty source set**: source paths whose
+connection multiset differs between the new and previous databases.
+A connection is compared by `(type, source_name, source_kind,
+target_name, target_kind, target_file_id resolved to path,
+resolution, derived, line, detail_json)` — everything `build_tree`,
+`_reach`, and the metrics row builders read. A source present in
+only one database is dirty. This subsumes sha256/context changes
+(a changed extraction changes its rows) and resolution changes (a
+new nearest file steals a target: the *other* file's rows change,
+even though its extraction did not). It costs one full comparison
+of ~126k rows — a set/hash diff, not a walk — and it is the exact
+input boundary of both derivations, so no walk is ever redone for
+work that cannot have changed.
+
+Fingerprint gate first, as today: if `base_fingerprint` matches,
+carry everything exactly as now (the noop case, zero diff work).
+Only on a fingerprint miss, compute the dirty set. If the dirty
+fraction exceeds a threshold (default: >50% of sources, or the
+previous database lacks `flow_nodes`/metrics tables), fall back to
+full recompute — selective carry then costs more than it saves.
+
+### 2. Flows: one reverse walk, carry clean entries
+
+1. `find_entry_points` runs on the new graph (global, unavoidable —
+   see prototype measurement P1: if detection is a large share of
+   `write_flows`, that becomes its own sub-problem). Diff the
+   result against the previous `entry_points` rows by
+   `(kind, name, file path, programs_json, detail_json)`. New or
+   changed entries are dirty; removed entries drop; identical
+   entries are candidates for carry.
+2. Reverse-reach from the dirty sources over the new graph's
+   incoming edges (files that start a dirty file, transitively).
+   A candidate entry is dirty iff its root file is in that set —
+   iff any connection row in its tree changed. One `O(V+E)` walk,
+   not one closure per entry.
+3. Carry clean entries with the existing `_carry_rows` machinery,
+   restricted to the carried entry ids (arithmetic ids, one
+   `executemany` per table, parent remapping by old id — unchanged).
+   Walk dirty entries with the existing `build_tree` / worker path
+   and insert their rows as today. Interleave carried and walked
+   entries in the new `find_entry_points` order so `entry_points.id`
+   and `flow_nodes.id` ordering matches a full recompute.
+4. `create_deferred_indexes` and the savepoint/failure contract are
+   unchanged: any error drops the whole flows stage as today.
+
+Correctness of carry: a clean entry's reachable subgraph is
+row-identical to the previous scan's, so `build_tree` would produce
+the identical tree (same `visited`/`truncated` decisions, same
+detail JSON); only file/entry ids change, and those are remapped by
+path. `detail_json` is in the diff key, so a changed leaf detail
+marks its source dirty.
+
+### 3. Metrics: dirty row emission over one full graph
+
+V1 keeps `load_graph` + `_reach` + `_blast_datasets` whole (they are
+the fixed points; §5 covers making them incremental if measurement
+says they dominate). It restricts *row emission*:
+
+- `file_metrics`: dirty iff the file's path is new, or its source
+  is dirty (fan_in/fan_out local), or it is in the reverse-reach
+  set of §2 (blast_*), or it is reached by a dirty/changed entry
+  (`blast_entry_points` reads `flow_nodes`, which changed for
+  dirty entries). `entry_points_reaching` still runs over all
+  `flow_nodes` — it is already shard-parallel; restricting it is
+  a V2 option.
+- `program_code`: dirty iff the file's `(sha256, context)` changed
+  or the file is new (`_code_rows` reads only `measures`, and
+  reused files keep their measures in the in-memory `files` list).
+- `field_metrics`: dirty iff the copybook file changed, or any
+  direct/group user of the field is dirty, or any user is in the
+  reverse-reach set (the field's blast is its users' reach).
+- `dataset_touches`: dirty at job-file granularity — `seq` numbers
+  a job's steps in order, so one changed step renumbers later
+  steps of the same job. Recompute touches for dirty job files
+  only; `dataset_metrics` for datasets named by dirty files or
+  whose touches changed.
+- `mock_needs`: dirty iff the source file is dirty (rows + traits).
+- `risk`, `summaries`, `unused_code`, `test_status`: full
+  recompute in V1 — they read whole DB tables or the disk, and
+  their cost is SQL/aggregate work, not walks. Measure first
+  (P2); restrict only if a builder dominates.
+
+New metric tables are created and populated with carried rows
+first (path-remapped via `derived.carry_table`-style logic, but
+restricted to the clean file/dataset sets), then dirty rows are
+inserted in the same pass — or, simpler and safer, build the
+clean rows by `SELECT … FROM previous.<table>` with id remapping
+into the new tables, then `executemany` the dirty rows. Id
+assignment must be deterministic: sort carried and dirty rows by
+their natural key (file id / dataset name) so a selective run is
+digest-identical to a full recompute.
+
+### 4. Fresh-scan streaming flows: assessed, rejected for now
+
+The Item 9 completeness criterion does hold for trees: an entry's
+tree is final once every file reachable from its root (over
+extracted edges) has been extracted — an unextracted file cannot
+become reachable without an edge from a reachable file. Entry
+*detection* is the blocker: suppression needs the closure of every
+job/CSD/IMS file, and extraction is largest-first, so JCL jobs land
+late. Flows could start on already-final entries, but the first
+finalizable entry set is unlikely to arrive much before extraction
+ends (first batch at 16.8s of a 36s extraction, on small files).
+Expected saving <5s of a 12s stage for substantial new machinery
+(partial-graph completeness tracking, two-phase entry detection).
+Revisit only if §2–§3 land and the fresh-scan budget still needs
+it. This section is the record of that decision, not a plan.
+
+### 5. V2 (only if P2 says so): incremental `_reach`
+
+`_reach`'s bit numbering is internal to one `write_metrics` call
+(counts only are stored), so dirty nodes' bitsets can be recomputed
+from their new subgraphs without touching clean nodes' counts —
+*if* the dirty nodes' reach depends only on their own subgraphs,
+which it does: `reach[x]` is a function of the rows of `x` and
+everything reachable from `x` via `targets`. A dirty node's reach
+changes only if a dirty source is reachable from it (the
+reverse-reach set). V2 recomputes `closure()` restricted to that
+set, seeding unchanged children from… nothing stored: bitsets are
+not persisted. So V2 either recomputes the restricted closure
+from raw edges (bounded by the dirty set's subgraph, still much
+smaller than the whole graph for a one-file change) or persists
+nothing and accepts the full `load_graph` + restricted closure.
+Decide after P2 splits `_store` into load/closure/rows/inserts.
+
+## Prototype plan (before any implementation)
+
+1. **P1 — flows phase split** on `examples`: time `load_graph`,
+   `find_entry_points`, walk+insert serial, walk (parallel cap 4),
+   insert alone. If `find_entry_points` > ~2s, entry detection
+   needs its own incremental treatment before §2 is worth doing.
+2. **P2 — metrics phase split** on `examples`: `_load_connections`,
+   `load_graph`/`_reach`, each row builder, `_entry_points_reaching`,
+   inserts. Identifies whether V1 (dirty emission) or V2
+   (incremental closure) is the right first cut.
+3. **P3 — dirty-set prototype** in the session scratch area (not
+   the repo): diff new vs previous connections by path; measure
+   diff cost and dirty-set sizes for scripted changes (one COBOL
+   file, one copybook, one deleted file, one new job that reaches
+   a traited program, one new file stealing nearest resolution).
+4. **P4 — selective flows prototype**: implement §2 against a
+   throwaway DB pair and prove digest equivalence (all
+   `entry_points`/`flow_nodes` rows, ids canonicalized by path,
+   `detail_json` decoded) against a full recompute for each P3
+   scenario. Then, and only then, port into `flows.py` /
+   `store._fill_flows`.
+
+## Correctness invariants (tests must cover)
+
+- Selective and full derivations produce identical tables for:
+  no change, one file edited, copybook edited (re-extracts its
+  copiers), file deleted, file added, new job suppressing a
+  `cics_program`, job deleted restoring it, resolution steal by a
+  nearer new file, XCTL-only reach (entry suppression must not
+  treat an XCTL caller as a suppressor — `_runs` already excludes
+  `LOAD`; XCTL counts as starting, per `_Reach`).
+- Fallback: dirty fraction over threshold, previous DB without
+  flows/metrics tables, or any error mid-selective-carry → full
+  recompute / savepoint rollback, never a partial stage.
+- `DERIVED_VERSION` bump or `SCHEMA_VERSION` change invalidates
+  selective carry exactly as it invalidates the fingerprint gate.
+- PostgreSQL: unchanged full-recompute path; no `ATTACH` use.
+- Performance claim: only after P1–P4, with `scan_bench`
+  medians (`--repeat 2 --warmup 1`) on changed-incremental
+  scenarios, recorded in `performance.md` under the next item
+  number. A prototype that is merely faster but not
+  digest-identical is discarded, per Items 9–10 precedent.
+
+## Open questions
+
+- `find_entry_points` cost (P1) — if detection dominates, §2's
+  "detect globally, walk selectively" still saves the walks but
+  not detection; a dirty-aware `_program_roots` (only re-evaluate
+  traited programs whose suppressor set changed) would be needed.
+- Whether `entry_points_reaching` should be restricted to dirty
+  entries in V1 (its per-entry shards are independent, so
+  restricting is safe once flow_nodes for clean entries are
+  byte-identical) — decide in P2.
+- `test_status` suite-digest gating (carry when no `.cut`/
+  artifact file changed) — cheap to add, only if measured.
